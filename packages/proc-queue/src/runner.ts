@@ -622,6 +622,7 @@ export class ProcRunner {
     const { job, proc, ac } = f;
     const { store, owner } = this.o;
     const ctx = this.ctxFor(job, ac);
+    let unqualifiedUpload: { bv?: string } | undefined;
     try {
       const bad = proc.validate(job);
       if (bad !== null) {
@@ -632,6 +633,7 @@ export class ProcRunner {
       }
       if (job.kind === PART_KINDS.upload) this.inheritPartBv(job);
       const res = await proc.run(job, ctx);
+      if (job.kind === PART_KINDS.upload && !res.retry) unqualifiedUpload = res;
       if (f.reason === "fenced") return; // 已失租:行不归我们,不写表
       if (res.bv) store.setBv(job.jobId, res.bv);
       if (res.retry) {
@@ -667,6 +669,17 @@ export class ProcRunner {
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       if (f.reason === "fenced") return;
+      if (unqualifiedUpload) {
+        const error = "Queued upload result requires observation; only checkpoint repair is permitted: " + msg;
+        try {
+          if (unqualifiedUpload.bv) store.setBv(job.jobId, unqualifiedUpload.bv);
+          if (store.finish(job.jobId, owner, { state: "uncertain", error })) this.cascadePartBlocked(job);
+        } catch (writeError) {
+          this.log(`${job.jobId}: observation hold repair failed: ${String(writeError)}`);
+        }
+        this.alertSafely(job, error);
+        return;
+      }
       if (f.reason === "shutdown") {
         // 关停 abort:interruptible 回 pending(attempts 回退);非 interruptible 由 stop() 统一落 uncertain。
         if (proc.interruptible) store.releaseForShutdown(job.jobId, owner, true);

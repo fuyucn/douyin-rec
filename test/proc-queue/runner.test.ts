@@ -1519,6 +1519,51 @@ describe("plan 046 PR5 part-chain runner wiring", () => {
     }
   });
 
+  it.each(["once", "persistent"] as const)("an ACK checkpoint failure (%s) never enters the retryable POST path", async (failure) => {
+    const store = env.open();
+    const first = mkPart("ack-write-first.mp4", 1);
+    const later = mkPart("ack-write-later.mp4", 2);
+    const file = first.inputs[0]!;
+    const alias = file + ".upload";
+    linkSync(file, alias);
+    const inode = statSync(file).ino;
+    const finish = store.finish.bind(store);
+    let failed = false;
+    vi.spyOn(store, "finish").mockImplementation((jobId, owner, outcome) => {
+      if (outcome.state === "uncertain" && (failure === "persistent" || !failed)) {
+        failed = true;
+        throw new Error("injected observation checkpoint write failure");
+      }
+      return finish(jobId, owner, outcome);
+    });
+    const run = vi.fn(async () => ({ outputs: [], bv: "ACK-ARCHIVE" }));
+    registerProcessor(fakeProcessor({ kind: PART_KINDS.upload, retryable: true, interruptible: false, run }));
+    expect(store.enqueue(first, allowed()).jobId).toBe(first.jobId);
+    expect(store.enqueue(later, allowed()).jobId).toBe(later.jobId);
+    const runner = mkRunner("A", { store });
+    runner.tick();
+    await vi.waitFor(() => expect(alerts.some(([, message]) => message.includes("only checkpoint repair"))).toBe(true));
+    expect(failed).toBe(true);
+    expect(store.get(first.jobId)?.bv).toBe("ACK-ARCHIVE");
+    expect(["running", "uncertain"]).toContain(store.get(first.jobId)?.state);
+    await advanceRetryClock(5 * 60_000);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(["running", "uncertain"]).toContain(store.get(first.jobId)?.state);
+    expect(store.list({ kind: PART_KINDS.cleanup })).toHaveLength(0);
+    await runner.stop();
+    const reopened = env.open();
+    mkRunner("B", { store: reopened }).tick();
+    await vi.waitFor(() => expect(reopened.get(first.jobId)?.state).toBe("uncertain"));
+    expect(reopened.get(first.jobId)?.bv).toBe("ACK-ARCHIVE");
+    expect(reopened.get(later.jobId)?.state).toBe("cancelled");
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(reopened.list({ kind: PART_KINDS.cleanup })).toHaveLength(0);
+    for (const path of [file, alias]) {
+      expect(readFileSync(path, "utf8")).toBe("x");
+      expect(statSync(path).ino).toBe(inode);
+    }
+  });
+
   it("a fresh ACK retains its archive but cannot release seq=2 as an append", async () => {
     const seen: Array<{ index: number; bv?: string }> = [];
     registerProcessor(fakeProcessor({
