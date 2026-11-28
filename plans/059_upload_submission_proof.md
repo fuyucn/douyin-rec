@@ -1277,6 +1277,83 @@ runs no tests and changes no runtime files.
   original binding. Credential snapshot mismatch permits no metadata POST or
   cleanup. This seam is planned work, not implemented or activated here.
 
+### Bounded direct account binding and compatibility correction
+
+- Runtime/test HEAD e0b0df12, version 0.0.430, is pushed and remote-verified.
+  This implements the target/account portion of the preceding direct identity
+  seam, not full order/generation/source qualification or feature activation.
+  Fresh owners must explicitly opt in. Known account identity comes from the
+  canonical parser, not a credential-path hash. The existing WAL retains it at
+  session, part and pending intent level; historical omissions are held, never
+  inferred from the current login. Every actual HTTP dispatch checks both the
+  outgoing credential snapshot and current login. Cookie and CSRF share one
+  file snapshot. Bound custom targets without the known capability are held.
+- The default CLI driver reuses its existing WAL-backed view and checks durable
+  account, archive and pending ownership at request dispatch. No parallel store
+  or new durable owner is added. Known ACK may be retained after login-only
+  drift, but cannot authorize resubmission or cleanup; durable inventory drift
+  remains latched independently. Previously extracted observed-source equality
+  helpers retain their earlier behavior.
+- Preserve the actual failure history. A local committed privacy gate caught
+  two literal synthetic credential assignments before push. Equivalent fixture
+  construction fixed that finding without changing guard rules or assertions.
+  Candidate 3cceceff then failed full CI: 6,224 passed, 44 earlier tests failed
+  and 48 skipped across 404 files in 127.72s. All 70 account tests passed, but
+  shallow-copying options hid late submitter, cleanup, season and fetch updates.
+  Restoring shared original options and lazily wrapping the current fetch fixed
+  the source regression while retaining all account guards and prior tests.
+- Candidate 7939fc3a failed full CI: 6,268 passed, three new compatibility cases
+  failed and 48 skipped across 405 files in 120.09s. Every earlier test passed.
+  The three never-green assertions incorrectly expected one observation callback
+  rather than the existing two. QA corrected only that new file, requiring both
+  callbacks, identical identity arguments and intact source/alias fingerprints
+  inside each callback. No earlier assertion/test, timeout or skip was weakened.
+- Exact final e0b0df12 full CI passed 6,271 tests, zero failures and 48 existing
+  skips across 405 files in 131.29s. Every CI step passed: privacy, root/web
+  types, full Vitest/layering, bundle, CSS and browser regression. The new suites
+  passed 41/22/2 account-session/helper/credential cases, five default-CLI cases
+  and three mutable-options cases. Independent Standards/Spec and bounded QA
+  passed with zero findings. Local types, architecture, committed-HEAD privacy,
+  whitespace, source/test quality and exact bundle 0.0.430-a08862 passed.
+  No local Vitest, real upload, merge, release, deployment or activation.
+- All five new test files are below 400 nonblank lines. Existing session source
+  remains within its 650-line allowance; new helper AST methods are at most
+  14 lines. TypeScript nesting remains unmeasured. Bounded quality scores are
+  4/4/5/4/4.5. Residual coverage: no distinct default-CLI race cases replace
+  archive bvid/aid or pending during a GET, and no dedicated late-options
+  season-reconcile case. Corresponding guards were reviewed; this is not a
+  claim of executed coverage or a confirmed source defect.
+
+### Next implementation and dependency boundary
+
+- The managed install/deploy compatibility refusal gate can proceed without
+  PR #754. It must combine actual persistent inventory and candidate-supported
+  proof schemas/read/reject semantics, not a version threshold or API busy
+  check. Include mounted/named-volume databases with WAL-visible records and
+  configured external stage/output/spool roots. Unreadable/unknown/missing
+  inventory or capability means hold. No migration or new proof store.
+- Wire refusal before replacement AND startup in the existing installer and
+  precheck; --force and --no-start cannot bypass it. Regressions must cover
+  stopped/offline accepted records, corrupt/missing inventory, unknown readers,
+  external roots, compatible records and rejection before any replacement.
+  Actual deployment still requires quiescence/isolation of old submitters and
+  cleanup consumers, followed by re-inventory. A snapshot/version flag is not a
+  global lock, old-binary fence or deployment permission.
+- The mandatory shared-wrapper/typed-master joint increment still needs the
+  existing PR #754 journal and CAS writer. That PR remains open/unmerged at
+  eeb2caf9; this task must not merge/cherry-pick it or create another journal.
+  Preserve actual ACK/ref in the same entry even when landing verification
+  holds; restart must never repeat the POST. Do not infer observed from count
+  or deferred and do not change #752 rejection eligibility/budget/backoff.
+- Full identity also requires an authoritative original order/generation
+  producer before first metadata POST. Current direct delivery has no such
+  master lineage field: task ID spans broadcasts, process owner is ephemeral,
+  local session timestamps/UUIDs are not master authority, and platform live ID
+  alone is insufficient. Do not synthesize or silently upgrade history.
+  Remaining whole-order/extensions and mixed-version/downgrade/activation work
+  stays unchecked. The managed gate is independently actionable; the dependency
+  above does not justify declaring every remaining implementation task blocked.
+
 ## Out of scope
 
 - No production spool=none enablement, disk-watermark product decision, or

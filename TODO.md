@@ -15,34 +15,38 @@
 
 ## 进行中
 
-T-251 latest validated runtime: 53e6e85c is pushed, version 0.0.428.
-The original session executor now owns a nonblocking read-only wake/tick, with
-accepted/ref/due persisted before detach, same-order metadata barriers and
-paused delivery on unresolved exit. Stop does not await a noncooperative GET;
-retired owners cannot overwrite the new broadcast WAL through delayed season
-responses. Authorization, retry-result propagation, write holds and manual/
-standalone compatibility are retained. Exact full CI passed 6,198 tests, zero
-failures and 48 existing skips across 400 files in 132.40s; every other CI step
-passed. The real preceding privacy-only failure and 20-case full regression
-failure remain recorded, not relabelled green. All 47 new cases passed while
-every earlier test/assertion stayed unchanged.
-The follow-up is pushed and remote-verified: detach now
-requires this part's actual prepared accounting, not sticky prior ownership.
-A 47th additive case covers persisted-policy P1 followed by no-policy P2.
-Its exact full remote CI passed. Independent static review passed the bounded
-correction. Local root types, architecture, committed-HEAD privacy,
-whitespace, source/test quality and exact bundle 0.0.428-399436 passed.
-No local Vitest, new skip, timeout relaxation, default observation budget, new
+T-251 latest validated runtime/test HEAD: e0b0df12 is pushed and remote-verified,
+version 0.0.430. Explicitly opted-in fresh direct owners now retain the target
+and known account binding in the existing WAL and check actual request
+credentials before dispatch. Unknown historical identity, login substitution
+and durable ownership drift hold rather than authorize POST or cleanup. The
+existing original-executor observation lifecycle remains intact.
+The first account candidate passed all 70 new cases but failed 44 earlier
+compatibility cases: copying options hid late caller updates. Restoring the
+original options reference and wrapping the current fetch fixed that source
+regression without removing account guards or changing earlier tests. The next
+run passed every earlier case but exposed three incorrect new callback-count
+expectations; the test-only follow-up requires both callbacks and their exact
+identity/source assertions. Both failed runs remain failures in the plan.
+Exact final full CI passed 6,271 tests, zero failures and 48 existing skips
+across 405 files in 131.29s; every CI step passed. Independent bounded static
+review/QA, local root types, architecture, committed-HEAD privacy, whitespace,
+source/test quality and exact ignored bundle 0.0.430-a08862 passed.
+No local Vitest, new skip, timeout relaxation, production binding default,
 store, global fence, cross-process CAS or cleanup authority was introduced.
-Next unblocked: qualified target/account binding on explicitly opted-in fresh
-direct owners, checked against actual request credential snapshots. Do not
-synthesize missing historical or master order/generation identity. Remaining
-full identity qualification and whole-order/extensions,
-shared-wrapper replay with typed core/upload-call/master receipts and
-mixed-version/activation gates are incomplete. Reuse open, unmerged PR #754's
-journal without changing #752 retry policy. Owner budget selection/activation
-are separate from authorized development. No feature checkbox or issue is
-closed. No real upload, merge, release, deployment or activation.
+Next independently actionable: the managed installer/deployment proof-record
+compatibility refusal gate, including actual mounted stores and external roots;
+idle/offline status and busy --force must not bypass it. This gate is not yet
+implemented and does not require integrating PR #754 first.
+Remaining full identity/whole-order/extensions, shared-wrapper replay together
+with typed core/upload-call/master receipts, and mixed-version/activation gates
+are incomplete. The joint master seam depends on authorized integration of
+open, unmerged PR #754's existing journal; no merge, cherry-pick or second store.
+Original master order/generation authority is also not yet wired into direct
+delivery. Do not synthesize it from task ID, local time/UUID or platform live ID.
+Preserve #752 retry policy. Owner budget/activation decisions remain separate
+from authorized development. No feature checkbox or issue is closed. No real
+upload, merge, release, deployment or activation.
 
 - [~] **T-251 提交证据与逐P清理安全闸（issue [#755](https://github.com/fuyucn/douyin-rec/issues/755)，plan [059](plans/059_upload_submission_proof.md)，2026-11-27）** — **做什么**:禁止 rolling/直播直传/恢复路径用数量、空查询或普通 ACK 推断未提交或本P已完成；持久区分 accepted 与 observed，只有同稿同P正向证据才能清理源文件。**为什么**:响应丢失、读回延迟或其他P先到达时，旧路径可能重复投稿或删除仍需恢复的源。**验收**:未知不重发、不清 intent、不假确认；accepted 跨重启保留且不重发；无稳定P身份的旧 target 保源待核验；所有 cleanup 入口检查同一 proof；新增四路故障回归并通过全量门禁。**不做**:不新增数据库/队列/跨机租约，不改 #752 已批准的明确限流回队，不做直播磁盘产品决策或强制停止协议。
 
