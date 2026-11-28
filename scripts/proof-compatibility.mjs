@@ -330,7 +330,14 @@ function argumentsOf(args) {
   return options;
 }
 
-if (process.argv[1] === '-' || (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href)) {
+function isMain() {
+  if (!process.argv[1]) return false;
+  if (process.argv[1] === '-' || import.meta.url === pathToFileURL(resolve(process.argv[1])).href) return true;
+  try { return import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href; }
+  catch { return false; }
+}
+
+if (isMain()) {
   let result;
   try { result = checkProofCompatibility(argumentsOf(process.argv.slice(2))); }
   catch { result = { schema: 1, code: 2, status: 'unknown', counts: {}, reasons: ['invalid-arguments'] }; }

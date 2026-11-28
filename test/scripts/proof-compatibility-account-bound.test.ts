@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
@@ -191,6 +191,29 @@ describe("account-bound-only proof reader compatibility", () => {
       const report = cli(f, code, SCANNER, f.root, args);
       expect(report.counts).toEqual(code === 2 ? {} : { "live-pump": code === 1 ? 2 : 1 });
     });
+
+  it.each([false, true])("emits a strict compatible symlink report with preserve-symlinks-main=%s", preserveMain => {
+    const f = retainedFixture(); writeLive(f, { ...boundState(f) });
+    const scannerLink = join(f.sandbox, "scanner-link.mjs"); symlinkSync(SCANNER, scannerLink);
+    const before = snapshot(f.sandbox);
+    const source = [readFileSync(SCANNER), readFileSync(CAPABILITIES)];
+    const env = { ...process.env };
+    for (const name of ["NODE_OPTIONS", "DOUYIN_REC_DB", "DOUYIN_REC_OUTPUT", "DOUYIN_REC_HUB_CONFIG", "DOUYIN_REC_HUB_CONFIG_JSON"]) delete env[name];
+    const nodeArgs = preserveMain ? ["--preserve-symlinks-main"] : [];
+    const result = spawnSync(process.execPath, [...nodeArgs, scannerLink, "--root", f.root, "--candidate", CAPABILITIES], {
+      cwd: f.sandbox, env, encoding: "utf8", timeout: 10_000,
+    });
+    expect(result.error).toBeUndefined(); expect(result.signal).toBeNull(); expect(result.status).toBe(0);
+    expect(result.stdout.trim()).not.toBe("");
+    expect(result.stdout.trim().split("\n")).toHaveLength(1);
+    const report = JSON.parse(result.stdout) as ScanResult;
+    expectReport(report, 0, [f.sandbox, f.source, f.alias, ACCOUNT.accountHash]);
+    expect(report.counts).toEqual({ "live-pump": 1 });
+    for (const value of [f.sandbox, PRIVATE_MARKER, ACCOUNT.accountHash]) expect(result.stderr).not.toContain(value);
+    expect(snapshot(f.sandbox)).toEqual(before);
+    expect(statSync(f.source).ino).toBe(statSync(f.alias).ino);
+    expect([readFileSync(SCANNER), readFileSync(CAPABILITIES)]).toEqual(source);
+  });
 
   it("makes the actual distributed schema1 scanner reject the new manifest even on a genuinely empty root", () => {
     const f = retainedFixture(); const empty = join(f.sandbox, "empty-root"); mkdirSync(empty);
