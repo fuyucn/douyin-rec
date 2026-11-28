@@ -38,7 +38,7 @@ export class LivePumpObservationWake {
     this.timer = setTimeout(() => {
       this.timer = undefined;
       void this.tick();
-    }, Math.min(2147483647, Math.max(0, delay)));
+    }, Math.min(2 ** 31 - 1, Math.max(0, delay)));
     this.timer.unref();
   }
   private report(message: string): void {
