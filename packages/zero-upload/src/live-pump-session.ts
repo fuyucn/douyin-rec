@@ -3,12 +3,12 @@ import { existsSync, lstatSync, rmSync } from "node:fs";
 import { basename } from "node:path";
 import { noteRecorderProgress } from "@drec/core";
 import { lookupArchive, type StudioVideo } from "./upos-stream.js";
-import { fingerprintLivePumpSource, isLivePumpPartObserved, matchesLivePumpSource, readLivePumpState, type LivePumpState } from "./live-pump-state.js";
+import { fingerprintLivePumpSource, isLivePumpPartObserved, matchesLivePumpSource, readLivePumpState, type LivePumpState, type LivePumpObservationState } from "./live-pump-state.js";
 import { LivePumpSeason } from "./live-pump-season.js";
 import { publishLivePumpPart } from "./live-pump-publication.js";
 import { publishLegacyLivePumpPart } from "./live-pump-legacy-publication.js";
 import type { RecoveryResult } from "./live-pump-recovery.js";
-import type { LivePumpSessionOpts, PartSubmitInput, SpoolResubmitResult } from "./live-pump-session-options.js";
+import type { LivePumpSessionOpts, PartSubmitInput, PartSubmitResult, SpoolResubmitResult } from "./live-pump-session-options.js";
 import { LivePumpCheckpoint } from "./live-pump-checkpoint.js";
 
 function sameObservedSource(part: LivePumpState["parts"][number], expected: LivePumpState["parts"][number]): boolean {
@@ -43,10 +43,14 @@ export class LivePumpSession {
   private readonly season: LivePumpSeason;
   private readonly log: (message: string) => void;
   private submitTail: Promise<void> = Promise.resolve();
+  private observationWake: (() => void) | undefined;
+  private observationOwned = false;
   constructor(private readonly o: LivePumpSessionOpts) {
     this.log = o.log ?? (message => process.stderr.write(message + "\n"));
     this.checkpoint = new LivePumpCheckpoint(o);
-    this.recovery = new LivePumpSessionRecovery(o, this.checkpoint, (input, signal) => this.submitPart(input, signal), () => this.cleanupConfirmed());
+    this.recovery = new LivePumpSessionRecovery(o, this.checkpoint, (input, signal) => this.submitPart(input, signal), () => this.cleanupConfirmed(), () => this.resumeObservation(), () => {
+      if (this.observationActive && this.state.seasonState === "pending") this.season.queue(this.o.fetchImpl ?? fetch, true);
+    });
     this.season = new LivePumpSeason(o, {
       read: () => this.state,
       apply: seasonState => {
@@ -87,6 +91,38 @@ export class LivePumpSession {
   }
   get hasUnconfirmed(): boolean {
     return this.checkpoint.hasUnconfirmed;
+  }
+  get observationActive(): boolean {
+    return this.observationOwned && this.observationWake !== undefined;
+  }
+  get observationManaged(): boolean {
+    return this.observationOwned || this.state.observation !== undefined;
+  }
+  attachObservationWake(wake: () => void): () => void {
+    if (this.observationWake) throw new Error("observation executor is already attached");
+    this.observationWake = wake;
+    return () => { if (this.observationWake === wake) this.observationWake = undefined; };
+  }
+  prepareObservation(): LivePumpObservationState | undefined {
+    if (!this.state.pending && (this.o.observationPolicy !== undefined || this.state.observation !== undefined)) {
+      const held = this.recovery.prepareAcceptedIntent();
+      if (held) throw new Error(held.reason ?? "accepted intent restoration held");
+    }
+    if (!this.state.pending && this.state.observation === undefined) return undefined;
+    const record = this.checkpoint.observation.prepare();
+    if (record) this.observationOwned = true;
+    return record;
+  }
+  resumeObservation(): boolean {
+    if (!this.observationWake || !this.prepareObservation()) return false;
+    this.observationWake();
+    return true;
+  }
+  pauseObservation(): void {
+    this.checkpoint.observation.pause();
+  }
+  retire(): void {
+    this.checkpoint.retire();
   }
   get roomKey(): string {
     return this.checkpoint.roomKey;
@@ -157,14 +193,7 @@ export class LivePumpSession {
     title: string;
     bytes: number;
     durationSec: number;
-  }, signal?: AbortSignal): Promise<{
-    ok: boolean;
-    bvid?: string;
-    aid?: number;
-    error?: string;
-    needsManual?: boolean;
-    retryable?: boolean;
-  }> {
+  }, signal?: AbortSignal): Promise<PartSubmitResult> {
     // The pending check and the intent write are separated by awaits; concurrent callers could
     // otherwise both publish a fresh archive. Serialize submissions so the second caller observes
     // the first caller's pending or confirmed part.
@@ -179,25 +208,18 @@ export class LivePumpSession {
     title: string;
     bytes: number;
     durationSec: number;
-  }, signal?: AbortSignal): Promise<{
-    ok: boolean;
-    bvid?: string;
-    aid?: number;
-    error?: string;
-    needsManual?: boolean;
-    retryable?: boolean;
-  }> {
+  }, signal?: AbortSignal): Promise<PartSubmitResult> {
     if (this.stateUntrusted) {
       return { ok: false, error: "state sidecar is untrusted; refusing to submit (manual recovery required)" };
     }
     if (this.state.pending) {
-      return { ok: false, error: "previous part outcome is pending; run recover() before submitting more parts" };
+      return { ok: false, ...(this.observationActive ? { disposition: "predecessor-held" as const } : {}), error: "previous part outcome is pending; run recover() before submitting more parts" };
     }
     if (this.state.observation !== undefined)
       return { ok: false, needsManual: true, error: "previous observation accounting is unresolved; source retained" };
     const unconfirmed = this.checkpoint.lowestUnconfirmed();
     if (unconfirmed && unconfirmed.index !== input.index) {
-      return { ok: false, error: `part ${unconfirmed.index} is not confirmed; refusing to submit part ${input.index}` };
+      return { ok: false, ...(this.observationActive ? { disposition: "predecessor-held" as const } : {}), error: `part ${unconfirmed.index} is not confirmed; refusing to submit part ${input.index}` };
     }
     const matching = this.state.parts.filter(p => p.index === input.index);
     if (matching.length > 1)
@@ -239,13 +261,7 @@ export class LivePumpSession {
       return this.submitPartViaSubmitter(input, existing, signal);
     return this.submitLegacy(input, existing, signal);
   }
-  private async submitLegacy(input: PartSubmitInput, existing: LivePumpState["parts"][number] | undefined, signal?: AbortSignal): Promise<{
-    ok: boolean;
-    bvid?: string;
-    aid?: number;
-    error?: string;
-    retryable?: boolean;
-  }> {
+  private async submitLegacy(input: PartSubmitInput, existing: LivePumpState["parts"][number] | undefined, signal?: AbortSignal): Promise<PartSubmitResult> {
     const doFetch = this.o.fetchImpl ?? fetch;
     const video: StudioVideo = { filename: input.stem, title: input.title.slice(0, 80) };
     const pending: LivePumpState["pending"] = {
@@ -388,14 +404,7 @@ export class LivePumpSession {
     this.state = { ...this.state, bvid };
     this.persist();
   }
-  private async submitPartViaSubmitter(input: PartSubmitInput, existing: LivePumpState["parts"][number] | undefined, signal?: AbortSignal): Promise<{
-    ok: boolean;
-    bvid?: string;
-    aid?: number;
-    error?: string;
-    needsManual?: boolean;
-    retryable?: boolean;
-  }> {
+  private async submitPartViaSubmitter(input: PartSubmitInput, existing: LivePumpState["parts"][number] | undefined, signal?: AbortSignal): Promise<PartSubmitResult> {
     const submitter = this.o.submitter;
     if (!submitter)
       return { ok: false, error: "submitter missing" };
@@ -458,11 +467,12 @@ export class LivePumpSession {
     bvid?: string,
     aid?: number,
     signal?: AbortSignal,
-  ): Promise<{ ok: boolean; bvid?: string; aid?: number; error?: string; needsManual?: boolean }> {
+  ): Promise<PartSubmitResult> {
     const pending = this.state.pending;
     if (!pending) return { ok: false, error: "accepted upload has no durable pending intent" };
     this.state = {
       ...this.state,
+      ...(kind === "create" && this.o.seasonSectionId ? { seasonState: "pending" as const } : {}),
       ...(bvid ? { bvid } : {}),
       ...(aid !== undefined ? { aid } : {}),
       pending: {
@@ -493,10 +503,14 @@ export class LivePumpSession {
     try {
       this.persist();
     } catch (e) {
-      return { ok: false, error: "cannot persist accepted upload: " + String((e as Error)?.message ?? e).slice(0, 200) };
+      return { ok: false, observationHeld: true, error: "cannot persist accepted upload: " + String((e as Error)?.message ?? e).slice(0, 200) };
     }
-    try { this.checkpoint.observation.prepare(); }
-    catch (error) { return { ok: false, needsManual: true, error: "cannot schedule accepted observation: " + String(error).slice(0, 200) }; }
+    try { this.prepareObservation(); }
+    catch (error) { return { ok: false, needsManual: true, observationHeld: true, error: "cannot schedule accepted observation: " + String(error).slice(0, 200) }; }
+    if (this.observationActive) {
+      this.observationWake!();
+      return { ok: false, disposition: "accepted-pending", bvid: this.state.bvid, aid: this.state.aid };
+    }
     if (signal?.aborted) return { ok: false, needsManual: true, error: "accepted upload awaits observation; source retained" };
     const owner = this.checkpoint.capturePendingOwner();
     const canCommitObservation = this.checkpoint.observation.captureCommitGuard(signal);
@@ -614,14 +628,7 @@ export class LivePumpSession {
       }
     }
   }
-  resubmitAllUnconfirmed(signal?: AbortSignal): Promise<{
-    ok: boolean;
-    bvid?: string;
-    aid?: number;
-    error?: string;
-    held?: number[];
-    retryable?: boolean;
-  }> {
+  resubmitAllUnconfirmed(signal?: AbortSignal): Promise<PartSubmitResult & { held?: number[] }> {
     return this.recovery.resubmitAllUnconfirmed(signal);
   }
   resubmitUnconfirmedPart(signal?: AbortSignal): Promise<SpoolResubmitResult> {

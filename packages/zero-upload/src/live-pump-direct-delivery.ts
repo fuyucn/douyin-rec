@@ -1,10 +1,5 @@
-type RetryResult = {
-  ok: boolean;
+type RetryResult = PartSubmitResult & {
   stem?: string;
-  bvid?: string;
-  aid?: number;
-  error?: string;
-  retryable?: boolean;
 };
 import { existsSync } from "node:fs";
 import type { LivePumpDelivery } from "./live-pump-delivery.js";
@@ -16,6 +11,7 @@ import { livePumpStatePath } from "./live-pump-state.js";
 import { finalizeRecordedPart } from "./live-pump-validation.js";
 import { segmentResultOf } from "./live-pump-segment.js";
 import { sleepUnlessAborted } from "./live-pump-wait.js";
+import type { PartSubmitResult } from "./live-pump-session-options.js";
 import { MiB, MIN_PART_BYTES, NO_EXIT, ZERO_DISK_PART_LOST, recoveryDeadlineAfterPart } from "./live-pump-policy.js";
 export class DirectPartDelivery {
   private r!: SegmentRunResult;
@@ -125,6 +121,8 @@ export class DirectPartDelivery {
     retryable: boolean;
   }> {
     const submitted: RetryResult = await this.owner.session.resubmitUnconfirmedPart(this.ctx.ac.signal).catch((error: unknown) => ({ ok: false, error: String((error as Error)?.message ?? error).slice(0, 200), retryable: false }));
+    if (submitted.disposition || submitted.observationHeld)
+      return { done: true, result: submitted };
     if (!submitted.ok)
       return { done: false, error: submitted.error ?? "未确认分 P 重试失败", retryable: submitted.retryable === true };
     const confirmedPart = this.owner.session.parts.find(p => p.index === this.ctx.index && p.confirmed);
@@ -142,6 +140,12 @@ export class DirectPartDelivery {
     for (;;) {
       if (this.ctx.ac.signal.aborted)
         return { ok: false, error: "stopped" };
+      try {
+        if (this.owner.session.resumeObservation())
+          return { ok: false, disposition: "predecessor-held", error: "original executor is observing unresolved work" };
+      } catch (error) {
+        return { ok: false, observationHeld: true, error: "Cannot persist observation schedule; source retained: " + String(error).slice(0, 200) };
+      }
       const recovered = await this.owner.session.recover(this.ctx.ac.signal).catch((error: unknown) => ({ ok: false, reason: String((error as Error)?.message ?? error).slice(0, 200) }));
       if (!recovered.ok)
         lastError = recovered.reason ?? "状态恢复失败";
@@ -199,6 +203,12 @@ export class DirectPartDelivery {
     const persisted = persistError === undefined;
     if (this.r.sealedBy === "stalled" && this.owner.o.autoRetryUpload !== false && persisted && this.owner.spoolMode === "full" && !this.r.tsGap && this.r.spooledBytes > 0 && !this.ctx.ac.signal.aborted && !this.owner.o.drainSignal?.aborted) {
       const retried = await this.retryUnconfirmed();
+      if (retried.observationHeld)
+        return this.owner.finalization.fail(this.owner.pending(retried.error ?? "Observation checkpoint failed; source retained"));
+      if (retried.disposition) {
+        this.owner.pushSegment({ ...this.base, uploadError: error });
+        return { kind: "continue" };
+      }
       if (retried.ok)
         return this.recoveredRetry(retried);
       error = `${error};自动重试失败: ${retried.error ?? "窗口耗尽"}`;
@@ -222,6 +232,17 @@ export class DirectPartDelivery {
     return this.fail(error, {}, this.retryableUploadFailure && this.owner.spoolMode !== "none" && existsSync(this.ctx.spoolPath));
   }
   private async failedSubmission(report: LivePumpSegmentReport, submitted: Awaited<ReturnType<LivePumpDelivery["session"]["submitPart"]>>): Promise<Disposition> {
+    if (submitted.observationHeld)
+      return this.owner.finalization.fail(this.owner.pending(submitted.error ?? "Observation checkpoint failed; source retained"));
+    try {
+      if (this.owner.session.resumeObservation()) {
+        this.owner.events.log("[live-pump] Submission outcome is unresolved; observing in the original executor without retry or handoff");
+        this.owner.pushSegment(report);
+        return this.part.final || this.ctx.ac.signal.aborted ? { kind: "ended" } : { kind: "continue" };
+      }
+    } catch (error) {
+      return this.owner.finalization.fail(this.owner.pending("Cannot persist observation schedule; source retained: " + String(error).slice(0, 200)));
+    }
     this.owner.events.log(`[直播直传] 段${this.ctx.seg + 1} 稿件提交失败${this.owner.spoolMode === "none" ? "(无本地副本)" : ",保留 spool"}: ${submitted.error}`);
     this.owner.events.emit({ at: Date.now(), kind: "part_failed", part: this.ctx.index, message: submitted.error });
     if (!(this.owner.spoolMode !== "none" && existsSync(this.ctx.spoolPath) && submitted.retryable === true)) {
@@ -284,6 +305,12 @@ export class DirectPartDelivery {
       durationSec: this.r.spoolDurationSec!,
     }, this.ctx.ac.signal);
     this.ctx.submitting = false;
+    if (submitted.disposition === "accepted-pending" || submitted.disposition === "predecessor-held") {
+      this.owner.events.log(submitted.disposition === "accepted-pending"
+        ? "[live-pump] Part accepted; original executor will observe it without blocking capture"
+        : "[live-pump] Predecessor is unresolved; retaining this part without metadata submission or queue handoff");
+      return;
+    }
     if (!submitted.ok)
       return this.failedSubmission(report, submitted);
     this.owner.events.log(`[直播直传] 段${this.ctx.seg + 1} 已确认到稿件 ${submitted.bvid ?? submitted.aid}` + `${this.r.usedFileFallback ? " (整文件回退)" : ""}`);

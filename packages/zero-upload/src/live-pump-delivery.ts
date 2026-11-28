@@ -137,8 +137,21 @@ export class LivePumpDelivery {
     }
     return this.spoolOnlyRun ? new SpoolPartDelivery(this, ctx, part, exit, sinkRes).run() : new DirectPartDelivery(this, ctx, part, exit, sinkRes).run();
   }
+  pending(error: string): RunLivePumpResult {
+    return {
+      ok: false, uploadPending: true, observationPaused: true,
+      error,
+      bvid: this.session.bvid, aid: this.session.aid,
+      title: this.session.archiveTitle, segments: [...this.segments],
+      spoolDir: this.o.spoolDir, statePath: livePumpStatePath(this.o.spoolDir, this.o.room),
+      ...(this.stopLost.length ? { lostParts: this.stopLost.length } : {}),
+      ...(this.stopUnknown.length ? { unknownParts: this.stopUnknown.length } : {}),
+    };
+  }
   finish(recoveryTimedOut: boolean): RunLivePumpResult {
     this.events.logSuppressedRatioAlerts();
+    if (this.o.submit !== false && this.session.observationManaged && this.session.hasUnconfirmed)
+      return this.pending("Delivery paused with unresolved parts; original owner and sources retained");
     if (this.spoolOnlyRun && livePumpHasUnconfirmed(livePumpStatePath(this.o.spoolDir, this.o.room))) {
       return {
         ok: false,

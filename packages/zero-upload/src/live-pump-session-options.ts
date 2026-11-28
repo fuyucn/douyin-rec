@@ -30,13 +30,8 @@ export interface LivePumpSessionOpts {
   observationPolicy?: LivePumpObservationPolicy;
   observationNow?: () => number;
 }
-export type SpoolResubmitResult = {
-  ok: boolean;
-  bvid?: string;
-  aid?: number;
-  error?: string;
+export type SpoolResubmitResult = PartSubmitResult & {
   held?: boolean;
-  retryable?: boolean;
 };
 export type PartSubmitInput = {
   index: number;
@@ -45,4 +40,14 @@ export type PartSubmitInput = {
   title: string;
   bytes: number;
   durationSec: number;
+};
+export type PartSubmitResult = {
+  ok: boolean;
+  disposition?: "accepted-pending" | "predecessor-held";
+  observationHeld?: true;
+  bvid?: string;
+  aid?: number;
+  error?: string;
+  needsManual?: boolean;
+  retryable?: boolean;
 };

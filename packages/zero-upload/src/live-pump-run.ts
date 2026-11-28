@@ -3,13 +3,14 @@ import { LivePumpSource, type StreamAcquirer } from "./live-pump-source.js";
 import { LivePumpStartup } from "./live-pump-startup.js";
 import { LivePumpDelivery } from "./live-pump-delivery.js";
 import { LivePumpCapture } from "./live-pump-capture.js";
+import { LivePumpObservationWake } from "./live-pump-observation-wake.js";
 import type { RunLivePumpOptions, RunLivePumpResult } from "./live-pump-run-options.js";
 class LivePumpRunner {
   private readonly capture: LivePumpCapture;
   private recoveryTimedOut = false;
   private danmuStarted = false;
   private danmuAttempted = false;
-  constructor(private readonly o: RunLivePumpOptions, private readonly events: LivePumpObserver, private readonly source: LivePumpSource, private readonly delivery: LivePumpDelivery) {
+  constructor(private readonly o: RunLivePumpOptions, private readonly events: LivePumpObserver, private readonly source: LivePumpSource, private readonly delivery: LivePumpDelivery, private readonly onClose?: () => void) {
     this.capture = new LivePumpCapture(o, delivery, events);
   }
   async startDanmuOnce(): Promise<void> {
@@ -57,6 +58,8 @@ class LivePumpRunner {
   private async shouldFinish(): Promise<boolean> {
     if (await this.o.shouldStop?.())
       return true;
+    if (this.o.spoolMode === "none" && this.delivery.session.observationManaged && this.delivery.session.hasUnconfirmed)
+      return true;
     const maxSegments = Math.max(0, this.o.maxSegments ?? 0);
     if (maxSegments > 0 && this.capture.partsOpened >= maxSegments)
       return true;
@@ -99,6 +102,7 @@ class LivePumpRunner {
       return this.delivery.finish(this.recoveryTimedOut);
     }
     finally {
+      this.onClose?.();
       this.delivery.close();
       await this.delivery.session.drainSeason();
       await this.stopDanmu();
@@ -113,14 +117,30 @@ export async function runLivePump(o: RunLivePumpOptions): Promise<RunLivePumpRes
   events.emit({ at: Date.now(), kind: "waiting" });
   events.phase("polling");
   events.log("[状态] 等待开播");
-  const startup = new LivePumpStartup(o, events, source);
-  const beforeWait = await startup.prepare();
-  if (beforeWait)
-    return beforeWait;
-  const opened = await startup.open();
-  if ("pending" in opened)
-    return opened.pending;
-  if ("fail" in opened)
-    return opened.fail;
-  return new LivePumpRunner(o, events, source, new LivePumpDelivery(o, opened.session, events, opened.spoolOnlyRun)).run();
+  let observation: LivePumpObservationWake | undefined;
+  const startup = new LivePumpStartup(o, events, source, session => {
+    observation?.stop();
+    observation = new LivePumpObservationWake(session, {
+      now: o.observationNow, signal: o.signal,
+      onError: message => {
+        events.log("[live-pump] " + message);
+        try { o.onAlert?.(message); } catch {}
+      },
+      onObserved: part => {
+        events.emit({ at: Date.now(), kind: "part_confirmed", part, ...(session.bvid ? { bvid: session.bvid } : {}) });
+        try { o.onPartConfirmed?.({ count: session.parts.filter(row => row.confirmed).length, ...(session.bvid ? { bvid: session.bvid } : {}) }); } catch {}
+      },
+    });
+    observation.start();
+    const owner = observation;
+    return () => owner.stop();
+  });
+  try {
+    const beforeWait = await startup.prepare();
+    if (beforeWait) return beforeWait;
+    const opened = await startup.open();
+    if ("pending" in opened) return opened.pending;
+    if ("fail" in opened) return opened.fail;
+    return await new LivePumpRunner(o, events, source, new LivePumpDelivery(o, opened.session, events, opened.spoolOnlyRun), () => observation?.stop()).run();
+  } finally { observation?.stop(); }
 }

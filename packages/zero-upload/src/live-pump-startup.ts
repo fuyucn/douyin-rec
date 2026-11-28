@@ -7,6 +7,7 @@ import { hasUnobservedLivePumpWork, livePumpStatePath, readLivePumpState, requir
 import { livePumpHasUnconfirmed } from "./live-pump-confirmations.js";
 import { defaultScanDtsGap, heldGapPath } from "./live-pump-spool-recovery.js";
 import { MiB } from "./live-pump-policy.js";
+import { rolloverStaleState } from "./live-pump-spool-policy.js";
 import type { RunLivePumpOptions, RunLivePumpResult } from "./live-pump-run-options.js";
 type OpenSession = {
   session: LivePumpSession;
@@ -18,12 +19,18 @@ type OpenSession = {
 };
 /** Recover old work before waiting, then decide broadcast identity again once live. */
 export class LivePumpStartup {
-  constructor(private readonly o: RunLivePumpOptions, private readonly events: LivePumpObserver, private readonly source: LivePumpSource) {
+  private opened: OpenSession | undefined;
+  private opening: Promise<OpenSession> | undefined;
+  private stopObservation: (() => void) | undefined;
+  constructor(private readonly o: RunLivePumpOptions, private readonly events: LivePumpObserver, private readonly source: LivePumpSource, private readonly onSession?: (session: LivePumpSession) => void | (() => void)) {
   }
   private result(session: LivePumpSession, values: Partial<RunLivePumpResult>): RunLivePumpResult {
     return { ok: false, title: session.archiveTitle, segments: [], spoolDir: this.o.spoolDir, statePath: livePumpStatePath(this.o.spoolDir, this.o.room), ...values };
   }
   async open(): Promise<OpenSession> {
+    return this.opened ??= await (this.opening ??= this.openSession());
+  }
+  private async openSession(): Promise<OpenSession> {
     const session = this.create();
     let spoolOnlyRun = this.o.submitMode === "spool";
     if (this.o.submit !== false) {
@@ -31,6 +38,7 @@ export class LivePumpStartup {
       if (typeof queued === "object")
         return queued;
       spoolOnlyRun ||= queued === "protected-hold";
+      if (queued !== "protected-hold") this.stopObservation = this.onSession?.(session) || undefined;
       if (queued !== "protected-hold" && spoolOnlyRun)
         await this.recoverSpool(session);
       else if (queued !== "protected-hold") {
@@ -66,6 +74,7 @@ export class LivePumpStartup {
   }> | undefined> {
     this.events.phase("finalizing");
     try {
+      if (session.resumeObservation()) return;
       const recovered = await session.recover(this.o.signal);
       if (!recovered.ok) {
         this.events.log(recovered.archiveExists ? "[直播直传] 稿件已存在但状态不确定,禁止新建稿件: " + recovered.reason : "[直播直传] 恢复失败,停止以避免重复建稿: " + recovered.reason);
@@ -95,6 +104,9 @@ export class LivePumpStartup {
     }
     this.events.log("[直播直传] 有 " + pending.length + " 个未确认分 P(索引 " + pending.map(p => p.index).join(",") + "),按整文件重传补齐");
     const fixed = await session.resubmitAllUnconfirmed(this.o.signal);
+    if (fixed.disposition) return;
+    if (fixed.observationHeld)
+      return { pending: this.result(session, { uploadPending: true, observationPaused: true, error: fixed.error }) };
     if (fixed.held?.length)
       this.events.log("[直播直传] ⚠️ 恢复时有 " + fixed.held.length + " 个分 P 因时间戳跳变被扣留(索引 " + fixed.held.join(",") + "),稿件缺这几 P,需人工处理");
     if (fixed.ok)
@@ -139,6 +151,8 @@ export class LivePumpStartup {
       ...(this.o.probeDuration ? { probeDuration: this.o.probeDuration } : {}),
       ...(this.o.scanDtsGap ? { scanDtsGap: this.o.scanDtsGap } : {}),
       ...(this.o.sleep ? { sleep: this.o.sleep } : {}),
+      ...(this.o.observationPolicy ? { observationPolicy: this.o.observationPolicy } : {}),
+      ...(this.o.observationNow ? { observationNow: this.o.observationNow } : {}),
     });
     const info = session.sessionInfo;
     this.events.emit({
@@ -152,6 +166,7 @@ export class LivePumpStartup {
     let pendingNeedsManual = false;
     if (session.hasUnconfirmed) {
       try {
+        if (session.resumeObservation()) return false;
         const recovered = await session.recover(this.o.signal);
         if (!recovered.ok) {
           this.events.log(`[直播直传] ⚠️ 待决提交意图无法消歧(继续录制,该分 P 暂不入队): ${recovered.reason}`);
@@ -239,6 +254,21 @@ export class LivePumpStartup {
     catch {
     }
   }
+  private recheckBroadcast(): void {
+    if (!this.opened || !("session" in this.opened) || this.opened.session.hasUnconfirmed) return;
+    const path = livePumpStatePath(this.o.spoolDir, this.o.room);
+    const state = readLivePumpState(path);
+    if (!state || hasUnobservedLivePumpWork(state)) return;
+    this.stopObservation?.();
+    this.stopObservation = undefined;
+    const alert = rolloverStaleState(path, this.o.room, Date.now(), this.events.log);
+    if (!existsSync(path)) {
+      this.opened.session.retire();
+      this.opened = undefined; this.opening = undefined;
+    }
+    else this.stopObservation = this.onSession?.(this.opened.session) || undefined;
+    if (alert) this.o.onAlert?.(alert);
+  }
   async prepare(): Promise<RunLivePumpResult | undefined> {
     let preRecoveryOpened = false;
     let preRecoverySpoolOnlyRun = false;
@@ -259,10 +289,12 @@ export class LivePumpStartup {
       const first = await this.source.waitForBroadcast();
       if (!first) {
         const idleStatePath = livePumpStatePath(this.o.spoolDir, this.o.room);
-        if (preRecoveryOpened && preRecoverySpoolOnlyRun && livePumpHasUnconfirmed(idleStatePath)) {
+        if (preRecoveryOpened && (preRecoverySpoolOnlyRun || (this.opened && "session" in this.opened && this.opened.session.observationManaged)) && livePumpHasUnconfirmed(idleStatePath)) {
           const idleState = readLivePumpState(idleStatePath);
           return {
             ok: false,
+            uploadPending: true,
+            observationPaused: true,
             error: "Live delivery observation paused; source and queue history require manual review",
             ...(idleState?.bvid ? { bvid: idleState.bvid } : {}),
             ...(idleState?.aid ? { aid: idleState.aid } : {}),
@@ -281,6 +313,7 @@ export class LivePumpStartup {
           statePath: idleStatePath,
         };
       }
+      if (preRecoveryOpened) this.recheckBroadcast();
     }
   }
 }

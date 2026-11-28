@@ -3,6 +3,7 @@ import type { DanmuMessage, PartSubmitter, LivePumpReporter } from "@drec/core";
 import type { DtsGap } from "@drec/post-process";
 import type { SubmitGate } from "./live-pump-legacy-publication.js";
 import type { StreamAcquirer } from "./live-pump-source.js";
+import type { LivePumpObservationPolicy } from "./live-pump-state.js";
 export interface LivePumpSegmentReport {
   seg: number;
   chunks: number;
@@ -81,6 +82,8 @@ export interface RunLivePumpOptions {
   autoRetryUpload?: boolean;
   finalizeBudgetMs?: number;
   signal?: AbortSignal;
+  observationPolicy?: LivePumpObservationPolicy;
+  observationNow?: () => number;
   danmu?: {
     start: (onMessage: (m: DanmuMessage) => void) => Promise<void>;
     stop: () => Promise<void>;
@@ -94,6 +97,7 @@ export interface RunLivePumpResult {
   lostParts?: number;
   unknownParts?: number;
   uploadPending?: boolean;
+  observationPaused?: boolean;
   archiveExists?: boolean;
   bvid?: string;
   aid?: number;

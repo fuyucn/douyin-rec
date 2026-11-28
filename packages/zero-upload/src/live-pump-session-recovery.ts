@@ -3,30 +3,17 @@ import { basename } from "node:path";
 import type { DtsGap } from "@drec/post-process";
 import type { LivePumpCheckpoint } from "./live-pump-checkpoint.js";
 import { isLivePumpPartObserved, type LivePumpState } from "./live-pump-state.js";
-import type { LivePumpSessionOpts, PartSubmitInput, SpoolResubmitResult } from "./live-pump-session-options.js";
+import type { LivePumpSessionOpts, PartSubmitInput, PartSubmitResult, SpoolResubmitResult } from "./live-pump-session-options.js";
 import type { RecoveryResult } from "./live-pump-recovery.js";
 import { heldGapPath, prepareRecoveredSpool, type RecoverySpool, type SpoolRecoveryDisposition } from "./live-pump-spool-recovery.js";
 /** Merge recovery into the current checkpoint, never a snapshot captured before an await. */
 export class LivePumpSessionRecovery {
   private readonly log: (message: string) => void;
-  constructor(private readonly o: LivePumpSessionOpts, private readonly checkpoint: LivePumpCheckpoint, private readonly publish: (input: PartSubmitInput, signal?: AbortSignal) => Promise<SpoolResubmitResult>, private readonly cleanup: () => void) {
+  constructor(private readonly o: LivePumpSessionOpts, private readonly checkpoint: LivePumpCheckpoint, private readonly publish: (input: PartSubmitInput, signal?: AbortSignal) => Promise<SpoolResubmitResult>, private readonly cleanup: () => void, private readonly resumeObservation?: () => boolean, private readonly onObserved?: () => void) {
     this.log = o.log ?? (message => process.stderr.write(message + "\n"));
   }
-  async resubmitAllUnconfirmed(signal?: AbortSignal): Promise<{
-    ok: boolean;
-    bvid?: string;
-    aid?: number;
-    error?: string;
-    held?: number[];
-    retryable?: boolean;
-  }> {
-    let last: {
-      ok: boolean;
-      bvid?: string;
-      aid?: number;
-      error?: string;
-      retryable?: boolean;
-    } = { ok: true, bvid: this.checkpoint.state.bvid, aid: this.checkpoint.state.aid };
+  async resubmitAllUnconfirmed(signal?: AbortSignal): Promise<PartSubmitResult & { held?: number[] }> {
+    let last: PartSubmitResult = { ok: true, bvid: this.checkpoint.state.bvid, aid: this.checkpoint.state.aid };
     const held: number[] = [];
     while (this.checkpoint.lowestUnconfirmed()) {
       if (signal?.aborted)
@@ -37,7 +24,8 @@ export class LivePumpSessionRecovery {
         held.push(before);
         continue;
       }
-      last = { ok: r.ok, bvid: r.bvid, aid: r.aid, error: r.error, ...(r.retryable ? { retryable: true } : {}) };
+      const { held: ignored, ...result } = r;
+      last = result;
       if (!r.ok)
         return { ...last, ...(held.length ? { held } : {}) };
       if (this.checkpoint.lowestUnconfirmed()?.index === before)
@@ -48,6 +36,12 @@ export class LivePumpSessionRecovery {
   async resubmitUnconfirmedPart(signal?: AbortSignal): Promise<SpoolResubmitResult> {
     if (this.checkpoint.stateUntrusted)
       return { ok: false, error: "state sidecar is untrusted" };
+    try {
+      if (this.resumeObservation?.())
+        return { ok: false, disposition: "predecessor-held", error: "original executor is observing unresolved work" };
+    } catch (error) {
+      return { ok: false, observationHeld: true, error: "Cannot persist observation schedule; source retained: " + String(error).slice(0, 200) };
+    }
     if (this.checkpoint.state.pending)
       return { ok: false, error: "another submit is pending" };
     const target = this.checkpoint.lowestUnconfirmed();
@@ -95,10 +89,7 @@ export class LivePumpSessionRecovery {
       bytes: recovered.bytes,
       durationSec: recovered.durationSec,
     }, signal);
-    if (!submitted.ok) {
-      return { ok: false, ...(submitted.retryable ? { retryable: true } : {}), error: submitted.error };
-    }
-    return { ok: true, bvid: submitted.bvid, aid: submitted.aid };
+    return submitted;
   }
   private applyRecoveryDisposition(target: RecoverySpool, recovery: SpoolRecoveryDisposition): SpoolResubmitResult {
     if (recovery.kind === "discard") {
@@ -147,9 +138,7 @@ export class LivePumpSessionRecovery {
     catch {
     }
   }
-  async recover(signal?: AbortSignal): Promise<RecoveryResult> {
-    if (signal?.aborted)
-      return { ok: false, reason: "observation cancelled; source retained" };
+  prepareAcceptedIntent(): RecoveryResult | undefined {
     if (this.checkpoint.stateUntrusted)
       return { ok: false, needsManual: true, reason: "state sidecar is untrusted; source retained" };
     if (!this.checkpoint.state.pending) {
@@ -170,6 +159,12 @@ export class LivePumpSessionRecovery {
         catch (error) { return { ok: false, reason: "cannot restore accepted intent: " + String(error) }; }
       }
     }
+  }
+  async recover(signal?: AbortSignal): Promise<RecoveryResult> {
+    if (signal?.aborted)
+      return { ok: false, reason: "observation cancelled; source retained" };
+    const held = this.prepareAcceptedIntent();
+    if (held) return held;
     const p = this.checkpoint.state.pending;
     if (!p && this.checkpoint.state.observation !== undefined)
       return { ok: false, needsManual: true, reason: "observation accounting has no pending intent; source retained" };
@@ -208,6 +203,11 @@ export class LivePumpSessionRecovery {
     if (resolution.kind === "existing" && this.checkpoint.state.aid !== undefined && resolution.aid !== this.checkpoint.state.aid) {
       return { ok: false, needsManual: true, reason: "archive identity mismatch during recovery" };
     }
+    if (p.kind === "create" && this.o.seasonSectionId) {
+      try { this.o.reporter?.event({ at: Date.now(), kind: "season_pending", part: p.partIndex }); } catch {}
+      if (!canCommitObservation() || !this.checkpoint.canCommitPendingRecovery(owner))
+        return { ok: false, reason: "observation cancelled or owner changed before confirmation; source retained" };
+    }
     const prior = this.checkpoint.state;
     this.checkpoint.state = resolution.kind === "created"
       ? { ...this.checkpoint.state, ...(resolution.bvid ? { bvid: resolution.bvid } : {}), ...(resolution.aid !== undefined ? { aid: resolution.aid } : {}) }
@@ -232,6 +232,7 @@ export class LivePumpSessionRecovery {
       }
     }
     this.cleanup();
+    this.onObserved?.();
     try {
       this.o.reporter?.event({ at: Date.now(), kind: "recovered", part: p.partIndex });
     }
@@ -259,6 +260,7 @@ export class LivePumpSessionRecovery {
     };
     this.checkpoint.state = {
       ...this.checkpoint.state,
+      ...(confirmed && p.kind === "create" && this.o.seasonSectionId ? { seasonState: "pending" as const } : {}),
       parts: existing ? this.checkpoint.state.parts.map(x => x.index === p.partIndex ? {
         ...x,
         confirmed,

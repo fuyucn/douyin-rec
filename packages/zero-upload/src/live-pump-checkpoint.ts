@@ -28,6 +28,7 @@ export class LivePumpCheckpoint {
   private readonly log: (msg: string) => void;
   stateUntrusted = false;
   private recoveryWriteHeld = false;
+  private retired = false;
   private readonly resumed: boolean;
   private lastActivityMarkMs = 0;
   constructor(private readonly o: LivePumpSessionOpts) {
@@ -111,6 +112,7 @@ export class LivePumpCheckpoint {
     return pendingRecoveryOwner(this.state);
   }
   isDurableStateCurrent(durable = readLivePumpState(this.statePath)): boolean {
+    if (this.retired) return false;
     if (this.stateUntrusted)
       return false;
     const current = !!durable
@@ -264,9 +266,14 @@ export class LivePumpCheckpoint {
     }
     return doomed;
   }
+  retire(): void {
+    this.retired = true;
+  }
   persist(opts?: {
     seasonOnly?: boolean;
   }): void {
+    if (this.retired)
+      throw new Error("session checkpoint retired after rollover; refusing stale writes");
     if (this.recoveryWriteHeld)
       throw new Error("recovery lost durable state ownership; restart required before checkpoint writes");
     try {
