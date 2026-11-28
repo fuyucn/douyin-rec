@@ -10,7 +10,7 @@ import type { ArchiveRef, PartSubmitter, SubmissionAccountIdentity, UploadTarget
 import { isDeepStrictEqual } from "node:util";
 import type { UploadCheckpoint, UploadPartRecord, UploadStateStore } from "@drec/upload-runtime";
 import { createUploadDriver } from "@drec/upload-runtime";
-import { bindLivePumpAccountFetch, livePumpStatePath, matchesLivePumpAccountState, readLivePumpAccountIdentity, readLivePumpState } from "@drec/zero-upload";
+import { bindLivePumpAccountFetch, livePumpStatePath, matchesLivePumpAccountState, matchesLivePumpSource, readLivePumpAccountIdentity, readLivePumpState } from "@drec/zero-upload";
 
 export interface LivePumpSubmitterOpts {
   cookiesPath: string;
@@ -36,6 +36,10 @@ function stateFileStore(o: LivePumpSubmitterOpts, account?: SubmissionAccountIde
   const initial = readLivePumpState(statePath);
   function assertOwner(): void {
     const state = readLivePumpState(statePath);
+    if (initial?.deliveryQualification && (!state || !isDeepStrictEqual(state.deliveryQualification, initial.deliveryQualification)
+      || (state.pending && (!state.pending.sourceFp || state.pending.sourceFp.size !== state.pending.bytes
+        || !matchesLivePumpSource(state.pending.spoolPath, state.pending.sourceFp)))))
+      throw new Error("qualified submission source or policy changed; source retained");
     if ((state ? !matchesLivePumpAccountState(state, account) : !!account)
       || (account && (!state || state.room !== initial?.room || state.createdAt !== initial?.createdAt
         || state.bvid !== initial?.bvid || state.aid !== initial?.aid

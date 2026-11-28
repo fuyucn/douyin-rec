@@ -24,6 +24,9 @@ export class DirectPartDelivery {
   }
   private async validate(): Promise<void> {
     this.r = await finalizeRecordedPart({
+      qualifiedDelivery: this.owner.o.qualifiedDelivery,
+      transferAuthority: this.owner.session.transferAuthority(this.ctx.index),
+      sourceFp: this.sinkRes.sourceFp,
       rec: segmentResultOf(this.part, this.sinkRes, this.exit ?? NO_EXIT),
       session: this.sinkRes.session,
       cookiesPath: this.owner.o.cookiesPath,
@@ -297,6 +300,7 @@ export class DirectPartDelivery {
     this.owner.events.emit({ at: Date.now(), kind: "part_submit", part: this.ctx.index });
     this.ctx.submitting = true;
     const submitted = await this.owner.session.submitPart({
+      transferProof: this.r.transferProof,
       index: this.ctx.index,
       spoolPath: this.ctx.spoolPath,
       stem,
@@ -366,6 +370,11 @@ export class DirectPartDelivery {
     const empty = this.empty();
     if (empty)
       return empty;
+    if (this.owner.o.qualifiedDelivery && (!this.r.transferProof || this.r.localValidationFailed)) {
+      const error = this.r.uploadError ?? "sealed source/native transport proof missing; source retained";
+      this.persistUnconfirmed();
+      return this.fail(error, {}, true);
+    }
     if (this.owner.spoolMode === "none" && this.r.backpressured) {
       const error = ZERO_DISK_PART_LOST;
       this.owner.events.log(`[直播直传] ⚠️ 段${this.ctx.seg + 1} ${error}`);

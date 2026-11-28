@@ -147,6 +147,7 @@ export class LivePumpStartup {
       ...(this.o.submitter ? { submitter: this.o.submitter } : {}),
       ...(this.o.submitterTargetId ? { submitterTargetId: this.o.submitterTargetId } : {}),
       requireAccountBinding: this.o.requireAccountBinding,
+      qualifiedDelivery: this.o.qualifiedDelivery,
       fetchImpl: this.o.fetchImpl,
       ...(this.o.reporter ? { reporter: this.o.reporter } : {}),
       ...(this.o.probeDuration ? { probeDuration: this.o.probeDuration } : {}),
@@ -256,6 +257,7 @@ export class LivePumpStartup {
     }
   }
   private recheckBroadcast(): void {
+    if (this.o.qualifiedDelivery) return;
     if (!this.opened || !("session" in this.opened) || this.opened.session.hasUnconfirmed) return;
     const path = livePumpStatePath(this.o.spoolDir, this.o.room);
     const state = readLivePumpState(path);

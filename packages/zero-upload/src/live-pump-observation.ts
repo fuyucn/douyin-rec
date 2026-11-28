@@ -11,7 +11,7 @@ type ObservationRound = {
   record: LivePumpObservationState;
 };
 
-function validPolicy(policy: LivePumpObservationPolicy | undefined): policy is LivePumpObservationPolicy {
+export function isLivePumpObservationPolicy(policy: LivePumpObservationPolicy | undefined): policy is LivePumpObservationPolicy {
   return !!policy && Number.isSafeInteger(policy.maxAttempts) && policy.maxAttempts > 0
     && Number.isSafeInteger(policy.maxActiveMs) && policy.maxActiveMs > 0
     && Array.isArray(policy.delaysMs) && policy.delaysMs.length > 0
@@ -20,7 +20,7 @@ function validPolicy(policy: LivePumpObservationPolicy | undefined): policy is L
 
 function validRecord(record: LivePumpObservationState): boolean {
   return record?.version === 1 && typeof record.ownerKey === "string"
-    && /^[a-f0-9]{64}$/.test(record.ownerKey) && validPolicy(record.policy)
+    && /^[a-f0-9]{64}$/.test(record.ownerKey) && isLivePumpObservationPolicy(record.policy)
     && Number.isSafeInteger(record.partIndex) && record.partIndex >= 0
     && typeof record.stem === "string" && record.stem.trim().length > 0
     && Number.isSafeInteger(record.attempts) && record.attempts >= 0
@@ -95,7 +95,7 @@ export class LivePumpObservation {
   }
   private initial(): LivePumpObservationState {
     const pending = this.checkpoint.state.pending;
-    if (!pending || !validPolicy(this.policy)) throw new Error("explicit observation policy and pending intent required");
+    if (!pending || !isLivePumpObservationPolicy(this.policy)) throw new Error("explicit observation policy and pending intent required");
     const now = this.time();
     return { version: 1, ownerKey: this.ownerKey(), partIndex: pending.partIndex, stem: pending.stem,
       policy: { ...this.policy, delaysMs: [...this.policy.delaysMs] }, attempts: 0, consumedActiveMs: 0,
@@ -136,6 +136,12 @@ export class LivePumpObservation {
     if (!this.checkpoint.canCommitPendingRecovery(this.checkpoint.capturePendingOwner()))
       throw new Error("observation owner or durable state changed; source retained");
     const record = this.openRecord();
+    if (record.exhausted) {
+      this.lastRecord = copy(record);
+      this.activeAt = undefined;
+      this.activeOwner = undefined;
+      return copy(record);
+    }
     if (this.activeOwner !== record.ownerKey) this.activeAt = undefined;
     return this.persist(this.charge(record));
   }
@@ -200,7 +206,8 @@ export class LivePumpObservation {
       if (this.activeOwner !== undefined && this.activeOwner === this.ownerKey()) {
         if (!this.checkpoint.isDurableStateCurrent())
           throw new Error("observation owner changed before pause; source retained");
-        this.persist(this.charge(this.openRecord()));
+        const record = this.openRecord();
+        if (!record.exhausted) this.persist(this.charge(record));
       }
     } finally { this.activeAt = undefined; this.activeOwner = undefined; }
   }

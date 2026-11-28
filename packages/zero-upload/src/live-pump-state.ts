@@ -54,6 +54,7 @@ export interface LivePumpState {
   schemaVersion: 1;
   submissionProofVersion?: 1;
   submissionAccount?: SubmissionAccountIdentity;
+  deliveryQualification?: { version: 1; policy: LivePumpObservationPolicy };
   room: string;
   createdAt: number;
   title: string;
@@ -122,7 +123,7 @@ export interface LivePumpState {
 }
 
 export function requiresLivePumpProof(state: LivePumpState): boolean {
-  return state.submissionProofVersion !== undefined || state.submissionAccount !== undefined || state.observation !== undefined
+  return state.submissionProofVersion !== undefined || state.submissionAccount !== undefined || state.observation !== undefined || state.deliveryQualification !== undefined
     || !!state.pending
     || state.parts.some(part => part?.proof !== undefined || part?.submissionAccount !== undefined);
 }

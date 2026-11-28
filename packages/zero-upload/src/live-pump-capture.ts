@@ -1,4 +1,5 @@
-import { statfsSync } from "node:fs";
+import { lstatSync, statfsSync } from "node:fs";
+import { basename } from "node:path";
 import { freeGBOf, resolveDiskMinGB } from "@drec/core";
 import { PartSink } from "./live-pump-part-sink.js";
 import { buildPipeFfmpegArgs } from "./live-pump-process.js";
@@ -36,10 +37,24 @@ export class LivePumpCapture {
   defaultFileName(seg: number): string {
     return `${Date.now()}_${String(seg).padStart(3, "0")}.live.ts`;
   }
+  private assertCaptureSource(name: string, seg: number): void {
+    if (!this.o.qualifiedDelivery) return;
+    const reserved = basename(livePumpStatePath(this.o.spoolDir, this.o.room));
+    const path = this.spoolDirClean + "/" + name;
+    const state = this.delivery.session.snapshot();
+    if (!name || name === "." || name === ".." || basename(name) !== name || name === reserved || name === reserved + ".activity"
+      || [...this.fileNames].some(([index, value]) => index !== seg && value === name)
+      || state.parts.some(part => part.spoolPath === path) || state.pending?.spoolPath === path)
+      throw new Error("qualified capture source name is reserved or already owned; source retained");
+    try { lstatSync(path); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return; throw error; }
+    throw new Error("qualified capture refuses an existing source; source retained");
+  }
   fileNameFor(seg: number): string {
     let n = this.fileNames.get(seg);
     if (n === undefined) {
       n = this.o.spoolName ? this.o.spoolName(seg) : this.defaultFileName(seg);
+      this.assertCaptureSource(n, seg);
       this.fileNames.set(seg, n);
     }
     return n;
@@ -77,6 +92,7 @@ export class LivePumpCapture {
     }
   }
   openPart(preupload: PreuploadResult | Promise<PreuploadResult> | undefined, fileName: string, sessionAbort?: AbortController): PartSink {
+    this.assertCaptureSource(fileName, this.partSeq);
     const seg = this.partSeq++;
     const index = this.nextIndex++;
     this.partsOpened++;
@@ -89,6 +105,7 @@ export class LivePumpCapture {
     };
     const ac = new AbortController();
     const sink = new PartSink({
+      qualifiedDelivery: this.o.qualifiedDelivery,
       sizeCap: this.o.sizeCap,
       spoolPath,
       session: preupload,

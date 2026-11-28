@@ -6,15 +6,17 @@ import { markActivity, rolloverStaleState } from "./live-pump-spool-policy.js";
 import type { LivePumpSessionOpts } from "./live-pump-session-options.js";
 import { LivePumpObservation } from "./live-pump-observation.js";
 import { LivePumpAccountBinding } from "./live-pump-account.js";
+import { assertQualifiedLivePumpSession, qualifiedLivePumpStateFields } from "./live-pump-qualification.js";
 
 type PendingRecoveryOwner = Pick<LivePumpState,
-  "schemaVersion" | "submissionProofVersion" | "submissionAccount" | "room" | "createdAt" | "bvid" | "aid" | "pending" | "queueManaged"
+  "schemaVersion" | "submissionProofVersion" | "submissionAccount" | "deliveryQualification" | "room" | "createdAt" | "bvid" | "aid" | "pending" | "queueManaged"
 > & { title?: string; partRows: LivePumpState["parts"] };
 
 function pendingRecoveryOwner(state: LivePumpState): PendingRecoveryOwner {
   return JSON.parse(JSON.stringify({
     schemaVersion: state.schemaVersion, submissionProofVersion: state.submissionProofVersion,
     submissionAccount: state.submissionAccount,
+    deliveryQualification: state.deliveryQualification,
     room: state.room, createdAt: state.createdAt, bvid: state.bvid, aid: state.aid,
     pending: state.pending, queueManaged: state.queueManaged,
     title: !state.bvid && !state.aid ? state.title : undefined,
@@ -35,6 +37,7 @@ export class LivePumpCheckpoint {
   private readonly resumed: boolean;
   private lastActivityMarkMs = 0;
   constructor(private readonly o: LivePumpSessionOpts) {
+    assertQualifiedLivePumpSession(o);
     mkdirSync(o.spoolDir, { recursive: true });
     this.log = o.log ?? (m => process.stderr.write(`${m}\n`));
     this.statePath = livePumpStatePath(o.spoolDir, o.room);
@@ -43,7 +46,7 @@ export class LivePumpCheckpoint {
       throw new Error("live-pump state room mismatch; source and queue history require manual review");
     const held = previous && (hasUnobservedLivePumpWork(previous)
       || !new LivePumpAccountBinding(o, previous, false).current(previous));
-    const rolloverAlert = held ? undefined : rolloverStaleState(this.statePath, o.room, Date.now(), this.log);
+    const rolloverAlert = held || o.qualifiedDelivery ? undefined : rolloverStaleState(this.statePath, o.room, Date.now(), this.log);
     if (rolloverAlert)
       o.onAlert?.(rolloverAlert);
     const loaded = held ? previous : readLivePumpState(this.statePath);
@@ -54,6 +57,7 @@ export class LivePumpCheckpoint {
     this.state = loaded ?? {
       schemaVersion: 1,
       submissionProofVersion: 1,
+      ...qualifiedLivePumpStateFields(o),
       room: o.room,
       createdAt: Date.now(),
       title: o.title,

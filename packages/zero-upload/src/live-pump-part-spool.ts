@@ -1,5 +1,6 @@
-import { closeSync, mkdirSync, openSync, rmSync, writeSync } from "node:fs";
+import { closeSync, constants, fstatSync, mkdirSync, openSync, rmSync, writeSync } from "node:fs";
 import { dirname } from "node:path";
+import { matchesLivePumpSource, type LivePumpSourceFingerprint } from "./live-pump-state.js";
 
 /** A failed or stalled write leaves a truncated spool, never a complete fallback source. */
 export class SpoolWriteError extends Error {
@@ -18,9 +19,10 @@ export class PartSpool {
     private readonly path: string,
     mode: "full" | "none" = "full",
     private readonly write: SpoolWrite = (fd, buf) => writeSync(fd, buf),
+    exclusive = false,
   ) {
     mkdirSync(dirname(path), { recursive: true });
-    this.fd = mode === "full" ? openSync(path, "w") : undefined;
+    this.fd = mode === "full" ? openSync(path, exclusive ? constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW : "w") : undefined;
   }
 
   get enabled(): boolean { return this.fd !== undefined; }
@@ -49,9 +51,16 @@ export class PartSpool {
     this.written += off;
   }
 
-  close(): void {
+  close(): LivePumpSourceFingerprint | undefined {
     if (this.fd === undefined) return;
+    let fingerprint: LivePumpSourceFingerprint | undefined;
+    try {
+      const stat = fstatSync(this.fd);
+      const candidate = { size: stat.size, mtimeMs: stat.mtimeMs, dev: stat.dev, ino: stat.ino };
+      if (stat.isFile() && stat.size === this.written && !this.truncated && matchesLivePumpSource(this.path, candidate)) fingerprint = candidate;
+    } catch {}
     try { closeSync(this.fd); } catch { /* Already closed. */ }
+    return fingerprint;
   }
 
   /** The sink seals first; discard then removes only an enabled spool. */

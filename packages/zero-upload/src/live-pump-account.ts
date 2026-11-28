@@ -65,7 +65,9 @@ export class LivePumpAccountBinding {
   private readonly expected: SubmissionAccountIdentity | undefined;
   private readonly required: boolean;
   private durableRequired: boolean;
+  private readonly qualification: LivePumpState["deliveryQualification"];
   constructor(private readonly o: LivePumpSessionOpts, state: LivePumpState, fresh: boolean) {
+    this.qualification = o.qualifiedDelivery && state.deliveryQualification ? JSON.parse(JSON.stringify(state.deliveryQualification)) : undefined;
     this.durableRequired = !fresh;
     this.required = o.requireAccountBinding === true || state.submissionAccount !== undefined
       || state.pending?.submissionAccount !== undefined || state.parts.some(part => part?.submissionAccount !== undefined);
@@ -77,6 +79,8 @@ export class LivePumpAccountBinding {
     this.expected = validIdentity(selected) ? { ...selected } : undefined;
   }
   matches(state: LivePumpState): boolean {
+    if (!isDeepStrictEqual(state.deliveryQualification, this.qualification)
+      || (this.qualification && !isDeepStrictEqual(this.o.observationPolicy, this.qualification.policy))) return false;
     if (!this.required) return matchesLivePumpAccountState(state);
     return validIdentity(this.expected) && matchesLivePumpAccountState(state, this.expected)
       && this.expected.targetId === "bilibili-upos"

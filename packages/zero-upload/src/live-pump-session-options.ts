@@ -2,6 +2,7 @@ import type { PartSubmitter, LivePumpReporter } from "@drec/core";
 import type { DtsGap } from "@drec/post-process";
 import type { SubmitGate } from "./live-pump-legacy-publication.js";
 import type { LivePumpObservationPolicy } from "./live-pump-state.js";
+import type { LivePumpTransferProof } from "./live-pump-transfer-proof.js";
 export interface LivePumpSessionOpts {
   cookiesPath: string;
   room: string;
@@ -18,6 +19,7 @@ export interface LivePumpSessionOpts {
   submitter?: PartSubmitter;
   submitterTargetId?: string;
   requireAccountBinding?: boolean;
+  qualifiedDelivery?: boolean;
   rateLimitBaseMs?: number;
   rateLimitAttempts?: number;
   line?: string;
@@ -35,6 +37,7 @@ export type SpoolResubmitResult = PartSubmitResult & {
   held?: boolean;
 };
 export type PartSubmitInput = {
+  transferProof?: LivePumpTransferProof;
   index: number;
   spoolPath: string;
   stem: string;

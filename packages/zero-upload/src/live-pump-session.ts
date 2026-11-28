@@ -11,6 +11,8 @@ import type { RecoveryResult } from "./live-pump-recovery.js";
 import type { LivePumpSessionOpts, PartSubmitInput, PartSubmitResult, SpoolResubmitResult } from "./live-pump-session-options.js";
 import { LivePumpCheckpoint } from "./live-pump-checkpoint.js";
 import { matchesObservedInput, sameObservedSource } from "./live-pump-observed-source.js";
+import { qualifiedLivePumpTransfer, consumeQualifiedLivePumpTransfer, matchesSealedLivePumpTransfer, createLivePumpTransferAuthority, type LivePumpTransferAuthority } from "./live-pump-transfer-proof.js";
+import { selectQualifiedLivePumpOptions } from "./live-pump-qualification.js";
 
 /** Stable session interface; remote publication and local checkpoint writes share one owner. */
 export class LivePumpSession {
@@ -21,12 +23,14 @@ export class LivePumpSession {
   private submitTail: Promise<void> = Promise.resolve();
   private observationWake: (() => void) | undefined;
   private observationOwned = false;
+  private readonly transferAuthorities = new Map<number, LivePumpTransferAuthority>();
   constructor(private readonly o: LivePumpSessionOpts) {
+    o = this.o = selectQualifiedLivePumpOptions(o);
     this.log = o.log ?? (message => process.stderr.write(message + "\n"));
     this.checkpoint = new LivePumpCheckpoint(o);
     this.recovery = new LivePumpSessionRecovery(this.o, this.checkpoint, (input, signal) => this.submitPart(input, signal), () => this.cleanupConfirmed(), () => this.resumeObservation(), () => {
       if (this.observationActive && this.state.seasonState === "pending") this.season.queue(this.fetchImpl ?? fetch, true);
-    });
+    }, index => this.transferAuthority(index));
     this.season = new LivePumpSeason(this.o, {
       read: () => this.state,
       apply: seasonState => {
@@ -37,6 +41,15 @@ export class LivePumpSession {
   }
   private get fetchImpl(): typeof fetch | undefined {
     return this.checkpoint.account.fetch(this.o.fetchImpl);
+  }
+  transferAuthority(index: number): LivePumpTransferAuthority | undefined {
+    if (!this.o.qualifiedDelivery) return undefined;
+    let authority = this.transferAuthorities.get(index);
+    if (!authority) {
+      authority = createLivePumpTransferAuthority(this.o.spoolDir, index, this.checkpoint.account.request().account!);
+      this.transferAuthorities.set(index, authority);
+    }
+    return authority;
   }
   private get state(): LivePumpState {
     return this.checkpoint.state;
@@ -165,14 +178,7 @@ export class LivePumpSession {
   } {
     return this.checkpoint.reconcileConfirmedJournal();
   }
-  submitPart(input: {
-    index: number;
-    spoolPath: string;
-    stem: string;
-    title: string;
-    bytes: number;
-    durationSec: number;
-  }, signal?: AbortSignal): Promise<PartSubmitResult> {
+  submitPart(input: PartSubmitInput, signal?: AbortSignal): Promise<PartSubmitResult> {
     // The pending check and the intent write are separated by awaits; concurrent callers could
     // otherwise both publish a fresh archive. Serialize submissions so the second caller observes
     // the first caller's pending or confirmed part.
@@ -180,14 +186,7 @@ export class LivePumpSession {
     this.submitTail = run.then(() => undefined, () => undefined);
     return run;
   }
-  private async submitPartExclusive(input: {
-    index: number;
-    spoolPath: string;
-    stem: string;
-    title: string;
-    bytes: number;
-    durationSec: number;
-  }, signal?: AbortSignal): Promise<PartSubmitResult> {
+  private async submitPartExclusive(input: PartSubmitInput, signal?: AbortSignal): Promise<PartSubmitResult> {
     if (!this.checkpoint.accountCurrent())
       return { ok: false, needsManual: true, error: "submission account binding missing or changed; source retained" };
     if (this.stateUntrusted) {
@@ -200,6 +199,8 @@ export class LivePumpSession {
       return { ok: false, needsManual: true, error: "previous observation accounting is unresolved; source retained" };
     const unconfirmed = this.checkpoint.lowestUnconfirmed();
     if (unconfirmed && unconfirmed.index !== input.index) {
+      if (this.o.qualifiedDelivery)
+        return { ok: false, needsManual: true, error: "another part owns the unresolved source; source retained" };
       return { ok: false, ...(this.observationActive ? { disposition: "predecessor-held" as const } : {}), error: `part ${unconfirmed.index} is not confirmed; refusing to submit part ${input.index}` };
     }
     const matching = this.state.parts.filter(p => p.index === input.index);
@@ -395,6 +396,10 @@ export class LivePumpSession {
     const submitter = this.o.submitter;
     if (!submitter)
       return { ok: false, error: "submitter missing" };
+    const authority = this.transferAuthority(input.index);
+    const sourceFp = this.o.qualifiedDelivery ? qualifiedLivePumpTransfer(input, authority) : fingerprintLivePumpSource(input.spoolPath);
+    if (this.o.qualifiedDelivery && !sourceFp)
+      return { ok: false, needsManual: true, error: "sealed source/native transport proof missing or changed; source retained" };
     try {
       await this.resolveSubmitterIdentity(signal);
       signal?.throwIfAborted();
@@ -404,6 +409,8 @@ export class LivePumpSession {
     }
     if (!this.checkpoint.accountCurrent())
       return { ok: false, needsManual: true, error: "submission account changed before publication; source retained" };
+    if (this.o.qualifiedDelivery && !consumeQualifiedLivePumpTransfer(input, authority))
+      return { ok: false, needsManual: true, error: "sealed source changed before upload intent; source retained" };
     const kind: "create" | "append" = this.state.bvid || this.state.aid ? "append" : "create";
     this.state = {
       ...this.state,
@@ -417,7 +424,7 @@ export class LivePumpSession {
         bytes: input.bytes,
         durationSec: input.durationSec,
         spoolPath: input.spoolPath,
-        sourceFp: fingerprintLivePumpSource(input.spoolPath),
+        sourceFp,
       },
     };
     try {
@@ -426,6 +433,8 @@ export class LivePumpSession {
     catch (e) {
       return { ok: false, error: "cannot persist upload intent: " + String((e as Error)?.message ?? e).slice(0, 200) };
     }
+    if (this.o.qualifiedDelivery && !matchesSealedLivePumpTransfer(input, sourceFp, authority))
+      return { ok: false, needsManual: true, error: "sealed source changed before metadata publication; source retained" };
     const result = await publishLivePumpPart({
       ...this.checkpoint.account.request(),
       submitter,

@@ -20,3 +20,5 @@ export { acquireStreamWithBackoff, type StreamAcquirer, type AcquireStreamOpts }
 export { LivePumpSession } from "./live-pump-session.js";
 export { readLivePumpAccountIdentity, bindLivePumpAccountFetch, matchesLivePumpAccountState } from "./live-pump-account.js";
 export { runLivePump } from "./live-pump-run.js";
+export { isLivePumpObservationPolicy } from "./live-pump-observation.js";
+export { matchesLivePumpSource } from "./live-pump-state.js";

@@ -5,6 +5,7 @@ import { LivePumpDelivery } from "./live-pump-delivery.js";
 import { LivePumpCapture } from "./live-pump-capture.js";
 import { LivePumpObservationWake } from "./live-pump-observation-wake.js";
 import type { RunLivePumpOptions, RunLivePumpResult } from "./live-pump-run-options.js";
+import { assertQualifiedLivePumpRun, selectQualifiedLivePumpOptions } from "./live-pump-qualification.js";
 class LivePumpRunner {
   private readonly capture: LivePumpCapture;
   private recoveryTimedOut = false;
@@ -110,6 +111,8 @@ class LivePumpRunner {
   }
 }
 export async function runLivePump(o: RunLivePumpOptions): Promise<RunLivePumpResult> {
+  o = selectQualifiedLivePumpOptions(o);
+  assertQualifiedLivePumpRun(o);
   if (o.submitMode === "spool" && (o.spoolMode ?? "full") === "none")
     throw new Error("submitMode 'spool' 需要 spoolMode 'full':零落盘没有可托管的本地字节");
   const events = new LivePumpObserver(o);

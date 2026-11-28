@@ -6,10 +6,11 @@ import { isLivePumpPartObserved, type LivePumpState } from "./live-pump-state.js
 import type { LivePumpSessionOpts, PartSubmitInput, PartSubmitResult, SpoolResubmitResult } from "./live-pump-session-options.js";
 import type { RecoveryResult } from "./live-pump-recovery.js";
 import { heldGapPath, prepareRecoveredSpool, type RecoverySpool, type SpoolRecoveryDisposition } from "./live-pump-spool-recovery.js";
+import type { LivePumpTransferAuthority } from "./live-pump-transfer-proof.js";
 /** Merge recovery into the current checkpoint, never a snapshot captured before an await. */
 export class LivePumpSessionRecovery {
   private readonly log: (message: string) => void;
-  constructor(private readonly o: LivePumpSessionOpts, private readonly checkpoint: LivePumpCheckpoint, private readonly publish: (input: PartSubmitInput, signal?: AbortSignal) => Promise<SpoolResubmitResult>, private readonly cleanup: () => void, private readonly resumeObservation?: () => boolean, private readonly onObserved?: () => void) {
+  constructor(private readonly o: LivePumpSessionOpts, private readonly checkpoint: LivePumpCheckpoint, private readonly publish: (input: PartSubmitInput, signal?: AbortSignal) => Promise<SpoolResubmitResult>, private readonly cleanup: () => void, private readonly resumeObservation?: () => boolean, private readonly onObserved?: () => void, private readonly transferAuthority?: (index: number) => LivePumpTransferAuthority | undefined) {
     this.log = o.log ?? (message => process.stderr.write(message + "\n"));
   }
   async resubmitAllUnconfirmed(signal?: AbortSignal): Promise<PartSubmitResult & { held?: number[] }> {
@@ -57,6 +58,8 @@ export class LivePumpSessionRecovery {
         ...(result.ok ? {} : { error: result.reason ?? "accepted part requires native observation" }) };
     }
     const recovered = await prepareRecoveredSpool({
+      qualifiedDelivery: this.o.qualifiedDelivery,
+      transferAuthority: this.transferAuthority?.(target.index),
       target,
       cookiesPath: this.o.cookiesPath,
       line: this.o.line,
@@ -86,6 +89,7 @@ export class LivePumpSessionRecovery {
       if (!sealed.ok) return sealed;
     }
     const submitted = await this.publish({
+      transferProof: recovered.transferProof,
       index: target.index,
       spoolPath: target.spoolPath,
       title: target.title,
