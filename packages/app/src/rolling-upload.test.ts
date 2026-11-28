@@ -899,6 +899,48 @@ describe("RollingUploader × 节点上传槽 (plan 038 PR4)", () => {
     expect(up).toHaveBeenCalledTimes(1);
   });
 
+  it("refuses a first request when slot acquisition introduces legacy intent and archive ownership after restart", async () => {
+    const { dir, paths } = mkSession(segNames(2));
+    writeSidecar(dir, { segments: paths.map((file, index) => ({ index, path: file })) });
+    const delivery = {
+      bv: FAKE_BV, uploading: { index: 1, kind: "append" },
+      ownerPid: 987_654, heartbeatAt: BASE_MS - 1, closedAt: BASE_MS,
+    };
+    let injectedBytes = "";
+    const acquire = vi.fn(async () => {
+      injectedBytes = JSON.stringify({ ...JSON.parse(readFileSync(sidecarPath(dir), "utf-8")), ...delivery });
+      writeFileSync(sidecarPath(dir), injectedBytes);
+      return true;
+    });
+    const release = vi.fn();
+    const create = vi.fn(async () => FAKE_BV);
+    const append = vi.fn(async () => {});
+    const count = vi.fn(async () => 10);
+    const remove = vi.fn(() => true);
+    const u = new RollingUploader({
+      room, uploadMeta, gate: new FakeGate(), now: futureNow, minSegmentSec: 0,
+      upload: fakeUploadTarget({ uploadPlain: create, appendGroup: append }),
+      removeFile: remove, countPartsRaw: count,
+      slot: { acquire, release, touch: vi.fn(), close: vi.fn(), index: null } as never,
+    });
+    paths.forEach(file => u.noteSegment(file));
+    expect(await u.flush({ recordingActive: true })).toMatchObject({ uploaded: [], deleted: [] });
+    expect(acquire).toHaveBeenCalledTimes(1);
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(injectedBytes).not.toBe("");
+    expect(readFileSync(sidecarPath(dir), "utf-8")).toBe(injectedBytes);
+    expect(JSON.parse(injectedBytes)).toMatchObject({ ...delivery, confirmed: [] });
+    expect(await u.flush({ recordingActive: false })).toMatchObject({ uploaded: [], deleted: [] });
+    await u.markClosed();
+    expect(readFileSync(sidecarPath(dir), "utf-8")).toBe(injectedBytes);
+    expect(acquire).toHaveBeenCalledTimes(1);
+    expect(create).not.toHaveBeenCalled();
+    expect(append).not.toHaveBeenCalled();
+    expect(count).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    paths.forEach(file => expect(readFileSync(file, "utf-8")).toBe("x"));
+  });
+
   it("issue #309: slot busy on append clears the append intent so recovery does not need a part-count read", async () => {
     const { dir, paths } = mkSession(segNames(3));
     let denyNext = false;

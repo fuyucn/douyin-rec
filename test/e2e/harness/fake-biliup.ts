@@ -199,7 +199,7 @@ export class FakeBiliup {
     bv: string; files: string[]; cookies: string; public?: boolean;
     countParts?: () => Promise<number | null>;
     deferVerificationUntilCleanup?: boolean;
-  }): Promise<void> => this.real.appendGroup({ ...o, run: this.run, sleep: async () => {} });
+  }): Promise<void> => this.real.appendGroup({ ...o, run: this.run });
 
   // ── 断言用视图 ──
   /** 建稿次数(= upload 且已提交的稿件数)。 */

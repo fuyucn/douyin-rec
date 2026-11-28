@@ -521,31 +521,50 @@ describe("rework round 2", () => {
     expect(readSidecar()?.bv).toBeUndefined();
   });
 
-  it("P1-B: legacy uploading intent and ambiguous segments fail closed (no enqueue)", async () => {
+  it("P1-B: legacy intent or ambiguity holds the whole order without settling intent or enqueueing a prefix", async () => {
     const paths = segs(3);
     writeFileSync(sidecar(), JSON.stringify({
       streamKey: orderKeyOf(), sessionBase: SESSION_BASE,
       segments: paths.map((p, i) => ({ index: i, path: p })), confirmed: [],
       uploading: { index: 0, kind: "create" }, updatedAt: BASE_MS,
     }));
+    const intentBefore = readFileSync(sidecar(), "utf-8");
     const notify = vi.fn();
-    const u = queueUploader({ notify, countPartsRaw: async () => 1 });
+    const count = vi.fn(async () => 1);
+    const maxSeq = vi.fn(() => 10);
+    const remove = vi.fn(() => true);
+    const u = queueUploader({ notify, countPartsRaw: count, queueMaxSeq: maxSeq, removeFile: remove });
     paths.forEach((p) => u.noteSegment(p));
-    await u.flush({ recordingActive: false });
+    expect(await u.flush({ recordingActive: false })).toEqual({ uploaded: [], deleted: [], ambiguous: [] });
     expect(seen(u, "__enq")).toEqual([]);
+    expect(seen(u, "__imports")).toEqual([]);
+    expect(seen(u, "__skips")).toEqual([]);
     expect(notify).toHaveBeenCalledTimes(1);
-    await u.flush({ recordingActive: false });
-    expect(notify).toHaveBeenCalledTimes(1); // one alert, not per flush
+    expect(notify).toHaveBeenCalledWith(expect.stringContaining("manual review"));
+    expect(await u.flush({ recordingActive: false })).toEqual({ uploaded: [], deleted: [], ambiguous: [] });
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(readFileSync(sidecar(), "utf-8")).toBe(intentBefore);
+    expect(readSidecar()).toMatchObject({ confirmed: [], uploading: { index: 0, kind: "create" } });
 
-    // Ambiguous segment 1 blocks it and everything after it.
     writeFileSync(sidecar(), JSON.stringify({
       streamKey: orderKeyOf(), sessionBase: SESSION_BASE,
       segments: paths.map((p, i) => ({ index: i, path: p })), confirmed: [], ambiguous: [1], updatedAt: BASE_MS,
     }));
-    const u2 = queueUploader();
+    const ambiguityBefore = readFileSync(sidecar(), "utf-8");
+    const u2 = queueUploader({ countPartsRaw: count, queueMaxSeq: maxSeq, removeFile: remove });
     paths.forEach((p) => u2.noteSegment(p));
-    await u2.flush({ recordingActive: false });
-    expect(seen(u2, "__enq").map((i) => i.index)).toEqual([0]);
+    for (const recordingActive of [true, false]) {
+      expect(await u2.flush({ recordingActive })).toEqual({ uploaded: [], deleted: [], ambiguous: [1] });
+    }
+    expect(seen(u2, "__enq")).toEqual([]);
+    expect(seen(u2, "__imports")).toEqual([]);
+    expect(seen(u2, "__skips")).toEqual([]);
+    expect(readFileSync(sidecar(), "utf-8")).toBe(ambiguityBefore);
+    expect(count).not.toHaveBeenCalled();
+    expect(maxSeq).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    expect(existsSync(dbPath)).toBe(false);
+    paths.forEach(file => expect(readFileSync(file, "utf-8")).toBe("abcdefgh"));
   });
 
   it("B1: a segment already deleted by cleanup (done row) is 'already', never retried", () => {

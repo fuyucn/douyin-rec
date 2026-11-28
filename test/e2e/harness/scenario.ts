@@ -16,8 +16,9 @@ import { vi, type MockInstance } from "vitest";
 import type { NotifyEvent } from "@drec/core";
 import {
   LocalTransport, Reconciler, SyncLedger,
-  type PipelineCfg, type ReconcilerDeps, type PipelineDeps, type Transport,
+  type PipelineCfg, type PipelineDeps, type Transport,
 } from "@drec/orchestrator";
+import type { ReconcilerDeps } from "../../../packages/orchestrator/src/reconciler.js";
 import { ResourcePool } from "../../../packages/orchestrator/src/workflow.js";
 import { FakeBiliup, type RealBiliup } from "./fake-biliup.js";
 import { fakeFfprobe, writeRecording, type RecordingSpec, type WrittenSession } from "./fake-recordings.js";

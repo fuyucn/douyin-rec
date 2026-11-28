@@ -583,7 +583,7 @@ export class RollingUploader {
    * 原子写 sidecar(WAL 语义):先写临时文件 → fsync → rename 原子替换。失败**不静默**:
    * 置 `stateUntrusted`(保留源、停止自动上传/删源,转人工)并打日志。
    */
-  private persist(): boolean {
+  private persist(freshIntent = false): boolean {
     if (this.stateUntrusted) return false;
     // 防御:还没上报过任何分段就没有 sessionBase → 没有可写的 sidecar 路径(拼出来会落到进程 cwd
     // 的 `.rolling.json`)。此时无事可持久化,直接跳过,绝不写脏文件。
@@ -593,7 +593,7 @@ export class RollingUploader {
       // The queue runner may have written bv/confirmed into the sidecar. Merge on disk under the
       // shared lock before writing so the recorder's in-memory state cannot erase them (two writers,
       // one file); the lock is what makes the merge race-free, not just best-effort.
-      this.writeSidecar();
+      this.writeSidecar({}, freshIntent);
       return !this.stateUntrusted;
     } catch (e) {
       this.stateUntrusted = true;
@@ -614,23 +614,29 @@ export class RollingUploader {
    * Write the sidecar under the shared lock, merging runner-written fields from disk first.
    * Returns the merged state (also installed as this.state).
    */
-  private writeSidecar(patch: Partial<RollingState> = {}): RollingState {
+  private writeSidecar(patch: Partial<RollingState> = {}, freshIntent = false): RollingState {
     const base = { ...this.state, ...patch };
     let deliveryChanged = false;
     const merged = writeStateFile(this.segDir, base, this.pid, this.now(),
       (disk) => {
         if (this.loadedExistingSidecar && !disk) throw new Error("Loaded legacy sidecar is unavailable");
+        if (freshIntent && this.loadedExistingSidecar && disk && hasLegacyDeliveryFacts(disk)) {
+          this.state = this.mergeSidecarState(base, disk);
+          this.stateUntrusted = true;
+          throw new Error("Legacy delivery appeared before the first attempt; preserve history for manual review");
+        }
         const state = this.mergeSidecarState(base, disk);
         deliveryChanged = this.loadedExistingSidecar && disk !== null && hasLegacyDeliveryFacts(disk)
           && legacyDeliverySnapshot(base) !== legacyDeliverySnapshot(state);
         return state;
       }, this.o.sidecarLock,
-      (state) => this.loadedExistingSidecar && hasLegacyDeliveryFacts(state));
+      (state) => !freshIntent && this.loadedExistingSidecar && hasLegacyDeliveryFacts(state));
     this.state = merged;
     if (deliveryChanged) {
       this.stateUntrusted = true;
       this.notifyOnce("legacy-delivery-merge", "[rolling] Durable legacy delivery changed during admission; preserve source, intent and ownership for manual review");
     }
+    if (freshIntent && !this.stateUntrusted) this.loadedExistingSidecar = false;
     return merged;
   }
 
@@ -1573,7 +1579,7 @@ export class RollingUploader {
   private writeIntent(index: number, kind: "create" | "append"): void {
     if (this.holdLegacyDelivery()) throw new Error("Legacy delivery requires manual review before another attempt");
     this.state = { ...this.state, uploading: { index, kind }, updatedAt: this.now() };
-    if (!this.persist()) throw new Error(`sidecar 写失败(${kind === "create" ? "建稿" : "append"} 意图),中止上传并保留源`);
+    if (!this.persist(true)) throw new Error(`sidecar 写失败(${kind === "create" ? "建稿" : "append"} 意图),中止上传并保留源`);
   }
 
   /**
