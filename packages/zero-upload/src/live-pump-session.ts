@@ -549,7 +549,7 @@ export class LivePumpSession {
   private cleanupCandidate(durable: LivePumpState | null, index: number): LivePumpState["parts"][number] | undefined {
     const part = this.observedCandidate(durable, index);
     const current = this.state.parts.find(row => row.index === index);
-    if (!part || !current || durable?.submissionProofVersion !== 1 || !part.sourceFp
+    if (!part || !current || !part.sourceFp
       || part.sealed === false || current.sealed === false || part.spoolIncomplete || current.spoolIncomplete)
       return undefined;
     return part;
