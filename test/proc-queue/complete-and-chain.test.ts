@@ -73,22 +73,37 @@ const expectChainError = (r: CompleteAndChainResult, fragment: string): void => 
 };
 
 describe("completeAndChain", () => {
-  it("finishes the upload and inserts exactly one cleanup row", () => {
+  it("a running ACK cannot finish or chain without qualified observation, including after reopen", () => {
     const { store, jobId, file } = runningUpload();
-    const r = store.completeAndChain(jobId, "A", { state: "done", outputs: [] }, chain(file), roots());
-    expect(r).toMatchObject({ ok: true, chained: true });
-    expect(store.get(jobId)?.state).toBe("done");
-    expect(store.get((r as { nextJobId: string }).nextJobId)).toMatchObject({ kind: PART_KINDS.cleanup, state: "pending" });
-    expect(store.get((r as { nextJobId: string }).nextJobId)?.params.ctx).toMatchObject({ bv: "DRAFT" });
-    expect(store.list({ kind: PART_KINDS.cleanup })).toHaveLength(1);
+    const alias = file + ".upload";
+    linkSync(file, alias);
+    const before = historySnapshot(file, alias);
+    const beforeInsert = vi.fn();
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      expectChainError(store.completeAndChain(jobId, "A", { state: "done", outputs: [] }, {
+        ...chain(file), beforeInsert,
+      }, roots()), "qualified per-part observation");
+      expect(historySnapshot(file, alias)).toEqual(before);
+    }
+    store.close();
+    const reopened = env.open();
+    expectChainError(reopened.completeAndChain(jobId, "A", { state: "done", outputs: [] }, {
+      ...chain(file), beforeInsert,
+    }, roots()), "qualified per-part observation");
+    expect(historySnapshot(file, alias)).toEqual(before);
+    expect(beforeInsert).not.toHaveBeenCalled();
+    expect(reopened.get(jobId)?.state).toBe("running");
+    expect(reopened.list({ kind: PART_KINDS.cleanup })).toHaveLength(0);
   });
 
-  it("a throw after done but before insert rolls both writes back; the row stays running", () => {
+  it("refuses before the insert hook and preserves the running row across reopen", () => {
     const { store, jobId, file } = runningUpload();
     const injected = new Error("crash between done and insert");
-    expect(() => store.completeAndChain(jobId, "A", { state: "done", outputs: [] }, {
-      ...chain(file), beforeInsert: () => { throw injected; },
-    }, roots())).toThrow(injected);
+    const beforeInsert = vi.fn(() => { throw injected; });
+    expectChainError(store.completeAndChain(jobId, "A", { state: "done", outputs: [] }, {
+      ...chain(file), beforeInsert,
+    }, roots()), "qualified per-part observation");
+    expect(beforeInsert).not.toHaveBeenCalled();
     expect(store.get(jobId)?.state).toBe("running");
     expect(store.list({ kind: PART_KINDS.cleanup })).toHaveLength(0);
     store.close();
@@ -170,20 +185,23 @@ describe("completeAndChain", () => {
     expect(store.list({ kind: PART_KINDS.cleanup })).toHaveLength(0);
   });
 
-  it("overwrites the caller-supplied successor bv with the confirmed upload row's bv", () => {
+  it("a caller-supplied successor archive cannot authorize a chain or replace the original", () => {
     const { store, jobId, file } = runningUpload();
     const r = store.completeAndChain(jobId, "A", { state: "done", outputs: [] }, chain(file, { bv: "DIFFERENT" }), roots());
-    expect(r).toMatchObject({ ok: true });
-    expect(store.get((r as { nextJobId: string }).nextJobId)?.params.ctx).toMatchObject({ bv: "DRAFT" });
+    expectChainError(r, "qualified per-part observation");
+    expect(store.get(jobId)).toMatchObject({ state: "running", bv: "DRAFT" });
+    expect(store.list({ kind: PART_KINDS.cleanup })).toHaveLength(0);
   });
 
-  it("stamps the successor row with the store clock; a smuggled caller createdAt never lands", () => {
+  it("a smuggled caller timestamp cannot authorize insertion or change the running row", () => {
     const { store, jobId, file } = runningUpload();
+    const before = store.get(jobId);
     env.clock.t += 7_000;
     const smuggled = { ...chain(file), createdAt: 123_456 } as Parameters<ProcQueueStore["completeAndChain"]>[3];
     const r = store.completeAndChain(jobId, "A", { state: "done", outputs: [] }, smuggled, roots());
-    expect(r).toMatchObject({ ok: true });
-    expect(store.get((r as { nextJobId: string }).nextJobId)?.createdAt).toBe(env.clock.t);
+    expectChainError(r, "qualified per-part observation");
+    expect(store.get(jobId)).toEqual(before);
+    expect(store.list({ kind: PART_KINDS.cleanup })).toHaveLength(0);
   });
 
   it("rejects a stale attempts CAS, a lost owner and an expired lease without changing either row", () => {

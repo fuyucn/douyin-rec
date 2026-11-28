@@ -888,14 +888,13 @@ export class ProcQueueStore {
 
   /**
    * Finish the current running upload row and insert its deterministic cleanup successor in one
-   * transaction. Re-entry into historical done rows refuses without changing either row: a done
-   * row and cleanup successor do not establish qualified per-part observation. For a running
-   * predecessor, the successor ctx uses the upload row's bv, overwriting a caller-supplied bv.
+   * transaction only with qualified per-part observation. No current queued executor supplies
+   * that authority, so both running results and historical done receipts preserve their rows.
    */
   completeAndChain(
     jobId: string,
     owner: string,
-    finish: { state: "done"; outputs: string[]; note?: string },
+    _finish: { state: "done"; outputs: string[]; note?: string },
     next: ChainJob,
     opts: { allowedRoots: readonly string[]; attempts?: number },
   ): CompleteAndChainResult {
@@ -935,10 +934,7 @@ export class ProcQueueStore {
       } catch (e) {
         return { ok: false, error: (e as Error).message };
       }
-      next.beforeInsert?.();
-      if (!this.applyFinish(row, finish)) return { ok: false, error: "invalid finish transition" };
-      this.insertPendingTx(finalNext, nextJobId);
-      return { ok: true, nextJobId, chained: true };
+      return { ok: false, error: "Queued upload completion lacks qualified per-part observation; preserve sources for manual review" };
     });
   }
 

@@ -1476,7 +1476,7 @@ describe("plan 046 PR5 part-chain runner wiring", () => {
     return job;
   };
 
-  it("inherits bv from the done predecessor and runs seq=2 as append", async () => {
+  it("a fresh ACK retains its archive but cannot release seq=2 as an append", async () => {
     const seen: Array<{ index: number; bv?: string }> = [];
     registerProcessor(fakeProcessor({
       kind: "upload-part", retryable: false,
@@ -1493,8 +1493,11 @@ describe("plan 046 PR5 part-chain runner wiring", () => {
     s.enqueue(one, allowed());
     s.enqueue(two, allowed());
     r.tick();
-    await vi.waitFor(() => { r.tick(); expect(s.get(two.jobId)?.state).toBe("done"); });
-    expect(seen).toEqual([{ index: 1 }, { index: 2, bv: "BVfirst" }]);
+    await vi.waitFor(() => { r.tick(); expect(s.get(one.jobId)?.state).toBe("uncertain"); });
+    expect(s.get(one.jobId)?.bv).toBe("BVfirst");
+    expect(s.get(two.jobId)?.state).toBe("cancelled");
+    expect(s.get(two.jobId)?.error).toContain("order-blocked");
+    expect(seen).toEqual([{ index: 1 }]);
   });
 
   it("does not claim seq=2 while seq=1 is still running", async () => {
@@ -1513,7 +1516,9 @@ describe("plan 046 PR5 part-chain runner wiring", () => {
     expect(s.get(one.jobId)?.state).toBe("running");
     expect(s.get(two.jobId)?.state).toBe("pending");
     hold.resolve();
-    await vi.waitFor(() => { r.tick(); expect(s.get(two.jobId)?.state).toBe("done"); });
+    await vi.waitFor(() => { r.tick(); expect(s.get(one.jobId)?.state).toBe("uncertain"); });
+    expect(s.get(two.jobId)?.state).toBe("cancelled");
+    expect(s.get(two.jobId)?.error).toContain("order-blocked");
   });
 
   it("a terminal part failure cascades later pending parts to cancelled", async () => {
@@ -1623,7 +1628,7 @@ describe("plan 046 PR5 part-chain runner wiring", () => {
     },
   );
 
-  it("a whole-order finish rejection reports finalization, not a chain failure", async () => {
+  it("a failed observation-hold write is reported instead of silently claiming completion", async () => {
     registerProcessor(fakeProcessor({ kind: "upload-part", retryable: false, run: async () => ({ outputs: [], bv: "BVx" }) }));
     const s = env.open();
     s.finish = vi.fn(() => false) as typeof s.finish;
@@ -1632,8 +1637,10 @@ describe("plan 046 PR5 part-chain runner wiring", () => {
     const one = mkPart("p9.mp4", 1);
     s.enqueue(one, allowed());
     r.tick();
-    await vi.waitFor(() => expect(messages.some((m) => m.includes("任务收尾失败"))).toBe(true));
+    await vi.waitFor(() => expect(messages.some((m) => m.includes("observation hold could not be persisted"))).toBe(true));
     expect(messages.some((m) => m.includes("链出失败"))).toBe(false);
+    expect(s.get(one.jobId)?.state).toBe("running");
+    expect(s.list({ kind: PART_KINDS.cleanup })).toHaveLength(0);
   });
 });
 

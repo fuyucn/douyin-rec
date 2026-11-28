@@ -8,7 +8,7 @@ import { existsSync, statfsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import {
   classifyRetryableFailure, freeBytesOf, isSameChild, isUncertainOutcome, listProcessors, PART_KINDS,
-  PART_WORKFLOW_TEMPLATES, probeChild, retryBackoffMs, STUCK_ALERT_MS,
+  probeChild, retryBackoffMs, STUCK_ALERT_MS,
   type ChildFingerprint, type PartCtx, type ProcActiveDTO, type ProcessContext, type Processor,
 } from "@drec/core";
 
@@ -83,7 +83,7 @@ export interface ProcRunnerOpts {
   reconcileMaxMs?: number;
   /** Explicit opt-in after a measured settle window exists; default false. */
   reconcileAllowResend?: boolean;
-  /** Roots for the atomic cleanup successor's contract check (defaults to the data root of the store). */
+  /** Compatibility option for deferred qualified cleanup chaining; no current executor authorizes it. */
   chainAllowedRoots?: readonly string[];
   /** Read-only archive query seam for tests; production may leave undefined. */
   reconcileQuery?: (job: ProcJobRecord) => Promise<"yes" | "no" | "unknown">;
@@ -650,14 +650,15 @@ export class ProcRunner {
         return;
       }
       if (job.kind === PART_KINDS.upload) {
-        const chained = this.finishWithChain(job, { ...res, bv: res.bv });
-        if (!chained.ok) {
-          // Chain failure must not leave a done row without its successor and must not be silent.
-          this.log(`${job.jobId}: ${chained.error}`);
-          const what = chained.chained === false ? "任务收尾失败" : "任务确认后链出失败";
-          this.o.alert(job.owner.taskId, `${job.kind} ${what}: ${chained.error}`);
-          return;
+        const error = "Queued upload result lacks qualified per-part observation; preserve sources for manual review";
+        if (!store.finish(job.jobId, owner, { state: "uncertain", error })) {
+          this.log(`${job.jobId}: observation hold could not be persisted`);
+          this.alertSafely(job, "upload-part: observation hold could not be persisted");
+        } else {
+          this.cascadePartBlocked(job);
+          this.alertSafely(job, `${job.kind}: ${error}`);
         }
+        return;
       } else if (!store.finish(job.jobId, owner, { state: "done", outputs: res.outputs, note: res.note })) {
         this.log(`${job.jobId}: 完成但收尾失败(持有者已换人),忽略`);
         return;
@@ -688,34 +689,6 @@ export class ProcRunner {
   }
 
   // ───────────────────────── 接管 recover ─────────────────────────
-
-  /** Single write path for upload-part success: done + cleanup successor in one transaction. */
-  private finishWithChain(job: ProcJobRecord, res: { outputs: string[]; note?: string; bv?: string; confirmed?: { size: number; mtimeMs: number; ackedBytes: number | null } }): { ok: boolean; error?: string; chained?: boolean } {
-    const finish = { state: "done" as const, outputs: res.outputs, ...(res.note ? { note: res.note } : {}) };
-    const mode: unknown = job.params.partWorkflow;
-    const template = mode === "live-pump" || mode === "rolling" || mode === "whole-order"
-      ? PART_WORKFLOW_TEMPLATES[mode]
-      : null;
-    // Missing/invalid mode and whole-order are deliberately conservative: no successor row.
-    if (!template || template.cleanupAt !== "part-confirmed" || !res.confirmed || !res.bv) {
-      return { ok: this.o.store.finish(job.jobId, this.o.owner, finish), error: "完成但收尾失败(持有者已换人)", chained: false };
-    }
-    const ctx = job.params.ctx as PartCtx | undefined;
-    // ackedBytes null = no readable tcp sample (issue #532). The processor already judged that case
-    // on biliup's explicit success signal, so unknown must not block the chain here; a number below
-    // the size is a real short transfer and still refuses it.
-    if (!ctx || res.confirmed.size !== ctx.fp.size || res.confirmed.mtimeMs !== ctx.fp.mtimeMs
-      || (res.confirmed.ackedBytes !== null && res.confirmed.ackedBytes < res.confirmed.size) || !res.bv) {
-      return { ok: false, error: "确认证据不足,拒绝链出清理" };
-    }
-    const current = this.o.store.get(job.jobId);
-    const attempts = current?.attempts ?? job.attempts;
-    const r = this.o.store.completeAndChain(job.jobId, this.o.owner, finish, {
-      logicalKey: job.logicalKey, generation: job.generation,
-      ctx: { ...ctx, bv: res.bv }, owner: job.owner,
-    }, { allowedRoots: this.o.chainAllowedRoots ?? [dirname(dirname(this.o.store.dbPath))], attempts });
-    return r.ok ? { ok: true, chained: true } : { ok: false, error: r.error, chained: true };
-  }
 
   /** 刚取得租约:对该 kind 非本进程在跑的 running 行逐个 `recover()`(只碰该行列出的路径)。 */
   private async recoverKind(p: Processor): Promise<void> {

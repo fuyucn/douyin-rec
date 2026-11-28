@@ -1,6 +1,6 @@
 // plan 046 PR5 prelude: runner chains cleanup-part only from a confirmed upload-part success.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { existsSync, statSync } from "node:fs";
+import { existsSync, linkSync, readFileSync, statSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import {
   PART_KINDS, jobIdOf, registerProcessor, _resetProcessors, type PartCtx, type Processor,
@@ -66,56 +66,85 @@ const proc = (over: Partial<Processor> = {}): Processor => ({
 });
 
 describe("upload-part runner chain", () => {
-  it("rolling: done + exactly one cleanup successor in one transaction, ctx bv from confirmed row", async () => {
+  it("rolling ACK holds the original archive and sources without chaining, replay or successor execution", async () => {
     const file = env.file("a_000.ts");
+    const alias = file + ".upload";
+    linkSync(file, alias);
+    const before = [file, alias].map(path => ({ bytes: readFileSync(path), stat: statSync(path) }));
     const c = ctxOf(file);
-    registerProcessor(proc({ run: async () => ({ ...confirmed("CONFIRMED"), confirmed: { size: c.fp.size, mtimeMs: c.fp.mtimeMs, ackedBytes: c.fp.size } }) }));
+    const run = vi.fn(async () => ({ ...confirmed("CONFIRMED"), confirmed: { size: c.fp.size, mtimeMs: c.fp.mtimeMs, ackedBytes: c.fp.size } }));
+    registerProcessor(proc({ run }));
     const r = mkRunner();
     const s = env.open();
     const job = partJob(file, "rolling");
     const id = s.enqueue(job, allowed()).jobId;
+    const later = partJob(env.file("a_001.ts"), "rolling", "same-broadcast:part-2", "same-broadcast", 2);
+    const laterId = s.enqueue(later, allowed()).jobId;
     s.acquireLease(PART_KINDS.upload, "A", { pid: process.pid });
     r.tick();
-    await vi.waitFor(() => expect(s.get(id)?.state).toBe("done"));
+    await vi.waitFor(() => expect(s.get(id)?.state).toBe("uncertain"));
+    expect(s.get(id)?.bv).toBe("CONFIRMED");
+    expect(s.get(id)?.error).toContain("qualified per-part observation");
+    expect(s.get(laterId)?.state).toBe("cancelled");
+    expect(s.get(laterId)?.error).toContain("order-blocked");
     const cleanupId = jobIdOf(PART_KINDS.cleanup, job.logicalKey, 1);
-    expect(s.get(cleanupId)).toMatchObject({ kind: PART_KINDS.cleanup, state: "pending" });
-    expect((s.get(cleanupId)?.params.ctx as PartCtx).bv).toBe("CONFIRMED");
-    expect(s.list({ kind: PART_KINDS.cleanup })).toHaveLength(1);
+    expect(s.get(cleanupId)).toBeNull();
+    expect(s.list({ kind: PART_KINDS.cleanup })).toHaveLength(0);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(alerts.some(message => message.includes("qualified per-part observation"))).toBe(true);
+    r.tick();
+    await r.stop();
+    const reopened = env.open();
+    const restarted = mkRunner({ store: reopened });
+    restarted.tick();
+    await Promise.resolve();
+    expect(reopened.get(id)).toMatchObject({ state: "uncertain", bv: "CONFIRMED" });
+    expect(reopened.get(laterId)?.state).toBe("cancelled");
+    expect(reopened.get(laterId)?.error).toContain("order-blocked");
+    expect(reopened.list({ kind: PART_KINDS.cleanup })).toHaveLength(0);
+    expect(run).toHaveBeenCalledTimes(1);
+    for (const [index, path] of [file, alias].entries()) {
+      expect(readFileSync(path)).toEqual(before[index]!.bytes);
+      const stat = statSync(path);
+      expect([stat.ino, stat.dev, stat.nlink, stat.mtimeMs]).toEqual([
+        before[index]!.stat.ino, before[index]!.stat.dev, before[index]!.stat.nlink, before[index]!.stat.mtimeMs,
+      ]);
+    }
   });
 
-  it("whole-order / missing mode do NOT chain, but still finish done (conservative default)", async () => {
+  it.each(["live-pump", "whole-order", undefined])("workflow %s cannot treat an ordinary ACK as completion", async (mode) => {
     const file = env.file("a_000.ts");
     const c = ctxOf(file);
-    registerProcessor(proc({ run: async () => ({ ...confirmed("CONFIRMED"), confirmed: { size: c.fp.size, mtimeMs: c.fp.mtimeMs, ackedBytes: c.fp.size } }) }));
+    const run = vi.fn(async () => ({ ...confirmed("CONFIRMED"), confirmed: { size: c.fp.size, mtimeMs: c.fp.mtimeMs, ackedBytes: c.fp.size } }));
+    registerProcessor(proc({ run }));
     const r = mkRunner();
     const s = env.open();
-    const [a, b] = ["whole-order", undefined].map((mode, i) => {
-      const key = "same-broadcast:part-" + String(i + 1);
-      return s.enqueue(partJob(file, mode, key, "order-" + String(i + 1), 1), allowed()).jobId;
-    });
+    const id = s.enqueue(partJob(file, mode), allowed()).jobId;
     s.acquireLease(PART_KINDS.upload, "A", { pid: process.pid });
     r.tick();
-    await vi.waitFor(() => { r.tick(); expect(s.get(a)?.state).toBe("done"); expect(s.get(b)?.state).toBe("done"); });
+    await vi.waitFor(() => expect(s.get(id)?.state).toBe("uncertain"));
+    expect(s.get(id)?.bv).toBe("CONFIRMED");
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(existsSync(file)).toBe(true);
     expect(s.list({ kind: PART_KINDS.cleanup })).toHaveLength(0);
   });
 
-  it("chain transaction failure rolls back: row stays running, no done-without-successor", async () => {
+  it("a processor ACK cannot reach the chain transaction", async () => {
     const file = env.file("a_000.ts");
     const c = ctxOf(file);
     const injected = new Error("injected chain insert failure");
     const store = env.open();
-    const original = store.completeAndChain.bind(store);
-    vi.spyOn(store, "completeAndChain").mockImplementation(() => ({ ok: false, error: injected.message }));
+    const completeAndChain = vi.spyOn(store, "completeAndChain").mockImplementation(() => { throw injected; });
     registerProcessor(proc({ run: async () => ({ ...confirmed("CONFIRMED"), confirmed: { size: c.fp.size, mtimeMs: c.fp.mtimeMs, ackedBytes: c.fp.size } }) }));
     const r = mkRunner({ store });
     const job = partJob(file, "rolling");
     const id = store.enqueue(job, allowed()).jobId;
     store.acquireLease(PART_KINDS.upload, "A", { pid: process.pid });
     r.tick();
-    await vi.waitFor(() => expect(alerts.some((m) => m.includes("链出失败"))).toBe(true));
-    expect(store.get(id)?.state).toBe("running");
+    await vi.waitFor(() => expect(alerts.some((m) => m.includes("qualified per-part observation"))).toBe(true));
+    expect(store.get(id)).toMatchObject({ state: "uncertain", bv: "CONFIRMED" });
     expect(store.list({ kind: PART_KINDS.cleanup })).toHaveLength(0);
-    expect(original).toBeTypeOf("function");
+    expect(completeAndChain).not.toHaveBeenCalled();
   });
 
   it("no confirmation evidence means no chain (the source cannot be deleted by an unconfirmed upload)", async () => {
@@ -127,11 +156,12 @@ describe("upload-part runner chain", () => {
     const id = s.enqueue(job, allowed()).jobId;
     s.acquireLease(PART_KINDS.upload, "A", { pid: process.pid });
     r.tick();
-    await vi.waitFor(() => expect(s.get(id)?.state).toBe("done"));
+    await vi.waitFor(() => expect(s.get(id)?.state).toBe("uncertain"));
+    expect(existsSync(file)).toBe(true);
     expect(s.list({ kind: PART_KINDS.cleanup })).toHaveLength(0);
   });
 
-  it("unsampled confirmation (ackedBytes null) still chains: unknown never blocks the cleanup (issue #532)", async () => {
+  it("unsampled byte progress cannot authorize completion or cleanup", async () => {
     const file = env.file("a_000.ts");
     const c = ctxOf(file);
     registerProcessor(proc({ run: async () => ({ outputs: [], bv: "CONFIRMED", confirmed: { size: c.fp.size, mtimeMs: c.fp.mtimeMs, ackedBytes: null } }) }));
@@ -141,8 +171,26 @@ describe("upload-part runner chain", () => {
     const id = s.enqueue(job, allowed()).jobId;
     s.acquireLease(PART_KINDS.upload, "A", { pid: process.pid });
     r.tick();
-    await vi.waitFor(() => expect(s.get(id)?.state).toBe("done"));
-    expect(s.list({ kind: PART_KINDS.cleanup })).toHaveLength(1);
+    await vi.waitFor(() => expect(s.get(id)?.state).toBe("uncertain"));
+    expect(s.list({ kind: PART_KINDS.cleanup })).toHaveLength(0);
+    expect(existsSync(file)).toBe(true);
+  });
+
+  it("local byte evidence without an archive cannot manufacture completion", async () => {
+    const file = env.file("a_000.ts");
+    const source = statSync(file);
+    const run = vi.fn(async () => ({ outputs: [], confirmed: { size: source.size, mtimeMs: source.mtimeMs, ackedBytes: source.size } }));
+    registerProcessor(proc({ run }));
+    const runner = mkRunner();
+    const store = env.open();
+    const id = store.enqueue(partJob(file, "rolling"), allowed()).jobId;
+    store.acquireLease(PART_KINDS.upload, "A", { pid: process.pid });
+    runner.tick();
+    await vi.waitFor(() => expect(store.get(id)?.state).toBe("uncertain"));
+    expect(store.get(id)?.bv).toBeFalsy();
+    expect(store.list({ kind: PART_KINDS.cleanup })).toHaveLength(0);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(existsSync(file)).toBe(true);
   });
 
   it("stale fp or too few acked bytes means no chain (even if the row has a bv)", async () => {
@@ -162,15 +210,15 @@ describe("upload-part runner chain", () => {
       const id = s.enqueue(partJob(file, "rolling", key, "order-bad-" + String(i), 1), allowed()).jobId;
       s.acquireLease(PART_KINDS.upload, "A", { pid: process.pid });
       r.tick();
-      await vi.waitFor(() => expect(alerts.some((m) => m.includes("确认证据不足"))).toBe(true));
-      expect(s.get(id)?.state).toBe("running");
+      await vi.waitFor(() => expect(alerts.some((m) => m.includes("qualified per-part observation"))).toBe(true));
+      expect(s.get(id)?.state).toBe("uncertain");
       expect(s.list({ kind: PART_KINDS.cleanup })).toHaveLength(0);
       alerts.length = 0;
       await r.stop();
     }
   });
 
-  it("a stale attempts snapshot still chains after re-entry (fresh row CAS)", async () => {
+  it("a changed attempts counter cannot upgrade an ACK to cleanup authority", async () => {
     const file = env.file("a_000.ts");
     const c = ctxOf(file);
     const s = env.open();
@@ -187,8 +235,8 @@ describe("upload-part runner chain", () => {
     const id = s.enqueue(partJob(file, "rolling"), allowed()).jobId;
     s.acquireLease(PART_KINDS.upload, "A", { pid: process.pid });
     r.tick();
-    await vi.waitFor(() => expect(s.get(id)?.state).toBe("done"));
-    expect(s.list({ kind: PART_KINDS.cleanup })).toHaveLength(1);
+    await vi.waitFor(() => expect(s.get(id)?.state).toBe("uncertain"));
+    expect(s.list({ kind: PART_KINDS.cleanup })).toHaveLength(0);
     expect(bump).toHaveBeenCalledTimes(1);
   });
 
@@ -213,8 +261,8 @@ describe("upload-part runner chain", () => {
     phase = "ok";
     for (const rr of runners) rr.heartbeat();
     await advanceRetryClock(5 * 60_000);
-    await vi.waitFor(() => { r.tick(); expect(run).toHaveBeenCalledTimes(2); expect(s.get(id)?.state).toBe("done"); });
-    expect(s.list({ kind: PART_KINDS.cleanup })).toHaveLength(1);
+    await vi.waitFor(() => { r.tick(); expect(run).toHaveBeenCalledTimes(2); expect(s.get(id)?.state).toBe("uncertain"); });
+    expect(s.list({ kind: PART_KINDS.cleanup })).toHaveLength(0);
     expect(run).toHaveBeenCalledTimes(2);
     expect(existsSync(upFile)).toBe(true);
   });
@@ -237,7 +285,7 @@ describe("upload-part runner chain", () => {
     const r = mkRunner();
     s.acquireLease(PART_KINDS.upload, "A", { pid: process.pid });
     r.tick();
-    await vi.waitFor(() => expect(s.get(id2)?.state).toBe("done"));
+    await vi.waitFor(() => expect(s.get(id2)?.state).toBe("uncertain"));
     expect(seenBv).toEqual([undefined]); // no confirmed predecessor => create, not a thrown failure
     expect(s.get(id2)?.bv).toBe("NEWDRAFT01");
   });
@@ -286,7 +334,7 @@ describe("upload-part runner chain", () => {
     const r = mkRunner();
     s.acquireLease(PART_KINDS.upload, "A", { pid: process.pid });
     r.tick();
-    await vi.waitFor(() => expect(s.get(id2)?.state).toBe("done"));
+    await vi.waitFor(() => expect(s.get(id2)?.state).toBe("uncertain"));
     expect(s.get(id2)?.bv).toBe("NEWDRAFT02");
   });
 
