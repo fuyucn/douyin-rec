@@ -15,15 +15,18 @@
 
 ## 进行中
 
-T-251 latest source checkpoint: da7d0691 is pushed, version 0.0.411. Legacy
-live-pump import, execution, confirmation and startup shortcuts are quarantined;
-native-observed rollover positives and the finalizing phase remain covered.
-Source CI for da7d0691 passed 5,823 tests, 0 failed and 48 skipped across 390 files;
-bundle, web build/typecheck, CSS and browser gates also passed. The earlier
-16-failure source CI remains a historical failure. Root/integration typecheck,
-architecture, bundle, privacy and independent narrow static reviews passed.
-Generic old-done import/repair, rolling/replay/cursor, qualified observation and
-the master receipt seam remain incomplete. No feature checkbox or issue is closed.
+T-251 latest source checkpoint: 14ff4491 is pushed, version 0.0.414. Legacy
+confirmed imports are refused without repairing cleanup or changing history;
+loaded rolling delivery facts hold the whole order before recovery or enqueue.
+Late admission holds preserve the original sidecar instead of inventing ambiguity;
+the existing fresh-session success and no-request slot-wait cases remain covered.
+Source CI for 14ff4491 passed 5,863 tests, 0 failed and 48 skipped across 390 files;
+bundle, web build/typecheck, CSS and browser gates also passed. Earlier failed
+source runs remain failed. Root/expanded-test typechecks, architecture, bundle,
+privacy and independent narrow static reviews passed. Generic old-done receipts,
+queued rolling/whole-order execution, fresh confirmation/cursor/replay, complete
+identity, durable nonblocking observation and master receipts remain incomplete.
+No feature checkbox or issue is closed.
 This is development progress only, not completion, release or deployment.
 
 - [~] **T-251 提交证据与逐P清理安全闸（issue [#755](https://github.com/fuyucn/douyin-rec/issues/755)，plan [059](plans/059_upload_submission_proof.md)，2026-11-27）** — **做什么**:禁止 rolling/直播直传/恢复路径用数量、空查询或普通 ACK 推断未提交或本P已完成；持久区分 accepted 与 observed，只有同稿同P正向证据才能清理源文件。**为什么**:响应丢失、读回延迟或其他P先到达时，旧路径可能重复投稿或删除仍需恢复的源。**验收**:未知不重发、不清 intent、不假确认；accepted 跨重启保留且不重发；无稳定P身份的旧 target 保源待核验；所有 cleanup 入口检查同一 proof；新增四路故障回归并通过全量门禁。**不做**:不新增数据库/队列/跨机租约，不改 #752 已批准的明确限流回队，不做直播磁盘产品决策或强制停止协议。

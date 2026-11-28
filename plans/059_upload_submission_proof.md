@@ -749,6 +749,47 @@ runs no tests and changes no runtime files.
 - No full-feature checkbox or issue is closed. No real upload, merge,
   deployment, release, activation or new persistent store was performed.
 
+### 2026-11-28: legacy confirmed import and rolling admission checkpoint
+
+- Source checkpoints 010e6408, 2dab881b and 14ff4491 are pushed and remote-verified;
+  the final correction is version 0.0.414. This is a development increment only.
+- Generic legacy confirmed import now refuses before inserting done, repairing a
+  cleanup successor or updating an old row, target state, cursor or timestamp.
+  The rolling adapter returns blocked before reading source files or opening the
+  queue database; blocked is not counted as queued or terminal success.
+- A loaded rolling order with legacy archive, intent, confirmed, ambiguity,
+  queue or inheritance facts holds before recovery, counting, import, key/sequence
+  allocation or enqueue callbacks. Same-broadcast predecessors cannot be adopted,
+  including queue-off and marker-only cases. Original intent, archive, sequence
+  and recorder ownership facts survive refresh/merge and close attempts.
+- Locked read-only refresh and the first-intent writer lock cover durable changes
+  during admission. Missing or corrupt loaded sidecars hold instead of being
+  recreated as fresh. Only the first successfully durable own intent ends the
+  historical-sidecar classification; ordinary fresh-session success stays covered.
+- The first source CI failed with 5,859 passes, three failures and 48 skips.
+  Review found one genuine own-intent regression and two obsolete legacy-intent
+  assertions. The next source CI failed with 5,858 passes, five failures and
+  48 skips: four real-timer test harness regressions and one late-admission bug.
+  These failed runs remain failed. The harness now restores its injected no-op
+  sleep with the correct type, without changing production timers or timeouts.
+- Self-review finding and fix: a slot-wait refresh could refuse before any request
+  but then enter the generic uncertain-upload catch and rewrite legacy history.
+  A dedicated pre-submit admission outcome now stops without synthetic ambiguity
+  or persistence. The injection test retains byte equality, zero requests/counts/
+  deletions, source/owner preservation, repeated flush/close and slot-release checks.
+- Exact source CI for 14ff4491 passed 5,863 tests, zero failures and 48 skips
+  across 390 files in 127.43 seconds. Root typecheck, bundle, web typecheck/build,
+  CSS and browser gates passed. Local root/expanded-test typechecks, architecture,
+  whitespace and privacy checks plus independent narrow source/QA reviews passed.
+  Supported source metrics report no violations; TypeScript function-size and
+  nesting metrics remain unmeasured. The ignored bundle was rebuilt from the
+  source commit as 0.0.414-87ebbc. No local Vitest was launched for this increment.
+- Generic old-done completion receipts, queued rolling/whole-order execution,
+  fresh rolling confirmation/cursor/replay, complete identity, durable nonblocking
+  observation, typed master receipts and compatibility/activation remain open.
+  No real upload, merge, deployment, release, activation or new store occurred;
+  no full-feature checkbox or issue is closed.
+
 ## Out of scope
 
 - No production spool=none enablement, disk-watermark product decision, or
