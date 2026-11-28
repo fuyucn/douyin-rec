@@ -888,10 +888,9 @@ export class ProcQueueStore {
 
   /**
    * Finish the current running upload row and insert its deterministic cleanup successor in one
-   * transaction. Crash re-entry is read-only idempotent and needs NO valid lease: done + successor
-   * in the same database is itself the proof of completion, while done without the successor is
-   * rejected so a chain step can never be silently lost. The successor ctx is rebuilt with the
-   * confirmed upload row's bv as the single truth; a caller-supplied bv is overwritten.
+   * transaction. Re-entry into historical done rows refuses without changing either row: a done
+   * row and cleanup successor do not establish qualified per-part observation. For a running
+   * predecessor, the successor ctx uses the upload row's bv, overwriting a caller-supplied bv.
    */
   completeAndChain(
     jobId: string,
@@ -913,8 +912,9 @@ export class ProcQueueStore {
       const successor = this.get(nextJobId);
       if (!row) return { ok: false, error: "unknown job" };
       if (row.state === "done") {
-        // 只读幂等回执(P1):崩溃重入时租约多半已过期,done+下一行同时在库即为完成证明,不再查租约。
-        return successor ? { ok: true, nextJobId, chained: false } : { ok: false, error: "done without successor" };
+        return { ok: false, error: successor
+          ? "Historical done and successor lack qualified per-part observation; preserve history for manual review"
+          : "done without successor" };
       }
       if (row.state !== "running") return { ok: false, error: "job is not running or done" };
       if (row.claimedBy !== owner) return { ok: false, error: "lease owner mismatch" };
