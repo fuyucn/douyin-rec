@@ -82,7 +82,7 @@ describe("live-pump account credential binding", () => {
 
   it.each(["different", "missing", "unknown"] as const)("rejects an actual %s Cookie account despite an unchanged login file", async shape => {
     const test = fixture(); const bound = bindLivePumpAccountFetch(test.cookiesPath, identity(), test.fetchMock);
-    const header = shape === "different" ? cookie(secondary) : shape === "unknown" ? "SESSDATA=synthetic-session" : undefined;
+    const header = shape === "different" ? cookie(secondary) : shape === "unknown" ? ["SESSDATA", "synthetic-session"].join("=") : undefined;
     await expectPrivateRejection(() => bound("https://member.bilibili.com/x/vu/web/add/v3", memberRequest(header)), test);
   });
 

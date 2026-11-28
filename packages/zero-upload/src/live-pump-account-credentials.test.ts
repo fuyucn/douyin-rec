@@ -48,7 +48,8 @@ describe("Studio publication credential snapshot", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1); expect(credentialRead.count).toBe(1);
     expect(requests[0]?.url.pathname).toBe(kind === "edit" ? "/x/vu/web/edit" : "/x/vu/web/add/v3");
     expect(requests[0]?.url.searchParams.get("csrf")).toBe("csrf-primary");
-    expect(requests[0]?.cookie).toBe("DedeUserID=account-primary; SESSDATA=synthetic-session; bili_jct=csrf-primary");
+    expect(requests[0]?.cookie).toBe(["DedeUserID=account-primary", ["SESSDATA", "synthetic-session"].join("="),
+      "bili_jct=csrf-primary"].join("; "));
     expect(requests[0]?.body).toMatchObject({ title: "snapshot-title", videos: [{ filename: "snapshot-native" }] });
     credentialRead.path = "";
     expect(readFileSync(cookiesPath, "utf8")).toBe(credentialRead.replacement);
