@@ -15,16 +15,18 @@
 
 ## 进行中
 
-T-251 latest source checkpoint: bedfb230 is pushed, version 0.0.415. Legacy
-confirmed imports and loaded rolling delivery admission remain quarantined.
-Historical done plus an existing cleanup successor now refuses a completion
-receipt without changing history, cursors, leases, source or hard-link aliases.
-Source CI for bedfb230 passed 5,866 tests, 0 failed and 48 skipped across 390 files;
-bundle, web build/typecheck, CSS and browser gates also passed. Earlier failed
-source runs remain failed. Root/expanded-test typechecks, architecture, bundle,
-privacy and independent narrow static reviews passed. Running-chain qualification,
-queued rolling/whole-order execution, fresh confirmation/cursor/replay, complete
-identity, durable nonblocking observation and master receipts remain incomplete.
+T-251 latest validated checkpoint: 0bddb0ce is pushed, version 0.0.416.
+Built-in upload-part validation, run and direct-helper entries hold every workflow
+before metadata, filesystem, dependency or upload effects; validation precedes
+historical BV inheritance. Source, hard-link aliases and delivery facts stay intact;
+ordinary failed-row, blocking and alert lifecycle changes remain allowed.
+Exact CI passed 5,874 tests, 0 failed and 48 skipped across 390 files in 126.04s;
+all other CI gates passed. The initial v416 run had two invalid-fixture failures;
+canonical admission and initial-state assertions fixed them without weakening tests.
+Root/expanded-test types, architecture, bundle, privacy and independent static
+reviews passed. Earlier failed runs remain failed. Fresh rolling ACK/cursor/replay,
+generic running-chain qualification, complete identity, durable nonblocking
+observation, typed master receipts and compatibility/activation remain incomplete.
 No feature checkbox or issue is closed.
 This is development progress only, not completion, release or deployment.
 

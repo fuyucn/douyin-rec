@@ -815,6 +815,41 @@ runs no tests and changes no runtime files.
   open. No full-feature checkbox or issue is closed; no real upload, merge,
   release, deployment, activation or new persistent store occurred.
 
+### 2026-11-28: built-in queued executor containment
+
+- Runtime source 127d0abf and regression fixture correction 0bddb0ce are pushed
+  and remote-verified, version 0.0.416. Every built-in upload-part validate, run
+  and exported direct-helper entry refuses before shape, metadata, filesystem,
+  dependency or supervisor access for rolling, whole-order, live-pump and
+  missing/invalid workflows. Recovery remains uncertain; public registration,
+  injection contracts and the pure workflow policy helper remain available.
+- Runner validation now precedes in-memory historical BV inheritance. Tests
+  cover done and missing predecessors with database reopen, unchanged archive
+  facts/history and source/hard-link identity, zero inheritance/run/cleanup and
+  no automatic retry. Five workflow cases plus an unreadable-argument case
+  cover all built-in execution entries. Producer metadata assertions and generic
+  processor, watchdog and #752 retry positive coverage remain intact.
+- The initial v416 full CI failed with 5,872 passes, two failures and 48 skips.
+  Both new runner fixtures used a noncanonical sidecar and never entered the
+  queue. The correction uses the canonical path and explicitly asserts admission
+  and initial durable facts, retaining all preservation and zero-effect checks.
+  The failed run remains failed; no extra skips or timeouts were introduced.
+- Exact 0bddb0ce full CI passed 5,874 tests, zero failures and 48 skips across
+  390 files in 126.04 seconds. Every other CI gate passed. Root/expanded-test
+  typechecks, architecture, whitespace, privacy, bundle and independent frozen
+  source/test static reviews passed. The ignored bundle is 0.0.416-c109c3.
+  Supported source metrics pass; TypeScript function-size/nesting are unmeasured.
+  No local Vitest was launched. Refusal permits normal failed/blocked/alert
+  lifecycle changes; it does not mean the queue is wholly read-only.
+- Self-review confirmed a separate, still-open fresh rolling defect: ordinary
+  create/append returns can become confirmed and clear their own intent before
+  deletion. The loaded-history fence does not protect a process's own fresh ACK.
+  This is the next bounded implementation, not a closed acceptance criterion.
+  Generic running-chain qualification, complete identity, durable nonblocking
+  observation, typed master receipts and compatibility/activation also remain
+  open. No feature checkbox or issue is closed; no real upload, new persistent
+  store, merge, release, deployment or activation occurred.
+
 ## Out of scope
 
 - No production spool=none enablement, disk-watermark product decision, or
