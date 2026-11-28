@@ -1476,6 +1476,49 @@ describe("plan 046 PR5 part-chain runner wiring", () => {
     return job;
   };
 
+  it.each(["done", "rerun"] as const)("unqualified upload recovery=%s preserves the archive and sources without completion or replay", async (outcome) => {
+    const store = env.open();
+    const first = mkPart("recover-first.mp4", 1);
+    const later = mkPart("recover-later.mp4", 2);
+    const source = first.inputs[0]!;
+    const alias = source + ".upload";
+    linkSync(source, alias);
+    const original = statSync(source);
+    expect(store.enqueue(first, allowed()).jobId).toBe(first.jobId);
+    expect(store.enqueue(later, allowed()).jobId).toBe(later.jobId);
+    expect(store.acquireLease(PART_KINDS.upload, "old-owner", { pid: process.pid }).acquired).toBe(true);
+    expect(store.claim({ kinds: [PART_KINDS.upload], owner: "old-owner" })?.jobId).toBe(first.jobId);
+    expect(store.setBv(first.jobId, "KNOWN-ARCHIVE")).toBe(true);
+    expect(store.releaseLease(PART_KINDS.upload, "old-owner")).toBe(true);
+    const run = vi.fn(async () => ({ outputs: [] }));
+    const recover = vi.fn(async () => outcome);
+    registerProcessor(fakeProcessor({ kind: PART_KINDS.upload, retryable: false, run, recover }));
+    const runner = mkRunner("A");
+    runner.tick();
+    await vi.waitFor(() => expect(store.get(first.jobId)?.state).toBe("uncertain"));
+    expect(store.get(first.jobId)?.bv).toBe("KNOWN-ARCHIVE");
+    expect(store.get(first.jobId)?.error).toContain("qualified per-part observation");
+    expect(store.get(later.jobId)?.state).toBe("cancelled");
+    expect(store.get(later.jobId)?.error).toContain("order-blocked");
+    expect(store.list({ kind: PART_KINDS.cleanup })).toHaveLength(0);
+    expect(recover).toHaveBeenCalledTimes(1);
+    expect(run).not.toHaveBeenCalled();
+    await runner.stop();
+    const reopened = env.open();
+    mkRunner("B", { store: reopened }).tick();
+    await Promise.resolve();
+    expect(reopened.get(first.jobId)).toMatchObject({ state: "uncertain", bv: "KNOWN-ARCHIVE" });
+    expect(recover).toHaveBeenCalledTimes(1);
+    expect(run).not.toHaveBeenCalled();
+    for (const path of [source, alias]) {
+      expect(readFileSync(path, "utf8")).toBe("x");
+      const current = statSync(path);
+      expect([current.ino, current.dev, current.nlink, current.mtimeMs]).toEqual([
+        original.ino, original.dev, original.nlink, original.mtimeMs,
+      ]);
+    }
+  });
+
   it("a fresh ACK retains its archive but cannot release seq=2 as an append", async () => {
     const seen: Array<{ index: number; bv?: string }> = [];
     registerProcessor(fakeProcessor({

@@ -732,6 +732,10 @@ export class ProcRunner {
         why = `recover 异常: ${e instanceof Error ? e.message : String(e)}`;
       }
     }
+    if (row.kind === PART_KINDS.upload) {
+      outcome = "uncertain";
+      why = "Queued upload recovery lacks qualified per-part observation; preserve sources for manual review";
+    }
     if (!this.leaseOk(p.kind)) return false; // recover 期间失租,不再写
     // 以快照行 attempts 做代际 CAS:行已被重新认领(新一轮在跑)则拒写,不打回、不告警、不记 recover 落点。
     if (!store.settleOrphan(row.jobId, owner, outcome, { error: why, allowSelf, attempts: row.attempts })) {
@@ -739,6 +743,7 @@ export class ProcRunner {
       return true;
     }
     if (outcome === "uncertain") {
+      this.cascadePartBlocked(row);
       this.o.alert(row.owner.taskId, `${row.kind} 任务上次执行被中断且无法判定结果(${why}),需人工确认: ${row.jobId}`);
     }
     this.log(`${row.jobId}: 接管 recover → ${outcome}`);
