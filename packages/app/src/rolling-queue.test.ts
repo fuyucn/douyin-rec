@@ -241,19 +241,40 @@ describe("rolling queue mode (方案 A)", () => {
     expect(up).not.toHaveBeenCalled();
   });
 
-  it("legacy path (switch off) still uploads and deletes exactly as before", async () => {
+  it("legacy path (switch off) sends once but an ACK never confirms or deletes sources", async () => {
     const paths = segs(2);
     const up = vi.fn(async () => FAKE_BV2);
+    const append = vi.fn(async () => {});
+    const count = vi.fn(async () => 99);
     const remove = vi.fn(() => true);
-    const u = new RollingUploader({
+    const options = {
       room, uploadMeta, minSegmentSec: 0, now: () => NOW_MS, gate: { run: async (_k: string, fn: () => Promise<unknown>) => fn() } as never,
-      upload: fakeUploadTarget({ uploadPlain: up as never, appendGroup: (async () => { })}) as never, removeFile: remove,
-    });
+      upload: fakeUploadTarget({ uploadPlain: up, appendGroup: append }), countPartsRaw: count, removeFile: remove,
+    };
+    const u = new RollingUploader(options);
     paths.forEach((p) => u.noteSegment(p));
     const r = await u.flush({ recordingActive: false });
-    expect(r.uploaded).toEqual([0, 1]);
-    expect(remove).toHaveBeenCalledTimes(2);
+    expect(r).toEqual({ uploaded: [], deleted: [], ambiguous: [] });
     expect(up).toHaveBeenCalledTimes(1);
+    expect(up).toHaveBeenCalledWith(expect.objectContaining({ video: paths[0] }));
+    expect(u.confirmedIndices).toEqual([]);
+    expect(readSidecar()).toMatchObject({
+      bv: FAKE_BV2, confirmed: [], accepted: { index: 0, kind: "create" }, uploading: { index: 0, kind: "create" },
+    });
+    const acceptedBytes = readFileSync(sidecar(), "utf-8");
+    for (const recordingActive of [true, false]) {
+      expect(await u.flush({ recordingActive })).toEqual({ uploaded: [], deleted: [], ambiguous: [] });
+    }
+    const restarted = new RollingUploader(options);
+    paths.forEach(file => restarted.noteSegment(file));
+    expect(await restarted.flush({ recordingActive: false })).toEqual({ uploaded: [], deleted: [], ambiguous: [] });
+    expect(restarted.confirmedIndices).toEqual([]);
+    expect(readFileSync(sidecar(), "utf-8")).toBe(acceptedBytes);
+    expect(up).toHaveBeenCalledTimes(1);
+    expect(append).not.toHaveBeenCalled();
+    expect(count).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    paths.forEach(file => expect(readFileSync(file, "utf-8")).toBe("abcdefgh"));
   });
 });
 
@@ -1134,20 +1155,43 @@ describe("rework addenda 5-7", () => {
     expect(notes.join(" ")).toContain("manual review");
   });
 
-  it("R2: the same switch-off without any queue rows keeps the legacy upload path", async () => {
+  it("R2: switch-off without queue rows sends once but retains accepted intent and sources", async () => {
     const paths = segs(2);
     const up = vi.fn(async () => FAKE_BV3);
+    const append = vi.fn(async () => {});
+    const count = vi.fn(async () => 99);
     const remove = vi.fn(() => true);
-    const u = new RollingUploader({
+    expect(queueOrderHasRows(orderKeyOf())).toBe(false);
+    const options = {
       room, uploadMeta, minSegmentSec: 0, now: () => NOW_MS,
       gate: { run: async (_k: string, fn: () => Promise<unknown>) => fn() } as never,
-      upload: fakeUploadTarget({ uploadPlain: up as never, appendGroup: (async () => { })}) as never, removeFile: remove,
-      queueOrderHasRows,
-    });
+      upload: fakeUploadTarget({ uploadPlain: up, appendGroup: append }), countPartsRaw: count, removeFile: remove, queueOrderHasRows,
+    };
+    const u = new RollingUploader(options);
     paths.forEach((p) => u.noteSegment(p));
     const r = await u.flush({ recordingActive: false });
-    expect(r.uploaded).toEqual([0, 1]);
-    expect(remove).toHaveBeenCalledTimes(2);
+    expect(r).toEqual({ uploaded: [], deleted: [], ambiguous: [] });
+    expect(up).toHaveBeenCalledTimes(1);
+    expect(up).toHaveBeenCalledWith(expect.objectContaining({ video: paths[0] }));
+    expect(u.confirmedIndices).toEqual([]);
+    expect(readSidecar()).toMatchObject({
+      bv: FAKE_BV3, confirmed: [], accepted: { index: 0, kind: "create" }, uploading: { index: 0, kind: "create" },
+    });
+    const acceptedBytes = readFileSync(sidecar(), "utf-8");
+    for (const recordingActive of [true, false]) {
+      expect(await u.flush({ recordingActive })).toEqual({ uploaded: [], deleted: [], ambiguous: [] });
+    }
+    const restarted = new RollingUploader(options);
+    paths.forEach(file => restarted.noteSegment(file));
+    expect(await restarted.flush({ recordingActive: false })).toEqual({ uploaded: [], deleted: [], ambiguous: [] });
+    expect(restarted.confirmedIndices).toEqual([]);
+    expect(readFileSync(sidecar(), "utf-8")).toBe(acceptedBytes);
+    expect(up).toHaveBeenCalledTimes(1);
+    expect(append).not.toHaveBeenCalled();
+    expect(count).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    expect(queueOrderHasRows(orderKeyOf())).toBe(false);
+    paths.forEach(file => expect(readFileSync(file, "utf-8")).toBe("abcdefgh"));
   });
 
   it("R3: a queue-mode predecessor blocks the legacy path too (same broadcast, other session)", async () => {

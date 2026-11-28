@@ -625,7 +625,7 @@ export class RollingUploader {
         if (!disk && (this.loadedExistingSidecar || base.uploading || base.accepted !== undefined)) {
           throw new Error("Durable submission sidecar is unavailable; preserve source and history for manual review");
         }
-        if (disk && hasLegacyDeliveryFacts(disk) && !hasLegacyDeliveryFacts(base)) {
+        if (!this.loadedExistingSidecar && disk && hasLegacyDeliveryFacts(disk) && !hasLegacyDeliveryFacts(base)) {
           throw new Error("Durable submission appeared during capture; preserve source and history for manual review");
         }
         if (freshIntent && disk && hasLegacyDeliveryFacts(disk)) {
