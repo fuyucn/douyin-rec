@@ -1389,6 +1389,73 @@ runs no tests and changes no runtime files.
   and startup refusal gate, actual isolated opt-in, approved observer budget,
   shared-wrapper/master integration and rollout verification remain unfinished.
 
+### 2026-11-28: qualified account-bound reader capability
+
+- Scanner/capability/test b1ead7bd is pushed and remote-SHA verified. The release
+  capability is schema two and advertises only account-bound live-pump schema
+  one with proof-required cleanup. Every part and pending entry must deeply
+  match the top-level known target/account binding. Unbound, partial, mixed or
+  conflicting records hold; this is not blanket historical reader support.
+- The contract version bump is required because the previously distributed
+  scanner ignores unknown qualifier fields. Its exact original bytes reject
+  the actual schema-two capability even on an empty root. The managed installer
+  must pin the new scanner revision and digest, not the earlier scanner bytes.
+- The first qualifier run passed 114 cases and failed two old release-manifest
+  shape assertions. Those assertions now require the complete qualified shape;
+  none were removed. The next run passed 156 and failed three new fixtures:
+  the write helper reintroduced a default pending entry after deletion, and
+  a temporary-directory alias bypassed the old scanner's main-entry comparison.
+  Explicit pending serialization, on-disk absence assertions and canonical
+  executable paths fixed these fixture errors. The old scanner bytes/digest,
+  positive expectations and strict nonempty structured-report checks remain.
+- The final five-suite focused gate passed 159 cases, including 43 new cases,
+  with natural exit zero, no timeout and no owned process remnants. Root and
+  expanded test types, source-aware privacy and whitespace passed. Two
+  synthetic encoded-fixture privacy matches were split without changing bytes
+  or weakening the guard. No production default or activation changed.
+- The historical alias fixture also exposed a real current-scanner defect:
+  starting a file symlink could exit successfully without producing a report.
+  The entrypoint now tries the original absolute path before its canonical
+  fallback. Independent static review caught the preserve-symlinks-main mode
+  before runtime; retaining both comparisons covers that mode as well. Both
+  direct-spawn regressions passed with strict nonempty single-report and
+  source/alias/WAL-retention assertions. The final focused gate passed all 161
+  cases across five files, including 45 new account/entry cases. Earlier tests
+  and the historical scanner bytes remain unchanged.
+- Entrypoint source/test b0ac0d82 is pushed and remote-SHA verified. Its exact
+  full local gate passed 6448 tests, zero failures and 42 existing skips across
+  411 files in 311.27 seconds, with natural exit zero and no owned remnants.
+  All 962 source/test/tool/config/bundle input hashes were unchanged during
+  execution. The earlier runtime-only result was not reused for this revision.
+  Expanded test types, syntax, quality, whitespace and source-aware privacy
+  passed. No new remote CI was launched. Managed replacement/start enforcement,
+  quiescence, actual isolated startup binding and rollout verification remain
+  unfinished; capability qualification alone does not authorize deployment.
+
+### Next managed enforcement increment
+
+- Implement the installer guard and its single read-only old-service inventory
+  helper together, with fixture-driven installer tests. Do not stop at an unused
+  parser or another busy-API check. Use the qualified scanner's immutable
+  revision/digest before replacement and again before startup, independently
+  of force/no-start. A zero exit without the exact structured report is unknown.
+- Capture effective systemd properties before overwriting the environment.
+  The fixed env-file sed reader and concatenated unit text are not effective
+  configuration. Parse only an explicit supported direct-executable grammar;
+  wrappers, ambiguous escapes, missing files/properties, pending daemon reload
+  or namespace remapping hold. Read EnvironmentFiles in their effective order
+  without source/eval. Missing optional files may conservatively hold.
+- A running service also needs stable MainPID/invocation and initial process
+  argv/environment comparison; show plus changed files cannot establish its old
+  root. Failure to establish that authority holds. Identified old root/DB/output/
+  hub and the proposed inventory both go through the existing scanner function
+  without inheriting installer environment. Identification is not quiescence.
+- A genuinely fresh first pass needs a transaction-local second-pass receipt
+  binding root identity, scanner/candidate digests and exact installer assets;
+  it is not a permanent proof store or a bare fresh bypass. New unrelated data,
+  mount/root drift or any unknown inventory holds before startup. Actual Docker
+  named-volume and pending seed inventories must not fall back to host paths.
+
 ## Out of scope
 
 - No production spool=none enablement, disk-watermark product decision, or
