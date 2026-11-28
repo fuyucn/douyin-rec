@@ -1345,14 +1345,49 @@ runs no tests and changes no runtime files.
   Preserve actual ACK/ref in the same entry even when landing verification
   holds; restart must never repeat the POST. Do not infer observed from count
   or deferred and do not change #752 rejection eligibility/budget/backoff.
-- Full identity also requires an authoritative original order/generation
-  producer before first metadata POST. Current direct delivery has no such
-  master lineage field: task ID spans broadcasts, process owner is ephemeral,
-  local session timestamps/UUIDs are not master authority, and platform live ID
-  alone is insufficient. Do not synthesize or silently upgrade history.
-  Remaining whole-order/extensions and mixed-version/downgrade/activation work
-  stays unchecked. The managed gate is independently actionable; the dependency
-  above does not justify declaring every remaining implementation task blocked.
+- Fresh isolated standalone UPOS adoption does not require a master-generation
+  producer. It needs one archive writer, a fixed source/native-part/account
+  identity, a real startup binding and an approved bounded observation policy.
+  Unknown or historical inventory must hold rather than acquire invented
+  lineage. Missing master integration does not block this bounded direct seam.
+- Master-generation and cross-owner handoff still need their authoritative
+  producer before publication; a local timestamp, process owner or UUID is not
+  master authority. Shared wrappers and typed master receipts remain a joint
+  increment with the existing journal. Holding all master traffic is not a
+  substitute for delivering that path. Whole-order/extensions and mixed-version
+  activation remain unchecked; inventory snapshots are not global fencing.
+
+### 2026-11-28: compatibility inventory and runtime-entry verification
+
+- Scanner/distribution commit `451ee058` is pushed and its remote SHA verified.
+  The standalone read-only scanner covers persistent proof families, queue
+  history and WAL-visible rows with explicit topology; unsupported, unreadable
+  or missing inventory holds. The release archive contains the exact checked
+  scanner bytes and digest. Candidate families remain empty: no unimplemented
+  reader or cleanup capability is advertised. This is not installer enforcement.
+- Focused scanner, storage, CLI and packaging tests passed: 116 tests in four
+  files. The first serial local full gate ended naturally with 6392 passed,
+  one failed and 42 skipped across 409 files. The unchanged SSH timeout test
+  missed its expected stderr suffix; its exact two-test file then passed
+  unchanged. Preserve the failed full result; a targeted pass does not replace
+  the required final full gate. Both runs ended without owned process remnants.
+- The next runtime increment forwards the existing account-binding opt-in from
+  run options through startup into the session, preserving false/undefined and
+  adding no CLI activation or default. Its ten real run/startup/session cases
+  passed, including fresh binding, historical holds, accepted restart, unbound
+  compatibility and observation-policy/clock propagation. Root and file-level
+  types, architecture and pre-commit bundle passed. Runtime/test `d241e9db`,
+  version `0.0.431`, is pushed and remote-SHA verified. The final serial local
+  full gate passed 6403 tests, zero failures and 42 existing skips across 410
+  files in 345.59 seconds. Its receipt reports natural exit zero, no timeout
+  and no owned remnants; all inventoried source/test/bundle bytes were unchanged
+  throughout the run. The exact post-commit ignored bundle is
+  `0.0.431-1843a7`. Independent bounded Standards/Spec and static QA found no
+  blocking issue. These checks do not establish production activation.
+- Remote CI quota is exhausted. New commits explicitly skip remote CI; local
+  evidence is not represented as new remote CI success. The managed replacement
+  and startup refusal gate, actual isolated opt-in, approved observer budget,
+  shared-wrapper/master integration and rollout verification remain unfinished.
 
 ## Out of scope
 
