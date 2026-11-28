@@ -1019,6 +1019,52 @@ runs no tests and changes no runtime files.
   still open and unmerged; reuse its journal without changing #752 retry policy.
   No real upload, merge, release, deployment, activation or full-feature closure.
 
+### 2026-11-28: pending-owner revalidation after asynchronous observation
+
+- Runtime 9e4da9bd is committed, pushed and remote-verified, version 0.0.422.
+  This resolves the stale recovery/new-intent race identified in the preceding
+  v421 checkpoint. Recovery and the first accepted observation capture immutable
+  pending-owner values, then compare them with both current memory and the WAL
+  before any positive or blocked outcome is returned. The projection includes
+  archive/session/proof versions, full pending ACK/source fields, queue ownership,
+  the pending-index rows and the lookup title when no archive identity exists.
+- Compare the current memory and durable contents, not an old whole-session
+  snapshot: persisted capture additions and deliveryDeferred changes survive.
+  Ignore only writer-updated updatedAt and best-effort seasonState metadata.
+  Accepted-row intent reconstruction checks durable consistency before writing.
+  A disk mismatch latches this checkpoint instance untrusted and refuses later
+  persist calls, including seasonOnly, until a fresh instance reloads the WAL.
+  This latch is in memory, not a new persisted lock, lease or atomic/global CAS.
+  An expired R1 with current memory equal to disk does not poison a valid P2.
+- Self-review and independent review found two follow-on holes: a blocked lookup
+  initially bypassed the latch, and a later deferred callback could overwrite
+  disk-only work after a hold. Guards now precede blocked returns and the sole
+  writer refuses subsequent stale writes. Review also caught a compatibility
+  regression: a metadata-only season write failure must not poison part delivery;
+  seasonState is excluded while all delivery and ownership evidence is compared.
+- Independent QA added 54 cases in a new 338-line test file; every existing test
+  is unchanged. Coverage includes overlapping recovery, pending/ACK/source/archive
+  and session drift, target-index row and queue handoff, missing/malformed WAL,
+  disk-only additional rows, reconstruction drift, the real first-submit
+  observation path, negative/failed lookups followed by stale writes, source and
+  hard-link preservation, capture/deferred merging, current-owner continuation
+  and season-only write-failure compatibility. Both static review axes passed
+  with zero remaining bounded findings; QA scores are 4/4/5/4/5.
+- Exact runtime full CI passed 6,078 tests, zero failures and 48 skips across
+  392 files in 97.10 seconds. Root/web types, layering, bundle, CSS and Chromium
+  browser checks all passed. Local root types including the new tests, arch,
+  privacy, whitespace and exact ignored bundle 0.0.422-fdfdef passed. Comment/file
+  checks passed: new test under 400 nonblank lines; the source limit of 650
+  accommodates the existing 608-line session without unrelated restructuring.
+  Compiler-AST new-helper lengths are 9/3/14/11 lines; TypeScript nesting remains
+  unmeasured. No local Vitest, new skip or timeout was introduced.
+- Full target/account/order/generation/source/owner qualification, durable
+  NONBLOCKING observation, whole-order/extensions, the shared-wrapper/master
+  typed-receipt seam and mixed-version/activation remain unfinished. The seam
+  must reuse PR #754's journal without changing #752 retry policy. No implicit
+  observation budget, new store, real upload, merge, release, deployment,
+  activation or whole-feature closure occurred.
+
 ## Out of scope
 
 - No production spool=none enablement, disk-watermark product decision, or

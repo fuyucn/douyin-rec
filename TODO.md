@@ -2,7 +2,7 @@
 
 > 本文件是本仓库 **agent 工作的唯一待办台账**。管理规则见 `AGENTS.md`「任务与 TODO 管理」。
 > 编号 `T-N` 稳定不变（引用/提交信息里用它指代条目）。
-> 最后更新：2026-11-20
+> 最后更新：2026-11-28
 
 ## 状态约定
 
@@ -15,23 +15,23 @@
 
 ## 进行中
 
-T-251 latest validated checkpoint: d205e053 is pushed, version 0.0.421.
-Recovery now checks every persisted accepted archive reference before querying.
-Missing, conflicting or malformed counterparts retain the original intent and
-source, including restart and an intent marker that still carries ACK facts.
-Matching dual/single refs and historical absent refs remain supported; missing
-source fingerprints never gain cleanup authority. The 20 additive scenarios
-leave every existing test unchanged. Exact full CI passed 6,024 tests, 0 failed
-and 48 skipped across 391 files in 97.18s; every other CI step passed. Both
-independent static review axes support this bounded slice. Root types, architecture,
-bundle, privacy, whitespace and source/test comment/file checks passed locally;
-the exact ignored runtime is 0.0.421-aa2183. No local Vitest or new skip/timeout.
-Prior v420 native/source and repeat-inventory protection remains, with its five
-original recovery positives unchanged. Its initial a98dbc23 CI failure and
-compatibility correction remain recorded in plan 059, not erased by this pass.
-Next unblocked: revalidate the original pending owner after asynchronous reads
-before writing recovery; preserve legitimate concurrent capture/deferred merges.
-The known stale-recovery/new-intent race is NOT fixed by the accepted-ref guard.
+T-251 latest validated checkpoint: 9e4da9bd is pushed, version 0.0.422.
+Recovery and accepted observation revalidate immutable pending ownership against
+current memory and durable state before any positive or blocked return. A stale
+query cannot clear a newer pending intent. Disk-only drift holds this checkpoint
+instance's subsequent writes, including deferred and season-only callbacks; this
+is not a persisted lock or atomic CAS. Accepted intent reconstruction checks disk
+consistency first. Legitimate concurrent capture/deferred merges and best-effort
+season metadata failures remain supported. Fifty-four additive regressions leave
+every earlier test unchanged. Exact full CI passed 6,078 tests, 0 failed and 48
+skipped across 392 files in 97.10s; every other CI step passed. Both independent
+static review axes passed this bounded slice. Root types including the new tests,
+architecture, exact bundle, privacy, whitespace and comment/file checks passed
+locally; ignored runtime is 0.0.422-fdfdef. No local Vitest or new skip/timeout.
+Prior accepted-ref, native/source and repeat-inventory protection remains. The
+initial a98dbc23 CI failure and compatibility correction stay recorded in plan
+059, not erased by this pass. Next unblocked: complete identity qualification
+and durable NONBLOCKING observation without inventing budget/activation defaults.
 Full identity, durable NONBLOCKING observation, remaining whole-order/extensions,
 shared-wrapper replay, typed master receipts and compatibility/activation remain
 incomplete. The master seam still depends on unmerged PR #754's journal;
