@@ -2,7 +2,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { existsSync, linkSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { PART_KINDS, registerProcessor, _resetProcessors, UncertainOutcome, type ProcessContext, type ProcessJob } from "@drec/core";
+import { PART_KINDS, registerProcessor, _resetProcessors, rollingSidecarPathOf, UncertainOutcome, type ProcessContext, type ProcessJob } from "@drec/core";
 import { ProcRunner, SimpleSlotLimiter, readProcActive, LEASE_MS, type ProcRunnerOpts } from "@drec/proc-queue";
 import { makeUploadPartProcessor } from "@drec/bilibili-upload";
 import { makeCleanupPartProcessor, uploadAliasPath } from "@drec/processors";
@@ -1559,12 +1559,13 @@ describe("plan 046 PR5 part-chain runner wiring", () => {
       mkdirSync(dirname(alias), { recursive: true });
       linkSync(file, alias);
       const inode = statSync(file).ino;
-      const sidecar = env.file("held.rolling.json", JSON.stringify({ bv: "legacy", confirmed: [0], uploading: 1, updatedAt: 1 }));
+      const sidecar = rollingSidecarPathOf(file);
+      writeFileSync(sidecar, JSON.stringify({ bv: "legacy", confirmed: [0], uploading: 1, updatedAt: 1 }));
       const sidecarBefore = readFileSync(sidecar, "utf-8");
       two.params.sidecarPath = sidecar;
       two.params.sidecarIndex = 1;
       if (predecessor === "done") {
-        store.enqueue(one, allowed());
+        expect(store.enqueue(one, allowed())).toEqual({ jobId: one.jobId, state: "pending" });
         expect(store.acquireLease(PART_KINDS.upload, "old-owner", { pid: process.pid }).acquired).toBe(true);
         expect(store.claim({ kinds: [PART_KINDS.upload], owner: "old-owner" })?.jobId).toBe(one.jobId);
         expect(store.setBv(one.jobId, "legacy-predecessor")).toBe(true);
@@ -1572,9 +1573,11 @@ describe("plan 046 PR5 part-chain runner wiring", () => {
         expect(store.releaseLease(PART_KINDS.upload, "old-owner")).toBe(true);
       }
       const historical = store.get(one.jobId);
-      store.enqueue(two, allowed());
+      expect(store.enqueue(two, allowed())).toEqual({ jobId: two.jobId, state: "pending" });
       expect(store.setTargetState(two.jobId, { targetId: "bilibili-biliup", archiveId: "legacy-row", parts: 1 })).toBe(true);
       const before = store.get(two.jobId)!;
+      expect(before).toMatchObject({ state: "pending", bv: "legacy-row",
+        targetState: { targetId: "bilibili-biliup", archiveId: "legacy-row", parts: 1 } });
       store.close();
       const reopened = env.open();
       const rows = vi.spyOn(reopened, "rowsForOrderSeq");
