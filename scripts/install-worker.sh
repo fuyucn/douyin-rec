@@ -496,9 +496,80 @@ fi
 SERVICE_GROUP="$(id -gn "$SERVICE_USER")"
 UNIT_FILE="/etc/systemd/system/${SERVICE}.service"
 
+[ ! -e "$TMP/proposed.env" ] && [ ! -L "$TMP/proposed.env" ] \
+  && [ ! -e "$TMP/proposed.service" ] && [ ! -L "$TMP/proposed.service" ] \
+  || fail "Archive contains reserved installer paths"
+HUB_FLAG=""
+if [ "$ROLE" = "master" ]; then
+  HUB_FLAG=" --hub"
+fi
+cat >"$TMP/proposed.env" <<EOF
+DOUYIN_REC_ROOT=${ROOT}
+DREC_SERVE_API=${API_URL}
+MESIO_PATH=${ROOT}/bin/mesio
+TZ=${TIMEZONE}
+DREC_PACKAGES=${PACKAGES}
+DREC_ROLE=${ROLE}
+EOF
+cat >"$TMP/proposed.service" <<EOF
+[Unit]
+Description=drec ${ROLE}
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=${SERVICE_USER}
+Group=${SERVICE_GROUP}
+WorkingDirectory=${ROOT}
+EnvironmentFile=${ENV_FILE}
+ExecStart=${NODE_BIN} ${ROOT}/dist/douyin-rec.mjs task serve --port ${PORT} --host ${HOST}${HUB_FLAG}
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+PROOF_SCANNER_REF="b0ac0d829dd8e26c1630""784507f8c1618670daa9"
+PROOF_SCANNER_SHA256="b10e9081""4075ff0d8f3de477bd1b153c0c6d1c0932ec14e6dc6ea9969842bce1"
+PROOF_HELPER_SHA256="89ef42d4c9a4052d4c8d027402bcd8f5787ad5b04988fe8f6594b28533db3764"
+PROOF_SCANNER="$TMP/trusted-proof-scanner.mjs"
+PROOF_HELPER="$TMP/packages/base/scripts/install-worker-proof.mjs"
+[ "$LAYOUT" = "packages" ] && [ -f "$TMP/manifest.json" ] \
+  || fail "Proof compatibility requires a qualified packaged release"
+[ "$WITH_UPLOAD" -eq 0 ] && [ "$TUNNEL" = "none" ] \
+  || fail "Proof compatibility does not yet support optional installers in this transaction"
+[ -f "$PROOF_HELPER" ] && [ "$(sha256_of "$PROOF_HELPER")" = "$PROOF_HELPER_SHA256" ] \
+  || fail "Missing or untrusted managed proof guard"
+download "https://raw.githubusercontent.com/fuyucn/douyin-rec/${PROOF_SCANNER_REF}/scripts/proof-compatibility.mjs" "$PROOF_SCANNER"
+
+guard_proofs() {
+  _proof_phase="$1"
+  [ "$(sha256_of "$PROOF_SCANNER")" = "$PROOF_SCANNER_SHA256" ] \
+    && [ "$(sha256_of "$PROOF_HELPER")" = "$PROOF_HELPER_SHA256" ] \
+    || fail "Proof guard identity changed"
+  _proof_status=0
+  _proof_out="$(env -i PATH="$PATH" "$NODE_BIN" "$PROOF_HELPER" "$_proof_phase" \
+    "$ROOT" "$SERVICE" "$TMP" "$PROOF_SCANNER" "$TMP/proof-receipt.json" \
+    "$PACKAGES" "$ROLE" "$ENV_FILE" "$UNIT_FILE")" || _proof_status="$?"
+  [ "$_proof_status" -eq 0 ] || fail "Proof compatibility refused $_proof_phase: $_proof_out"
+  env -i PATH="$PATH" "$NODE_BIN" -e '
+    try {
+      const r = JSON.parse(process.argv[1]);
+      if (Object.keys(r).sort().join(",") !== "code,phase,reasons,schema,status" || r.schema !== 1
+        || r.code !== 0 || r.status !== "compatible" || r.phase !== process.argv[2]
+        || !Array.isArray(r.reasons) || r.reasons.length) process.exit(2);
+    } catch { process.exit(2); }
+  ' "$_proof_out" "$_proof_phase" || fail "Unknown proof guard report"
+}
+
+guard_proofs before
 printf '==> Installing to %s\n' "$ROOT"
 mkdir -p "$ROOT"
 mkdir -p "$ROOT/config" "$ROOT/db" "$ROOT/recordings" "$ROOT/stage"
+guard_proofs created
 
 rm -rf "$ROOT/dist" "$ROOT/bin"
 mkdir -p "$ROOT/dist" "$ROOT/bin"
@@ -545,42 +616,11 @@ chown "$SERVICE_USER:$SERVICE_GROUP" "$ROOT" "$ROOT/config" "$ROOT/db" "$ROOT/re
 chmod 0750 "$ROOT"
 chmod 0755 "$ROOT/dist/douyin-rec.mjs" "$ROOT/bin/mesio"
 
-cat >"$ENV_FILE" <<EOF
-DOUYIN_REC_ROOT=${ROOT}
-DREC_SERVE_API=${API_URL}
-MESIO_PATH=${ROOT}/bin/mesio
-TZ=${TIMEZONE}
-DREC_PACKAGES=${PACKAGES}
-DREC_ROLE=${ROLE}
-EOF
+cp "$TMP/proposed.env" "$ENV_FILE"
 chown root:"$SERVICE_GROUP" "$ENV_FILE"
 chmod 0640 "$ENV_FILE"
 
-HUB_FLAG=""
-if [ "$ROLE" = "master" ]; then
-  HUB_FLAG=" --hub"
-fi
-
-cat >"$UNIT_FILE" <<EOF
-[Unit]
-Description=drec ${ROLE}
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=simple
-User=${SERVICE_USER}
-Group=${SERVICE_GROUP}
-WorkingDirectory=${ROOT}
-EnvironmentFile=${ENV_FILE}
-ExecStart=${NODE_BIN} ${ROOT}/dist/douyin-rec.mjs task serve --port ${PORT} --host ${HOST}${HUB_FLAG}
-Restart=always
-RestartSec=5
-TimeoutStopSec=30
-
-[Install]
-WantedBy=multi-user.target
-EOF
+cp "$TMP/proposed.service" "$UNIT_FILE"
 
 # 节点侧上传(experimental):装 biliup 到 <root>/bin。失败只 warn(不阻断安装;缺 biliup 时
 # master 的能力探测会判定不支持 → 自动回落「pull 回 master」,不会静默丢场)。
@@ -623,6 +663,7 @@ elif [ "$TUNNEL" = "cloudflared" ] && ! command -v cloudflared >/dev/null 2>&1; 
 fi
 
 systemctl daemon-reload
+guard_proofs after
 if [ "$START" -eq 1 ]; then
   systemctl enable "$SERVICE"
   systemctl restart "$SERVICE"

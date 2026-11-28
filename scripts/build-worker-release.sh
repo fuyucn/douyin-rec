@@ -61,6 +61,8 @@ PROOF_CAPABILITIES="$(node -e '
 ' "$ROOT/scripts/proof-reader-capabilities.json")"
 PROOF_SCANNER="$ROOT/scripts/proof-compatibility.mjs"
 node --check "$PROOF_SCANNER"
+PROOF_INSTALL_GUARD="$ROOT/scripts/install-worker-proof.mjs"
+node --check "$PROOF_INSTALL_GUARD"
 PROOF_SCANNER_SHA256="$(node -e '
   const fs = require("node:fs");
   const crypto = require("node:crypto");
@@ -109,6 +111,7 @@ build_one() {
     "$stage/packages/hub/config"
   cp "$BUNDLE" "$stage/packages/base/dist/douyin-rec.mjs"
   cp "$PROOF_SCANNER" "$stage/packages/base/scripts/proof-compatibility.mjs"
+  cp "$PROOF_INSTALL_GUARD" "$stage/packages/base/scripts/install-worker-proof.mjs"
   [ "$(sha256 "$stage/packages/base/scripts/proof-compatibility.mjs")" = "$PROOF_SCANNER_SHA256" ] || {
     echo "Proof scanner changed during packaging" >&2; exit 1;
   }

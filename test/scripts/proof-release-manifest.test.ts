@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it } from "vitest";
 const SCRIPT = fileURLToPath(new URL("../../scripts/build-worker-release.sh", import.meta.url));
 const CAPABILITIES = fileURLToPath(new URL("../../scripts/proof-reader-capabilities.json", import.meta.url));
 const SCANNER = fileURLToPath(new URL("../../scripts/proof-compatibility.mjs", import.meta.url));
+const INSTALL_GUARD = fileURLToPath(new URL("../../scripts/install-worker-proof.mjs", import.meta.url));
 const QUALIFIED_FAMILIES = {
   "live-pump": { schemas: [1], retain: true, noReplay: true,
     cleanup: "proof-required", qualifier: "account-bound-only" },
@@ -64,12 +65,12 @@ function fixture() {
 
 type Fixture = ReturnType<typeof fixture>;
 function build(f: Fixture, script: string, arch: string, version: string) {
-  const originals = snapshot([SCRIPT, CAPABILITIES, SCANNER]);
+  const originals = snapshot([SCRIPT, CAPABILITIES, SCANNER, INSTALL_GUARD]);
   const inputs = snapshot(f.files);
   const result = spawnSync("/bin/bash", [script, "--version", version, "--arch", arch], {
     cwd: f.root, env: f.env, encoding: "utf8", timeout: 20_000,
   });
-  expect(snapshot([SCRIPT, CAPABILITIES, SCANNER])).toEqual(originals);
+  expect(snapshot([SCRIPT, CAPABILITIES, SCANNER, INSTALL_GUARD])).toEqual(originals);
   expect(snapshot(f.files)).toEqual(inputs);
   expect(result.error).toBeUndefined();
   expect(result.signal).toBeNull();
@@ -106,6 +107,7 @@ describe("worker release proof-reader manifest", () => {
     const packagedScanner = entry(archive, "packages/base/scripts/proof-compatibility.mjs");
     expect(packagedScanner).toEqual(scanner);
     expect(createHash("sha256").update(packagedScanner).digest("hex")).toBe(manifest.proofScanner.sha256);
+    expect(entry(archive, "packages/base/scripts/install-worker-proof.mjs")).toEqual(readFileSync(INSTALL_GUARD));
     expect(manifest.packages).toEqual({ base: { required: true }, web: { requires: ["base"] }, hub: { requires: ["base", "web"] } });
     expect(entry(archive, "VERSION").toString("utf8").trim()).toBe(version);
     expect(entry(archive, "packages/base/dist/douyin-rec.mjs")).toEqual(readFileSync(f.bundle));
