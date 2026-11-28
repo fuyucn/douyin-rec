@@ -61,6 +61,7 @@ export interface RunLivePumpOptions {
   submitGate?: SubmitGate;
   submitter?: PartSubmitter;
   submitterTargetId?: string;
+  requireAccountBinding?: boolean;
   reporter?: LivePumpReporter;
   onPartConfirmed?: (info: {
     count: number;

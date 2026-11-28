@@ -146,6 +146,7 @@ export class LivePumpStartup {
       ...(this.o.submitGate ? { submitGate: this.o.submitGate } : {}),
       ...(this.o.submitter ? { submitter: this.o.submitter } : {}),
       ...(this.o.submitterTargetId ? { submitterTargetId: this.o.submitterTargetId } : {}),
+      requireAccountBinding: this.o.requireAccountBinding,
       fetchImpl: this.o.fetchImpl,
       ...(this.o.reporter ? { reporter: this.o.reporter } : {}),
       ...(this.o.probeDuration ? { probeDuration: this.o.probeDuration } : {}),
