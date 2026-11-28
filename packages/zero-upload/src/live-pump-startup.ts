@@ -293,8 +293,8 @@ export class LivePumpStartup {
           const idleState = readLivePumpState(idleStatePath);
           return {
             ok: false,
-            uploadPending: true,
-            observationPaused: true,
+            ...(this.opened && "session" in this.opened && this.opened.session.observationManaged
+              ? { uploadPending: true, observationPaused: true } : {}),
             error: "Live delivery observation paused; source and queue history require manual review",
             ...(idleState?.bvid ? { bvid: idleState.bvid } : {}),
             ...(idleState?.aid ? { aid: idleState.aid } : {}),

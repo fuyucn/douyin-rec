@@ -470,9 +470,10 @@ export class LivePumpSession {
   ): Promise<PartSubmitResult> {
     const pending = this.state.pending;
     if (!pending) return { ok: false, error: "accepted upload has no durable pending intent" };
+    const detached = this.observationWake !== undefined && (this.o.observationPolicy !== undefined || this.state.observation !== undefined);
     this.state = {
       ...this.state,
-      ...(kind === "create" && this.o.seasonSectionId ? { seasonState: "pending" as const } : {}),
+      ...(detached && kind === "create" && this.o.seasonSectionId ? { seasonState: "pending" as const } : {}),
       ...(bvid ? { bvid } : {}),
       ...(aid !== undefined ? { aid } : {}),
       pending: {
