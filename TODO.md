@@ -15,29 +15,29 @@
 
 ## 进行中
 
-T-251 latest validated checkpoint: 5f84f825 is pushed, version 0.0.423.
-Observation now durably accounts for due time, each actual recovery GET, selected
-attempt/active-time budgets and exhaustion using the existing live state. There
-is no default policy, production wake scheduler or activation. Accepted handling
-persists due work without waiting for visibility; positive evidence archives the
-accounting before clearing pending state. Pause/restart gaps are not charged,
-exhausted work stops consuming active time, and orphan accounting holds delivery
-instead of reporting recovery success. Existing pending-owner guards remain;
-there is no new store, persisted lock, global fence or cross-process atomic CAS.
-Thirty-five new regressions leave every pre-existing test unchanged. A follow-up
-strengthens the new rollback fixture's non-exhausted premise and consumed-time
-assertion. Exact full CI passed 6,113 tests, 0 failed and 48 skipped across 393
-files in 97.83s; every other CI step passed. Both independent static review axes
-passed this bounded slice. Root types, architecture, exact bundle, privacy,
-whitespace and source/test quality checks passed locally; ignored runtime is
-0.0.423-8055cd. No local Vitest or new skip/timeout. Prior genuine v419 failure
-and its compatibility correction remain recorded in plan 059. Next unblocked:
-complete identity qualification and NONBLOCKING wake/lifecycle integration
-without inventing budget/activation defaults. Full identity, observation
-scheduling/lifecycle, remaining whole-order/extensions, shared-wrapper replay,
-typed master receipts and compatibility/activation remain incomplete. The
-wrapper/master seam must reuse unmerged PR #754's journal without changing #752
-retry policy. No feature checkbox or issue is closed. No release or deployment.
+T-251 latest validated runtime: b95f3c8b is pushed, version 0.0.424.
+Caller cancellation and session pause now reach owned observation GETs, including
+legacy concurrent reads, discovery and accepted recovery. Late responses cannot
+confirm after cancellation, pause or an expired request body. Legal transport
+fallback remains available; caller/pause cancellation does not fall through.
+Final confirmation rechecks lifecycle and owner after the synchronous season
+reporter, then merges into the latest state so new P2/deferred facts survive.
+Thirty-eight new regressions preserve every pre-existing test. Exact full CI
+passed 6,151 tests, zero failures and 48 skips across 395 files in 96.80s; every
+other CI step passed. Both independent static review axes passed this bounded
+slice. Root types including frozen tests, architecture, privacy, whitespace,
+source/test quality and exact ignored bundle 0.0.424-608980 passed locally.
+No local Vitest, new skip or test timeout. The preceding durable accounting and
+all prior failure/correction history remain recorded in plan 059. Noncooperative
+injected transports are not guaranteed to settle immediately. No implicit budget,
+new store, global fence, cross-process CAS or cleanup authority was introduced.
+Next unblocked: complete full identity qualification and NONBLOCKING wake/tick
+integration on the existing executor. Remaining whole-order/extensions,
+shared-wrapper replay with typed core/upload-call/master receipts and
+mixed-version/activation gates are incomplete. Reuse open, unmerged PR #754's
+journal without changing #752 retry policy. Owner budget selection/activation
+are separate from authorized development. No feature checkbox or issue is
+closed. No real upload, merge, release, deployment or activation.
 
 - [~] **T-251 提交证据与逐P清理安全闸（issue [#755](https://github.com/fuyucn/douyin-rec/issues/755)，plan [059](plans/059_upload_submission_proof.md)，2026-11-27）** — **做什么**:禁止 rolling/直播直传/恢复路径用数量、空查询或普通 ACK 推断未提交或本P已完成；持久区分 accepted 与 observed，只有同稿同P正向证据才能清理源文件。**为什么**:响应丢失、读回延迟或其他P先到达时，旧路径可能重复投稿或删除仍需恢复的源。**验收**:未知不重发、不清 intent、不假确认；accepted 跨重启保留且不重发；无稳定P身份的旧 target 保源待核验；所有 cleanup 入口检查同一 proof；新增四路故障回归并通过全量门禁。**不做**:不新增数据库/队列/跨机租约，不改 #752 已批准的明确限流回队，不做直播磁盘产品决策或强制停止协议。
 

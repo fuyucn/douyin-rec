@@ -1121,6 +1121,64 @@ runs no tests and changes no runtime files.
   24 active hours is an approved default. No real upload, merge, release,
   deployment, activation or whole-feature closure occurred.
 
+### 2026-11-28 checkpoint: cancellable observation reads, not wake scheduling
+
+- Runtime b95f3c8b is committed, pushed and remote-verified, version 0.0.424.
+  The existing session/recovery executor propagates its optional AbortSignal
+  through accepted observation, accepted resubmission, startup and direct
+  delivery recovery into authenticated discovery/view reads. No production
+  scheduler, default budget, extra queue/daemon or persistent store is added.
+- Each active round owns cancellation. Session pause invalidates its lifecycle
+  and aborts every owned read even if the accounting checkpoint subsequently
+  fails. The no-policy compatibility path retains concurrent recovery rather
+  than inheriting the budgeted path's single-flight restriction. Pre-aborted
+  work dispatches no GET and reserves no attempt; an already-dispatched read
+  retains its existing durable reservation. Budget policy is not reset/refunded.
+- Request/caller/owned signals are composed without discarding the transport
+  timeout. Discovery stops after caller/pause cancellation, including late body
+  completion. Each authenticated helper checks its effective request signal
+  after body parsing: an expired positive is discarded, while a genuine later
+  fallback may still prove membership. No hard settlement bound is claimed for
+  an injected fetch/json implementation that ignores its signal.
+- Both positive consumers recheck cancellation/pause after awaiting recovery.
+  The accepted confirmation path also rechecks lifecycle and pending owner after
+  its synchronous season reporter, before confirmation persistence. That
+  reporter runs before capturing the latest rollback baseline and merging the
+  observed part, preserving any concurrent P2 capture/deferred facts on both
+  successful confirmation and a failed confirmation write. Pending intent,
+  native key, accounting and sources remain held on cancellation; no new cleanup
+  authority or negative-read resend rule is introduced.
+- Self-review and independent Standards review found and fixed three concrete
+  edges: cancellation during the pre-confirmation reporter, an expired response
+  body still returning positive data, and the first callback fix overwriting
+  newly captured P2/deferred facts with a stale candidate snapshot. Independent
+  QA added and froze 38 cases in two new files, including positive/fallback and
+  write-failure controls. Every pre-existing test and earlier assertion remains
+  unchanged. Final bounded Standards and Spec reviews passed with zero findings;
+  QA scores are 4/4/5/4/4.
+- Exact b95f3c8b full CI passed 6,151 tests, zero failures and 48 existing skips
+  across 395 files in 96.80 seconds. The new cancellation suite passed all 30
+  cases in 100 milliseconds and the new boundary suite all eight in 56
+  milliseconds. Every CI step passed, including privacy, root/web types,
+  full Vitest/layering, bundle, CSS and Chromium browser regression. The
+  preceding docs checkpoint also passed its exact CI. Local root types with
+  frozen new tests, architecture, source-aware privacy, whitespace, quality and
+  exact ignored bundle 0.0.424-608980 passed. The two new files have 397/271
+  nonblank lines under the 400 limit; the source allowance remains 650 for the
+  existing large session. Observation-helper AST methods are at most 25 lines;
+  TypeScript nesting remains unmeasured. No local Vitest, new skip or test
+  timeout was introduced.
+- This closes only a bounded cancellation lifecycle slice. Durable NONBLOCKING
+  wake/tick scheduling and remaining executor lifecycle/paused-status behavior,
+  full target/account/archive/order/generation/source/owner qualification,
+  whole-order/extensions, shared-wrapper replay together with typed core,
+  upload-call and master receipts, plus mixed-version/downgrade/activation gates
+  remain unfinished. PR #754 is still open and unmerged: reuse its journal,
+  never a parallel store or a change to #752 retry eligibility/attempts/budget/
+  backoff. Neither 1,440 reads nor 24 active hours is an approved default.
+  Development authorization is not activation or deployment authorization.
+  No real upload, merge, release, deployment, activation or whole-feature closure.
+
 ## Out of scope
 
 - No production spool=none enablement, disk-watermark product decision, or
