@@ -892,6 +892,45 @@ runs no tests and changes no runtime files.
   feature checkbox or issue is closed; no merge, release, deployment, activation,
   real upload or new persistent store occurred.
 
+### 2026-11-28: queued result, recovery and checkpoint containment
+
+- Runtime increments 3854748 and 684d038d, with final 979edc92, are committed,
+  pushed and remote-verified, version 0.0.418. Ordinary queued upload ACKs,
+  archive references, local fingerprints and byte samples cannot become done
+  or cleanup authority. Preserve archive facts and sources in an uncertain hold
+  and block same-order successors. Atomic completion refuses both running and
+  historical done receipts without qualified per-part observation; existing
+  lease, attempts CAS, contract and history checks remain. No insert hook runs.
+- Self-review and independent Spec review found two adjacent P1 bypasses.
+  Unqualified custom orphan recover could return done/rerun; post-ACK hold-write
+  exceptions could enter generic retry for a retryable processor. The first now
+  remains uncertain after takeover and blocks later parts. The second captures
+  returned facts before writes and permits evidence repair only. Persistent
+  write failure preserves the running hold for safe recovery, not a new POST.
+  These were adjacent gaps, not failures in the earlier green v418 runtime CI.
+- Regressions cover both orphan outcomes, transient/persistent checkpoint errors,
+  actual first execution, repeat/restart, original archive, source/hard-link
+  identity, successor holds and zero cleanup/replay. Ordinary ACK, byte-only,
+  null-byte-sample, live-pump, rolling, whole-order and missing-mode results stay
+  unqualified. Explicit rate-limit retry, skipped-predecessor, watchdog and
+  generic non-upload completion/recovery positive controls remain. No #752
+  eligibility, budget or backoff change occurred.
+- Exact final 979edc92 full CI passed 5,896 tests, zero failures and 48 skips
+  across 390 files in 96.38 seconds; every other CI step passed. Earlier 3854748
+  passed 5,892 tests in 126.50 seconds, but was not substituted for final
+  verification. Both independent frozen review axes passed after the fixes.
+  Root/expanded-test types, architecture, whitespace, privacy and bundle passed.
+  The ignored exact bundle is 0.0.418-bd7a21. No local Vitest or extra skips/
+  timeouts were introduced; TypeScript function-size/nesting remain unmeasured.
+- This closes the selected result/recovery/completion-receipt bypasses, not all
+  extension execution qualification or the full feature. Shared-wrapper replay,
+  remaining whole-order paths, full identity, durable NONBLOCKING observation,
+  typed master receipts and compatibility/activation remain open. PR #754's
+  unmerged journal is required for the master seam. Observation-budget and
+  activation decisions are not implicit defaults. No full-feature checkbox or
+  issue is closed; no real upload, merge, release, deployment, activation or new
+  persistent store occurred.
+
 ## Out of scope
 
 - No production spool=none enablement, disk-watermark product decision, or

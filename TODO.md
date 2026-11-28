@@ -15,21 +15,21 @@
 
 ## 进行中
 
-T-251 latest validated checkpoint: 35e1a833 is pushed, version 0.0.417.
-Fresh rolling create/append ACKs persist accepted with the original intent and
-archive reference; they do not confirm a part, advance delivery, or delete sources.
-Repeated flush, restart, successor and queue downgrade preserve the hold. Missing,
-corrupt or conflicting history cannot silently recreate or replace delivery facts.
-Already-loaded capture still merges new segments while preserving held ownership.
-Exact CI passed 5,889 tests, 0 failed and 48 skipped across 390 files in 126.72s;
-all other CI gates passed. The initial v417 run had seven real capture-merge
-regressions and two obsolete ACK expectations; the source fix preserves all seven
-positive tests, and the two revised cases retain exactly-once first submission.
-Root/expanded-test types, architecture, bundle, privacy and independent static
-reviews passed. Earlier failed runs remain failed. Shared-wrapper internal replay,
-remaining whole-order and generic running-chain qualification, complete identity,
-durable nonblocking observation, typed master receipts and compatibility/activation
-remain incomplete. The master seam depends on the unmerged PR #754 journal.
+T-251 latest validated checkpoint: 979edc92 is pushed, version 0.0.418.
+Queued upload results cannot infer completion or cleanup from ordinary ACKs,
+archive references, fingerprints or byte samples. Preserve archive facts and
+sources in an uncertain hold and block same-order successors. Running/historical
+completion receipts refuse cleanup chaining. Orphan recover cannot authorize
+done/replay; post-ACK checkpoint errors may repair evidence only, never retry POST.
+Prior v417 rolling accepted/intent and safe capture-merge protections remain.
+Exact CI passed 5,896 tests, 0 failed and 48 skipped across 390 files in 96.38s;
+all other CI gates passed. Two P1 review findings, orphan recovery and ACK-write
+retry bypasses, were fixed; both review axes passed on the exact final candidate.
+Root/expanded-test types, architecture, bundle, privacy and whitespace passed;
+no local Vitest was launched. Earlier failed runs remain failed. Shared-wrapper
+replay, remaining whole-order/extension qualification, full identity, durable
+nonblocking observation, typed master receipts and compatibility/activation remain
+incomplete. The master seam depends on the unmerged PR #754 journal.
 No feature checkbox or issue is closed.
 This is development progress only, not completion, release or deployment.
 
