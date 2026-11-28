@@ -1065,6 +1065,62 @@ runs no tests and changes no runtime files.
   observation budget, new store, real upload, merge, release, deployment,
   activation or whole-feature closure occurred.
 
+### 2026-11-28: durable observation accounting, not production scheduling
+
+- Runtime 19636d5e and test-only follow-up 5f84f825 are committed, pushed and
+  remote-verified; version 0.0.423. The existing live state now holds the selected
+  immutable observation policy, pending-owner key, part identity, attempts,
+  consumed active time, next due time, active deadline and exhaustion. There is
+  no default policy, CLI switch, production scheduler, new daemon or new store.
+- Prepare persists due/accounting without HTTP; resolve accounts for recovery
+  reads. Each actual GET reserves and persists an attempt before dispatch,
+  including fallback reads. Create discovery really performs two listing reads
+  plus a view read, so tests require three attempts rather than assuming two.
+  Due gating applies between rounds without starving discovery within a round.
+  The last allowed exact positive may still settle an observed part.
+- Active accounting uses a monotonic clock by default and excludes pause,
+  restart, offline and crash gaps. Exhausted work does not keep consuming active
+  time on subsequent ticks or pause. Pause checkpoints accounting and invalidates
+  in-flight results. Accepted handling prepares due work even on accepted-abort;
+  session drain pauses accounting and still drains resources if persistence
+  fails, retaining the held evidence and emitting the existing alert/log path.
+- Positive observation archives accounting on the observed part and clears the
+  top-level accounting/pending state together before callbacks or cleanup.
+  Orphan accounting prevents false recovery success, submission and rollover,
+  preserves sources and reserves its part index. Persisted policy conflicts and
+  same-instance accounting disappearance or rollback hold instead of resetting
+  the budget. Pending-owner validation reuses the preceding v422 guards.
+- Self-review fixed orphan false success, downtime/wall-clock debit, pause
+  laundering rolled-back accounting and continued debit after exhaustion. The
+  terminal-time correction exposed a weak premise in one new rollback fixture:
+  it now uses a non-exhausted attempt budget and first asserts consumed time
+  before rolling it back. All earlier assertions remain, and every pre-existing
+  test is unchanged. Independent QA added 35 cases in one 386-line file, frozen
+  after that strengthening; both bounded static review axes passed with no
+  remaining findings. QA scores are 4/4/5/4/4.
+- Exact final 5f84f825 full CI passed 6,113 tests, zero failures and 48 skips
+  across 393 files in 97.83 seconds. The new suite passed in 124 milliseconds.
+  All CI steps passed, including privacy, root/web types, full Vitest/layering,
+  bundle, CSS and Chromium browser regression. The initial source candidate run
+  was superseded/cancelled by the test follow-up, not counted as passed or failed.
+  Local root types including frozen tests, arch, source-aware privacy, whitespace
+  and exact ignored bundle 0.0.423-8055cd passed. Source/test quality checks passed;
+  the new test has 366 nonblank lines under 400, and the existing source allowance
+  remains 650. New-helper AST method lengths are at most 19 lines; TypeScript
+  nesting remains unmeasured. No local Vitest, new skip or timeout was introduced.
+- This is bounded accounting and lookup integration, not complete durable
+  NONBLOCKING observation. Production wake/scheduling, lifecycle/cancellation,
+  full target/account/archive/order/generation/source/owner qualification,
+  whole-order/extensions, shared-wrapper replay with the typed core/upload-call/
+  master-receipt seam and mixed-version/activation gates remain. The active
+  deadline is metadata, not a new hard network cancellation guarantee. Existing
+  single-writer assumptions remain: no global budget fence or reset-proof history
+  across external deletion is claimed. Accounting grants no cleanup authority.
+  PR #754 remains open and unmerged; reuse its journal without changing #752
+  retry eligibility, attempts, budget or backoff. Neither 1,440 queries nor
+  24 active hours is an approved default. No real upload, merge, release,
+  deployment, activation or whole-feature closure occurred.
+
 ## Out of scope
 
 - No production spool=none enablement, disk-watermark product decision, or
