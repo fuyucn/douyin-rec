@@ -506,10 +506,11 @@ export class LivePumpSession {
     } catch (e) {
       return { ok: false, observationHeld: true, error: "cannot persist accepted upload: " + String((e as Error)?.message ?? e).slice(0, 200) };
     }
-    try { this.prepareObservation(); }
+    let observation: LivePumpObservationState | undefined;
+    try { observation = this.prepareObservation(); }
     catch (error) { return { ok: false, needsManual: true, observationHeld: true, error: "cannot schedule accepted observation: " + String(error).slice(0, 200) }; }
-    if (this.observationActive) {
-      this.observationWake!();
+    if (observation && this.observationWake) {
+      this.observationWake();
       return { ok: false, disposition: "accepted-pending", bvid: this.state.bvid, aid: this.state.aid };
     }
     if (signal?.aborted) return { ok: false, needsManual: true, error: "accepted upload awaits observation; source retained" };

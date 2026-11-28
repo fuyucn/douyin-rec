@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { linkSync, lstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, lstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import type { LivePumpReporter, PartSubmitter } from "@drec/core";
@@ -135,5 +135,56 @@ describe("live-pump observation compatibility boundaries", () => {
     expect(test.submitter.appendStreamedPart).not.toHaveBeenCalled();
     expect(test.submitter.observeStreamedPart).not.toHaveBeenCalled(); expect(queue).not.toHaveBeenCalled();
     expect(caller.signal.aborted).toBe(kind === "caller"); expect(session.observationActive).toBe(false); retained(test);
+  });
+
+  it("observes a new part inline after the previous part's persisted-only policy has settled", async () => {
+    const test = fixture("managed");
+    const previous = new LivePumpSession(test.options);
+    expect(previous.prepareObservation()).toMatchObject({ attempts: 0, policy: test.options.observationPolicy });
+    previous.pauseObservation();
+    const session = new LivePumpSession({ ...test.options, observationPolicy: undefined });
+    const worker = new LivePumpObservationWake(session, { now: () => 1000 });
+    workers.push(worker); worker.start(); await worker.tick();
+    expect(test.fetchMock).toHaveBeenCalledTimes(1);
+    expect(session.observationActive).toBe(true); expect(session.observationManaged).toBe(true);
+    expect(readLivePumpState(test.statePath)).toMatchObject({ parts: [{ proof: "observed", confirmed: true,
+      observation: { attempts: 1, policy: test.options.observationPolicy } }] });
+    expect(readLivePumpState(test.statePath)?.pending).toBeUndefined();
+    expect(readLivePumpState(test.statePath)?.observation).toBeUndefined();
+    const spoolPath = join(test.root, "next.ts"); writeFileSync(spoolPath, "next"); linkSync(spoolPath, spoolPath + ".alias");
+    const stat = lstatSync(spoolPath);
+    const sourceFp = { size: stat.size, mtimeMs: stat.mtimeMs, dev: stat.dev, ino: stat.ino };
+    const next = { index: 1, spoolPath, stem: "compatibility-next", title: "P2", bytes: 4, durationSec: 1 };
+    expect(session.noteUnconfirmedPart({ ...next, sealed: true, validated: true })).toEqual({ ok: true });
+    test.submitter.appendStreamedPart.mockResolvedValue({ confirmed: [], accepted: [1] });
+    let atRead: { state: LivePumpState | null; source: string; alias: string } | undefined;
+    test.fetchMock.mockImplementationOnce(async (request, init) => {
+      const method = init?.method ?? (request instanceof Request ? request.method : "GET");
+      if (method !== "GET") throw new Error("unexpected publication");
+      atRead = { state: readLivePumpState(test.statePath), source: readFileSync(spoolPath, "utf8"),
+        alias: readFileSync(spoolPath + ".alias", "utf8") };
+      return Response.json({ code: 0, data: { archive: { ...archive, title: test.state.title, tid: 21 },
+        videos: [{ filename: test.input.stem, cid: 10 }, { filename: next.stem, cid: 11 }] } });
+    });
+    const result = await session.submitPart(next);
+    expect(result).toMatchObject({ ok: true, ...archive }); expect(result.disposition).toBeUndefined();
+    expect(test.fetchMock).toHaveBeenCalledTimes(2);
+    expect(atRead).toMatchObject({ source: "next", alias: "next", state: {
+      pending: { partIndex: 1, submissionState: "accepted", stem: next.stem, spoolPath, sourceFp },
+      parts: [{ proof: "observed" }, { proof: "accepted", confirmed: false, sourceFp }],
+    } });
+    expect(atRead?.state?.observation).toBeUndefined();
+    const durable = readLivePumpState(test.statePath)!;
+    expect(durable.pending).toBeUndefined(); expect(durable.observation).toBeUndefined();
+    expect(durable.parts[1]).toMatchObject({ index: 1, proof: "observed", confirmed: true, nativeKey: next.stem, sourceFp });
+    expect(durable.parts[1]?.observedAt).toEqual(expect.any(Number));
+    expect(durable.parts[1]?.observation).toBeUndefined();
+    expect(existsSync(spoolPath)).toBe(false);
+    expect(readFileSync(spoolPath + ".alias", "utf8")).toBe("next"); expect(lstatSync(spoolPath + ".alias").ino).toBe(sourceFp.ino);
+    expect(readFileSync(test.input.spoolPath + ".alias", "utf8")).toBe("data");
+    expect(test.submitter.ensureStreamedArchive).not.toHaveBeenCalled();
+    expect(test.submitter.appendStreamedPart).toHaveBeenCalledTimes(1);
+    expect(test.submitter.observeStreamedPart).toHaveBeenCalledWith({ ref: { targetId: "bilibili-upos", id: archive.bvid }, name: next.stem });
+    expect(session.observationManaged).toBe(true);
   });
 });
