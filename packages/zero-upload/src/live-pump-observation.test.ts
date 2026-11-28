@@ -266,10 +266,11 @@ describe("live-pump durable observation accounting", () => {
   });
 
   it.each(["missing", "attempts", "budget", "exhaustion"] as const)("rejects within-instance %s accounting rollback", async (change) => {
-    const test = fixture({ ...policy, maxAttempts: 1 });
+    const test = fixture({ ...policy, maxAttempts: change === "budget" ? 4 : 1 });
     await resolve(test);
     test.clock.value = 1005;
     test.checkpoint.observation.prepare();
+    if (change === "budget") expect(accounting(test).consumedActiveMs).toBe(5);
     replace(test, state => {
       if (change === "missing") delete state.observation;
       else if (change === "attempts") state.observation!.attempts = 0;
