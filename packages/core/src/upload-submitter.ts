@@ -20,9 +20,16 @@ export interface SubmitArchiveMeta {
   policy?: UploadPolicy;
 }
 
+export interface SubmissionAccountIdentity {
+  targetId: string;
+  accountHash: string;
+}
+
 export interface PartSubmitter {
+  accountIdentity?(): SubmissionAccountIdentity;
   /** Create the archive, or reuse the one findRecent proves already exists. Bytes are not sent. */
   ensureStreamedArchive(req: {
+    account?: SubmissionAccountIdentity;
     archive: SubmitArchiveMeta;
     name: string;
     title?: string;
@@ -38,6 +45,7 @@ export interface PartSubmitter {
   }): Promise<{ ref: ArchiveRef; reused: boolean; partProof?: "accepted" | "observed" }>;
   /** Publish one part whose bytes the runner already uploaded. Bytes are not sent. */
   appendStreamedPart(req: {
+    account?: SubmissionAccountIdentity;
     ref: ArchiveRef;
     mustContain?: readonly string[];
     name: string;
@@ -47,7 +55,7 @@ export interface PartSubmitter {
     signal?: AbortSignal;
   }): Promise<{ confirmed: number[]; accepted: number[] }>;
   /** Persist positive observation for the same exact archive and frozen target-native part key. */
-  observeStreamedPart(req: { ref: ArchiveRef; name: string }): void;
-  verify(req: { ref: ArchiveRef; expectedParts: number | null }):
+  observeStreamedPart(req: { ref: ArchiveRef; name: string; account?: SubmissionAccountIdentity }): void;
+  verify(req: { ref: ArchiveRef; expectedParts: number | null; account?: SubmissionAccountIdentity }):
     Promise<{ ok: boolean; observedParts: number | null }>;
 }

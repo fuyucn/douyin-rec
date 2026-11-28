@@ -1,4 +1,4 @@
-import type { PartSubmitter } from "@drec/core";
+import type { PartSubmitter, SubmissionAccountIdentity } from "@drec/core";
 
 interface ArchiveMetadata {
   bvid?: string;
@@ -18,6 +18,7 @@ interface CompletedPart {
 }
 
 interface PublicationOptions {
+  account?: SubmissionAccountIdentity;
   submitter: PartSubmitter;
   targetId?: string;
   kind: "create" | "append";
@@ -77,6 +78,7 @@ export async function publishLivePumpPart(o: PublicationOptions): Promise<Public
   try {
     if (o.kind === "append") {
       const out = await submitter.appendStreamedPart({
+        ...(o.account ? { account: o.account } : {}),
         ref: { targetId: o.targetId ?? "bilibili-upos", id: archive.bvid ?? String(archive.aid) },
         name: part.stem,
         ...(o.mustContain ? { mustContain: o.mustContain } : {}),
@@ -87,7 +89,12 @@ export async function publishLivePumpPart(o: PublicationOptions): Promise<Public
       const proof = out.confirmed.length > 0 ? "observed" : "accepted";
       return { ok: true, proof, bvid: archive.bvid, aid: archive.aid };
     }
-    const out = await submitter.ensureStreamedArchive(createRequest(archive, part, signal));
+    const out = await submitter.ensureStreamedArchive({
+      ...createRequest(archive, part, signal),
+      ...(o.account ? { account: o.account } : {}),
+    });
+    if (o.account && out.ref.targetId !== o.account.targetId)
+      return { ok: false, needsManual: true, error: "publication target identity changed; source retained" };
     return { ok: true, proof: out.partProof ?? "accepted", bvid: out.ref.id, aid: undefined };
   } catch (error) {
     return publicationFailure(error);

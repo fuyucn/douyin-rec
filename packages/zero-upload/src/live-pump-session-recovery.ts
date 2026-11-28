@@ -13,6 +13,8 @@ export class LivePumpSessionRecovery {
     this.log = o.log ?? (message => process.stderr.write(message + "\n"));
   }
   async resubmitAllUnconfirmed(signal?: AbortSignal): Promise<PartSubmitResult & { held?: number[] }> {
+    if (!this.checkpoint.accountCurrent())
+      return { ok: false, needsManual: true, error: "submission account binding missing or changed; source retained" };
     let last: PartSubmitResult = { ok: true, bvid: this.checkpoint.state.bvid, aid: this.checkpoint.state.aid };
     const held: number[] = [];
     while (this.checkpoint.lowestUnconfirmed()) {
@@ -34,6 +36,8 @@ export class LivePumpSessionRecovery {
     return { ...last, ...(held.length ? { held } : {}) };
   }
   async resubmitUnconfirmedPart(signal?: AbortSignal): Promise<SpoolResubmitResult> {
+    if (!this.checkpoint.accountCurrent())
+      return { ok: false, needsManual: true, error: "submission account binding missing or changed; source retained" };
     if (this.checkpoint.stateUntrusted)
       return { ok: false, error: "state sidecar is untrusted" };
     try {
@@ -139,6 +143,8 @@ export class LivePumpSessionRecovery {
     }
   }
   prepareAcceptedIntent(): RecoveryResult | undefined {
+    if (!this.checkpoint.accountCurrent())
+      return { ok: false, needsManual: true, reason: "submission account binding missing or changed; source retained" };
     if (this.checkpoint.stateUntrusted)
       return { ok: false, needsManual: true, reason: "state sidecar is untrusted; source retained" };
     if (!this.checkpoint.state.pending) {
@@ -149,6 +155,7 @@ export class LivePumpSessionRecovery {
         if (!accepted.nativeKey || accepted.nativeKey !== accepted.stem)
           return { ok: false, needsManual: true, reason: "accepted part has no bound native key; source retained" };
         this.checkpoint.state = { ...this.checkpoint.state, pending: {
+          ...(accepted.submissionAccount ? { submissionAccount: { ...accepted.submissionAccount } } : {}),
           kind: this.checkpoint.state.bvid || this.checkpoint.state.aid ? "append" : "create",
           submissionState: "accepted", partIndex: accepted.index, stem: accepted.nativeKey,
           title: accepted.title, bytes: accepted.bytes, durationSec: accepted.durationSec,
@@ -161,6 +168,8 @@ export class LivePumpSessionRecovery {
     }
   }
   async recover(signal?: AbortSignal): Promise<RecoveryResult> {
+    if (!this.checkpoint.accountCurrent())
+      return { ok: false, needsManual: true, reason: "submission account binding missing or changed; source retained" };
     if (signal?.aborted)
       return { ok: false, reason: "observation cancelled; source retained" };
     const held = this.prepareAcceptedIntent();
@@ -173,6 +182,7 @@ export class LivePumpSessionRecovery {
         for (const part of this.checkpoint.state.parts) {
           if (!part.confirmed || part.proof !== "observed" || !part.nativeKey) continue;
           this.o.submitter?.observeStreamedPart({
+            ...this.checkpoint.account.request(),
             ref: { targetId: this.o.submitterTargetId ?? "bilibili-upos", id: this.checkpoint.state.bvid ?? String(this.checkpoint.state.aid) },
             name: part.nativeKey,
           });
@@ -183,7 +193,8 @@ export class LivePumpSessionRecovery {
       this.cleanup();
       if (this.checkpoint.hasUnconfirmed && this.checkpoint.parts.some(part => part.confirmed && !isLivePumpPartObserved(part)))
         return { ok: false, needsManual: true, reason: "legacy confirmation is not native part proof; source retained" };
-      return { ok: true };
+      return this.checkpoint.accountCurrent() ? { ok: true }
+        : { ok: false, needsManual: true, reason: "submission account changed during recovery; source retained" };
     }
     const owner = this.checkpoint.capturePendingOwner();
     const canCommitObservation = this.checkpoint.observation.captureCommitGuard(signal);
@@ -224,6 +235,7 @@ export class LivePumpSessionRecovery {
     if (this.o.submitter) {
       try {
         this.o.submitter.observeStreamedPart({
+          ...this.checkpoint.account.request(),
           ref: { targetId: this.o.submitterTargetId ?? "bilibili-upos", id: resolution.bvid ?? String(resolution.aid ?? this.checkpoint.state.aid) },
           name: p.stem,
         });
@@ -238,12 +250,14 @@ export class LivePumpSessionRecovery {
     }
     catch {
     }
-    return { ok: true };
+    return this.checkpoint.accountCurrent() ? { ok: true }
+      : { ok: false, needsManual: true, reason: "submission account changed after observation; source retained" };
   }
   private markRecoveredPending(p: NonNullable<LivePumpState["pending"]>, confirmed: boolean): void {
     const existing = this.checkpoint.state.parts.find(x => x.index === p.partIndex);
     const proof: NonNullable<LivePumpState["parts"][number]["proof"]> = confirmed ? "observed" : "accepted";
     const part = {
+      ...(p.submissionAccount ? { submissionAccount: { ...p.submissionAccount } } : {}),
       index: p.partIndex,
       spoolPath: p.spoolPath,
       filename: basename(p.spoolPath),

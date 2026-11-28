@@ -1,5 +1,5 @@
 import { LivePumpSessionRecovery } from "./live-pump-session-recovery.js";
-import { existsSync, lstatSync, rmSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { basename } from "node:path";
 import { noteRecorderProgress } from "@drec/core";
 import { lookupArchive, type StudioVideo } from "./upos-stream.js";
@@ -10,31 +10,7 @@ import { publishLegacyLivePumpPart } from "./live-pump-legacy-publication.js";
 import type { RecoveryResult } from "./live-pump-recovery.js";
 import type { LivePumpSessionOpts, PartSubmitInput, PartSubmitResult, SpoolResubmitResult } from "./live-pump-session-options.js";
 import { LivePumpCheckpoint } from "./live-pump-checkpoint.js";
-
-function sameObservedSource(part: LivePumpState["parts"][number], expected: LivePumpState["parts"][number]): boolean {
-  const actualFp = part.sourceFp;
-  const expectedFp = expected.sourceFp;
-  return isLivePumpPartObserved(part) && isLivePumpPartObserved(expected)
-    && part.index === expected.index && part.stem === expected.stem
-    && part.nativeKey === expected.nativeKey && part.spoolPath === expected.spoolPath
-    && part.bytes === expected.bytes && part.observedAt === expected.observedAt
-    && ((actualFp === undefined && expectedFp === undefined) || (!!actualFp && !!expectedFp
-      && actualFp.size === expectedFp.size && actualFp.mtimeMs === expectedFp.mtimeMs
-      && actualFp.dev === expectedFp.dev && actualFp.ino === expectedFp.ino));
-}
-
-function matchesObservedInput(part: LivePumpState["parts"][number], input: PartSubmitInput): boolean {
-  if (part.nativeKey !== input.stem || part.spoolPath !== input.spoolPath || part.bytes !== input.bytes)
-    return false;
-  if (!part.sourceFp)
-    return true;
-  try {
-    lstatSync(input.spoolPath);
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ENOENT";
-  }
-  return matchesLivePumpSource(input.spoolPath, part.sourceFp);
-}
+import { matchesObservedInput, sameObservedSource } from "./live-pump-observed-source.js";
 
 /** Stable session interface; remote publication and local checkpoint writes share one owner. */
 export class LivePumpSession {
@@ -48,10 +24,11 @@ export class LivePumpSession {
   constructor(private readonly o: LivePumpSessionOpts) {
     this.log = o.log ?? (message => process.stderr.write(message + "\n"));
     this.checkpoint = new LivePumpCheckpoint(o);
-    this.recovery = new LivePumpSessionRecovery(o, this.checkpoint, (input, signal) => this.submitPart(input, signal), () => this.cleanupConfirmed(), () => this.resumeObservation(), () => {
+    this.o = { ...o, fetchImpl: this.checkpoint.account.fetch(o.fetchImpl) };
+    this.recovery = new LivePumpSessionRecovery(this.o, this.checkpoint, (input, signal) => this.submitPart(input, signal), () => this.cleanupConfirmed(), () => this.resumeObservation(), () => {
       if (this.observationActive && this.state.seasonState === "pending") this.season.queue(this.o.fetchImpl ?? fetch, true);
     });
-    this.season = new LivePumpSeason(o, {
+    this.season = new LivePumpSeason(this.o, {
       read: () => this.state,
       apply: seasonState => {
         this.state = { ...this.state, seasonState, updatedAt: Date.now() };
@@ -209,6 +186,8 @@ export class LivePumpSession {
     bytes: number;
     durationSec: number;
   }, signal?: AbortSignal): Promise<PartSubmitResult> {
+    if (!this.checkpoint.accountCurrent())
+      return { ok: false, needsManual: true, error: "submission account binding missing or changed; source retained" };
     if (this.stateUntrusted) {
       return { ok: false, error: "state sidecar is untrusted; refusing to submit (manual recovery required)" };
     }
@@ -241,6 +220,7 @@ export class LivePumpSession {
       if (this.o.submitter && existing.nativeKey) {
         try {
           this.o.submitter.observeStreamedPart({
+            ...this.checkpoint.account.request(),
             ref: { targetId: this.o.submitterTargetId ?? "bilibili-upos", id: this.state.bvid ?? String(this.state.aid) },
             name: existing.nativeKey,
           });
@@ -265,6 +245,7 @@ export class LivePumpSession {
     const doFetch = this.o.fetchImpl ?? fetch;
     const video: StudioVideo = { filename: input.stem, title: input.title.slice(0, 80) };
     const pending: LivePumpState["pending"] = {
+      ...this.checkpoint.account.fields(),
       kind: this.state.bvid || this.state.aid ? "append" : "create",
       submissionState: "intent",
       partIndex: input.index,
@@ -319,7 +300,7 @@ export class LivePumpSession {
       catch {
       }
     }
-    if (canCommit && !canCommit())
+    if (!this.checkpoint.accountCurrent() || (canCommit && !canCommit()))
       return { ok: false, error: "observation cancelled or owner changed before confirmation; source retained" };
     const prior = this.state;
     this.state = {
@@ -342,6 +323,7 @@ export class LivePumpSession {
         sourceFp: this.state.pending?.sourceFp,
         ...(this.state.observation ? { observation: this.state.observation } : {}),
       } : p) : [...this.state.parts, {
+          ...this.checkpoint.account.fields(),
           index: input.index,
           spoolPath: input.spoolPath,
           filename: basename(input.spoolPath),
@@ -369,6 +351,7 @@ export class LivePumpSession {
     if (this.o.submitter) {
       try {
         this.o.submitter.observeStreamedPart({
+          ...this.checkpoint.account.request(),
           ref: { targetId: this.o.submitterTargetId ?? "bilibili-upos", id: this.state.bvid ?? String(this.state.aid) },
           name: input.stem,
         });
@@ -381,6 +364,8 @@ export class LivePumpSession {
     if (kind === "create" && this.o.seasonSectionId) {
       this.season.queue(this.o.fetchImpl ?? fetch, false);
     }
+    if (!this.checkpoint.accountCurrent())
+      return { ok: false, error: "submission account changed after observation; source retained" };
     return { ok: true, bvid: this.state.bvid, aid: this.state.aid };
   }
   private async resolveSubmitterIdentity(signal?: AbortSignal): Promise<void> {
@@ -415,10 +400,13 @@ export class LivePumpSession {
     catch (e) {
       return { ok: false, error: String((e as Error)?.message ?? e).slice(0, 300), ...(!signal?.aborted ? { needsManual: true } : {}) };
     }
+    if (!this.checkpoint.accountCurrent())
+      return { ok: false, needsManual: true, error: "submission account changed before publication; source retained" };
     const kind: "create" | "append" = this.state.bvid || this.state.aid ? "append" : "create";
     this.state = {
       ...this.state,
       pending: {
+        ...this.checkpoint.account.fields(),
         kind,
         submissionState: "intent",
         partIndex: input.index,
@@ -437,6 +425,7 @@ export class LivePumpSession {
       return { ok: false, error: "cannot persist upload intent: " + String((e as Error)?.message ?? e).slice(0, 200) };
     }
     const result = await publishLivePumpPart({
+      ...this.checkpoint.account.request(),
       submitter,
       targetId: this.o.submitterTargetId,
       kind,
@@ -487,6 +476,7 @@ export class LivePumpSession {
         ? { ...part, proof: "accepted", nativeKey: input.stem, acceptedAt: Date.now(), confirmed: false, sourceFp: pending.sourceFp }
         : part)
         : [...this.state.parts, {
+          ...this.checkpoint.account.fields(),
           index: input.index,
           spoolPath: input.spoolPath,
           filename: basename(input.spoolPath),
@@ -506,6 +496,8 @@ export class LivePumpSession {
     } catch (e) {
       return { ok: false, observationHeld: true, error: "cannot persist accepted upload: " + String((e as Error)?.message ?? e).slice(0, 200) };
     }
+    if (!this.checkpoint.accountCurrent())
+      return { ok: false, needsManual: true, observationHeld: true, error: "accepted upload account changed; source retained" };
     let observation: LivePumpObservationState | undefined;
     try { observation = this.prepareObservation(); }
     catch (error) { return { ok: false, needsManual: true, observationHeld: true, error: "cannot schedule accepted observation: " + String(error).slice(0, 200) }; }
@@ -560,9 +552,11 @@ export class LivePumpSession {
     this.season.failWriteOnce();
   }
   async reconcileSeason(fetchImpl?: typeof fetch): Promise<void> {
-    await this.season.reconcile(fetchImpl);
+    if (!this.checkpoint.accountCurrent()) return;
+    await this.season.reconcile(fetchImpl ? this.checkpoint.account.fetch(fetchImpl) : undefined);
   }
   private observedCandidate(durable: LivePumpState | null, index: number): LivePumpState["parts"][number] | undefined {
+    if (!this.checkpoint.accountCurrent() || (durable && !this.checkpoint.account.matches(durable))) return undefined;
     if (this.stateUntrusted || !durable || durable.submissionProofVersion !== this.state.submissionProofVersion
       || (durable.observation !== undefined && !durable.pending)
       || (this.state.observation !== undefined && !this.state.pending)
@@ -613,6 +607,7 @@ export class LivePumpSession {
       }
       try {
         this.o.submitter?.observeStreamedPart({
+          ...this.checkpoint.account.request(),
           ref: { targetId: this.o.submitterTargetId ?? "bilibili-upos", id: durable.bvid ?? String(durable.aid) },
           name: p.nativeKey!,
         });

@@ -2,6 +2,7 @@ import {
   closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import type { SubmissionAccountIdentity } from "@drec/core";
 
 export interface LivePumpSourceFingerprint {
   size: number;
@@ -52,6 +53,7 @@ export function matchesLivePumpSource(path: string, expected?: LivePumpSourceFin
 export interface LivePumpState {
   schemaVersion: 1;
   submissionProofVersion?: 1;
+  submissionAccount?: SubmissionAccountIdentity;
   room: string;
   createdAt: number;
   title: string;
@@ -68,6 +70,7 @@ export interface LivePumpState {
   seasonState?: "pending" | "done" | "failed";
   /** Local part history; cleanup requires qualified native per-part observation. */
   parts: Array<{
+    submissionAccount?: SubmissionAccountIdentity;
     index: number;
     spoolPath: string;
     filename: string;
@@ -101,6 +104,7 @@ export interface LivePumpState {
   queueManaged?: boolean;
   /** WAL for crash recovery. */
   pending?: {
+    submissionAccount?: SubmissionAccountIdentity;
     kind: "create" | "append";
     submissionState?: "intent" | "accepted";
     acceptedAt?: number;
@@ -118,9 +122,9 @@ export interface LivePumpState {
 }
 
 export function requiresLivePumpProof(state: LivePumpState): boolean {
-  return state.submissionProofVersion !== undefined || state.observation !== undefined
+  return state.submissionProofVersion !== undefined || state.submissionAccount !== undefined || state.observation !== undefined
     || !!state.pending
-    || state.parts.some(part => part?.proof !== undefined);
+    || state.parts.some(part => part?.proof !== undefined || part?.submissionAccount !== undefined);
 }
 
 export function isLivePumpPartObserved(part: LivePumpState["parts"][number]): boolean {

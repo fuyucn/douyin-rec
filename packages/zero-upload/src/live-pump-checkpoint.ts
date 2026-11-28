@@ -5,14 +5,16 @@ import { hasUnobservedLivePumpWork, isLivePumpPartObserved, livePumpStatePath, r
 import { markActivity, rolloverStaleState } from "./live-pump-spool-policy.js";
 import type { LivePumpSessionOpts } from "./live-pump-session-options.js";
 import { LivePumpObservation } from "./live-pump-observation.js";
+import { LivePumpAccountBinding } from "./live-pump-account.js";
 
 type PendingRecoveryOwner = Pick<LivePumpState,
-  "schemaVersion" | "submissionProofVersion" | "room" | "createdAt" | "bvid" | "aid" | "pending" | "queueManaged"
+  "schemaVersion" | "submissionProofVersion" | "submissionAccount" | "room" | "createdAt" | "bvid" | "aid" | "pending" | "queueManaged"
 > & { title?: string; partRows: LivePumpState["parts"] };
 
 function pendingRecoveryOwner(state: LivePumpState): PendingRecoveryOwner {
   return JSON.parse(JSON.stringify({
     schemaVersion: state.schemaVersion, submissionProofVersion: state.submissionProofVersion,
+    submissionAccount: state.submissionAccount,
     room: state.room, createdAt: state.createdAt, bvid: state.bvid, aid: state.aid,
     pending: state.pending, queueManaged: state.queueManaged,
     title: !state.bvid && !state.aid ? state.title : undefined,
@@ -24,6 +26,7 @@ function pendingRecoveryOwner(state: LivePumpState): PendingRecoveryOwner {
 export class LivePumpCheckpoint {
   readonly statePath: string;
   readonly observation: LivePumpObservation;
+  readonly account: LivePumpAccountBinding;
   state: LivePumpState;
   private readonly log: (msg: string) => void;
   stateUntrusted = false;
@@ -38,7 +41,8 @@ export class LivePumpCheckpoint {
     const previous = readLivePumpState(this.statePath);
     if (previous && previous.room !== o.room)
       throw new Error("live-pump state room mismatch; source and queue history require manual review");
-    const held = previous && hasUnobservedLivePumpWork(previous);
+    const held = previous && (hasUnobservedLivePumpWork(previous)
+      || !new LivePumpAccountBinding(o, previous, false).current(previous));
     const rolloverAlert = held ? undefined : rolloverStaleState(this.statePath, o.room, Date.now(), this.log);
     if (rolloverAlert)
       o.onAlert?.(rolloverAlert);
@@ -63,6 +67,7 @@ export class LivePumpCheckpoint {
     if (loaded) {
       this.log(`[直播直传] resumed state ${this.statePath} (${loaded.parts.length} parts, title=${loaded.title})`);
     }
+    this.account = new LivePumpAccountBinding(o, this.state, !loaded);
     this.observation = new LivePumpObservation(this, o.observationPolicy, o.observationNow);
   }
   get bvid(): string | undefined {
@@ -82,7 +87,7 @@ export class LivePumpCheckpoint {
     return [...this.state.parts];
   }
   get hasUnconfirmed(): boolean {
-    return hasUnobservedLivePumpWork(this.state);
+    return hasUnobservedLivePumpWork(this.state) || !this.accountCurrent();
   }
   get roomKey(): string {
     return this.state.room;
@@ -131,6 +136,7 @@ export class LivePumpCheckpoint {
       const durable = readLivePumpState(this.statePath);
       if (!this.isDurableStateCurrent(durable) || !expected.pending)
         return false;
+      if (!this.account.current(this.state)) return false;
       return isDeepStrictEqual(pendingRecoveryOwner(this.state), expected)
         && isDeepStrictEqual(pendingRecoveryOwner(durable!), expected);
     } catch {
@@ -143,6 +149,11 @@ export class LivePumpCheckpoint {
       if (!isLivePumpPartObserved(p) && (!best || p.index < best.index))
         best = p;
     return best;
+  }
+  accountCurrent(): boolean {
+    const current = this.account.current(this.state);
+    if (!current) this.isDurableStateCurrent();
+    return current;
   }
   dropPart(index: number): void {
     if (!this.state.parts.some(p => p.index === index))
@@ -180,6 +191,7 @@ export class LivePumpCheckpoint {
     if (existing?.confirmed)
       return { ok: true };
     const part = {
+      ...this.account.fields(),
       index: input.index,
       spoolPath: input.spoolPath,
       filename: basename(input.spoolPath),
@@ -274,10 +286,13 @@ export class LivePumpCheckpoint {
   }): void {
     if (this.retired)
       throw new Error("session checkpoint retired after rollover; refusing stale writes");
+    if (!this.account.canWrite(this.state))
+      throw new Error("submission account binding is missing or changed; source retained");
     if (this.recoveryWriteHeld)
       throw new Error("recovery lost durable state ownership; restart required before checkpoint writes");
     try {
       writeLivePumpState(this.statePath, this.state);
+      this.account.persisted();
     }
     catch (e) {
       if (!opts?.seasonOnly)

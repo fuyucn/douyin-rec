@@ -6,10 +6,11 @@
  * target, a checkpoint store backed by the pump's own state file, and one bound credential.
  */
 import { createUposTarget, UPOS_TARGET_ID } from "@drec/bilibili-upload";
-import type { ArchiveRef, PartSubmitter, UploadTarget } from "@drec/core";
+import type { ArchiveRef, PartSubmitter, SubmissionAccountIdentity, UploadTarget } from "@drec/core";
+import { isDeepStrictEqual } from "node:util";
 import type { UploadCheckpoint, UploadPartRecord, UploadStateStore } from "@drec/upload-runtime";
 import { createUploadDriver } from "@drec/upload-runtime";
-import { livePumpStatePath, readLivePumpState } from "@drec/zero-upload";
+import { bindLivePumpAccountFetch, livePumpStatePath, matchesLivePumpAccountState, readLivePumpAccountIdentity, readLivePumpState } from "@drec/zero-upload";
 
 export interface LivePumpSubmitterOpts {
   cookiesPath: string;
@@ -29,10 +30,20 @@ export interface LivePumpSubmitterOpts {
 }
 
 /** Checkpoint view of the pump's state file: recovery already knows which parts are confirmed. */
-function stateFileStore(o: LivePumpSubmitterOpts): UploadStateStore {
+function stateFileStore(o: LivePumpSubmitterOpts, account?: SubmissionAccountIdentity): UploadStateStore & { assertOwner(): void } {
   const cache = new Map<string, UploadCheckpoint>();
   const statePath = livePumpStatePath(o.spoolDir, o.pumpRoom);
+  const initial = readLivePumpState(statePath);
+  function assertOwner(): void {
+    const state = readLivePumpState(statePath);
+    if ((state ? !matchesLivePumpAccountState(state, account) : !!account)
+      || (account && (!state || state.room !== initial?.room || state.createdAt !== initial?.createdAt
+        || state.bvid !== initial?.bvid || state.aid !== initial?.aid
+        || !isDeepStrictEqual(state.pending, initial?.pending))))
+      throw new Error("submission checkpoint account or owner changed; source retained");
+  }
   function seed(key: string): UploadCheckpoint | null {
+    assertOwner();
     const cached = cache.get(key);
     if (cached) return cached;
     if (!key.includes(":")) return null;
@@ -56,9 +67,11 @@ function stateFileStore(o: LivePumpSubmitterOpts): UploadStateStore {
     return cp;
   }
   return {
+    assertOwner,
     load: seed,
-    save: (key, checkpoint) => { cache.set(key, checkpoint); },
+    save: (key, checkpoint) => { assertOwner(); cache.set(key, checkpoint); },
     confirmPart: (key, part) => {
+      assertOwner();
       const cur = cache.get(key);
       cache.set(key, cur ? { ...cur, parts: [...cur.parts, part] } : { targetId: UPOS_TARGET_ID, archiveId: key.slice(key.indexOf(":") + 1), parts: [part] });
     },
@@ -110,9 +123,9 @@ export function buildLivePumpSubmitter(o: LivePumpSubmitterOpts): PartSubmitter 
   const log = o.log ?? (() => {});
   const target = o.target ?? createUposTarget({ log });
   const cred: { targetId: string; locator: string } = { targetId: UPOS_TARGET_ID, locator: o.cookiesPath };
-  const driver = createUploadDriver({
-    target,
-    store: stateFileStore(o),
+  const makeDriver = (selectedTarget: UploadTarget, account?: SubmissionAccountIdentity, store = stateFileStore(o, account)) => createUploadDriver({
+    target: selectedTarget,
+    store,
     sleep: o.sleep ?? abortableSleep,
     now: () => Date.now(),
     log,
@@ -122,9 +135,25 @@ export function buildLivePumpSubmitter(o: LivePumpSubmitterOpts): PartSubmitter 
     retry: { attempts: 5, transientBaseMs: 1_000, rateLimitMs: 60_000, maxWaitMs: 300_000 },
     ...(o.submitGate ? { accounting: o.submitGate } : {}),
   });
+  const driver = makeDriver(target);
+  function driverFor(account?: SubmissionAccountIdentity) {
+    if (!account) {
+      const state = readLivePumpState(livePumpStatePath(o.spoolDir, o.pumpRoom));
+      if (state && !matchesLivePumpAccountState(state))
+        throw new Error("account-bound submission requires its original identity; source retained");
+      return driver;
+    }
+    if (o.target || account.targetId !== UPOS_TARGET_ID
+      || !isDeepStrictEqual(readLivePumpAccountIdentity(o.cookiesPath, UPOS_TARGET_ID), account))
+      throw new Error("submission account capability is missing or changed; source retained");
+    const store = stateFileStore(o, account);
+    const fetchImpl = bindLivePumpAccountFetch(o.cookiesPath, account, fetch, store.assertOwner);
+    return makeDriver(createUposTarget({ log, fetchImpl }), account, store);
+  }
   return {
+    ...(!o.target ? { accountIdentity: () => readLivePumpAccountIdentity(o.cookiesPath, UPOS_TARGET_ID) } : {}),
     ensureStreamedArchive: async (req) => {
-      const out = await driver.ensureStreamedArchive({
+      const out = await driverFor(req.account).ensureStreamedArchive({
         cred,
         archive: req.archive,
         name: req.name,
@@ -137,7 +166,8 @@ export function buildLivePumpSubmitter(o: LivePumpSubmitterOpts): PartSubmitter 
       return { ref, reused: out.reused, ...(out.partProof ? { partProof: out.partProof } : {}) };
     },
     appendStreamedPart: async (req) => {
-      const out = await driver.appendStreamedPart({
+      if (req.account && req.ref.targetId !== req.account.targetId) throw new Error("submission target identity changed; source retained");
+      const out = await driverFor(req.account).appendStreamedPart({
         cred,
         ref: req.ref,
         name: req.name,
@@ -149,12 +179,14 @@ export function buildLivePumpSubmitter(o: LivePumpSubmitterOpts): PartSubmitter 
       return { confirmed: out.confirmed, accepted: out.accepted };
     },
     observeStreamedPart: (req) => {
-      if (!driver.observeStreamedPart(req)) {
+      if (req.account && req.ref.targetId !== req.account.targetId) throw new Error("observation target identity changed; source retained");
+      if (!driverFor(req.account).observeStreamedPart(req)) {
         throw new Error("accepted streamed part was not found by exact native key");
       }
     },
     verify: async (req) => {
-      const out = await driver.verify({ cred, ref: req.ref, expectedParts: req.expectedParts });
+      if (req.account && req.ref.targetId !== req.account.targetId) throw new Error("verification target identity changed; source retained");
+      const out = await driverFor(req.account).verify({ cred, ref: req.ref, expectedParts: req.expectedParts });
       return { ok: out.ok, observedParts: out.observedParts };
     },
   };

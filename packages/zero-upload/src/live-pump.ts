@@ -18,4 +18,5 @@ export { runSegment, pumpSegment, segmentResultOf } from "./live-pump-segment.js
 export { finalizeRecordedPart } from "./live-pump-validation.js";
 export { acquireStreamWithBackoff, type StreamAcquirer, type AcquireStreamOpts } from "./live-pump-source.js";
 export { LivePumpSession } from "./live-pump-session.js";
+export { readLivePumpAccountIdentity, bindLivePumpAccountFetch, matchesLivePumpAccountState } from "./live-pump-account.js";
 export { runLivePump } from "./live-pump-run.js";

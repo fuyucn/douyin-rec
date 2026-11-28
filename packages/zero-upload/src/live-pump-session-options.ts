@@ -17,6 +17,7 @@ export interface LivePumpSessionOpts {
   sleep?: (ms: number) => Promise<void>;
   submitter?: PartSubmitter;
   submitterTargetId?: string;
+  requireAccountBinding?: boolean;
   rateLimitBaseMs?: number;
   rateLimitAttempts?: number;
   line?: string;

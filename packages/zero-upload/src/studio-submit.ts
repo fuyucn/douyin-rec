@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
-import { UA, controlSignal, cookieHeaderOrThrow, csrfOf } from "./upos-http.js";
+import { UA, controlSignal, csrfOf } from "./upos-http.js";
 import { lookupArchive, type StudioArchive, type StudioVideo } from "./studio-archive.js";
+import { biliupCookieHeader } from "@drec/bilibili-api";
 
 export interface StudioInput {
   cookiesPath: string;
@@ -66,8 +67,10 @@ function studioPayload(o: StudioInput): Record<string, unknown> {
 /** Use Studio web endpoints for create/edit, preserving the complete upload policy payload. */
 export async function submitStudio(o: StudioInput): Promise<SubmitResult> {
   const doFetch = o.fetchImpl ?? fetch;
-  const cookie = cookieHeaderOrThrow(o.cookiesPath);
-  const csrf = csrfOf(JSON.parse(readFileSync(o.cookiesPath, "utf-8")));
+  const login = JSON.parse(readFileSync(o.cookiesPath, "utf-8")) as unknown;
+  const cookie = biliupCookieHeader(login);
+  if (!cookie) throw new Error("submission credential snapshot has no cookie header");
+  const csrf = csrfOf(login);
   const isEdit = typeof o.aid === "number" && o.aid > 0;
   const ts = Date.now();
   const path = isEdit ? "/x/vu/web/edit" : "/x/vu/web/add/v3";
