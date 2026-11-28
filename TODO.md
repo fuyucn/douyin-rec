@@ -15,24 +15,29 @@
 
 ## 进行中
 
-T-251 latest validated runtime: b95f3c8b is pushed, version 0.0.424.
-Caller cancellation and session pause now reach owned observation GETs, including
-legacy concurrent reads, discovery and accepted recovery. Late responses cannot
-confirm after cancellation, pause or an expired request body. Legal transport
-fallback remains available; caller/pause cancellation does not fall through.
-Final confirmation rechecks lifecycle and owner after the synchronous season
-reporter, then merges into the latest state so new P2/deferred facts survive.
-Thirty-eight new regressions preserve every pre-existing test. Exact full CI
-passed 6,151 tests, zero failures and 48 skips across 395 files in 96.80s; every
-other CI step passed. Both independent static review axes passed this bounded
-slice. Root types including frozen tests, architecture, privacy, whitespace,
-source/test quality and exact ignored bundle 0.0.424-608980 passed locally.
-No local Vitest, new skip or test timeout. The preceding durable accounting and
-all prior failure/correction history remain recorded in plan 059. Noncooperative
-injected transports are not guaranteed to settle immediately. No implicit budget,
-new store, global fence, cross-process CAS or cleanup authority was introduced.
-Next unblocked: complete full identity qualification and NONBLOCKING wake/tick
-integration on the existing executor. Remaining whole-order/extensions,
+T-251 latest validated runtime: 53e6e85c is pushed, version 0.0.428.
+The original session executor now owns a nonblocking read-only wake/tick, with
+accepted/ref/due persisted before detach, same-order metadata barriers and
+paused delivery on unresolved exit. Stop does not await a noncooperative GET;
+retired owners cannot overwrite the new broadcast WAL through delayed season
+responses. Authorization, retry-result propagation, write holds and manual/
+standalone compatibility are retained. Exact full CI passed 6,198 tests, zero
+failures and 48 existing skips across 400 files in 132.40s; every other CI step
+passed. The real preceding privacy-only failure and 20-case full regression
+failure remain recorded, not relabelled green. All 47 new cases passed while
+every earlier test/assertion stayed unchanged.
+The follow-up is pushed and remote-verified: detach now
+requires this part's actual prepared accounting, not sticky prior ownership.
+A 47th additive case covers persisted-policy P1 followed by no-policy P2.
+Its exact full remote CI passed. Independent static review passed the bounded
+correction. Local root types, architecture, committed-HEAD privacy,
+whitespace, source/test quality and exact bundle 0.0.428-399436 passed.
+No local Vitest, new skip, timeout relaxation, default observation budget, new
+store, global fence, cross-process CAS or cleanup authority was introduced.
+Next unblocked: qualified target/account binding on explicitly opted-in fresh
+direct owners, checked against actual request credential snapshots. Do not
+synthesize missing historical or master order/generation identity. Remaining
+full identity qualification and whole-order/extensions,
 shared-wrapper replay with typed core/upload-call/master receipts and
 mixed-version/activation gates are incomplete. Reuse open, unmerged PR #754's
 journal without changing #752 retry policy. Owner budget selection/activation

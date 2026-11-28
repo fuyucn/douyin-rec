@@ -1179,6 +1179,104 @@ runs no tests and changes no runtime files.
   Development authorization is not activation or deployment authorization.
   No real upload, merge, release, deployment, activation or whole-feature closure.
 
+### 2026-11-28 checkpoint: original-executor nonblocking observation
+
+- Runtime f732a4d1 introduced an internal wake/tick helper on the original
+  live-session executor. It reads durable due/accounting and invokes only
+  session recovery. Explicit or persisted policies detach accepted observation
+  after persisting ACK/ref and due state; no new default policy, public config,
+  queue, daemon, UploadSlot/account-submit hold or production activation exists.
+  Same-order predecessors remain metadata barriers. Standalone/no-policy inline
+  compatibility is retained. Stop clears the timer, detaches, aborts and pauses
+  without waiting for a noncooperative GET; late responses remain fenced.
+- Startup attaches only after submit and queue-ownership authorization. Cached
+  pre-broadcast/live opening shares one executor. A fully observed durable owner
+  rechecks the existing broadcast rollover rule; unresolved work never rolls
+  over. Capture/spooling can proceed behind an unresolved predecessor when
+  space permits; zero-disk capture stops before opening another part. Managed
+  unresolved exit reports paused delivery, never uploaded/idle success. Retry
+  chains preserve accepted-pending, predecessor-held and observation-write holds.
+- Self-review and independent review fixed five concrete lifecycle edges:
+  observation ownership attaching before authorization; disposition/hold loss
+  through retry consumers; accepting a failed observation checkpoint and
+  falling back to inline work; part cancellation incorrectly owning the
+  background observer; and a delayed old-season response overwriting a new
+  broadcast checkpoint. Retired checkpoints now permanently reject every write,
+  including season-only writes, without awaiting a hung request. Positive
+  observation retains the existing season continuation only after durable proof.
+- Failed candidates remain failed. f732a4d1's exact CI stopped at privacy before
+  installation/types/tests: a timer-limit decimal literal was misclassified as
+  an identifier. b7ea3d9a uses the equivalent power-of-two expression without
+  changing the guard. That exact full CI then genuinely failed: 6,173 passed,
+  20 failed and 48 existing skips across 399 files in 119.68 seconds. All 42 new
+  wake/executor/retry/retirement cases passed. Eighteen old cases exposed manual
+  holds incorrectly claiming uploadPending; two exposed standalone accepted
+  create prematurely persisting season pending. Bundle/web/browser steps were
+  skipped after the unit-test failure, not passed.
+- Corrected runtime 8eea0ebd, version 0.0.427, scopes pending status to actual
+  managed observation and accepted-season continuation to an attached observer
+  with an explicit/persisted policy. Four additional compatibility regressions
+  preserve manual versus managed idle classification, standalone abort/drain,
+  accepted evidence and source/hard-link identity. All earlier tests/assertions
+  remain unchanged. Root types, architecture, source-aware committed-HEAD
+  privacy, whitespace, source/test quality and exact ignored bundle
+  0.0.427-30333b passed locally. Exact full CI passed 6,197 tests, zero failures
+  and 48 existing skips across 400 files in 99.18 seconds; every CI step passed.
+  The five new suites passed 19/14/8/1/4 cases respectively.
+- A subsequent independent review found a distinct persisted-policy-only edge:
+  after P1 settled, sticky observer ownership could detach a new P2 even though
+  P2 had no selected policy/accounting. The next correction uses this part's
+  actual prepare result plus attached wake to decide detachment; sticky managed
+  ownership remains only for lifecycle/exit barriers. An additive regression
+  requires a real inline P2 read and durable positive evidence before cleanup,
+  without inheriting/resetting a previous part's budget.
+  Corrected runtime 53e6e85c, version 0.0.428, is pushed and remote-verified. Its
+  exact full CI passed 6,198 tests, zero failures and 48 existing skips across
+  400 files in 132.40 seconds. Every CI step passed, including privacy, root/web
+  types, full Vitest/layering, bundle, CSS and browser regression. All 47 new
+  cases passed: wake 19, executor 14, retry eight, retirement one, compatibility
+  five. Final independent static review found no remaining issue in this bounded
+  correction; local quality/whitespace/types/architecture and exact ignored
+  bundle 0.0.428-399436 passed. The prior candidate's green run is retained as
+  separate evidence, not substituted for this run.
+- The 47 new cases occupy five new files, each below 400 nonblank lines. The
+  original-executor helper has at most 19 lines per compiler-AST method; the
+  existing large-session source allowance remains 650. TypeScript nesting is
+  still unmeasured. No local Vitest, added skip or test-timeout relaxation.
+- This is a bounded original-executor lifecycle increment, not whole-feature
+  completion. Full target/account/archive/order/generation/source/owner binding,
+  whole-order/extensions, the shared-wrapper replay change together with typed
+  core/upload-call/master receipts, and mixed-version/downgrade/activation gates
+  remain. Reuse PR #754's existing journal; do not alter #752 retry eligibility,
+  attempts, budget or backoff. Observation-budget selection and activation are
+  still separate owner decisions; no default query/active-time SLA is approved.
+  No real upload, merge, release, deployment, activation or feature closure.
+
+### Next unblocked direct identity seam
+
+- Add an optional qualified target/account capability at the existing core
+  submitter seam and assemble it in the existing CLI. Reuse the bilibili-api
+  account parser and hash only a known account key; its unknown-account result
+  cannot qualify proof. The target's credential-path hash remains only a
+  rate-limit fallback, never an account certificate.
+- Only an explicitly selected new proof contract on a genuinely fresh direct
+  owner may initialize the binding in the existing WAL. Historical missing
+  fields must not be synthesized from the current login, archive reference or
+  timestamp. Validate the actual HTTP credential snapshot, not merely a
+  constructor-time account read. Recheck binding after awaits/callbacks and
+  before publication, observed commit, repeated-confirmation shortcuts and
+  cleanup. Preserve no-opt-in compatibility without claiming it is qualified.
+- Local session identity is not master lineage. Original order/generation must
+  come from its authority; a fresh UUID, timestamp or local job generation
+  cannot replace it during retry/restart. Carry exact local P/native/source and
+  archive bindings through the existing writer and submitter cache; do not add
+  another store or turn legacy confirmations into evidence.
+- Required matrix: same account at a moved login path succeeds; same path with
+  another account, account drift during a request, owner/order/generation/native/
+  source conflicts and missing historical bindings hold. Restart retains the
+  original binding. Credential snapshot mismatch permits no metadata POST or
+  cleanup. This seam is planned work, not implemented or activated here.
+
 ## Out of scope
 
 - No production spool=none enablement, disk-watermark product decision, or
