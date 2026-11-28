@@ -4,7 +4,7 @@ import type { DtsGap } from "@drec/post-process";
 import type { LivePumpCheckpoint } from "./live-pump-checkpoint.js";
 import { isLivePumpPartObserved, type LivePumpState } from "./live-pump-state.js";
 import type { LivePumpSessionOpts, PartSubmitInput, SpoolResubmitResult } from "./live-pump-session-options.js";
-import { resolveInterruptedPublication, type RecoveryResult } from "./live-pump-recovery.js";
+import type { RecoveryResult } from "./live-pump-recovery.js";
 import { heldGapPath, prepareRecoveredSpool, type RecoverySpool, type SpoolRecoveryDisposition } from "./live-pump-spool-recovery.js";
 /** Merge recovery into the current checkpoint, never a snapshot captured before an await. */
 export class LivePumpSessionRecovery {
@@ -169,6 +169,8 @@ export class LivePumpSessionRecovery {
       }
     }
     const p = this.checkpoint.state.pending;
+    if (!p && this.checkpoint.state.observation !== undefined)
+      return { ok: false, needsManual: true, reason: "observation accounting has no pending intent; source retained" };
     if (!p) {
       try {
         for (const part of this.checkpoint.state.parts) {
@@ -187,7 +189,7 @@ export class LivePumpSessionRecovery {
       return { ok: true };
     }
     const owner = this.checkpoint.capturePendingOwner();
-    const resolution = await resolveInterruptedPublication({
+    const resolution = await this.checkpoint.observation.resolve({
       pending: p,
       cookiesPath: this.o.cookiesPath,
       fetchImpl: this.o.fetchImpl,
@@ -246,6 +248,7 @@ export class LivePumpSessionRecovery {
       proof,
       nativeKey: p.stem,
       sourceFp: p.sourceFp,
+      ...(this.checkpoint.state.observation ? { observation: this.checkpoint.state.observation } : {}),
       ...(confirmed ? { observedAt: Date.now() } : {}),
     };
     this.checkpoint.state = {
@@ -256,10 +259,12 @@ export class LivePumpSessionRecovery {
         proof,
         nativeKey: p.stem,
         sourceFp: p.sourceFp,
+        ...(this.checkpoint.state.observation ? { observation: this.checkpoint.state.observation } : {}),
         ...(confirmed ? { observedAt: Date.now() } : {}),
         ...(p.stem ? { stem: p.stem } : {}),
       } : x) : [...this.checkpoint.state.parts, part],
       pending: undefined,
+      observation: undefined,
     };
   }
 }

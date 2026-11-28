@@ -10,6 +10,25 @@ export interface LivePumpSourceFingerprint {
   ino: number;
 }
 
+export interface LivePumpObservationPolicy {
+  maxAttempts: number;
+  maxActiveMs: number;
+  delaysMs: readonly number[];
+}
+
+export interface LivePumpObservationState {
+  version: 1;
+  ownerKey: string;
+  partIndex: number;
+  stem: string;
+  policy: LivePumpObservationPolicy;
+  attempts: number;
+  consumedActiveMs: number;
+  nextAt: number;
+  activeDeadlineAt: number;
+  exhausted: boolean;
+}
+
 export function fingerprintLivePumpSource(path: string): LivePumpSourceFingerprint | undefined {
   try {
     const stat = lstatSync(path);
@@ -44,6 +63,7 @@ export interface LivePumpState {
   /** Archive identity; absent until the first part is submitted. */
   bvid?: string;
   aid?: number;
+  observation?: LivePumpObservationState;
   /** Persist with archive identity before the best-effort season call so restart can recover. */
   seasonState?: "pending" | "done" | "failed";
   /** Local part history; cleanup requires qualified native per-part observation. */
@@ -61,6 +81,7 @@ export interface LivePumpState {
     acceptedAt?: number;
     observedAt?: number;
     sourceFp?: LivePumpSourceFingerprint;
+    observation?: LivePumpObservationState;
     /** Incomplete spools cannot be auto-resubmitted after a write failure (issue #579). */
     spoolIncomplete?: boolean;
     /** Absent means sealed for old schemaVersion 1 states. False is an open-time WAL placeholder
@@ -97,7 +118,7 @@ export interface LivePumpState {
 }
 
 export function requiresLivePumpProof(state: LivePumpState): boolean {
-  return state.submissionProofVersion !== undefined
+  return state.submissionProofVersion !== undefined || state.observation !== undefined
     || !!state.pending
     || state.parts.some(part => part?.proof !== undefined);
 }
@@ -110,7 +131,7 @@ export function isLivePumpPartObserved(part: LivePumpState["parts"][number]): bo
 }
 
 export function hasUnobservedLivePumpWork(state: LivePumpState): boolean {
-  return !!state.pending || !!state.queueManaged || !!state.deliveryDeferred
+  return state.observation !== undefined || !!state.pending || !!state.queueManaged || !!state.deliveryDeferred
     || state.parts.some(part => !isLivePumpPartObserved(part))
     || (!requiresLivePumpProof(state) && (!!state.bvid || state.aid !== undefined));
 }

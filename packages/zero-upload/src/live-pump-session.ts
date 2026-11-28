@@ -7,7 +7,7 @@ import { fingerprintLivePumpSource, isLivePumpPartObserved, matchesLivePumpSourc
 import { LivePumpSeason } from "./live-pump-season.js";
 import { publishLivePumpPart } from "./live-pump-publication.js";
 import { publishLegacyLivePumpPart } from "./live-pump-legacy-publication.js";
-import { resolveInterruptedPublication, type RecoveryResult } from "./live-pump-recovery.js";
+import type { RecoveryResult } from "./live-pump-recovery.js";
 import type { LivePumpSessionOpts, PartSubmitInput, SpoolResubmitResult } from "./live-pump-session-options.js";
 import { LivePumpCheckpoint } from "./live-pump-checkpoint.js";
 
@@ -193,6 +193,8 @@ export class LivePumpSession {
     if (this.state.pending) {
       return { ok: false, error: "previous part outcome is pending; run recover() before submitting more parts" };
     }
+    if (this.state.observation !== undefined)
+      return { ok: false, needsManual: true, error: "previous observation accounting is unresolved; source retained" };
     const unconfirmed = this.checkpoint.lowestUnconfirmed();
     if (unconfirmed && unconfirmed.index !== input.index) {
       return { ok: false, error: `part ${unconfirmed.index} is not confirmed; refusing to submit part ${input.index}` };
@@ -313,6 +315,7 @@ export class LivePumpSession {
         nativeKey: input.stem,
         observedAt: Date.now(),
         sourceFp: this.state.pending?.sourceFp,
+        ...(this.state.observation ? { observation: this.state.observation } : {}),
       } : p) : [...this.state.parts, {
           index: input.index,
           spoolPath: input.spoolPath,
@@ -326,8 +329,10 @@ export class LivePumpSession {
           nativeKey: input.stem,
           observedAt: Date.now(),
           sourceFp: this.state.pending?.sourceFp,
+          ...(this.state.observation ? { observation: this.state.observation } : {}),
         }],
       pending: undefined,
+      observation: undefined,
     };
     if (kind === "create" && this.o.seasonSectionId) {
       try {
@@ -488,9 +493,11 @@ export class LivePumpSession {
     } catch (e) {
       return { ok: false, error: "cannot persist accepted upload: " + String((e as Error)?.message ?? e).slice(0, 200) };
     }
+    try { this.checkpoint.observation.prepare(); }
+    catch (error) { return { ok: false, needsManual: true, error: "cannot schedule accepted observation: " + String(error).slice(0, 200) }; }
     if (signal?.aborted) return { ok: false, needsManual: true, error: "accepted upload awaits observation; source retained" };
     const owner = this.checkpoint.capturePendingOwner();
-    const resolution = await resolveInterruptedPublication({
+    const resolution = await this.checkpoint.observation.resolve({
       pending: this.state.pending!,
       cookiesPath: this.o.cookiesPath,
       fetchImpl: this.o.fetchImpl,
@@ -518,6 +525,12 @@ export class LivePumpSession {
     );
   }
   drainSeason(): Promise<void> {
+    try { this.checkpoint.observation.pause(); }
+    catch (error) {
+      const message = "cannot persist observation pause; source retained: " + String(error).slice(0, 200);
+      this.log(message);
+      try { this.o.onAlert?.(message); } catch {}
+    }
     return this.season.drain();
   }
   failSeasonWriteOnce(): void {
@@ -528,6 +541,8 @@ export class LivePumpSession {
   }
   private observedCandidate(durable: LivePumpState | null, index: number): LivePumpState["parts"][number] | undefined {
     if (this.stateUntrusted || !durable || durable.submissionProofVersion !== this.state.submissionProofVersion
+      || (durable.observation !== undefined && !durable.pending)
+      || (this.state.observation !== undefined && !this.state.pending)
       || durable.createdAt !== this.state.createdAt || durable.room !== this.state.room
       || durable.bvid !== this.state.bvid || durable.aid !== this.state.aid
       || (!durable.bvid && !(Number.isSafeInteger(durable.aid) && durable.aid! > 0))

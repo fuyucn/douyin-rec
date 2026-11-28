@@ -1,6 +1,7 @@
 import type { PartSubmitter, LivePumpReporter } from "@drec/core";
 import type { DtsGap } from "@drec/post-process";
 import type { SubmitGate } from "./live-pump-legacy-publication.js";
+import type { LivePumpObservationPolicy } from "./live-pump-state.js";
 export interface LivePumpSessionOpts {
   cookiesPath: string;
   room: string;
@@ -26,6 +27,8 @@ export interface LivePumpSessionOpts {
   reporter?: LivePumpReporter;
   onAlert?: (message: string) => void;
   submitGate?: SubmitGate;
+  observationPolicy?: LivePumpObservationPolicy;
+  observationNow?: () => number;
 }
 export type SpoolResubmitResult = {
   ok: boolean;

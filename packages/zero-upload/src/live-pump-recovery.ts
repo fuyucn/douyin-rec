@@ -10,14 +10,14 @@ export interface RecoveryResult {
 
 type ArchiveIdentity = Readonly<Pick<LivePumpState, "title" | "bvid" | "aid">>;
 type PendingPublication = Readonly<Pick<NonNullable<LivePumpState["pending"]>, "kind" | "stem" | "acceptedBvid" | "acceptedAid">>;
-type RecoveryOptions = {
+export type RecoveryOptions = {
   pending: PendingPublication;
   archive: ArchiveIdentity;
   cookiesPath: string;
   fetchImpl?: typeof fetch;
 };
 
-type RecoveryOutcome =
+export type RecoveryOutcome =
   | { kind: "created"; bvid?: string; aid?: number }
   | { kind: "existing"; bvid?: string; aid: number }
   | { kind: "blocked"; result: RecoveryResult };

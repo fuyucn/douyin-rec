@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import { hasUnobservedLivePumpWork, isLivePumpPartObserved, livePumpStatePath, readLivePumpState, writeLivePumpState, type LivePumpState } from "./live-pump-state.js";
 import { markActivity, rolloverStaleState } from "./live-pump-spool-policy.js";
 import type { LivePumpSessionOpts } from "./live-pump-session-options.js";
+import { LivePumpObservation } from "./live-pump-observation.js";
 
 type PendingRecoveryOwner = Pick<LivePumpState,
   "schemaVersion" | "submissionProofVersion" | "room" | "createdAt" | "bvid" | "aid" | "pending" | "queueManaged"
@@ -22,6 +23,7 @@ function pendingRecoveryOwner(state: LivePumpState): PendingRecoveryOwner {
 /** Sole local writer: staged publication changes persist before any irreversible request. */
 export class LivePumpCheckpoint {
   readonly statePath: string;
+  readonly observation: LivePumpObservation;
   state: LivePumpState;
   private readonly log: (msg: string) => void;
   stateUntrusted = false;
@@ -60,6 +62,7 @@ export class LivePumpCheckpoint {
     if (loaded) {
       this.log(`[直播直传] resumed state ${this.statePath} (${loaded.parts.length} parts, title=${loaded.title})`);
     }
+    this.observation = new LivePumpObservation(this, o.observationPolicy, o.observationNow);
   }
   get bvid(): string | undefined {
     return this.state.bvid;
@@ -88,7 +91,9 @@ export class LivePumpCheckpoint {
   }
   get nextPartIndex(): number {
     const reserved = this.state.pending ? this.state.pending.partIndex + 1 : 0;
-    return this.state.parts.reduce((m, p) => Math.max(m, p.index + 1), reserved);
+    const observing = this.state.observation?.partIndex;
+    const first = Number.isSafeInteger(observing) && observing! >= 0 ? Math.max(reserved, observing! + 1) : reserved;
+    return this.state.parts.reduce((highest, part) => Math.max(highest, part.index + 1), first);
   }
   get hasArchiveIdentity(): boolean {
     return !!this.state.bvid || !!this.state.aid || this.state.parts.length > 0 || !!this.state.pending;
