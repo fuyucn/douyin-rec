@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -7,7 +7,7 @@ import {
   resolveStreamUploadTitle, resolveStreamPartTitle,
 } from "./rolling-upload.js";
 import {
-  UploadGate, RecorderStateWriter, parseRecorderState, recorderActivity, recorderStatePath, rollingUploadSingleNode,
+  UploadGate, RecorderStateWriter, parseRecorderState, recorderActivity, recorderStatePath, rollingUploadSingleNode, SLOT_BUSY_MARKER,
   type ProcProbe, type RecorderActivity, fakeUploadTarget } from "@drec/core";
 import type { SeasonAddOutcome } from "@drec/bilibili-api";
 import type { AckSample } from "@drec/bilibili-upload";
@@ -114,25 +114,34 @@ describe("RollingUploader — 边录边传录制端执行", () => {
     }
   });
 
-  it("a season checkpoint write failure keeps uploading the next parts", async () => {
+  it("a season checkpoint write failure preserves accepted intent without advancing to the next part", async () => {
     seasonHook.calls.length = 0;
-    const { paths } = mkSession(segNames(3));
+    const { dir, paths } = mkSession(segNames(3));
+    const create = vi.fn(async () => FAKE_BV);
+    const append = vi.fn(noopAppend);
+    const remove = vi.fn(noRemove);
     const u = new RollingUploader({
       room,
       uploadMeta: { ...uploadMeta, seasonSectionId: 456 },
-      gate: new FakeGate(), upload: fakeUploadTarget({ uploadPlain: async () => FAKE_BV, appendGroup: noopAppend }),
-      removeFile: noRemove, now: futureNow, minSegmentSec: 0,
+      gate: new FakeGate(), upload: fakeUploadTarget({ uploadPlain: create, appendGroup: append }),
+      removeFile: remove, now: futureNow, minSegmentSec: 0,
     });
     u.failSeasonWriteOnce();
     paths.forEach((p) => u.noteSegment(p));
     const r = await u.flush({ recordingActive: false });
     await u.drainSeason();
-    // Losing the season metadata must not stop the session: the authoritative upload state is
-    // already on disk, so the appends still run and the sources are still cleaned up.
-    expect(r.uploaded.sort()).toEqual([0, 1, 2]);
-    expect(r.ambiguous).toEqual([]);
+    expect(r).toEqual({ uploaded: [], deleted: [], ambiguous: [] });
     expect(seasonHook.calls).toHaveLength(1);
     expect(u.bv).toBe(FAKE_BV);
+    expect(JSON.parse(readFileSync(sidecarPath(dir), "utf-8"))).toMatchObject({
+      bv: FAKE_BV, accepted: { index: 0, kind: "create" }, uploading: { index: 0, kind: "create" },
+      confirmed: [], seasonState: "pending",
+    });
+    expect(await u.flush({ recordingActive: false })).toEqual({ uploaded: [], deleted: [], ambiguous: [] });
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(append).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    paths.forEach(file => expect(readFileSync(file, "utf-8")).toBe("x"));
   });
 
   it("flush does not wait for a slow season association; session end drains it", async () => {
@@ -157,26 +166,26 @@ describe("RollingUploader — 边录边传录制端执行", () => {
     seasonHook.onCall = undefined;
   });
 
-  it("只处理封口段:有后继段的旧段上传+删,正在写的最近段不动", async () => {
-    const { paths } = mkSession(segNames(3));
+  it("sends only the first sealed part and retains every source after its ACK", async () => {
+    const { dir, paths } = mkSession(segNames(3));
     const up = vi.fn(async () => ("BV" + "1aaaaaaaaa"));
+    const append = vi.fn(noopAppend);
     const remove = vi.fn(noRemove);
-    const u = new RollingUploader({ room, uploadMeta, gate: new FakeGate(), upload: fakeUploadTarget({ uploadPlain: up, appendGroup: noopAppend }), removeFile: remove, now: futureNow, minSegmentSec: 0 });
+    const u = new RollingUploader({ room, uploadMeta, gate: new FakeGate(), upload: fakeUploadTarget({ uploadPlain: up, appendGroup: append }), removeFile: remove, now: futureNow, minSegmentSec: 0 });
     for (const p of paths) u.noteSegment(p);
     const r = await u.flush({ recordingActive: true });
-    // 段 0/1 有后继 → 封口;段 2(正在写)不封口。
-    expect(r.uploaded.sort()).toEqual([0, 1]);
-    expect(remove).toHaveBeenCalledTimes(2);
-    expect(remove).toHaveBeenCalledWith(paths[0]);
-    expect(remove).toHaveBeenCalledWith(paths[1]);
-    expect(remove).not.toHaveBeenCalledWith(paths[2]);
+    expect(r).toEqual({ uploaded: [], deleted: [], ambiguous: [] });
+    expect(up).toHaveBeenCalledTimes(1);
+    expect(up).toHaveBeenCalledWith(expect.objectContaining({ video: paths[0] }));
+    expect(append).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    expect(JSON.parse(readFileSync(sidecarPath(dir), "utf-8"))).toMatchObject({
+      accepted: { index: 0, kind: "create" }, uploading: { index: 0, kind: "create" }, confirmed: [],
+    });
     expect(u.bv).toBe(("BV" + "1aaaaaaaaa"));
   });
 
-  // 回归(实测 e2e 复现):生产路径**不传** now / 不传封口宽限,收尾那一轮必须上传并删掉末段。
-  // 旧实现沿用 DEFAULT_SEAL_GRACE_MS(3s):刚写完就收尾的末段 mtime 距今 < 3s → 判不出封口
-  // → 末段永不上传、源永残留(master 见「有 rolling.bv 但仍有 ts」→ 整场转人工)。
-  it("默认路径收尾 flush:末段(刚写完)必须上传并删源 —— 不依赖任何宽限等待", async () => {
+  it("final flush sends a just-written sealed part without a grace period but never confirms from ACK", async () => {
     const { paths } = mkSession(segNames(1));
     const up = vi.fn(async () => ("BV" + "1greaceregr"));
     const remove = vi.fn(() => true);
@@ -187,63 +196,72 @@ describe("RollingUploader — 边录边传录制端执行", () => {
     const u = new RollingUploader({ room, uploadMeta, gate: new FakeGate(), upload: fakeUploadTarget({ uploadPlain: up, appendGroup: noopAppend }), removeFile: remove, minSegmentSec: 0 });
     u.noteSegment(paths[0]);
     const r = await u.flush({ recordingActive: false });
-    expect(r.uploaded).toEqual([0]);
+    expect(r).toEqual({ uploaded: [], deleted: [], ambiguous: [] });
     expect(u.bv).toBe(("BV" + "1greaceregr"));
-    expect(remove).toHaveBeenCalledWith(paths[0]); // 末段源必须被清掉,不留残段
-    // 收尾后的第二段也要跟上(多段流:最后一轮把尾段也传完)。
+    expect(up).toHaveBeenCalledTimes(1);
+    expect(up).toHaveBeenCalledWith(expect.objectContaining({ video: paths[0] }));
+    expect(remove).not.toHaveBeenCalled();
     const s2 = mkSession(segNames(2));
     const ap = vi.fn(async () => {});
     const remove2 = vi.fn(() => true);
     const u2 = new RollingUploader({ room, uploadMeta, gate: new FakeGate(), upload: fakeUploadTarget({ uploadPlain: up, appendGroup: ap }), removeFile: remove2, minSegmentSec: 0 });
     for (const p of s2.paths) u2.noteSegment(p);
     const r2 = await u2.flush({ recordingActive: false });
-    expect(r2.uploaded).toEqual([0, 1]);
-    expect(remove2).toHaveBeenCalledWith(s2.paths[1]);
+    expect(r2).toEqual({ uploaded: [], deleted: [], ambiguous: [] });
+    expect(up).toHaveBeenCalledTimes(2);
+    expect(ap).not.toHaveBeenCalled();
+    expect(remove2).not.toHaveBeenCalled();
   });
 
-  it("单段 + 已收尾 → 最后一个封口段也上传;重启读 sidecar 不重复建稿", async () => {
-    const { paths } = mkSession(segNames(1));
+  it("a single sealed part retains its accepted WAL across restart without a second create", async () => {
+    const { dir, paths } = mkSession(segNames(1));
     const up = vi.fn(async () => ("BV" + "1bbbbbbbbb"));
     const u1 = new RollingUploader({ room, uploadMeta, gate: new FakeGate(), upload: fakeUploadTarget({ uploadPlain: up, appendGroup: noopAppend }), removeFile: noRemove, now: futureNow, minSegmentSec: 0 });
     u1.noteSegment(paths[0]);
     const r1 = await u1.flush({ recordingActive: false });
-    expect(r1.uploaded).toEqual([0]);
+    expect(r1).toEqual({ uploaded: [], deleted: [], ambiguous: [] });
     expect(up).toHaveBeenCalledTimes(1);
-
-    // 新实例 = 进程重启:sidecar 已记录确认,绝不再建稿。
+    const before = readFileSync(sidecarPath(dir), "utf-8");
+    expect(JSON.parse(before)).toMatchObject({
+      bv: u1.bv, accepted: { index: 0, kind: "create" }, uploading: { index: 0, kind: "create" }, confirmed: [],
+    });
     const u2 = new RollingUploader({ room, uploadMeta, gate: new FakeGate(), upload: fakeUploadTarget({ uploadPlain: up, appendGroup: noopAppend }), removeFile: noRemove, now: futureNow, minSegmentSec: 0 });
     u2.noteSegment(paths[0]);
     const r2 = await u2.flush({ recordingActive: false });
     expect(r2.uploaded).toEqual([]);
     expect(up).toHaveBeenCalledTimes(1);
+    expect(readFileSync(sidecarPath(dir), "utf-8")).toBe(before);
+    expect(readFileSync(paths[0], "utf-8")).toBe("x");
   });
 
-  it("append 失败 → 记 ambiguous、保留源,后续轮不自动重传", async () => {
-    const { paths } = mkSession(segNames(2));
-    const up = vi.fn(async () => ("BV" + "1ccccccccccc"));
+  it.each(["network down", SLOT_BUSY_MARKER])("an unknown first-send failure retains WAL without retry: %s", async (message) => {
+    const { dir, paths } = mkSession(segNames(2));
+    const up = vi.fn(async (): Promise<string> => { throw new Error(message); });
     const ap = vi.fn(async () => { throw new Error("network down"); });
     const remove = vi.fn(noRemove);
     const u = new RollingUploader({ room, uploadMeta, gate: new FakeGate(), upload: fakeUploadTarget({ uploadPlain: up, appendGroup: ap }), removeFile: remove, now: futureNow, minSegmentSec: 0 });
     for (const p of paths) u.noteSegment(p);
     const r = await u.flush({ recordingActive: false });
-    expect(r.uploaded).toEqual([0]);   // 段 0 建稿成功
-    expect(r.ambiguous).toContain(1);  // 段 1 append 失败 → 人工
-    expect(remove).toHaveBeenCalledTimes(1);
-    // 已记 ambiguous 的段不自动重试。
+    expect(r).toEqual({ uploaded: [], deleted: [], ambiguous: [0] });
+    expect(remove).not.toHaveBeenCalled();
+    expect(JSON.parse(readFileSync(sidecarPath(dir), "utf-8"))).toMatchObject({
+      uploading: { index: 0, kind: "create" }, ambiguous: [0], confirmed: [],
+    });
     const r2 = await u.flush({ recordingActive: false });
     expect(r2.uploaded).toEqual([]);
-    expect(ap).toHaveBeenCalledTimes(1);
+    expect(up).toHaveBeenCalledTimes(1);
+    expect(ap).not.toHaveBeenCalled();
+    paths.forEach(file => expect(readFileSync(file, "utf-8")).toBe("x"));
   });
 
   it("restart reserves the next segment index but holds legacy delivery without appending", async () => {
     const { dir, paths } = mkSession(segNames(2));
     const up = vi.fn(async () => ("BV" + "1dddddddddd"));
     const ap = vi.fn(async () => {});
-    // 第一轮:段 0 建稿并确认(段 1 是"最新"→ 未封口,不上传)。
     const u1 = new RollingUploader({ room, uploadMeta, gate: new FakeGate(), upload: fakeUploadTarget({ uploadPlain: up, appendGroup: ap }), removeFile: noRemove, now: futureNow, minSegmentSec: 0 });
     u1.noteSegment(paths[0]);
     await u1.flush({ recordingActive: false });
-    expect(u1.confirmedIndices).toEqual([0]);
+    expect(u1.confirmedIndices).toEqual([]);
 
     const u2 = new RollingUploader({ room, uploadMeta, gate: new FakeGate(), upload: fakeUploadTarget({ uploadPlain: up, appendGroup: ap }), removeFile: noRemove, now: futureNow, minSegmentSec: 0 });
     u2.noteSegment(paths[1]);
@@ -252,30 +270,30 @@ describe("RollingUploader — 边录边传录制端执行", () => {
     expect(ap).not.toHaveBeenCalled();
     expect(up).toHaveBeenCalledTimes(1); // 建稿仍只发生过一次
     expect(JSON.parse(readFileSync(sidecarPath(dir), "utf-8"))).toMatchObject({
-      confirmed: [0], segments: [{ index: 0, path: paths[0] }, { index: 1, path: paths[1] }],
+      confirmed: [], accepted: { index: 0, kind: "create" }, uploading: { index: 0, kind: "create" },
+      segments: [{ index: 0, path: paths[0] }, { index: 1, path: paths[1] }],
     });
     paths.forEach(file => expect(readFileSync(file, "utf-8")).toBe("x"));
   });
 
-  it("头阻塞:中间段失败后,其后的段不再上传(不可逆空洞防线)", async () => {
+  it("an accepted head blocks later parts before an append that would fail", async () => {
     const { paths } = mkSession(segNames(3));
     const up = vi.fn(async () => ("BV" + "1hhhhhhhhhh"));
     const ap = vi.fn(async () => { throw new Error("network down"); });
     const u = new RollingUploader({ room, uploadMeta, gate: new FakeGate(), upload: fakeUploadTarget({ uploadPlain: up, appendGroup: ap }), removeFile: noRemove, now: futureNow, minSegmentSec: 0 });
     for (const p of paths) u.noteSegment(p);
     const r = await u.flush({ recordingActive: false });
-    // 段 0 建稿成功;段 1 失败 → 段 2 必须被挡回(否则 P2 后的 P3 会留下不可补的空洞)。
-    expect(r.uploaded).toEqual([0]);
-    expect(r.ambiguous).toContain(1);
-    expect(ap).toHaveBeenCalledTimes(1); // 只尝试过段 1,段 2 未被调用
-    // 下一轮:段 1 仍 ambiguous → 段 2 继续被挡(头阻塞保持)。
+    expect(r).toEqual({ uploaded: [], deleted: [], ambiguous: [] });
+    expect(up).toHaveBeenCalledTimes(1);
+    expect(ap).not.toHaveBeenCalled();
     const r2 = await u.flush({ recordingActive: false });
     expect(r2.uploaded).toEqual([]);
-    expect(ap).toHaveBeenCalledTimes(1);
+    expect(ap).not.toHaveBeenCalled();
   });
 
-  it("碎片段:封口段时长不足 → 不上传、保留源、不阻塞后续段", async () => {
+  it("fragment segments retain their source and do not block the first eligible send", async () => {
     const { paths } = mkSession(segNames(3));
+    writeFileSync(paths[0], "");
     const t0 = BASE_MS;
     utimesSync(paths[0], new Date(t0), new Date(t0));
     utimesSync(paths[1], new Date(t0 + 1_000), new Date(t0 + 1_000)); // 距上段 1s < 5s → 碎片
@@ -286,17 +304,20 @@ describe("RollingUploader — 边录边传录制端执行", () => {
     const u = new RollingUploader({ room, uploadMeta, gate: new FakeGate(), upload: fakeUploadTarget({ uploadPlain: up, appendGroup: ap }), removeFile: remove, now: futureNow, minSegmentSec: 5 });
     for (const p of paths) u.noteSegment(p);
     const r = await u.flush({ recordingActive: false });
-    expect(r.uploaded).toEqual([0, 2]); // 段 1 碎片跳过
-    expect(ap).toHaveBeenCalledTimes(1); // 只 append 传段 2
-    expect(remove).not.toHaveBeenCalledWith(paths[1]);
+    expect(r).toEqual({ uploaded: [], deleted: [], ambiguous: [] });
+    expect(up).toHaveBeenCalledTimes(1);
+    expect(up).toHaveBeenCalledWith(expect.objectContaining({ video: paths[2] }));
+    expect(ap).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    expect(readFileSync(paths[1], "utf-8")).toBe("x");
     // 第二轮不再重复日志/上传。
     const r2 = await u.flush({ recordingActive: false });
     expect(r2.uploaded).toEqual([]);
   });
 
-  it("0 字节段(前驱源仍在):不上传、保留源、不阻塞后续段,只记一次日志", async () => {
+  it("a zero-byte head retains its source, logs once and does not block the first nonempty part", async () => {
     const { paths } = mkSession(segNames(3));
-    writeFileSync(paths[1], ""); // sealed segment opened but never written
+    writeFileSync(paths[0], "");
     const up = vi.fn(async () => FAKE_BV + "zzzz");
     const ap = vi.fn(async () => {});
     const remove = vi.fn(noRemove);
@@ -304,9 +325,12 @@ describe("RollingUploader — 边录边传录制端执行", () => {
     const u = new RollingUploader({ room, uploadMeta, gate: new FakeGate(), upload: fakeUploadTarget({ uploadPlain: up, appendGroup: ap }), removeFile: remove, now: futureNow, minSegmentSec: 0, log });
     for (const p of paths) u.noteSegment(p);
     const r = await u.flush({ recordingActive: false });
-    expect(r.uploaded).toEqual([0, 2]);
-    expect(ap).toHaveBeenCalledTimes(1);
-    expect(remove).not.toHaveBeenCalledWith(paths[1]);
+    expect(r).toEqual({ uploaded: [], deleted: [], ambiguous: [] });
+    expect(up).toHaveBeenCalledTimes(1);
+    expect(up).toHaveBeenCalledWith(expect.objectContaining({ video: paths[1] }));
+    expect(ap).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    expect(readFileSync(paths[0], "utf-8")).toBe("");
     await u.flush({ recordingActive: false });
     expect(log.mock.calls.filter((c) => String(c[0]).includes("0 字节"))).toHaveLength(1);
   });
@@ -320,8 +344,261 @@ describe("RollingUploader — 边录边传录制端执行", () => {
     const u = new RollingUploader({ room, uploadMeta, gate: new FakeGate(), upload: fakeUploadTarget({ uploadPlain: up, appendGroup: ap }), removeFile: noRemove, now: futureNow, minSegmentSec: 5 });
     for (const p of paths) u.noteSegment(p);
     const r = await u.flush({ recordingActive: false });
-    expect(r.uploaded).toEqual([2]); // only the non-empty segment; the 0-byte one is never sent
+    expect(r).toEqual({ uploaded: [], deleted: [], ambiguous: [] });
     expect(up).toHaveBeenCalledTimes(1);
+    expect(up).toHaveBeenCalledWith(expect.objectContaining({ video: paths[2] }));
+    expect(ap).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])("a fresh first send is accepted once, never confirmed, and survives capture and close (recording=%s)", async (recordingActive) => {
+    seasonHook.calls.length = 0;
+    const { dir, paths } = mkSession(segNames(4));
+    const alias = path.join(dir, "source-alias.ts");
+    linkSync(paths[0], alias);
+    const sourceStat = statSync(paths[0]);
+    const create = vi.fn(async () => {
+      const durable = JSON.parse(readFileSync(sidecarPath(dir), "utf-8"));
+      expect(durable.uploading).toEqual({ index: 0, kind: "create" });
+      expect(durable.accepted).toBeUndefined();
+      expect(durable.bv).toBeUndefined();
+      expect(durable.confirmed).toEqual([]);
+      return FAKE_BV;
+    });
+    const append = vi.fn(noopAppend);
+    const count = vi.fn(async () => 999);
+    const remove = vi.fn(() => true);
+    const enqueue = vi.fn(() => "queued" as const);
+    const importConfirmed = vi.fn(() => "already" as const);
+    const options = {
+      room, uploadMeta: { ...uploadMeta, seasonSectionId: 456 }, gate: new FakeGate(),
+      upload: fakeUploadTarget({ uploadPlain: create, appendGroup: append }),
+      countPartsRaw: count, removeFile: remove, now: futureNow, minSegmentSec: 0,
+    };
+    const u = new RollingUploader(options);
+    paths.slice(0, 3).forEach(file => u.noteSegment(file));
+    expect(await u.flush({ recordingActive })).toEqual({ uploaded: [], deleted: [], ambiguous: [] });
+    await u.drainSeason();
+    const accepted = {
+      bv: FAKE_BV, accepted: { index: 0, kind: "create" }, uploading: { index: 0, kind: "create" }, confirmed: [],
+    };
+    expect(JSON.parse(readFileSync(sidecarPath(dir), "utf-8"))).toMatchObject({ ...accepted, seasonState: "done" });
+    u.noteSegment(paths[3]);
+    const beforeClose = JSON.parse(readFileSync(sidecarPath(dir), "utf-8"));
+    expect(beforeClose).toMatchObject({ ...accepted, segments: paths.map((file, index) => ({ index, path: file })) });
+    expect(await Promise.all([u.flush({ recordingActive: true }), u.flush({ recordingActive: false })]))
+      .toEqual([{ uploaded: [], deleted: [], ambiguous: [] }, { uploaded: [], deleted: [], ambiguous: [] }]);
+    await u.markClosed();
+    const closed = JSON.parse(readFileSync(sidecarPath(dir), "utf-8"));
+    expect(closed).toMatchObject({ ...accepted, closedAt: NOW_MS, ownerPid: beforeClose.ownerPid });
+    const bytes = readFileSync(sidecarPath(dir), "utf-8");
+    for (const queueMode of [false, true]) {
+      const restarted = new RollingUploader({ ...options, queueMode, enqueueQueuePart: enqueue, importQueueConfirmed: importConfirmed });
+      restarted.noteSegment(paths[3]);
+      expect(await restarted.flush({ recordingActive: false })).toEqual({ uploaded: [], deleted: [], ambiguous: [] });
+      await restarted.markClosed();
+      expect(restarted.confirmedIndices).toEqual([]);
+    }
+    expect(readFileSync(sidecarPath(dir), "utf-8")).toBe(bytes);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(append).not.toHaveBeenCalled();
+    expect(count).not.toHaveBeenCalled();
+    expect(enqueue).not.toHaveBeenCalled();
+    expect(importConfirmed).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    expect(seasonHook.calls).toHaveLength(1);
+    expect(u.confirmedIndices).toEqual([]);
+    paths.forEach(file => expect(readFileSync(file, "utf-8")).toBe("x"));
+    expect(readFileSync(alias, "utf-8")).toBe("x");
+    expect(statSync(paths[0]).ino).toBe(sourceStat.ino);
+    expect(statSync(alias).ino).toBe(sourceStat.ino);
+    expect(statSync(alias).nlink).toBe(2);
+  });
+
+  it("an ACK save failure keeps the known BV in memory and the original WAL on disk without replay", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW_MS);
+    const { dir, paths } = mkSession(segNames(2));
+    const alias = path.join(dir, "source-alias.ts");
+    linkSync(paths[0], alias);
+    const blockedTemp = sidecarPath(dir) + ".tmp." + process.pid + "." + Date.now().toString(36);
+    let intentBytes = "";
+    const create = vi.fn(async () => {
+      intentBytes = readFileSync(sidecarPath(dir), "utf-8");
+      expect(JSON.parse(intentBytes)).toMatchObject({ uploading: { index: 0, kind: "create" }, confirmed: [] });
+      mkdirSync(blockedTemp);
+      return FAKE_BV;
+    });
+    const append = vi.fn(noopAppend);
+    const count = vi.fn(async () => 999);
+    const remove = vi.fn(() => true);
+    const notify = vi.fn();
+    const options = {
+      room, uploadMeta, gate: new FakeGate(), now: futureNow, minSegmentSec: 0,
+      upload: fakeUploadTarget({ uploadPlain: create, appendGroup: append }), countPartsRaw: count, removeFile: remove, notify,
+    };
+    const u = new RollingUploader(options);
+    u.noteSegment(paths[0]);
+    try {
+      expect(await u.flush({ recordingActive: false })).toEqual({ uploaded: [], deleted: [], ambiguous: [] });
+      expect(u.bv).toBe(FAKE_BV);
+      expect(u.confirmedIndices).toEqual([]);
+      expect(readFileSync(sidecarPath(dir), "utf-8")).toBe(intentBytes);
+      expect(JSON.parse(intentBytes).accepted).toBeUndefined();
+      expect(await u.flush({ recordingActive: false })).toEqual({ uploaded: [], deleted: [], ambiguous: [] });
+      u.noteSegment(paths[1]);
+      await u.markClosed();
+      expect(readFileSync(sidecarPath(dir), "utf-8")).toBe(intentBytes);
+      expect(notify).toHaveBeenCalledWith(expect.stringContaining("manual review"));
+    } finally {
+      rmSync(blockedTemp, { recursive: true, force: true });
+    }
+    const restarted = new RollingUploader(options);
+    restarted.noteSegment(paths[0]);
+    expect(await restarted.flush({ recordingActive: false })).toEqual({ uploaded: [], deleted: [], ambiguous: [] });
+    expect(readFileSync(sidecarPath(dir), "utf-8")).toBe(intentBytes);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(append).not.toHaveBeenCalled();
+    expect(count).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    paths.forEach(file => expect(readFileSync(file, "utf-8")).toBe("x"));
+    expect(readFileSync(alias, "utf-8")).toBe("x");
+    expect(statSync(alias).ino).toBe(statSync(paths[0]).ino);
+  });
+
+  it("a post-ACK reporting failure never clears accepted facts or reclassifies the part as ambiguous", async () => {
+    const { dir, paths } = mkSession(segNames(2));
+    const create = vi.fn(async () => FAKE_BV);
+    const append = vi.fn(noopAppend);
+    const count = vi.fn(async () => 99);
+    const remove = vi.fn(() => true);
+    const u = new RollingUploader({
+      room, uploadMeta, gate: new FakeGate(), now: futureNow, minSegmentSec: 0,
+      upload: fakeUploadTarget({ uploadPlain: create, appendGroup: append }), countPartsRaw: count, removeFile: remove,
+      log: message => { if (message.includes("建稿 BV=")) throw new Error("post-ACK report failed"); },
+    });
+    paths.forEach(file => u.noteSegment(file));
+    expect(await u.flush({ recordingActive: false })).toEqual({ uploaded: [], deleted: [], ambiguous: [] });
+    expect(JSON.parse(readFileSync(sidecarPath(dir), "utf-8"))).toMatchObject({
+      bv: FAKE_BV, accepted: { index: 0, kind: "create" }, uploading: { index: 0, kind: "create" }, confirmed: [],
+    });
+    expect(await u.flush({ recordingActive: false })).toEqual({ uploaded: [], deleted: [], ambiguous: [] });
+    expect(u.ambiguousIndices).toEqual([]);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(append).not.toHaveBeenCalled();
+    expect(count).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    paths.forEach(file => expect(readFileSync(file, "utf-8")).toBe("x"));
+  });
+
+  it.each([
+    { name: "accepted create", facts: { bv: FAKE_BV, accepted: { index: 0, kind: "create" }, uploading: { index: 0, kind: "create" } } },
+    { name: "accepted append", facts: { bv: FAKE_BV, accepted: { index: 0, kind: "append" }, uploading: { index: 0, kind: "append" } } },
+    { name: "WAL only", facts: { uploading: { index: 0, kind: "create" } } },
+    { name: "ambiguous only", facts: { ambiguous: [0] } },
+  ])("fresh capture refuses late durable $name without changing history or owner", async ({ facts }) => {
+    const { dir, paths } = mkSession(segNames(2));
+    const alias = path.join(dir, "source-alias.ts");
+    linkSync(paths[0], alias);
+    const create = vi.fn(async () => FAKE_BV);
+    const append = vi.fn(noopAppend);
+    const count = vi.fn(async () => 99);
+    const remove = vi.fn(() => true);
+    const enqueue = vi.fn(() => "queued" as const);
+    const importConfirmed = vi.fn(() => "already" as const);
+    const u = new RollingUploader({
+      room, uploadMeta, gate: new FakeGate(), now: futureNow, minSegmentSec: 0, queueMode: true,
+      upload: fakeUploadTarget({ uploadPlain: create, appendGroup: append }), countPartsRaw: count, removeFile: remove,
+      enqueueQueuePart: enqueue, importQueueConfirmed: importConfirmed,
+    });
+    u.noteSegment(paths[0]);
+    const delivery = { ...facts, confirmed: [], ownerPid: 987_654, heartbeatAt: BASE_MS - 1, closedAt: BASE_MS };
+    const bytes = JSON.stringify({ ...JSON.parse(readFileSync(sidecarPath(dir), "utf-8")), ...delivery });
+    writeFileSync(sidecarPath(dir), bytes);
+    u.noteSegment(paths[1]);
+    await u.markClosed();
+    expect(JSON.parse(readFileSync(sidecarPath(dir), "utf-8"))).toMatchObject({
+      ...delivery, segments: [{ index: 0, path: paths[0] }],
+    });
+    expect(await u.flush({ recordingActive: false })).toMatchObject({ uploaded: [], deleted: [] });
+    expect(readFileSync(sidecarPath(dir), "utf-8")).toBe(bytes);
+    expect(create).not.toHaveBeenCalled();
+    expect(append).not.toHaveBeenCalled();
+    expect(count).not.toHaveBeenCalled();
+    expect(enqueue).not.toHaveBeenCalled();
+    expect(importConfirmed).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    paths.forEach(file => expect(readFileSync(file, "utf-8")).toBe("x"));
+    expect(readFileSync(alias, "utf-8")).toBe("x");
+    expect(statSync(alias).ino).toBe(statSync(paths[0]).ino);
+  });
+
+  it.each(["missing", "corrupt"] as const)("accepted capture and close never recreate %s durable submission history", async (mode) => {
+    const { dir, paths } = mkSession(segNames(2));
+    const alias = path.join(dir, "source-alias.ts");
+    linkSync(paths[0], alias);
+    const create = vi.fn(async () => FAKE_BV);
+    const append = vi.fn(noopAppend);
+    const count = vi.fn(async () => 99);
+    const remove = vi.fn(() => true);
+    const notify = vi.fn();
+    const u = new RollingUploader({
+      room, uploadMeta, gate: new FakeGate(), now: futureNow, minSegmentSec: 0,
+      upload: fakeUploadTarget({ uploadPlain: create, appendGroup: append }), countPartsRaw: count, removeFile: remove, notify,
+    });
+    u.noteSegment(paths[0]);
+    expect(await u.flush({ recordingActive: false })).toEqual({ uploaded: [], deleted: [], ambiguous: [] });
+    expect(JSON.parse(readFileSync(sidecarPath(dir), "utf-8"))).toMatchObject({
+      bv: FAKE_BV, accepted: { index: 0, kind: "create" }, uploading: { index: 0, kind: "create" }, confirmed: [],
+    });
+    if (mode === "missing") rmSync(sidecarPath(dir));
+    else writeFileSync(sidecarPath(dir), "{broken accepted history");
+    u.noteSegment(paths[1]);
+    await u.drainSeason();
+    await u.markClosed();
+    expect(await u.flush({ recordingActive: false })).toEqual({ uploaded: [], deleted: [], ambiguous: [] });
+    if (mode === "missing") expect(existsSync(sidecarPath(dir))).toBe(false);
+    else expect(readFileSync(sidecarPath(dir), "utf-8")).toBe("{broken accepted history");
+    expect(u.bv).toBe(FAKE_BV);
+    expect(u.confirmedIndices).toEqual([]);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(append).not.toHaveBeenCalled();
+    expect(count).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    expect(notify).toHaveBeenCalledWith(expect.stringContaining("manual review"));
+    paths.forEach(file => expect(readFileSync(file, "utf-8")).toBe("x"));
+    expect(readFileSync(alias, "utf-8")).toBe("x");
+    expect(statSync(alias).ino).toBe(statSync(paths[0]).ino);
+  });
+
+  it.each([
+    { name: "part index", patch: { accepted: { index: 1, kind: "create" } } },
+    { name: "submission kind", patch: { accepted: { index: 0, kind: "append" } } },
+    { name: "archive identity", patch: { bv: FAKE_BV + "other" } },
+  ])("contradictory accepted $name is never overwritten by capture or close", async ({ patch }) => {
+    const { dir, paths } = mkSession(segNames(2));
+    const create = vi.fn(async () => FAKE_BV);
+    const append = vi.fn(noopAppend);
+    const count = vi.fn(async () => 99);
+    const remove = vi.fn(() => true);
+    const u = new RollingUploader({
+      room, uploadMeta, gate: new FakeGate(), now: futureNow, minSegmentSec: 0,
+      upload: fakeUploadTarget({ uploadPlain: create, appendGroup: append }), countPartsRaw: count, removeFile: remove,
+    });
+    u.noteSegment(paths[0]);
+    await u.flush({ recordingActive: false });
+    const bytes = JSON.stringify({ ...JSON.parse(readFileSync(sidecarPath(dir), "utf-8")), ...patch });
+    writeFileSync(sidecarPath(dir), bytes);
+    u.noteSegment(paths[1]);
+    await u.markClosed();
+    expect(await u.flush({ recordingActive: false })).toEqual({ uploaded: [], deleted: [], ambiguous: [] });
+    expect(readFileSync(sidecarPath(dir), "utf-8")).toBe(bytes);
+    expect(u.bv).toBe(FAKE_BV);
+    expect(u.confirmedIndices).toEqual([]);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(append).not.toHaveBeenCalled();
+    expect(count).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    paths.forEach(file => expect(readFileSync(file, "utf-8")).toBe("x"));
   });
 
   it("可见性:默认「仅自己可见」,唯一 override = uploadPrivate:false", async () => {
@@ -554,7 +831,7 @@ describe("RollingUploader — 边录边传录制端执行", () => {
   });
 
   it("binding change applies to the next sealed part, not retroactively", async () => {
-    const { paths } = mkSession(segNames(2));
+    const { dir, paths } = mkSession(segNames(2));
     let owner: "node" | "master" = "master";
     const up = vi.fn(async () => "BAD2");
     const skipped: number[] = [];
@@ -569,9 +846,12 @@ describe("RollingUploader — 边录边传录制端执行", () => {
     owner = "node";
     u.noteSegment(paths[1]);
     const r = await u.flush({ recordingActive: false });
-    expect(r.uploaded).toEqual([1]);
+    expect(r).toEqual({ uploaded: [], deleted: [], ambiguous: [] });
     expect(up).toHaveBeenCalledTimes(1);
     expect(skipped).toEqual([0]);
+    expect(JSON.parse(readFileSync(sidecarPath(dir), "utf-8"))).toMatchObject({
+      hubSkipped: [0], confirmed: [], accepted: { index: 1, kind: "create" }, uploading: { index: 1, kind: "create" },
+    });
   });
 
 
@@ -584,7 +864,6 @@ describe("RollingUploader — 同一场断流重连续用稿件(#148)", () => {
   const B_BASE = "主播_2026-06-27_09-30-00";
   const A_LAST_MS = BASE_MS + 120_000; // predecessor's last activity (injected `now` while it flushes)
 
-  /** Session A (2 segments) is fully uploaded by a first uploader instance; returns the shared dir. */
   async function runSessionA(opts: { plain?: ReturnType<typeof vi.fn>; append?: ReturnType<typeof vi.fn> } = {}) {
     const dir = mkdtempSync(path.join(tmpdir(), "rolling-reuse-"));
     const a = [0, 1].map((i) => {
@@ -623,10 +902,7 @@ describe("RollingUploader — 同一场断流重连续用稿件(#148)", () => {
     b.paths.forEach((p) => u.noteSegment(p));
     await u.flush({ recordingActive: false });
     expect(plain).toHaveBeenCalledTimes(1); // only A created a submission
-    const calls = (append.mock.calls as unknown as Array<[{ bv: string; files: string[] }]>).map((c) => [c[0].bv, path.basename(c[0].files[0])]);
-    expect(calls).toEqual([
-      [FAKE_BV, `${A_BASE}_001.ts`],
-    ]);
+    expect(append).not.toHaveBeenCalled();
     expect(u.bv).toBeUndefined();
     const saved = JSON.parse(readFileSync(path.join(dir, `${B_BASE}.rolling.json`), "utf-8"));
     expect(saved).toMatchObject({ confirmed: [] });
@@ -672,7 +948,7 @@ describe("RollingUploader — 同一场断流重连续用稿件(#148)", () => {
     await u.flush({ recordingActive: false });
     expect(plain).toHaveBeenCalledTimes(1);
     expect(u.bv).toBeUndefined();
-    expect(append).toHaveBeenCalledTimes(1);
+    expect(append).not.toHaveBeenCalled();
     expect(readFileSync(b.paths[0]!, "utf-8")).toBe("x");
   });
 
@@ -685,7 +961,7 @@ describe("RollingUploader — 同一场断流重连续用稿件(#148)", () => {
     await u.flush({ recordingActive: false });
     expect(u.bv).toBeUndefined();
     expect(plain).toHaveBeenCalledTimes(1);
-    expect(append).toHaveBeenCalledTimes(1);
+    expect(append).not.toHaveBeenCalled();
     expect(readFileSync(b.paths[0]!, "utf-8")).toBe("x");
   });
 
@@ -750,7 +1026,7 @@ describe("RollingUploader — 同一场断流重连续用稿件(#148)", () => {
     expect(u2.confirmedIndices).toEqual([]);
     const saved = JSON.parse(readFileSync(path.join(dir, `${B_BASE}.rolling.json`), "utf-8"));
     expect(saved.inheritedParts).toBeUndefined();
-    expect(append).toHaveBeenCalledTimes(1);
+    expect(append).not.toHaveBeenCalled();
     b.paths.forEach(file => expect(readFileSync(file, "utf-8")).toBe("x"));
   });
 
@@ -851,7 +1127,7 @@ describe("RollingUploader × 节点上传槽 (plan 038 PR4)", () => {
     };
   }
 
-  it("每传一个分 P 抢一次槽、传完立刻放(不与队列上传重叠)", async () => {
+  it("holds the slot for the first send, releases it after ACK and never acquires for a later part", async () => {
     const { paths } = mkSession(segNames(3));
     const busy = { v: false };
     const { slot, calls } = fakeSlot(busy);
@@ -861,10 +1137,14 @@ describe("RollingUploader × 节点上传槽 (plan 038 PR4)", () => {
     const u = new RollingUploader({ room, uploadMeta, gate: new FakeGate(), upload: fakeUploadTarget({ uploadPlain: up, appendGroup: ap }), removeFile: noRemove, now: futureNow, minSegmentSec: 0, slot: slot as never });
     for (const p of paths) u.noteSegment(p);
     const r = await u.flush({ recordingActive: true });
-    expect(r.uploaded.sort()).toEqual([0, 1]); // 段 0 建稿、段 1 append;段 2 正在写
-    expect(held).toEqual([true, true]);        // 两次上传都持有槽
+    expect(r).toEqual({ uploaded: [], deleted: [], ambiguous: [] });
+    expect(up).toHaveBeenCalledTimes(1);
+    expect(ap).not.toHaveBeenCalled();
+    expect(held).toEqual([true]);
     expect(busy.v).toBe(false);                // 每次都放开了
-    expect(calls).toEqual(["acquire", "release", "acquire", "release"]);
+    expect(calls).toEqual(["acquire", "release"]);
+    await u.flush({ recordingActive: false });
+    expect(calls).toEqual(["acquire", "release"]);
   });
 
   it("槽一直忙(等待超时)→ 段不上传、保留源、**不记待人工**,下一轮重试", async () => {
@@ -888,6 +1168,8 @@ describe("RollingUploader × 节点上传槽 (plan 038 PR4)", () => {
     await u1.flush({ recordingActive: true });
     expect(up).not.toHaveBeenCalled();
     expect(JSON.parse(readFileSync(sidecarPath(dir), "utf-8")).uploading).toBeUndefined();
+    expect(JSON.parse(readFileSync(sidecarPath(dir), "utf-8")).accepted).toBeUndefined();
+    expect(busy.calls).toEqual(["acquire"]);
 
     // Next process reads the sidecar: no dangling intent, so nothing is marked ambiguous and the create goes out.
     const free = fakeSlot({ v: false });
@@ -895,8 +1177,12 @@ describe("RollingUploader × 节点上传槽 (plan 038 PR4)", () => {
     for (const p of paths) u2.noteSegment(p);
     const r = await u2.flush({ recordingActive: true });
     expect(r.ambiguous).toEqual([]);
-    expect(r.uploaded).toEqual([0]);
+    expect(r).toEqual({ uploaded: [], deleted: [], ambiguous: [] });
     expect(up).toHaveBeenCalledTimes(1);
+    expect(free.calls).toEqual(["acquire", "release"]);
+    expect(JSON.parse(readFileSync(sidecarPath(dir), "utf-8"))).toMatchObject({
+      accepted: { index: 0, kind: "create" }, uploading: { index: 0, kind: "create" }, confirmed: [], bv: FAKE_BV,
+    });
   });
 
   it("refuses a first request when slot acquisition introduces legacy intent and archive ownership after restart", async () => {
@@ -941,7 +1227,45 @@ describe("RollingUploader × 节点上传槽 (plan 038 PR4)", () => {
     paths.forEach(file => expect(readFileSync(file, "utf-8")).toBe("x"));
   });
 
-  it("issue #309: slot busy on append clears the append intent so recovery does not need a part-count read", async () => {
+  it("a late accepted ACK during slot acquisition blocks a fresh first intent even for the same part", async () => {
+    const { dir, paths } = mkSession(segNames(2));
+    let bytes = "";
+    const acquire = vi.fn(async () => {
+      bytes = JSON.stringify({
+        ...JSON.parse(readFileSync(sidecarPath(dir), "utf-8")),
+        bv: FAKE_BV, accepted: { index: 0, kind: "create" }, uploading: { index: 0, kind: "create" },
+        ownerPid: 987_654, heartbeatAt: BASE_MS - 1, closedAt: BASE_MS,
+      });
+      writeFileSync(sidecarPath(dir), bytes);
+      return true;
+    });
+    const release = vi.fn();
+    const create = vi.fn(async () => FAKE_BV);
+    const append = vi.fn(noopAppend);
+    const count = vi.fn(async () => 99);
+    const remove = vi.fn(() => true);
+    const u = new RollingUploader({
+      room, uploadMeta, gate: new FakeGate(), now: futureNow, minSegmentSec: 0,
+      upload: fakeUploadTarget({ uploadPlain: create, appendGroup: append }), countPartsRaw: count, removeFile: remove,
+      slot: { index: null, acquire, release, touch: vi.fn(), close: vi.fn() },
+    });
+    paths.forEach(file => u.noteSegment(file));
+    expect(await u.flush({ recordingActive: true })).toMatchObject({ uploaded: [], deleted: [] });
+    expect(bytes).not.toBe("");
+    expect(readFileSync(sidecarPath(dir), "utf-8")).toBe(bytes);
+    expect(await u.flush({ recordingActive: false })).toMatchObject({ uploaded: [], deleted: [] });
+    await u.markClosed();
+    expect(readFileSync(sidecarPath(dir), "utf-8")).toBe(bytes);
+    expect(acquire).toHaveBeenCalledTimes(1);
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(create).not.toHaveBeenCalled();
+    expect(append).not.toHaveBeenCalled();
+    expect(count).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    paths.forEach(file => expect(readFileSync(file, "utf-8")).toBe("x"));
+  });
+
+  it("issue #309: a slot becoming busy after create cannot clear its accepted WAL or authorize append", async () => {
     const { dir, paths } = mkSession(segNames(3));
     let denyNext = false;
     const slot = {
@@ -951,15 +1275,17 @@ describe("RollingUploader × 节点上传槽 (plan 038 PR4)", () => {
       touch: () => {},
       close: () => {},
     };
-    const up = vi.fn(async () => { denyNext = true; return FAKE_BV; }); // slot goes busy right after the create
+    const up = vi.fn(async () => { denyNext = true; return FAKE_BV; });
     const ap = vi.fn(async () => {});
     const u = new RollingUploader({ room, uploadMeta, gate: new FakeGate(), upload: fakeUploadTarget({ uploadPlain: up, appendGroup: ap }), removeFile: noRemove, now: futureNow, minSegmentSec: 0, slot: slot as never });
     for (const p of paths) u.noteSegment(p);
     const r = await u.flush({ recordingActive: true });
-    expect(r.uploaded).toEqual([0]);
+    expect(r).toEqual({ uploaded: [], deleted: [], ambiguous: [] });
     expect(ap).not.toHaveBeenCalled();
     const saved = JSON.parse(readFileSync(sidecarPath(dir), "utf-8"));
-    expect(saved.uploading).toBeUndefined();
+    expect(saved.uploading).toEqual({ index: 0, kind: "create" });
+    expect(saved.accepted).toEqual({ index: 0, kind: "create" });
+    expect(saved.confirmed).toEqual([]);
     expect(saved.ambiguous ?? []).toEqual([]);
   });
 
@@ -982,7 +1308,7 @@ describe("RollingUploader × 节点上传槽 (plan 038 PR4)", () => {
     const u = new RollingUploader({ room, uploadMeta, gate: new FakeGate(), upload: fakeUploadTarget({ uploadPlain: up, appendGroup: noopAppend }), removeFile: noRemove, now: futureNow, minSegmentSec: 0, slot: null });
     u.noteSegment(paths[0]!);
     const r = await u.flush({ recordingActive: false });
-    expect(r.uploaded).toEqual([0]);
+    expect(r).toEqual({ uploaded: [], deleted: [], ambiguous: [] });
     expect(up).toHaveBeenCalledTimes(1);
   });
 });

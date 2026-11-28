@@ -75,6 +75,7 @@ interface RollingState {
   segments: Array<{ index: number; path: string }>;
   /** 已确认上传(拿到 BV/ack)的**段号**集合。 */
   confirmed: number[];
+  accepted?: { index: number; kind: "create" | "append" };
   /** 已建稿的 BV(首个封口段建稿成功后落库;空 = 尚未建稿)。 */
   bv?: string;
   /** 结果不确定的段号(append 失败但可能已提交)—— 转人工,绝不自动重传。 */
@@ -133,14 +134,14 @@ interface RollingState {
 }
 
 function hasLegacyDeliveryFacts(state: RollingState): boolean {
-  return !!state.bv || !!state.uploading || !!state.queueOrderKey || !!state.inheritedFrom
+  return !!state.bv || !!state.uploading || state.accepted !== undefined || !!state.queueOrderKey || !!state.inheritedFrom
     || (state.confirmed?.length ?? 0) > 0 || (state.ambiguous?.length ?? 0) > 0
     || (state.inheritedParts ?? 0) > 0;
 }
 
 function legacyDeliverySnapshot(state: RollingState): string {
   return JSON.stringify([
-    state.bv, state.uploading?.index, state.uploading?.kind, state.queueOrderKey,
+    state.bv, state.uploading?.index, state.uploading?.kind, state.accepted, state.queueOrderKey,
     state.inheritedFrom, state.inheritedParts,
     [...(state.confirmed ?? [])].sort((left, right) => left - right),
     [...(state.ambiguous ?? [])].sort((left, right) => left - right),
@@ -621,8 +622,13 @@ export class RollingUploader {
     let deliveryChanged = false;
     const merged = writeStateFile(this.segDir, base, this.pid, this.now(),
       (disk) => {
-        if (this.loadedExistingSidecar && !disk) throw new Error("Loaded legacy sidecar is unavailable");
-        if (freshIntent && this.loadedExistingSidecar && disk && hasLegacyDeliveryFacts(disk)) {
+        if (!disk && (this.loadedExistingSidecar || base.uploading || base.accepted !== undefined)) {
+          throw new Error("Durable submission sidecar is unavailable; preserve source and history for manual review");
+        }
+        if (disk && hasLegacyDeliveryFacts(disk) && !hasLegacyDeliveryFacts(base)) {
+          throw new Error("Durable submission appeared during capture; preserve source and history for manual review");
+        }
+        if (freshIntent && disk && hasLegacyDeliveryFacts(disk)) {
           this.state = this.mergeSidecarState(base, disk);
           this.stateUntrusted = true;
           throw new Error("Legacy delivery appeared before the first attempt; preserve history for manual review");
@@ -645,12 +651,24 @@ export class RollingUploader {
   /** Merge durable bv/confirmed/queueOrderKey written by the queue runner into this in-memory state. */
   private mergeSidecarState(state: RollingState, disk: RollingState | null): RollingState {
     if (!disk) return state;
+    const accepted = state.accepted ?? disk.accepted;
+    if (accepted !== undefined) {
+      for (const submission of [state.accepted, disk.accepted, state.uploading, disk.uploading]) {
+        if (submission && (submission.index !== accepted.index || submission.kind !== accepted.kind)) {
+          throw new Error("Conflicting accepted submission identities; preserve source and durable history for manual review");
+        }
+      }
+      if (state.bv && disk.bv && state.bv !== disk.bv) {
+        throw new Error("Conflicting accepted archive identities; preserve source and durable history for manual review");
+      }
+    }
     const confirmed = [...new Set([...(state.confirmed ?? []), ...(disk.confirmed ?? [])])].sort((a, b) => a - b);
     const merged: RollingState = {
       ...state,
       ...(state.bv ? {} : disk.bv ? { bv: disk.bv } : {}),
       ...(state.queueOrderKey ? {} : disk.queueOrderKey ? { queueOrderKey: disk.queueOrderKey } : {}),
       ...(state.hubOrderKey ? {} : disk.hubOrderKey ? { hubOrderKey: disk.hubOrderKey } : {}),
+      ...(accepted !== undefined ? { accepted, uploading: state.uploading ?? disk.uploading } : {}),
       confirmed,
       updatedAt: state.updatedAt,
       ...(this.loadedExistingSidecar && (hasLegacyDeliveryFacts(state) || hasLegacyDeliveryFacts(disk))
@@ -822,8 +840,14 @@ export class RollingUploader {
     return true;
   }
 
+  private holdUnobservedSubmission(): boolean {
+    if (!this.state.uploading && this.state.accepted === undefined) return false;
+    this.notifyOnce("unobserved-submission", "[rolling] Submission lacks qualified per-part observation; preserve accepted facts, intent and source for manual review");
+    return true;
+  }
+
   private async _flush(recordingActive: boolean): Promise<{ uploaded: number[]; deleted: string[]; ambiguous: number[] }> {
-    if (this.holdLegacyDelivery()) return { uploaded: [], deleted: [], ambiguous: this.ambiguousIndices };
+    if (this.holdLegacyDelivery() || this.holdUnobservedSubmission()) return { uploaded: [], deleted: [], ambiguous: this.ambiguousIndices };
     // Plan 046 PR6 (方案 A): queue mode only enqueues; the serve runner uploads and cleanup-part deletes.
     if (this.o.queueMode) return this._flushQueue(recordingActive);
     // Plan 046 PR6 rollback guard: turning the queue switch OFF while rows for this broadcast exist is
@@ -887,26 +911,29 @@ export class RollingUploader {
       // 不确定段绝不重传(可能已提交分 P)。
       if (ambiguous.has(seg.index) || confirmed.has(seg.index)) continue;
       try {
-        // 成功时把 confirmed 并入**同一次** sidecar 写(见 uploadSegment):
-        // 避免「uploadSegment 落 bv 后、_flush 再落 confirmed」之间崩溃 → 重启漏确认 → 重复 append。
-        await this.uploadSegment(seg, confirmed);
+        await this.uploadSegment(seg);
+        if (this.holdUnobservedSubmission()) break;
         uploaded.push(seg.index);
         if (this.deleteConfirmedSource(seg, confirmed, sealed.has(seg.index))) deleted.push(seg.path);
       } catch (e) {
         const msg = String((e as Error)?.message ?? e);
+        if (this.state.accepted !== undefined) {
+          this.holdUnobservedSubmission();
+          break;
+        }
         if (e instanceof RollingAdmissionHold) {
           this.log(`[rolling] Segment ${seg.index} admission refused before submission; preserve source and history: ${msg.slice(0, 200)}`);
           break;
         }
         // 槽被别的上传占着(队列上传/另一会话)→ **暂时**状态:什么都没上传,保留源,下一轮再试。
         // 绝不能记 ambiguous:那会让后续段永久被头阻塞挡回,线上的队列上传一旦跑起来就必然撞上。
-        if (isSlotBusy(e)) {
+        if (isSlotBusy(e) && !this.state.uploading) {
           this.log(`[rolling] 段 ${seg.index} 等不到上传槽,保留源,下轮重试: ${msg.slice(0, 200)}`);
           break;
         }
         // 结果不确定(限流重试耗尽 / 网络) → 转人工:保留源,记 ambiguous,不自动重传。
         ambiguous.add(seg.index);
-        this.state = { ...this.state, uploading: undefined, ambiguous: [...ambiguous], updatedAt: this.now() };
+        this.state = { ...this.state, ambiguous: [...ambiguous], updatedAt: this.now() };
         this.persist();
         this.log(`[rolling] 段 ${seg.index} 上传失败/不确定,保留源并转人工(不自动重传): ${msg.slice(0, 200)}`);
         // **头阻塞**:段号升序处理,一旦第 k 段失败,之后所有段(>k)若继续上传将形成不可逆的空洞
@@ -1249,7 +1276,7 @@ export class RollingUploader {
   }
 
   /** 上传一个封口段:P1(无 bv)建稿 → 落 BV;其余 append。 */
-  private async uploadSegment(seg: RollingSegment, confirmed: Set<number>): Promise<void> {
+  private async uploadSegment(seg: RollingSegment): Promise<void> {
     const cookies = this.o.cookies ?? process.env.BILIUP_COOKIE ?? rootBiliupCookies();
     const meta = {
       cookies,
@@ -1304,16 +1331,14 @@ export class RollingUploader {
         // 建稿走 target(内部就是旧链:逐线路重试 + parseBV);hooks 透传 biliup 子进程进度。
         return createArchive(target, { ...meta, video: seg.path, title }, hooks);
       })));
-      // 把「当段已确认」并入同一次写:建稿成功即确认段 0,防止 bv 与 confirmed 分两次写之间崩溃。
-      confirmed.add(seg.index);
       // Persist the BV BEFORE the best-effort season call: a kill during that call must not lose the BV.
       this.state = {
-        ...this.state, bv, uploading: undefined, confirmed: [...confirmed],
+        ...this.state, bv, accepted: { index: seg.index, kind: "create" },
         ...(this.o.uploadMeta.seasonSectionId ? { seasonState: "pending" as const } : {}),
         updatedAt: this.now(),
       };
       if (!this.persist()) throw new Error(`sidecar 写失败(建稿结果 BV=${bv}),状态不可信,保留源`);
-      noteRecorderProgress(); // a confirmed segment is progress for the finalizing stall judge (plans/044)
+      noteRecorderProgress();
       this.log(`[rolling] 段 ${seg.index} 建稿 BV=${bv}`);
       this.queueSeason(bv, false);
       return;
@@ -1327,11 +1352,9 @@ export class RollingUploader {
       // 分 P 数回读由 target 内部做(失败后重查);查不到 → proof unknown → 这里抛 ambiguous 转人工。
       return appendArchive(target, { bv, files: [seg.path], cookies, public: this.o.uploadPrivate === false, countParts: () => this.countPartsInner(bv, cookies) }, hooks);
     })));
-    // 与建稿同口径:确认并入同一次写,防止 append 成功后、补 confirmed 前崩溃导致重复 append。
-    confirmed.add(seg.index);
-    this.state = { ...this.state, uploading: undefined, confirmed: [...confirmed], updatedAt: this.now() };
+    this.state = { ...this.state, accepted: { index: seg.index, kind: "append" }, updatedAt: this.now() };
     if (!this.persist()) throw new Error(`sidecar 写失败(append 结果段 ${seg.index}),状态不可信,保留源`);
-    noteRecorderProgress(); // a confirmed segment is progress for the finalizing stall judge (plans/044)
+    noteRecorderProgress();
     this.log(`[rolling] 段 ${seg.index} append 到 ${bv}`);
   }
 
@@ -1583,7 +1606,7 @@ export class RollingUploader {
 
   /** Persist the write-ahead intent immediately before biliup starts; throws (source kept) when it cannot be written. */
   private writeIntent(index: number, kind: "create" | "append"): void {
-    if (this.holdLegacyDelivery()) throw new RollingAdmissionHold("Legacy delivery requires manual review before another attempt");
+    if (this.holdLegacyDelivery() || this.holdUnobservedSubmission()) throw new RollingAdmissionHold("Unobserved delivery requires manual review before another attempt");
     this.state = { ...this.state, uploading: { index, kind }, updatedAt: this.now() };
     if (!this.persist(true)) throw new RollingAdmissionHold(`sidecar write failed (${kind} intent); abort before submission and preserve source`);
   }
