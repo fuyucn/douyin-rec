@@ -72,13 +72,16 @@ describe("live session mutable options compatibility", () => {
     expect(readLivePumpState(test.statePath)?.parts[0]).toMatchObject({ proof: "observed", sourceFp: test.sourceFp });
     test.submitter.ensureStreamedArchive.mockClear(); test.submitter.observeStreamedPart.mockClear(); test.fetchMock.mockClear();
     const replacement = test.makeSubmitter();
-    replacement.observeStreamedPart.mockImplementationOnce(() => retained(test));
+    replacement.observeStreamedPart.mockImplementation(() => retained(test));
     test.options.submitter = replacement; test.options.cleanupConfirmedSpool = true;
     expect(await session.submitPart(test.input)).toMatchObject({ ok: true, ...archive });
-    expect(replacement.observeStreamedPart).toHaveBeenCalledTimes(1);
-    expect(replacement.observeStreamedPart).toHaveBeenCalledWith({
+    const expectedObservation = {
       ...(bound ? { account: test.account } : {}), ref: { targetId, id: archive.bvid }, name: test.input.stem,
-    });
+    };
+    expect(replacement.observeStreamedPart).toHaveBeenCalledTimes(2);
+    expect(replacement.observeStreamedPart).toHaveBeenCalledWith(expectedObservation);
+    expect(replacement.observeStreamedPart).toHaveBeenNthCalledWith(1, expectedObservation);
+    expect(replacement.observeStreamedPart).toHaveBeenNthCalledWith(2, expectedObservation);
     expect(test.submitter.observeStreamedPart).not.toHaveBeenCalled();
     expect(test.submitter.ensureStreamedArchive).not.toHaveBeenCalled();
     expect(replacement.ensureStreamedArchive).not.toHaveBeenCalled();
@@ -117,14 +120,17 @@ describe("live session mutable options compatibility", () => {
     expect(test.submitter.observeStreamedPart).not.toHaveBeenCalled();
     expect(readFileSync(test.statePath, "utf8")).toBe(before); retained(test);
     writeLogin(test.cookiesPath); test.submitter.accountIdentity.mockReturnValue({ ...test.account });
+    test.submitter.observeStreamedPart.mockImplementation(() => retained(test));
     test.options.cleanupConfirmedSpool = true;
     expect(await session.recover()).toEqual({ ok: true });
     expect(replacement).toHaveBeenCalledTimes(2); expect(test.fetchMock).not.toHaveBeenCalled();
     expect(test.submitter.ensureStreamedArchive).not.toHaveBeenCalled();
     expect(test.submitter.appendStreamedPart).not.toHaveBeenCalled(); expect(test.submitter.verify).not.toHaveBeenCalled();
-    expect(test.submitter.observeStreamedPart).toHaveBeenCalledTimes(1);
-    expect(test.submitter.observeStreamedPart).toHaveBeenCalledWith({ account: test.account,
-      ref: { targetId, id: archive.bvid }, name: test.input.stem });
+    const expectedObservation = { account: test.account, ref: { targetId, id: archive.bvid }, name: test.input.stem };
+    expect(test.submitter.observeStreamedPart).toHaveBeenCalledTimes(2);
+    expect(test.submitter.observeStreamedPart).toHaveBeenCalledWith(expectedObservation);
+    expect(test.submitter.observeStreamedPart).toHaveBeenNthCalledWith(1, expectedObservation);
+    expect(test.submitter.observeStreamedPart).toHaveBeenNthCalledWith(2, expectedObservation);
     const observed = readLivePumpState(test.statePath)!;
     expect(observed.submissionAccount).toEqual(test.account); expect(observed.pending).toBeUndefined();
     expect(observed.parts[0]).toMatchObject({ proof: "observed", confirmed: true,
