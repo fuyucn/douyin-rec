@@ -978,6 +978,47 @@ runs no tests and changes no runtime files.
   defaults. No feature checkbox or issue is closed; no real upload, merge,
   release, deployment, activation or new persistent store occurred.
 
+### 2026-11-28: pending recovery retains explicit accepted archive bindings
+
+- Runtime d205e053 is committed, pushed and remote-verified, version 0.0.421.
+  Before any archive lookup or title discovery, recovery checks every existing
+  acceptedBvid/acceptedAid against the corresponding current archive identity.
+  Missing, conflicting, empty or malformed counterparts hold the original WAL
+  and sources. The check does not depend on submissionState, so changing that
+  marker to intent cannot erase previously persisted ACK constraints. No new
+  identity producer, store, queue, policy or activation default is introduced.
+- Self-review identified that a same-stem member response for a substituted
+  current archive could otherwise promote the old pending part and clean its
+  source. An independent QA author added 20 cases in a separate 176-line test
+  file, with the remote fixture returning the current archive's own references
+  rather than accidentally hiding the bug behind a response/top-level mismatch.
+  Rejected cases assert zero queries, metadata publication, observer calls or
+  intent rewrites across restart, preserving source bytes/fingerprints and a
+  hard-link alias. Valid dual/single refs, absent historical ACK refs and legacy
+  discovery remain supported, including cleanup with existing source proof and
+  retention without a fingerprint. Every earlier test remains unchanged.
+- Exact candidate full CI passed 6,024 tests, zero failures and 48 skips across
+  391 files in 97.18 seconds; root/web types, layering, bundle, CSS and Chromium
+  browser checks also passed. Both independent static review axes passed the
+  bounded slice. Root types, architecture, bundle, privacy, whitespace and
+  source/test comment/file checks passed locally. The exact ignored bundle is
+  0.0.421-aa2183. Compiler-AST source function sizes are 6/37/33 lines; TypeScript
+  nesting remains unmeasured. No local Vitest, new skip or timeout was introduced.
+- Known next unblocked defect: an older in-flight recovery result can clear a
+  newer pending intent after another recovery and subsequent submission. This
+  accepted-ref guard does not revalidate owner/archive/durable state after the
+  await. Capture an immutable pending-owner projection and check both current
+  memory and durable state before committing, including disk-only drift. Do not
+  compare against a pre-await whole-session snapshot: legitimate capture may
+  append rows and mark deliveryDeferred during the query, and that existing
+  positive merge behavior must remain. Read/write revalidation is not an atomic
+  cross-process CAS or a global owner fence. This remains part of T-251.
+- Full target/account/order/generation/owner binding, durable NONBLOCKING
+  observation, whole-order/extensions, the shared-wrapper/master typed-receipt
+  seam and mixed-version/activation qualification remain unfinished. PR #754 is
+  still open and unmerged; reuse its journal without changing #752 retry policy.
+  No real upload, merge, release, deployment, activation or full-feature closure.
+
 ## Out of scope
 
 - No production spool=none enablement, disk-watermark product decision, or
