@@ -60,7 +60,7 @@ export class LivePumpSessionRecovery {
       target,
       cookiesPath: this.o.cookiesPath,
       line: this.o.line,
-      fetchImpl: this.o.fetchImpl,
+      fetchImpl: this.checkpoint.account.fetch(this.o.fetchImpl),
       signal,
       sleep: this.o.sleep,
       probeDuration: this.o.probeDuration,
@@ -201,7 +201,7 @@ export class LivePumpSessionRecovery {
     const resolution = await this.checkpoint.observation.resolve({
       pending: p,
       cookiesPath: this.o.cookiesPath,
-      fetchImpl: this.o.fetchImpl,
+      fetchImpl: this.checkpoint.account.fetch(this.o.fetchImpl),
       signal,
       archive: { title: this.checkpoint.state.title, bvid: this.checkpoint.state.bvid, aid: this.checkpoint.state.aid },
     });

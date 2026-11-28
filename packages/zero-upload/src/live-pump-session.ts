@@ -24,9 +24,8 @@ export class LivePumpSession {
   constructor(private readonly o: LivePumpSessionOpts) {
     this.log = o.log ?? (message => process.stderr.write(message + "\n"));
     this.checkpoint = new LivePumpCheckpoint(o);
-    this.o = { ...o, fetchImpl: this.checkpoint.account.fetch(o.fetchImpl) };
     this.recovery = new LivePumpSessionRecovery(this.o, this.checkpoint, (input, signal) => this.submitPart(input, signal), () => this.cleanupConfirmed(), () => this.resumeObservation(), () => {
-      if (this.observationActive && this.state.seasonState === "pending") this.season.queue(this.o.fetchImpl ?? fetch, true);
+      if (this.observationActive && this.state.seasonState === "pending") this.season.queue(this.fetchImpl ?? fetch, true);
     });
     this.season = new LivePumpSeason(this.o, {
       read: () => this.state,
@@ -35,6 +34,9 @@ export class LivePumpSession {
       },
       persist: () => this.persist({ seasonOnly: true }),
     }, this.log);
+  }
+  private get fetchImpl(): typeof fetch | undefined {
+    return this.checkpoint.account.fetch(this.o.fetchImpl);
   }
   private get state(): LivePumpState {
     return this.checkpoint.state;
@@ -242,7 +244,7 @@ export class LivePumpSession {
     return this.submitLegacy(input, existing, signal);
   }
   private async submitLegacy(input: PartSubmitInput, existing: LivePumpState["parts"][number] | undefined, signal?: AbortSignal): Promise<PartSubmitResult> {
-    const doFetch = this.o.fetchImpl ?? fetch;
+    const doFetch = this.fetchImpl ?? fetch;
     const video: StudioVideo = { filename: input.stem, title: input.title.slice(0, 80) };
     const pending: LivePumpState["pending"] = {
       ...this.checkpoint.account.fields(),
@@ -362,7 +364,7 @@ export class LivePumpSession {
     noteRecorderProgress();
     this.cleanupConfirmed();
     if (kind === "create" && this.o.seasonSectionId) {
-      this.season.queue(this.o.fetchImpl ?? fetch, false);
+      this.season.queue(this.fetchImpl ?? fetch, false);
     }
     if (!this.checkpoint.accountCurrent())
       return { ok: false, error: "submission account changed after observation; source retained" };
@@ -378,7 +380,7 @@ export class LivePumpSession {
     const found = await lookupArchive({
       cookiesPath: this.o.cookiesPath,
       aid,
-      fetchImpl: this.o.fetchImpl,
+      fetchImpl: this.fetchImpl,
       signal,
     });
     signal?.throwIfAborted();
@@ -511,7 +513,7 @@ export class LivePumpSession {
     const resolution = await this.checkpoint.observation.resolve({
       pending: this.state.pending!,
       cookiesPath: this.o.cookiesPath,
-      fetchImpl: this.o.fetchImpl,
+      fetchImpl: this.fetchImpl,
       signal,
       archive: { title: this.state.title, bvid: this.state.bvid, aid: this.state.aid },
     });
@@ -553,7 +555,7 @@ export class LivePumpSession {
   }
   async reconcileSeason(fetchImpl?: typeof fetch): Promise<void> {
     if (!this.checkpoint.accountCurrent()) return;
-    await this.season.reconcile(fetchImpl ? this.checkpoint.account.fetch(fetchImpl) : undefined);
+    await this.season.reconcile(this.checkpoint.account.fetch(fetchImpl ?? this.o.fetchImpl));
   }
   private observedCandidate(durable: LivePumpState | null, index: number): LivePumpState["parts"][number] | undefined {
     if (!this.checkpoint.accountCurrent() || (durable && !this.checkpoint.account.matches(durable))) return undefined;
