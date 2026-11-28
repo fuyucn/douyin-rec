@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { existsSync, fsyncSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { DatabaseSync } from "node:sqlite";
 import { dirname, join } from "node:path";
 import { PART_KINDS, jobIdOf, partLogicalKey, type ProcessJob } from "@drec/core";
 import { ProcQueueStore, procQueueDbPath } from "@drec/proc-queue";
@@ -138,11 +139,15 @@ describe("enqueueLivePumpPending", () => {
         replaceInputs: false, owner: { streamKey: orderKey }, createdAt: 1_000, orderKey, seq: 1 };
       const store = new ProcQueueStore(procQueueDbPath(root));
       try {
-        const seeded = history === "done"
-          ? store.importConfirmedPart(job, { allowedRoots: [root], bv: "BV-stale" })
-          : history === "skipped" ? store.enqueueSourceGone(job, { allowedRoots: [root] })
+        const seeded = history === "skipped" ? store.enqueueSourceGone(job, { allowedRoots: [root] })
             : store.enqueue(job, { allowedRoots: [root] });
-        expect(seeded.state).toBe(history);
+        expect(seeded.state).toBe(history === "done" ? "pending" : history);
+        if (history === "done") {
+          const raw = new DatabaseSync(procQueueDbPath(root));
+          try { raw.prepare("UPDATE proc_jobs SET state='done', bv=? WHERE jobId=?").run("BV-stale", seeded.jobId); }
+          finally { raw.close(); }
+        }
+        expect(store.get(seeded.jobId)?.state).toBe(history);
         const rows = store.list();
         const before = readFileSync(statePath, "utf-8");
         vi.mocked(readFileSync).mockClear();

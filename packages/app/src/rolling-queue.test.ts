@@ -1,6 +1,5 @@
-// plan 046 PR6 (方案 A): queue mode only enqueues; the legacy path stays byte-identical when off.
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync, existsSync } from "node:fs";
+import { chmodSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync, existsSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
@@ -14,6 +13,7 @@ import {
   queueOrderHasRows, rollingQueueMaxSeq,
 } from "./rolling-queue.js";
 import { makeUploadPartProcessor } from "@drec/bilibili-upload";
+import { uploadAliasPath } from "@drec/processors";
 import { enqueueHubOwnedSkip } from "./hub-owner.js";
 import { uploadOwnerForTask } from "./hub-rule-match.js";
 
@@ -62,6 +62,17 @@ const rowsOf = (kind: string): Array<Record<string, unknown>> => {
   try { return s.list({ kind }).map((r) => ({ jobId: r.jobId, state: r.state, params: r.params, orderKey: r.orderKey, seq: r.seq, bv: r.bv })); }
   finally { s.close(); }
 };
+
+function seedHistoricalDone(file: string, index: number, bv: string): void {
+  expect(enqueueRollingUploadPart({ file, index, orderKey: orderKeyOf(), meta: {
+    cookies: "c", title: "t", tid: 21, tag: "tag", public: false,
+  } })).toBe("queued");
+  const raw = new DatabaseSync(dbPath);
+  try {
+    expect(raw.prepare("UPDATE proc_jobs SET state='done', bv=? WHERE orderKey=? AND seq=?")
+      .run(bv, orderKeyOf(), index + 1).changes).toBe(1);
+  } finally { raw.close(); }
+}
 
 /** Rebuild a queue job (same jobId/logicalKey) with overridden params, for processor-level checks. */
 function jobFrom(file: string, params: Record<string, unknown>): ProcessJob {
@@ -132,32 +143,90 @@ describe("rolling queue mode (方案 A)", () => {
     expect(seen(u, "__enq").map((i) => i.index)).toEqual([0, 2]);
   });
 
-  it("a legacy sidecar import turns confirmed parts into done rows, idempotently", async () => {
-    const paths = segs(2);
-    writeFileSync(sidecar(), JSON.stringify({
-      streamKey: orderKeyOf(), sessionBase: SESSION_BASE, segments: paths.map((p, i) => ({ index: i, path: p })),
-      confirmed: [0], bv: FAKE_BV1, updatedAt: BASE_MS,
-    }));
-    const imports: Array<Record<string, unknown>> = [];
+  it.each(["real", "malicious"] as const)("holds a loaded legacy order before the %s importer or any count and successor enqueue", async (adapter) => {
+    const paths = segs(3);
+    const original = {
+      streamKey: orderKeyOf(), sessionBase: SESSION_BASE, segments: paths.slice(0, 2).map((p, i) => ({ index: i, path: p })),
+      confirmed: [0], bv: FAKE_BV1, uploading: { index: 1, kind: "append" },
+      queueOrderKey: orderKeyOf(), ownerPid: 987_654, heartbeatAt: BASE_MS, updatedAt: BASE_MS,
+    };
+    writeFileSync(sidecar(), JSON.stringify(original));
+    const alias = uploadAliasPath(paths[0]!);
+    mkdirSync(path.dirname(alias), { recursive: true });
+    linkSync(paths[0]!, alias);
+    const count = vi.fn(async () => 3);
+    const queueMaxSeq = vi.fn(() => 100);
+    const queueOrderHasRows = vi.fn(() => false);
+    const importer = vi.fn((input: Parameters<typeof importRollingConfirmedPart>[0]) =>
+      adapter === "real" ? importRollingConfirmedPart(input) : "already" as const);
+    const enqueue = vi.fn(() => "queued" as const);
+    const skip = vi.fn(() => "already" as const);
+    const notify = vi.fn();
     const u = queueUploader({
-      countPartsRaw: async () => 3,
-      importQueueConfirmed: (i) => {
-        imports.push({ ...i });
-        // Real adapter is idempotent; here we exercise the store import directly once per index.
-        importRollingConfirmedPart(i as Parameters<typeof importRollingConfirmedPart>[0]);
-        return "already";
-      },
+      countPartsRaw: count, queueMaxSeq, queueOrderHasRows, importQueueConfirmed: importer,
+      enqueueQueuePart: enqueue, enqueueQueueSkip: skip, notify,
     });
     paths.forEach((p) => u.noteSegment(p));
-    await u.flush({ recordingActive: false });
-    await u.flush({ recordingActive: false });
-    expect(imports.map((i) => i.index)).toEqual([0, 0]); // seam called each flush; store import is idempotent
-    const s = openQueue();
-    try {
-      const done = s.list({ kind: PART_KINDS.upload, state: "done" });
-      expect(done).toHaveLength(1);
-      expect(done[0]?.bv).toBe(FAKE_BV1);
-    } finally { s.close(); }
+    for (const recordingActive of [true, false, false]) {
+      expect(await u.flush({ recordingActive })).toEqual({ uploaded: [], deleted: [], ambiguous: [] });
+    }
+    await u.markClosed();
+    expect(readSidecar()).toMatchObject({
+      segments: expect.arrayContaining(original.segments), confirmed: original.confirmed, bv: original.bv, uploading: original.uploading,
+      queueOrderKey: original.queueOrderKey, ownerPid: original.ownerPid,
+      heartbeatAt: original.heartbeatAt,
+    });
+    expect(readSidecar()).not.toHaveProperty("closedAt");
+    expect(count).not.toHaveBeenCalled();
+    expect(queueMaxSeq).not.toHaveBeenCalled();
+    expect(queueOrderHasRows).not.toHaveBeenCalled();
+    expect(importer).not.toHaveBeenCalled();
+    expect(enqueue).not.toHaveBeenCalled();
+    expect(skip).not.toHaveBeenCalled();
+    expect(notify).toHaveBeenCalledWith(expect.stringContaining("manual review"));
+    expect(existsSync(dbPath)).toBe(false);
+    paths.forEach((file) => expect(readFileSync(file, "utf-8")).toBe("abcdefgh"));
+    expect(readFileSync(alias, "utf-8")).toBe("abcdefgh");
+    expect((readSidecar()?.segments as unknown[]).length).toBe(3);
+  });
+
+  it.each([
+    { fact: "bv", evidence: { bv: FAKE_BV1 } },
+    { fact: "confirmed", evidence: { confirmed: [0] } },
+    { fact: "intent", evidence: { uploading: { index: 0, kind: "create" } } },
+    { fact: "ambiguous", evidence: { ambiguous: [0] } },
+    { fact: "node queue", evidence: { queueOrderKey: orderKeyOf() } },
+    { fact: "inherited session", evidence: { inheritedFrom: "predecessor" } },
+    { fact: "inherited count", evidence: { inheritedParts: 1 } },
+  ])("holds a loaded $fact fact without counting, importing, enqueueing or changing ownership", async ({ evidence }) => {
+    const paths = segs(2);
+    const original = {
+      streamKey: orderKeyOf(), sessionBase: SESSION_BASE, segments: paths.map((file, index) => ({ index, path: file })),
+      confirmed: [], ownerPid: 987_654, heartbeatAt: BASE_MS, closedAt: BASE_MS + 1, updatedAt: BASE_MS,
+      ...evidence,
+    };
+    writeFileSync(sidecar(), JSON.stringify(original));
+    const count = vi.fn(async () => 100);
+    const maxSeq = vi.fn(() => 100);
+    const u = queueUploader({ countPartsRaw: count, queueMaxSeq: maxSeq });
+    paths.forEach(file => u.noteSegment(file));
+    for (const recordingActive of [true, false]) {
+      const result = await u.flush({ recordingActive });
+      expect(result.uploaded).toEqual([]);
+      expect(result.deleted).toEqual([]);
+    }
+    await u.markClosed();
+    expect(count).not.toHaveBeenCalled();
+    expect(maxSeq).not.toHaveBeenCalled();
+    expect(seen(u, "__imports")).toEqual([]);
+    expect(seen(u, "__enq")).toEqual([]);
+    expect(seen(u, "__skips")).toEqual([]);
+    expect(readSidecar()).toMatchObject({
+      ...evidence, segments: original.segments, ownerPid: original.ownerPid,
+      heartbeatAt: original.heartbeatAt, closedAt: original.closedAt,
+    });
+    expect(existsSync(dbPath)).toBe(false);
+    paths.forEach(file => expect(readFileSync(file, "utf-8")).toBe("abcdefgh"));
   });
 
   it("queue mode never takes the upload slot or spawns biliup, even with a slot injected", async () => {
@@ -203,20 +272,21 @@ describe("rolling-queue store adapters", () => {
     expect(rowsOf(PART_KINDS.upload)).toHaveLength(1);
   });
 
-  it("skip adapter writes a skipped placeholder; import adapter writes a done row with the bv", () => {
+  it("skip adapter writes a skipped placeholder while legacy import stays blocked", () => {
     const p = segs(1)[0]!;
     expect(enqueueRollingSkipPart({ file: p, index: 0, orderKey: orderKeyOf(), meta: { cookies: "c", title: "t", tid: 21, tag: "tag", public: false } })).toBe("already");
     expect(rowsOf(PART_KINDS.upload)[0]!.state).toBe("skipped");
 
     const q = segs(2)[1]!;
-    expect(importRollingConfirmedPart({ file: q, index: 1, orderKey: orderKeyOf(), bv: FAKE_BV3, meta: { cookies: "c", title: "t", tid: 21, tag: "tag", public: false } })).toBe("already");
-    const done = rowsOf(PART_KINDS.upload).find((r) => r.seq === 2);
-    expect(done).toMatchObject({ state: "done", bv: FAKE_BV3 });
+    const before = rowsOf(PART_KINDS.upload);
+    expect(importRollingConfirmedPart({ file: q, index: 1, orderKey: orderKeyOf(), bv: FAKE_BV3, meta: { cookies: "c", title: "t", tid: 21, tag: "tag", public: false } })).toBe("blocked");
+    expect(rowsOf(PART_KINDS.upload)).toEqual(before);
+    expect(rowsOf(PART_KINDS.cleanup)).toEqual([]);
   });
 
-  it("later parts inherit the bv from the imported done row (same order + generation)", () => {
+  it("later generic queue rows retain their order beside historical done rows", () => {
     const p = segs(1)[0]!;
-    importRollingConfirmedPart({ file: p, index: 0, orderKey: orderKeyOf(), bv: FAKE_BV4, meta: { cookies: "c", title: "t", tid: 21, tag: "tag", public: false } });
+    seedHistoricalDone(p, 0, FAKE_BV4);
     const q = segs(2)[1]!;
     enqueueRollingUploadPart({ file: q, index: 1, orderKey: orderKeyOf(), meta: { cookies: "c", title: "t", tid: 21, tag: "tag", public: false } });
     const s = openQueue();
@@ -351,16 +421,47 @@ describe("rework findings (PR6 round 1)", () => {
     expect(seen(u, "__enq")).toEqual([]);
   });
 
-  it("MEDIUM 8: sidecar import of a still-present source also enqueues cleanup-part", () => {
-    const paths = segs(1);
-    expect(importRollingConfirmedPart({ file: paths[0]!, index: 0, orderKey: orderKeyOf(), bv: FAKE_BV1, withCleanup: true, meta })).toBe("already");
-    const rows = openQueue().list({ kind: PART_KINDS.cleanup });
-    expect(rows).toHaveLength(1);
-    expect(rows[0]!.state).toBe("pending");
-    expect((rows[0]!.params.ctx as PartCtx).bv).toBe(FAKE_BV1);
+  it.each([false, true])("blocks legacy import before reading its source or opening the queue (cleanup=%s)", (withCleanup) => {
+    const fileRead = vi.fn((): string => { throw new Error("source must not be inspected"); });
+    const input = { index: 0, orderKey: orderKeyOf(), bv: FAKE_BV1, withCleanup, meta, get file(): string { return fileRead(); } };
+    const importer = vi.spyOn(ProcQueueStore.prototype, "importConfirmedPart");
+    try {
+      expect(importRollingConfirmedPart(input)).toBe("blocked");
+      expect(fileRead).not.toHaveBeenCalled();
+      expect(importer).not.toHaveBeenCalled();
+      expect(existsSync(dbPath)).toBe(false);
+    } finally { importer.mockRestore(); }
   });
 
-  it("MEDIUM 9: a same-broadcast successor reuses the predecessor order key and seq base", async () => {
+  it.each(["present", "absent"] as const)("blocks legacy done-row cleanup repair with a %s source and preserves its hardlink", (source) => {
+    const file = segs(1)[0]!;
+    const alias = uploadAliasPath(file);
+    mkdirSync(path.dirname(alias), { recursive: true });
+    linkSync(file, alias);
+    seedHistoricalDone(file, 0, FAKE_BV1);
+    if (source === "absent") rmSync(file);
+    const store = openQueue();
+    const importer = vi.spyOn(ProcQueueStore.prototype, "importConfirmedPart");
+    try {
+      const before = store.list();
+      expect(importRollingConfirmedPart({ file, index: 0, orderKey: orderKeyOf(), bv: FAKE_BV1, withCleanup: true, meta })).toBe("blocked");
+      expect(importer).not.toHaveBeenCalled();
+      expect(store.list()).toEqual(before);
+      expect(store.list({ kind: PART_KINDS.cleanup })).toEqual([]);
+      expect(existsSync(file)).toBe(source === "present");
+      expect(readFileSync(alias, "utf-8")).toBe("abcdefgh");
+      if (source === "present") expect(statSync(file).ino).toBe(statSync(alias).ino);
+    } finally { importer.mockRestore(); store.close(); }
+  });
+
+  it("blocks a missing-source import without creating a queue database", () => {
+    const file = path.join(rec, "missing.ts");
+    expect(importRollingConfirmedPart({ file, index: 0, orderKey: orderKeyOf(), bv: FAKE_BV1, withCleanup: true, meta })).toBe("blocked");
+    expect(existsSync(file)).toBe(false);
+    expect(existsSync(dbPath)).toBe(false);
+  });
+
+  it("MEDIUM 9: a same-broadcast successor cannot adopt legacy confirmed delivery or advance its sequence", async () => {
     const prevBase = "主播_2026-06-27_07-00-00";
     const prevPath = path.join(rec, prevBase + "_000.ts");
     writeFileSync(prevPath, "abcdefgh");
@@ -373,12 +474,17 @@ describe("rework findings (PR6 round 1)", () => {
     // Predecessor's row already used seq 1 in that order.
     expect(enqueueRollingUploadPart({ file: prevPath, index: 0, orderKey: "douyin:123:" + prevBase, meta })).toBe("queued");
     const paths = segs(1);
-    const u = queueUploader({ queueMaxSeq: () => 1 });
+    const queueMaxSeq = vi.fn(() => 1);
+    const previous = readFileSync(path.join(rec, prevBase + ".rolling.json"), "utf-8");
+    const u = queueUploader({ queueMaxSeq });
     u.noteSegment(paths[0]!);
     await u.flush({ recordingActive: false });
-    const first = seen(u, "__enq")[0]!;
-    expect(first.orderKey).toBe("douyin:123:" + prevBase);
-    expect(first.seq).toBe(2); // continues after the predecessor's part
+    expect(seen(u, "__enq")).toEqual([]);
+    expect(seen(u, "__imports")).toEqual([]);
+    expect(readFileSync(path.join(rec, prevBase + ".rolling.json"), "utf-8")).toBe(previous);
+    expect(readFileSync(prevPath, "utf-8")).toBe("abcdefgh");
+    expect(readFileSync(paths[0]!, "utf-8")).toBe("abcdefgh");
+    expect(readSidecar()?.queueOrderKey).toBeUndefined();
   });
 
   it("CRITICAL 2: providers-register wires upload-part with the shared gate/slot/account key", () => {
@@ -393,7 +499,7 @@ describe("rework findings (PR6 round 1)", () => {
 describe("rework round 2", () => {
   const meta = { cookies: "c", title: "t", tid: 21, tag: "tag", public: false };
 
-  it("P1-A: a legacy predecessor with bv+parts is inherited (first part appends, seq continues)", async () => {
+  it("P1-A: a legacy predecessor with bv and confirmed parts blocks successor admission", async () => {
     const prevBase = "主播_2026-06-27_06-00-00";
     const prevFile = path.join(rec, prevBase + "_000.ts");
     writeFileSync(prevFile, "abcdefgh");
@@ -403,14 +509,16 @@ describe("rework round 2", () => {
       segments: [{ index: 0, path: prevFile }], confirmed: [0], bv: FAKE_BV1,
       room, startMs: BASE_MS - 20 * 60_000, updatedAt: BASE_MS - 20 * 60_000,
     }));
+    const previous = readFileSync(path.join(rec, prevBase + ".rolling.json"), "utf-8");
     const paths = segs(1);
     const u = queueUploader({ queueMaxSeq: () => 0 });
     u.noteSegment(paths[0]!);
     await u.flush({ recordingActive: false });
-    const first = seen(u, "__enq")[0]!;
-    expect(first.orderKey).toBe("douyin:123:" + prevBase);
-    expect(first.bv).toBe(FAKE_BV1); // first segment of the successor carries the inherited draft
-    expect(first.seq).toBe(2); // after the predecessor's confirmed part
+    expect(seen(u, "__enq")).toEqual([]);
+    expect(seen(u, "__imports")).toEqual([]);
+    expect(readFileSync(path.join(rec, prevBase + ".rolling.json"), "utf-8")).toBe(previous);
+    expect(readFileSync(prevFile, "utf-8")).toBe("abcdefgh");
+    expect(readSidecar()?.bv).toBeUndefined();
   });
 
   it("P1-B: legacy uploading intent and ambiguous segments fail closed (no enqueue)", async () => {
@@ -455,7 +563,7 @@ describe("rework round 2", () => {
     expect(enqueueRollingSkipPart({ file: p, index: 0, orderKey: orderKeyOf(), meta })).toBe("already");
   });
 
-  it("A1: a queue-mode predecessor without bv still shares its order key (no second draft)", async () => {
+  it("A1: a queue-owned predecessor without bv blocks successor admission without claiming its key", async () => {
     const prevBase = "主播_2026-06-27_05-30-00";
     const prevFile = path.join(rec, prevBase + "_000.ts");
     writeFileSync(prevFile, "abcdefgh");
@@ -470,11 +578,13 @@ describe("rework round 2", () => {
     const u = queueUploader({ notify });
     u.noteSegment(paths[0]!);
     await u.flush({ recordingActive: false });
-    expect(notify).not.toHaveBeenCalled();
-    expect(seen(u, "__enq")[0]!.orderKey).toBe("douyin:123:" + prevBase);
+    expect(notify).toHaveBeenCalled();
+    expect(seen(u, "__enq")).toEqual([]);
+    expect(readSidecar()?.queueOrderKey).toBeUndefined();
+    expect(readFileSync(prevFile, "utf-8")).toBe("abcdefgh");
   });
 
-  it("A3: import + cleanup are one transaction (cleanup contract failure rolls the done row back)", () => {
+  it("A3: rejected legacy import cannot create delivery or cleanup even with an invalid cleanup path", () => {
     const p = segs(1)[0]!;
     const s = openQueue();
     try {
@@ -488,8 +598,8 @@ describe("rework round 2", () => {
         ...job, jobId: jobIdOf(PART_KINDS.cleanup, orderKeyOf() + ":part:1", 1), kind: PART_KINDS.cleanup,
         inputs: ["/outside/root/x.ts"], params: { ctx: { v: 1, orderKey: orderKeyOf(), index: 1, file: "/outside/root/x.ts", fp: { size: 1, mtimeMs: 1 }, bv: "X" } },
       };
-      expect(() => s.importConfirmedPart(job as never, { allowedRoots: [root], bv: "X", cleanupJob: badCleanup as never }))
-        .toThrow();
+      expect(s.importConfirmedPart(job as never, { allowedRoots: [root], bv: "X", cleanupJob: badCleanup as never }))
+        .toMatchObject({ state: "rejected", error: expect.stringContaining("manual review") });
       expect(s.list({ kind: PART_KINDS.upload, state: "done" })).toHaveLength(0);
       expect(s.list({ kind: PART_KINDS.cleanup })).toHaveLength(0);
     } finally { s.close(); }
@@ -619,6 +729,199 @@ describe("rework addendum 3", () => {
     expect((JSON.parse(merged) as { confirmed: number[] }).confirmed).toContain(0);
   });
 
+  it.each([
+    { fact: "archive", delivery: { bv: FAKE_BV1 } },
+    { fact: "queue ownership", delivery: { queueOrderKey: orderKeyOf(), queueSeqBase: 4 } },
+    { fact: "intent only", delivery: { uploading: { index: 0, kind: "append" } } },
+    { fact: "ambiguity only", delivery: { ambiguous: [0] } },
+    { fact: "confirmation only", delivery: { confirmed: [0] } },
+    { fact: "inheritance", delivery: { inheritedFrom: "predecessor", inheritedParts: 2 } },
+    { fact: "season", delivery: { bv: FAKE_BV1, seasonState: "pending" } },
+  ])("preserves disk $fact facts and their owner when a fact-free loaded sidecar gains delivery evidence", async ({ delivery }) => {
+    const paths = segs(2);
+    writeFileSync(sidecar(), JSON.stringify({
+      streamKey: orderKeyOf(), sessionBase: SESSION_BASE, room,
+      segments: [{ index: 0, path: paths[0] }], confirmed: [], updatedAt: BASE_MS,
+    }));
+    const count = vi.fn(async () => 100);
+    const maxSeq = vi.fn(() => 100);
+    const queueHasRows = vi.fn(() => false);
+    const u = queueUploader({ countPartsRaw: count, queueMaxSeq: maxSeq, queueOrderHasRows: queueHasRows });
+    u.noteSegment(paths[0]!);
+    const owner = { ownerPid: 987_654, heartbeatAt: BASE_MS + 1, closedAt: BASE_MS + 2 };
+    writeFileSync(sidecar(), JSON.stringify({ ...readSidecar(), ...delivery, ...owner }));
+
+    u.noteSegment(paths[1]!);
+    await u.markClosed();
+    for (const recordingActive of [true, false]) {
+      const result = await u.flush({ recordingActive });
+      expect(result.uploaded).toEqual([]);
+      expect(result.deleted).toEqual([]);
+    }
+
+    expect(readSidecar()).toMatchObject({
+      ...delivery, ...owner,
+      segments: [{ index: 0, path: paths[0] }, { index: 1, path: paths[1] }],
+    });
+    expect(count).not.toHaveBeenCalled();
+    expect(maxSeq).not.toHaveBeenCalled();
+    expect(queueHasRows).not.toHaveBeenCalled();
+    expect(seen(u, "__imports")).toEqual([]);
+    expect(seen(u, "__enq")).toEqual([]);
+    expect(seen(u, "__skips")).toEqual([]);
+    expect(existsSync(dbPath)).toBe(false);
+    paths.forEach(file => expect(readFileSync(file, "utf-8")).toBe("abcdefgh"));
+  });
+
+  it.each([true, false])("refreshes delivery facts added after the last segment before a direct flush (queue=%s)", async (queueMode) => {
+    const paths = segs(2);
+    writeFileSync(sidecar(), JSON.stringify({
+      streamKey: orderKeyOf(), sessionBase: SESSION_BASE, room,
+      segments: paths.map((file, index) => ({ index, path: file })), confirmed: [], updatedAt: BASE_MS,
+    }));
+    const create = vi.fn(async () => FAKE_BV2);
+    const append = vi.fn(async () => {});
+    const remove = vi.fn(() => true);
+    const count = vi.fn(async () => 100);
+    const maxSeq = vi.fn(() => 100);
+    const u = queueUploader({
+      queueMode, countPartsRaw: count, queueMaxSeq: maxSeq,
+      gate: { run: async (_key: string, fn: () => Promise<unknown>) => fn() } as never,
+      upload: fakeUploadTarget({ uploadPlain: create, appendGroup: append }), removeFile: remove,
+    });
+    paths.forEach(file => u.noteSegment(file));
+    const delivery = {
+      uploading: { index: 0, kind: "create" }, ambiguous: [0],
+      ownerPid: 987_654, heartbeatAt: BASE_MS + 1, closedAt: BASE_MS + 2,
+    };
+    writeFileSync(sidecar(), JSON.stringify({ ...readSidecar(), ...delivery }));
+    const before = readFileSync(sidecar(), "utf-8");
+    for (const recordingActive of [true, false]) {
+      expect(await u.flush({ recordingActive })).toEqual({ uploaded: [], deleted: [], ambiguous: [0] });
+    }
+    expect(readFileSync(sidecar(), "utf-8")).toBe(before);
+    expect(create).not.toHaveBeenCalled();
+    expect(append).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    expect(count).not.toHaveBeenCalled();
+    expect(maxSeq).not.toHaveBeenCalled();
+    expect(seen(u, "__imports")).toEqual([]);
+    expect(seen(u, "__enq")).toEqual([]);
+    expect(seen(u, "__skips")).toEqual([]);
+    expect(existsSync(dbPath)).toBe(false);
+    paths.forEach(file => expect(readFileSync(file, "utf-8")).toBe("abcdefgh"));
+  });
+
+  it.each([
+    { queueMode: true, damage: "missing" },
+    { queueMode: false, damage: "missing" },
+    { queueMode: true, damage: "corrupt" },
+    { queueMode: false, damage: "corrupt" },
+  ])("holds a loaded $damage sidecar without recreating it (queue=$queueMode)", async ({ queueMode, damage }) => {
+    const paths = segs(1);
+    writeFileSync(sidecar(), JSON.stringify({
+      streamKey: orderKeyOf(), sessionBase: SESSION_BASE, room,
+      segments: [{ index: 0, path: paths[0] }], confirmed: [], updatedAt: BASE_MS,
+    }));
+    const create = vi.fn(async () => FAKE_BV2);
+    const append = vi.fn(async () => {});
+    const remove = vi.fn(() => true);
+    const count = vi.fn(async () => 100);
+    const maxSeq = vi.fn(() => 100);
+    const notify = vi.fn();
+    const u = queueUploader({
+      queueMode, countPartsRaw: count, queueMaxSeq: maxSeq, notify,
+      gate: { run: async (_key: string, fn: () => Promise<unknown>) => fn() } as never,
+      upload: fakeUploadTarget({ uploadPlain: create, appendGroup: append }), removeFile: remove,
+    });
+    u.noteSegment(paths[0]!);
+    if (damage === "missing") rmSync(sidecar());
+    else writeFileSync(sidecar(), "{broken");
+    for (const recordingActive of [true, false]) {
+      expect(await u.flush({ recordingActive })).toEqual({ uploaded: [], deleted: [], ambiguous: [] });
+    }
+    if (damage === "missing") expect(existsSync(sidecar())).toBe(false);
+    else expect(readFileSync(sidecar(), "utf-8")).toBe("{broken");
+    expect(notify).toHaveBeenCalledWith(expect.stringContaining("manual review"));
+    expect(create).not.toHaveBeenCalled();
+    expect(append).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    expect(count).not.toHaveBeenCalled();
+    expect(maxSeq).not.toHaveBeenCalled();
+    expect(seen(u, "__imports")).toEqual([]);
+    expect(seen(u, "__enq")).toEqual([]);
+    expect(seen(u, "__skips")).toEqual([]);
+    expect(existsSync(dbPath)).toBe(false);
+    expect(readFileSync(paths[0]!, "utf-8")).toBe("abcdefgh");
+  });
+
+  it.each([true, false])("preserves an initially corrupt sidecar without any delivery callbacks (queue=%s)", async (queueMode) => {
+    const paths = segs(1);
+    const corrupt = "{original-broken-json";
+    writeFileSync(sidecar(), corrupt);
+    const create = vi.fn(async () => FAKE_BV2);
+    const append = vi.fn(async () => {});
+    const remove = vi.fn(() => true);
+    const count = vi.fn(async () => 100);
+    const maxSeq = vi.fn(() => 100);
+    const notify = vi.fn();
+    const u = queueUploader({
+      queueMode, countPartsRaw: count, queueMaxSeq: maxSeq, notify,
+      gate: { run: async (_key: string, fn: () => Promise<unknown>) => fn() } as never,
+      upload: fakeUploadTarget({ uploadPlain: create, appendGroup: append }), removeFile: remove,
+    });
+    u.noteSegment(paths[0]!);
+    expect(readFileSync(sidecar(), "utf-8")).toBe(corrupt);
+    await u.markClosed();
+    for (const recordingActive of [true, false]) {
+      expect(await u.flush({ recordingActive })).toEqual({ uploaded: [], deleted: [], ambiguous: [] });
+    }
+    expect(readFileSync(sidecar(), "utf-8")).toBe(corrupt);
+    expect(notify).toHaveBeenCalledWith(expect.stringContaining("manual review"));
+    expect(create).not.toHaveBeenCalled();
+    expect(append).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    expect(count).not.toHaveBeenCalled();
+    expect(maxSeq).not.toHaveBeenCalled();
+    expect(seen(u, "__imports")).toEqual([]);
+    expect(seen(u, "__enq")).toEqual([]);
+    expect(seen(u, "__skips")).toEqual([]);
+    expect(existsSync(dbPath)).toBe(false);
+    expect(readFileSync(paths[0]!, "utf-8")).toBe("abcdefgh");
+  });
+
+  it("does not enqueue when the sequence lookup introduces a durable unknown intent before baseline persistence", async () => {
+    const paths = segs(1);
+    writeFileSync(sidecar(), JSON.stringify({
+      streamKey: orderKeyOf(), sessionBase: SESSION_BASE, room,
+      segments: [{ index: 0, path: paths[0] }], confirmed: [], updatedAt: BASE_MS,
+    }));
+    const delivery = {
+      uploading: { index: 0, kind: "create" },
+      ownerPid: 987_654, heartbeatAt: BASE_MS + 1, closedAt: BASE_MS + 2,
+    };
+    const maxSeq = vi.fn(() => {
+      writeFileSync(sidecar(), JSON.stringify({ ...readSidecar(), ...delivery }));
+      return 10;
+    });
+    const count = vi.fn(async () => 100);
+    const notify = vi.fn();
+    const u = queueUploader({ queueMaxSeq: maxSeq, countPartsRaw: count, notify });
+    u.noteSegment(paths[0]!);
+    for (const recordingActive of [false, false]) {
+      expect(await u.flush({ recordingActive })).toEqual({ uploaded: [], deleted: [], ambiguous: [] });
+    }
+    expect(maxSeq).toHaveBeenCalledTimes(1);
+    expect(count).not.toHaveBeenCalled();
+    expect(notify).toHaveBeenCalledWith(expect.stringContaining("manual review"));
+    expect(readSidecar()).toMatchObject(delivery);
+    expect(seen(u, "__imports")).toEqual([]);
+    expect(seen(u, "__enq")).toEqual([]);
+    expect(seen(u, "__skips")).toEqual([]);
+    expect(existsSync(dbPath)).toBe(false);
+    expect(readFileSync(paths[0]!, "utf-8")).toBe("abcdefgh");
+  });
+
   it("A3-3: failed import proof blocks those parts (never re-enqueued as fresh uploads)", async () => {
     const paths = segs(1);
     writeFileSync(sidecar(), JSON.stringify({
@@ -650,7 +953,7 @@ describe("rework addendum 3", () => {
     expect(notify).toHaveBeenCalled();
   });
 
-  it("A3-6: the legacy import proof is queried once per session", async () => {
+  it("A3-6: loaded legacy confirmation never queries counts on repeated flushes", async () => {
     const paths = segs(1);
     writeFileSync(sidecar(), JSON.stringify({
       streamKey: orderKeyOf(), sessionBase: SESSION_BASE,
@@ -661,7 +964,10 @@ describe("rework addendum 3", () => {
     paths.forEach((p) => u.noteSegment(p));
     await u.flush({ recordingActive: false });
     await u.flush({ recordingActive: false });
-    expect(count).toHaveBeenCalledTimes(1);
+    expect(count).not.toHaveBeenCalled();
+    expect(seen(u, "__imports")).toEqual([]);
+    expect(seen(u, "__enq")).toEqual([]);
+    expect(readFileSync(paths[0]!, "utf-8")).toBe("abcdefgh");
   });
 
   it("A3-8: a hub-owned successor does not inherit the predecessor bv", async () => {
@@ -697,19 +1003,24 @@ describe("rework addendum 3", () => {
 });
 
 
-  it("A3-5: queue mode settles a legacy append intent by part count without a gate", async () => {
+  it("A3-5: queue mode preserves a legacy append intent without consulting part counts", async () => {
     const paths = segs(1);
     writeFileSync(sidecar(), JSON.stringify({
       streamKey: orderKeyOf(), sessionBase: SESSION_BASE,
       segments: paths.map((p, i) => ({ index: i, path: p })), confirmed: [],
       uploading: { index: 0, kind: "append" }, bv: FAKE_BV1, updatedAt: BASE_MS,
     }));
-    const u = queueUploader({ countPartsRaw: async () => 1 });
+    const count = vi.fn(async () => 1);
+    const u = queueUploader({ countPartsRaw: count });
     paths.forEach((p) => u.noteSegment(p));
     await u.flush({ recordingActive: false });
     const sc = JSON.parse(readFileSync(sidecar(), "utf-8")) as { confirmed?: number[]; uploading?: unknown };
-    expect(sc.uploading).toBeUndefined();
-    expect(sc.confirmed).toContain(0);
+    expect(sc.uploading).toEqual({ index: 0, kind: "append" });
+    expect(sc.confirmed).toEqual([]);
+    expect(count).not.toHaveBeenCalled();
+    expect(seen(u, "__imports")).toEqual([]);
+    expect(seen(u, "__enq")).toEqual([]);
+    expect(readFileSync(paths[0]!, "utf-8")).toBe("abcdefgh");
   });
 
   it("A3-12: the retry uses the LATEST recording state (an active failure then a session-end failure retries inactive)", async () => {
@@ -743,7 +1054,7 @@ describe("rework addenda 5-7", () => {
 
   it("G1: an older generation's done row does not mask the part of the live generation", () => {
     const p = segs(1)[0]!;
-    expect(importRollingConfirmedPart({ file: p, index: 0, orderKey: orderKeyOf(), bv: FAKE_BV1, meta })).toBe("already");
+    seedHistoricalDone(p, 0, FAKE_BV1);
     const s = openQueue();
     try {
       // A stale re-dispatch bumps the order's live generation.
@@ -801,7 +1112,7 @@ describe("rework addenda 5-7", () => {
     expect(up).not.toHaveBeenCalled();
     expect(remove).not.toHaveBeenCalled();
     expect(existsSync(paths[0]!)).toBe(true);
-    expect(notes.join(" ")).toMatch(/队列/);
+    expect(notes.join(" ")).toContain("manual review");
   });
 
   it("R2: the same switch-off without any queue rows keeps the legacy upload path", async () => {
@@ -876,7 +1187,7 @@ describe("rework addendum 8", () => {
     expect(sc.queueOrderKey).toBe(orderKeyOf());
   });
 
-  it("P8-4: a failed import proof is re-measured after the bounded window and then imports", async () => {
+  it("P8-4: elapsed proof windows cannot authorize a loaded legacy import or retry", async () => {
     const paths = segs(1);
     writeFileSync(sidecar(), JSON.stringify({
       streamKey: orderKeyOf(), sessionBase: SESSION_BASE,
@@ -888,19 +1199,21 @@ describe("rework addendum 8", () => {
     const u = queueUploader({ countPartsRaw: count, queueProofRetryMs: 30_000, now: () => clock });
     paths.forEach((p) => u.noteSegment(p));
     await u.flush({ recordingActive: false });
-    expect(count).toHaveBeenCalledTimes(1);
-    expect(seen(u, "__imports")).toEqual([]); // first proof failed: nothing imported, source kept
+    expect(count).not.toHaveBeenCalled();
+    expect(seen(u, "__imports")).toEqual([]);
     clock += 31_000;
     await u.flush({ recordingActive: false });
-    expect(count).toHaveBeenCalledTimes(2);
-    expect(seen(u, "__imports")).toHaveLength(1); // the later good proof wins
+    expect(count).not.toHaveBeenCalled();
+    expect(seen(u, "__imports")).toEqual([]);
+    expect(seen(u, "__enq")).toEqual([]);
+    expect(readFileSync(paths[0]!, "utf-8")).toBe("abcdefgh");
   });
 });
 
 describe("rework addendum 9", () => {
   const meta = { cookies: "c", title: "rendered title", tid: 21, tag: "tag", public: false };
 
-  it("A9-1: a queue-mode predecessor whose sources are already cleaned shares its order key (no second draft)", async () => {
+  it("A9-1: a missing predecessor source cannot erase legacy queue ownership or authorize a successor", async () => {
     const prevBase = "主播_2026-06-27_07-30-00";
     const prevKey = "douyin:123:prev-order";
     const prevFile = path.join(rec, prevBase + "_000.ts");
@@ -911,16 +1224,18 @@ describe("rework addendum 9", () => {
       startMs: BASE_MS - 300_000, updatedAt: BASE_MS - 300_000,
     }));
     rmSync(prevFile); // cleanup-part already deleted it; the bv never reached the sidecar
+    const previous = readFileSync(path.join(rec, prevBase + ".rolling.json"), "utf-8");
     const u = queueUploader();
     u.noteSegment(segs(1)[0]!);
     await u.flush({ recordingActive: false });
     const enq = seen(u, "__enq");
-    expect(enq).toHaveLength(1);
-    expect(enq[0]!.orderKey).toBe(prevKey);
-    expect(enq[0]!.seq).toBe(2); // continues after the predecessor's one confirmed part
+    expect(enq).toEqual([]);
+    expect(seen(u, "__imports")).toEqual([]);
+    expect(readFileSync(path.join(rec, prevBase + ".rolling.json"), "utf-8")).toBe(previous);
+    expect(readSidecar()?.queueOrderKey).toBeUndefined();
   });
 
-  it("A9-1b: with the switch off the legacy predecessor rule is untouched (byte-identical)", async () => {
+  it("A9-1b: switching queue mode off cannot bypass a legacy predecessor hold", async () => {
     const prevBase = "主播_2026-06-27_07-30-00";
     const prevFile = path.join(rec, prevBase + "_000.ts");
     writeFileSync(prevFile, "abcdefgh");
@@ -938,8 +1253,41 @@ describe("rework addendum 9", () => {
     });
     u.noteSegment(segs(1)[0]!);
     const r = await u.flush({ recordingActive: false });
-    expect(r.uploaded).toEqual([0]); // legacy: a bv-less, content-less predecessor is simply "none"
-    expect(up).toHaveBeenCalledTimes(1);
+    expect(r.uploaded).toEqual([]);
+    expect(up).not.toHaveBeenCalled();
+    expect(readFileSync(sidecar(), "utf-8")).not.toContain(FAKE_BV2);
+  });
+
+  it("a marker-only legacy predecessor blocks fresh creation even with queue mode disabled and no open rows", async () => {
+    const prevBase = SESSION_BASE.replace("08-00-00", "07-30-00");
+    const previousPath = path.join(rec, prevBase + ".rolling.json");
+    writeFileSync(previousPath, JSON.stringify({
+      streamKey: "douyin:123:" + prevBase, sessionBase: prevBase, room, segments: [], confirmed: [],
+      queueOrderKey: "legacy-order", ownerPid: 987_654, heartbeatAt: BASE_MS - 300_000,
+      startMs: BASE_MS - 300_000, updatedAt: BASE_MS - 300_000,
+    }));
+    const before = readFileSync(previousPath, "utf-8");
+    const paths = segs(1);
+    const create = vi.fn(async () => FAKE_BV2);
+    const append = vi.fn(async () => {});
+    const remove = vi.fn(() => true);
+    const count = vi.fn(async () => 0);
+    const u = new RollingUploader({
+      room, uploadMeta, queueMode: false, minSegmentSec: 0, now: () => NOW_MS,
+      gate: { run: async (_key: string, fn: () => Promise<unknown>) => fn() } as never,
+      upload: fakeUploadTarget({ uploadPlain: create, appendGroup: append }),
+      removeFile: remove, countPartsRaw: count, queueOrderHasRows: () => false,
+    });
+    u.noteSegment(paths[0]!);
+    expect(await u.flush({ recordingActive: false })).toMatchObject({ uploaded: [], deleted: [] });
+    expect(create).not.toHaveBeenCalled();
+    expect(append).not.toHaveBeenCalled();
+    expect(count).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    expect(readFileSync(previousPath, "utf-8")).toBe(before);
+    expect(readSidecar()?.queueOrderKey).toBeUndefined();
+    expect(readFileSync(paths[0]!, "utf-8")).toBe("abcdefgh");
+    expect(existsSync(dbPath)).toBe(false);
   });
 
   it("A9-2: a sidecar write failure in queue mode is alerted, not only logged", async () => {
@@ -959,16 +1307,16 @@ describe("rework addendum 9", () => {
     expect(notify).toHaveBeenCalledWith(expect.stringContaining("写盘"));
   });
 
-  it("A9-3: a fully drained queue no longer blocks the legacy path", async () => {
+  it("A9-3: a drained queue cannot release a loaded legacy delivery hold", async () => {
     const paths = segs(2);
     writeFileSync(sidecar(), JSON.stringify({
       streamKey: orderKeyOf(), sessionBase: SESSION_BASE, room,
       segments: paths.map((p, i) => ({ index: i, path: p })), confirmed: [0], bv: FAKE_BV1,
       queueOrderKey: orderKeyOf(), startMs: BASE_MS, updatedAt: NOW_MS,
     }));
-    expect(importRollingConfirmedPart({ file: paths[0]!, index: 0, orderKey: orderKeyOf(), bv: FAKE_BV1, meta })).toBe("already");
-    // Runtime proof of the guard: the row exists, but it is terminal => the queue owns nothing here.
-    expect(openQueue().list({ kind: PART_KINDS.upload })).toHaveLength(1);
+    seedHistoricalDone(paths[0]!, 0, FAKE_BV1);
+    const rows = rowsOf(PART_KINDS.upload);
+    expect(rows).toHaveLength(1);
     expect(queueOrderHasRows(orderKeyOf())).toBe(false);
     const up = vi.fn(async () => FAKE_BV2);
     const remove = vi.fn(() => true);
@@ -981,11 +1329,17 @@ describe("rework addendum 9", () => {
     });
     paths.forEach((p) => u.noteSegment(p));
     const r = await u.flush({ recordingActive: false });
-    expect(r.uploaded).toEqual([1]); // the unconfirmed tail continues on the legacy path
-    expect(notes.join(" ")).not.toMatch(/队列/);
+    expect(r.uploaded).toEqual([]);
+    expect(up).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    expect(notes.join(" ")).toContain("manual review");
+    expect(rowsOf(PART_KINDS.upload)).toEqual(rows);
+    expect(rowsOf(PART_KINDS.cleanup)).toEqual([]);
+    expect(readSidecar()?.queueOrderKey).toBe(orderKeyOf());
+    paths.forEach((file) => expect(readFileSync(file, "utf-8")).toBe("abcdefgh"));
   });
 
-  it("A9-4: a permanently failing archive proof is retried a bounded number of times", async () => {
+  it("A9-4: a loaded legacy order never retries archive counts even after every retry window", async () => {
     const paths = segs(1);
     writeFileSync(sidecar(), JSON.stringify({
       streamKey: orderKeyOf(), sessionBase: SESSION_BASE,
@@ -999,7 +1353,10 @@ describe("rework addendum 9", () => {
       clock += 10_000;
       await u.flush({ recordingActive: false });
     }
-    expect(count).toHaveBeenCalledTimes(3);
+    expect(count).not.toHaveBeenCalled();
+    expect(seen(u, "__imports")).toEqual([]);
+    expect(seen(u, "__enq")).toEqual([]);
+    expect(readFileSync(paths[0]!, "utf-8")).toBe("abcdefgh");
   });
 
   it("A9-5: a bogus params.sidecarIndex is refused by the real processor validate", () => {
@@ -1061,7 +1418,7 @@ describe("rework addendum 10", () => {
     expect((readSidecar() ?? {}).queueOrderKey).toBeUndefined();
   });
 
-  it("A10-2: a stale queueOrderKey is dropped for a hub-owned session once the queue has no open rows", async () => {
+  it("A10-2: an empty queue cannot drop a loaded legacy queueOrderKey after a hub rebind", async () => {
     const p = segs(1)[0]!;
     writeFileSync(sidecar(), JSON.stringify({
       streamKey: orderKeyOf(), sessionBase: SESSION_BASE, room,
@@ -1074,7 +1431,9 @@ describe("rework addendum 10", () => {
     u.noteSegment(p);
     await u.flush({ recordingActive: false });
     const sc = JSON.parse(readFileSync(sidecar(), "utf-8")) as Record<string, unknown>;
-    expect(sc.queueOrderKey).toBeUndefined();
+    expect(sc.queueOrderKey).toBe(orderKeyOf());
+    expect(readFileSync(p, "utf-8")).toBe("abcdefgh");
+    expect(rowsOf(PART_KINDS.cleanup)).toEqual([]);
   });
 
   it("A10-3: the queue key is KEPT while the queue still has open rows (hold stays correct)", async () => {
@@ -1098,7 +1457,7 @@ describe("rework addendum 10", () => {
 describe("rework addenda 11-13", () => {
   const meta = { cookies: "c", title: "rendered title", tid: 21, tag: "tag", public: false };
 
-  it("H1c: an existing queueOrderKey does not survive a rebind to hub-owned (master must upload)", async () => {
+  it("H1c: a loaded queueOrderKey survives hub rebind without granting a second owner", async () => {
     const p = segs(1)[0]!;
     // The sidecar was written while the room was node-owned (queue mode): key + seq base, nothing uploaded.
     writeFileSync(sidecar(), JSON.stringify({
@@ -1109,25 +1468,20 @@ describe("rework addenda 11-13", () => {
     const skips: Array<Record<string, unknown>> = [];
     const u = queueUploader({
       uploadOwner: () => "master",
-      // Real adapter: the row must exist in the store for the guard assertions below.
       enqueueHubSkipped: (i) => { skips.push({ ...i }); return enqueueHubOwnedSkip({ ...i, taskId: 1 }); },
       queueOrderHasRows, queueMaxSeq: rollingQueueMaxSeq,
     });
     u.noteSegment(p);
     await u.flush({ recordingActive: false });
     const sc = JSON.parse(readFileSync(sidecar(), "utf-8")) as Record<string, unknown>;
-    expect(sc.queueOrderKey).toBeUndefined();   // no claim => the master's hold cannot fire
-    expect(sc.queueSeqBase).toBeUndefined();
-    expect(typeof sc.hubOrderKey).toBe("string");
-    expect(skips).toHaveLength(1);              // the node still writes its timeline row
-    // What scan would hand the master: no queueOrderKey => no hold, normal pipeline uploads.
-    expect(skips[0]!.streamKey).toBe(orderKeyOf());
-    // The flip never injects an upload-part row (hub-owned writes only skip rows): the clear cannot race
-    // a fresh open row into existence.
+    expect(sc.queueOrderKey).toBe(orderKeyOf());
+    expect(sc.queueSeqBase).toBe(4);
+    expect(sc.hubOrderKey).toBeUndefined();
+    expect(skips).toEqual([]);
     const rows = rowsOf(PART_KINDS.upload);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]!.state).toBe("skipped");
+    expect(rows).toEqual([]);
     expect(queueOrderHasRows(orderKeyOf())).toBe(false);
+    expect(readFileSync(p, "utf-8")).toBe("abcdefgh");
   });
 
   it("A11-1: a briefly held sidecar lock is waited out, not treated as a write failure", async () => {

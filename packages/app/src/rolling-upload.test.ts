@@ -235,8 +235,8 @@ describe("RollingUploader — 边录边传录制端执行", () => {
     expect(ap).toHaveBeenCalledTimes(1);
   });
 
-  it("重启后新段从 max+1 续号(不复用已确认段号 → 不漏传新段)", async () => {
-    const { paths } = mkSession(segNames(2));
+  it("restart reserves the next segment index but holds legacy delivery without appending", async () => {
+    const { dir, paths } = mkSession(segNames(2));
     const up = vi.fn(async () => ("BV" + "1dddddddddd"));
     const ap = vi.fn(async () => {});
     // 第一轮:段 0 建稿并确认(段 1 是"最新"→ 未封口,不上传)。
@@ -245,13 +245,16 @@ describe("RollingUploader — 边录边传录制端执行", () => {
     await u1.flush({ recordingActive: false });
     expect(u1.confirmedIndices).toEqual([0]);
 
-    // 重启(新实例,读 sidecar):新段 s_001 必须分到段号 1 并 append(而不是复用 0 被跳过)。
     const u2 = new RollingUploader({ room, uploadMeta, gate: new FakeGate(), upload: fakeUploadTarget({ uploadPlain: up, appendGroup: ap }), removeFile: noRemove, now: futureNow, minSegmentSec: 0 });
     u2.noteSegment(paths[1]);
     const r2 = await u2.flush({ recordingActive: false });
-    expect(r2.uploaded).toEqual([1]);
-    expect(ap).toHaveBeenCalledTimes(1);
+    expect(r2.uploaded).toEqual([]);
+    expect(ap).not.toHaveBeenCalled();
     expect(up).toHaveBeenCalledTimes(1); // 建稿仍只发生过一次
+    expect(JSON.parse(readFileSync(sidecarPath(dir), "utf-8"))).toMatchObject({
+      confirmed: [0], segments: [{ index: 0, path: paths[0] }, { index: 1, path: paths[1] }],
+    });
+    paths.forEach(file => expect(readFileSync(file, "utf-8")).toBe("x"));
   });
 
   it("头阻塞:中间段失败后,其后的段不再上传(不可逆空洞防线)", async () => {
@@ -338,19 +341,21 @@ describe("RollingUploader — 边录边传录制端执行", () => {
     expect(up2.mock.calls[0]?.[0].public).toBe(true); // 显式公开
   });
 
-  it("崩溃恢复:create 中断(BV 未知)→ 转人工,绝不自动重建稿", async () => {
+  it("legacy create recovery preserves the unknown intent without reposting or reclassifying it", async () => {
     const { dir, paths } = mkSession(segNames(1));
     writeSidecar(dir, { segments: [{ index: 0, path: paths[0] }], uploading: { index: 0, kind: "create" } });
     const up = vi.fn(async () => ("BV" + "1zzzzzzzzzz"));
     const u = new RollingUploader({ room, uploadMeta, gate: new FakeGate(), upload: fakeUploadTarget({ uploadPlain: up, appendGroup: noopAppend }), removeFile: noRemove, now: futureNow, minSegmentSec: 0 });
     u.noteSegment(paths[0]);
     const r = await u.flush({ recordingActive: false });
-    expect(u.ambiguousIndices).toContain(0);
+    expect(u.ambiguousIndices).toEqual([]);
+    expect(JSON.parse(readFileSync(sidecarPath(dir), "utf-8")).uploading).toEqual({ index: 0, kind: "create" });
+    expect(readFileSync(paths[0], "utf-8")).toBe("x");
     expect(up).not.toHaveBeenCalled(); // 绝不自动重建稿(重复投稿不可逆)
     expect(r.uploaded).toEqual([]);
   });
 
-  it("崩溃恢复:append 已提交(分P数=confirmed+1)→ 补确认,不重传", async () => {
+  it("legacy append recovery cannot confirm from a larger archive count", async () => {
     const { dir, paths } = mkSession(segNames(2));
     writeSidecar(dir, {
       segments: [{ index: 0, path: paths[0] }, { index: 1, path: paths[1] }],
@@ -362,12 +367,14 @@ describe("RollingUploader — 边录边传录制端执行", () => {
     const u = new RollingUploader({ room, uploadMeta, gate: new FakeGate(), upload: fakeUploadTarget({ uploadPlain: async () => ("BV" + "1rrrrrrrrrr"), appendGroup: ap }), countPartsRaw: async () => 2, removeFile: noRemove, now: futureNow, minSegmentSec: 0 });
     u.noteSegment(paths[0]);
     const r = await u.flush({ recordingActive: false });
-    expect(u.confirmedIndices).toEqual([0, 1]); // 补确认
-    expect(ap).not.toHaveBeenCalled();          // 结果已提交,不重复 append
+    expect(u.confirmedIndices).toEqual([0]);
+    expect(ap).not.toHaveBeenCalled();
+    expect(JSON.parse(readFileSync(sidecarPath(dir), "utf-8")).uploading).toEqual({ index: 1, kind: "append" });
+    paths.forEach(file => expect(readFileSync(file, "utf-8")).toBe("x"));
     expect(r.uploaded).toEqual([]);
   });
 
-  it("崩溃恢复:append 未提交(分P数=confirmed)→ 清意图,安全重试", async () => {
+  it("legacy append recovery cannot clear intent or retry from an unchanged archive count", async () => {
     const { dir, paths } = mkSession(segNames(2));
     writeSidecar(dir, {
       segments: [{ index: 0, path: paths[0] }, { index: 1, path: paths[1] }],
@@ -379,13 +386,14 @@ describe("RollingUploader — 边录边传录制端执行", () => {
     const u = new RollingUploader({ room, uploadMeta, gate: new FakeGate(), upload: fakeUploadTarget({ uploadPlain: async () => ("BV" + "1ssssssssss"), appendGroup: ap }), countPartsRaw: async () => 1, removeFile: noRemove, now: futureNow, minSegmentSec: 0 });
     u.noteSegment(paths[0]);
     const r = await u.flush({ recordingActive: false });
-    expect(ap).toHaveBeenCalledTimes(1); // 未提交 → 正常重试
-    expect(r.uploaded).toEqual([1]);
+    expect(ap).not.toHaveBeenCalled();
+    expect(r.uploaded).toEqual([]);
+    expect(u.confirmedIndices).toEqual([0]);
+    expect(JSON.parse(readFileSync(sidecarPath(dir), "utf-8")).uploading).toEqual({ index: 1, kind: "append" });
+    paths.forEach(file => expect(readFileSync(file, "utf-8")).toBe("x"));
   });
 
-  // 碎片段被跳过(minSegmentSec)的会话里 confirmed **天然非连续**(如 0,2)。崩溃恢复只能认分 P 数
-  // 这一条证据 —— 若额外要求段号连续,会把这种正常情况误判成人工干预 → 无谓转人工。
-  it("崩溃恢复:碎片段导致 confirmed 非连续,仍按分P数补确认(不误转人工)", async () => {
+  it("legacy recovery preserves nonconsecutive confirmations without inventing observation for the tail", async () => {
     const { dir, paths } = mkSession(segNames(4));
     const t0 = BASE_MS;
     utimesSync(paths[0], new Date(t0), new Date(t0));
@@ -403,12 +411,14 @@ describe("RollingUploader — 边录边传录制端执行", () => {
     const u = new RollingUploader({ room, uploadMeta, gate: new FakeGate(), upload: fakeUploadTarget({ uploadPlain: async () => ("BV" + "1ffffragment"), appendGroup: ap }), countPartsRaw: async () => 3, removeFile: noRemove, now: futureNow, minSegmentSec: 5 });
     u.noteSegment(paths[0]);
     await u.flush({ recordingActive: false });
-    expect(u.confirmedIndices).toEqual([0, 2, 3]); // 分P数=3=已确认数+1 → 段 3 其实已提交
+    expect(u.confirmedIndices).toEqual([0, 2]);
     expect(u.ambiguousIndices).toEqual([]);
-    expect(ap).not.toHaveBeenCalled();              // 段 3 已提交 / 段 1 是碎片段 → 一次 append 都没有
+    expect(ap).not.toHaveBeenCalled();
+    expect(JSON.parse(readFileSync(sidecarPath(dir), "utf-8")).uploading).toEqual({ index: 3, kind: "append" });
+    paths.forEach(file => expect(readFileSync(file, "utf-8")).toBe("x"));
   });
 
-  it("崩溃恢复:append 分P数异常 → 转人工,不重传", async () => {
+  it("legacy recovery preserves intent and history when an archive count would be anomalous", async () => {
     const { dir, paths } = mkSession(segNames(2));
     writeSidecar(dir, {
       segments: [{ index: 0, path: paths[0] }, { index: 1, path: paths[1] }],
@@ -420,14 +430,16 @@ describe("RollingUploader — 边录边传录制端执行", () => {
     const u = new RollingUploader({ room, uploadMeta, gate: new FakeGate(), upload: fakeUploadTarget({ uploadPlain: async () => ("BV" + "1tttttttttt"), appendGroup: ap }), countPartsRaw: async () => 5, removeFile: noRemove, now: futureNow, minSegmentSec: 0 });
     u.noteSegment(paths[0]);
     const r = await u.flush({ recordingActive: false });
-    expect(u.ambiguousIndices).toContain(1);
+    expect(u.ambiguousIndices).toEqual([]);
+    expect(JSON.parse(readFileSync(sidecarPath(dir), "utf-8")).uploading).toEqual({ index: 1, kind: "append" });
+    expect(u.confirmedIndices).toEqual([0]);
     expect(ap).not.toHaveBeenCalled();
     expect(r.uploaded).toEqual([]);
   });
 
   // 分 P 数**查不到**（接口抖动/审核中/解析失败）≠「未提交」:绝不能据此重试 append,
   // 否则可能重复投稿。必须保守转人工。
-  it("崩溃恢复:append 分P数查不到(null)→ 转人工,不猜重传", async () => {
+  it("legacy recovery preserves intent without treating an unavailable count as non-submission", async () => {
     const { dir, paths } = mkSession(segNames(2));
     writeSidecar(dir, {
       segments: [{ index: 0, path: paths[0] }, { index: 1, path: paths[1] }],
@@ -439,14 +451,14 @@ describe("RollingUploader — 边录边传录制端执行", () => {
     const u = new RollingUploader({ room, uploadMeta, gate: new FakeGate(), upload: fakeUploadTarget({ uploadPlain: async () => ("BV" + "1nnnnnnnnnn"), appendGroup: ap }), countPartsRaw: async () => null, removeFile: noRemove, now: futureNow, minSegmentSec: 0 });
     u.noteSegment(paths[0]);
     const r = await u.flush({ recordingActive: false });
-    expect(u.ambiguousIndices).toContain(1);
+    expect(u.ambiguousIndices).toEqual([]);
+    expect(JSON.parse(readFileSync(sidecarPath(dir), "utf-8")).uploading).toEqual({ index: 1, kind: "append" });
+    expect(u.confirmedIndices).toEqual([0]);
     expect(ap).not.toHaveBeenCalled();
     expect(r.uploaded).toEqual([]);
   });
 
-  // 崩溃窗口:「已确认(acked)但删源前被杀」→ 重启首轮必须补删该段源,否则磁盘水位闸门
-  // 会被已传完的段长期占住(边录边传的核心目的落空)。
-  it("崩溃恢复:确认后未删源 → 重启补删(不重传)", async () => {
+  it("legacy confirmed history never authorizes restart cleanup", async () => {
     const { dir, paths } = mkSession(segNames(2));
     writeSidecar(dir, {
       segments: [{ index: 0, path: paths[0] }, { index: 1, path: paths[1] }],
@@ -463,8 +475,10 @@ describe("RollingUploader — 边录边传录制端执行", () => {
     expect(u.confirmedIndices).toEqual([0, 1]); // 不重复确认
     expect(up).not.toHaveBeenCalled();          // 已有 BV → 绝不重建稿
     expect(ap).not.toHaveBeenCalled();          // 已提交 → 绝不重复 append
-    expect(remove).toHaveBeenCalledTimes(2);    // 两个已确认段的源都补删
+    expect(remove).not.toHaveBeenCalled();
     expect(r.uploaded).toEqual([]);
+    expect(JSON.parse(readFileSync(sidecarPath(dir), "utf-8")).uploading).toEqual({ index: 1, kind: "append" });
+    paths.forEach(file => expect(readFileSync(file, "utf-8")).toBe("x"));
   });
 
   // 建稿时刻(startMs)是投稿标题的渲染依据,**必须持久化**:原先只在「本进程首个上报的段」上
@@ -602,7 +616,7 @@ describe("RollingUploader — 同一场断流重连续用稿件(#148)", () => {
   const uploaderB = (plain: unknown, append: unknown, startMs: number, count = async (): Promise<number | null> => 2): RollingUploader =>
     new RollingUploader({ room, uploadMeta, gate: new FakeGate(), upload: fakeUploadTarget({ uploadPlain: plain as never, appendGroup: append as never }), countPartsRaw: count, removeFile: noRemove, now: () => startMs + 3_600_000, minSegmentSec: 0 });
 
-  it("gap <= 30 min: B appends to A's BV (one submission, parts A then B); link is persisted", async () => {
+  it("gap <= 30 min: legacy predecessor delivery blocks B without adopting its archive", async () => {
     const { dir, plain, append } = await runSessionA();
     const b = sessionB(dir, 30);
     const u = uploaderB(plain, append, b.startMs);
@@ -612,11 +626,12 @@ describe("RollingUploader — 同一场断流重连续用稿件(#148)", () => {
     const calls = (append.mock.calls as unknown as Array<[{ bv: string; files: string[] }]>).map((c) => [c[0].bv, path.basename(c[0].files[0])]);
     expect(calls).toEqual([
       [FAKE_BV, `${A_BASE}_001.ts`],
-      [FAKE_BV, `${B_BASE}_000.ts`],
     ]);
-    expect(u.bv).toBe(FAKE_BV);
+    expect(u.bv).toBeUndefined();
     const saved = JSON.parse(readFileSync(path.join(dir, `${B_BASE}.rolling.json`), "utf-8"));
-    expect(saved).toMatchObject({ bv: FAKE_BV, inheritedParts: 2, inheritedFrom: A_BASE, confirmed: [0] });
+    expect(saved).toMatchObject({ confirmed: [] });
+    expect(saved.inheritedFrom).toBeUndefined();
+    expect(readFileSync(b.paths[0]!, "utf-8")).toBe("x");
   });
 
   it("gap 31 min: new broadcast → B creates its own submission", async () => {
@@ -647,7 +662,7 @@ describe("RollingUploader — 同一场断流重连续用稿件(#148)", () => {
     expect(u.bv).not.toBe(FAKE_BV);
   });
 
-  it("issue #320: gap 84 min but the same live id → same broadcast, B appends to A's submission", async () => {
+  it("issue #320: the same live id cannot authorize legacy predecessor adoption across a long gap", async () => {
     const { dir, plain, append } = await runSessionA();
     const b = sessionB(dir, 84);
     writeLiveId(dir, A_BASE, "live-1");
@@ -656,17 +671,22 @@ describe("RollingUploader — 同一场断流重连续用稿件(#148)", () => {
     b.paths.forEach((p) => u.noteSegment(p));
     await u.flush({ recordingActive: false });
     expect(plain).toHaveBeenCalledTimes(1);
-    expect(u.bv).toBe(FAKE_BV);
+    expect(u.bv).toBeUndefined();
+    expect(append).toHaveBeenCalledTimes(1);
+    expect(readFileSync(b.paths[0]!, "utf-8")).toBe("x");
   });
 
-  it("issue #320: live id known on one side only → falls back to the gap rule", async () => {
+  it("issue #320: a one-sided live id cannot authorize legacy predecessor adoption", async () => {
     const { dir, plain, append } = await runSessionA();
     const b = sessionB(dir, 30);
     writeLiveId(dir, B_BASE, "live-2");
     const u = uploaderB(plain, append, b.startMs);
     b.paths.forEach((p) => u.noteSegment(p));
     await u.flush({ recordingActive: false });
-    expect(u.bv).toBe(FAKE_BV);
+    expect(u.bv).toBeUndefined();
+    expect(plain).toHaveBeenCalledTimes(1);
+    expect(append).toHaveBeenCalledTimes(1);
+    expect(readFileSync(b.paths[0]!, "utf-8")).toBe("x");
   });
 
   it("predecessor uncertain (create intent without BV): B neither creates nor appends, segment goes manual", async () => {
@@ -684,8 +704,10 @@ describe("RollingUploader — 同一场断流重连续用稿件(#148)", () => {
     expect(plainB).not.toHaveBeenCalled();
     expect(appendB).not.toHaveBeenCalled();
     expect(r.uploaded).toEqual([]);
-    expect(u.ambiguousIndices).toEqual([0]);
-    expect(logs.join("\n")).toContain("无法确认前序会话稿件状态");
+    expect(u.ambiguousIndices).toEqual([]);
+    expect(JSON.parse(readFileSync(path.join(dir, `${A_BASE}.rolling.json`), "utf-8")).uploading)
+      .toEqual({ index: 0, kind: "create" });
+    expect(readFileSync(b.paths[0]!, "utf-8")).toBe("x");
   });
 
   it("predecessor with ambiguous segments or unreadable sidecar also fails closed", async () => {
@@ -707,30 +729,32 @@ describe("RollingUploader — 同一场断流重连续用稿件(#148)", () => {
       await u.flush({ recordingActive: false });
       expect(plainB, mode).not.toHaveBeenCalled();
       expect(appendB, mode).not.toHaveBeenCalled();
-      expect(u.ambiguousIndices, mode).toEqual([0]);
+      expect(u.ambiguousIndices, mode).toEqual(mode === "corrupt" ? [0] : []);
+      expect(readFileSync(b.paths[0]!, "utf-8")).toBe("x");
     }
   });
 
-  it("restart in the middle of B keeps the link: new instance appends the rest to the same BV", async () => {
+  it("restarting a blocked successor cannot acquire its legacy predecessor archive", async () => {
     const { dir, plain, append } = await runSessionA();
     const b = sessionB(dir, 20, 2);
     const u1 = uploaderB(plain, append, b.startMs);
     u1.noteSegment(b.paths[0]!);
     u1.noteSegment(b.paths[1]!);
-    // B's first segment is sealed by the second; only it uploads, then the process "dies".
     await u1.flush({ recordingActive: true });
-    expect(u1.confirmedIndices).toEqual([0]);
+    expect(u1.confirmedIndices).toEqual([]);
     const u2 = uploaderB(plain, append, b.startMs);
     b.paths.forEach((p) => u2.noteSegment(p));
     await u2.flush({ recordingActive: false });
     expect(plain).toHaveBeenCalledTimes(1);
-    expect(u2.bv).toBe(FAKE_BV);
-    expect(u2.confirmedIndices).toEqual([0, 1]);
+    expect(u2.bv).toBeUndefined();
+    expect(u2.confirmedIndices).toEqual([]);
     const saved = JSON.parse(readFileSync(path.join(dir, `${B_BASE}.rolling.json`), "utf-8"));
-    expect(saved.inheritedParts).toBe(2);
+    expect(saved.inheritedParts).toBeUndefined();
+    expect(append).toHaveBeenCalledTimes(1);
+    b.paths.forEach(file => expect(readFileSync(file, "utf-8")).toBe("x"));
   });
 
-  it("crash recovery counts inherited parts: parts = inherited + confirmed + 1 means the append landed", async () => {
+  it("legacy inherited-part counts cannot confirm or retry a pending append after restart", async () => {
     const { dir } = await runSessionA();
     const b = sessionB(dir, 5, 2);
     const writeB = (): void => writeFileSync(path.join(dir, `${B_BASE}.rolling.json`), JSON.stringify({
@@ -739,22 +763,24 @@ describe("RollingUploader — 同一场断流重连续用稿件(#148)", () => {
       confirmed: [0], bv: FAKE_BV, inheritedParts: 2, uploading: { index: 1, kind: "append" },
       startMs: b.startMs, updatedAt: b.startMs,
     }));
-    // 2 inherited + 1 confirmed + 1 landed = 4 → already committed, no re-append.
     writeB();
     const ap1 = vi.fn(async () => {});
     const u1 = uploaderB(vi.fn(), ap1, b.startMs, async () => 4);
     u1.noteSegment(b.paths[0]!);
     await u1.flush({ recordingActive: false });
-    expect(u1.confirmedIndices).toEqual([0, 1]);
+    expect(u1.confirmedIndices).toEqual([0]);
     expect(ap1).not.toHaveBeenCalled();
-    // 3 = inherited + confirmed → not committed, safe retry (not treated as an anomaly).
     writeB();
     const ap2 = vi.fn(async () => {});
     const u2 = uploaderB(vi.fn(), ap2, b.startMs, async () => 3);
     u2.noteSegment(b.paths[0]!);
     await u2.flush({ recordingActive: false });
-    expect(ap2).toHaveBeenCalledTimes(1);
+    expect(ap2).not.toHaveBeenCalled();
     expect(u2.ambiguousIndices).toEqual([]);
+    expect(u2.confirmedIndices).toEqual([0]);
+    expect(JSON.parse(readFileSync(path.join(dir, `${B_BASE}.rolling.json`), "utf-8")).uploading)
+      .toEqual({ index: 1, kind: "append" });
+    b.paths.forEach(file => expect(readFileSync(file, "utf-8")).toBe("x"));
   });
 });
 
@@ -1217,8 +1243,6 @@ describe("RollingUploader — 接管前序会话残段(#46)", () => {
     });
   }
 
-  const names = (ap: { mock: { calls: unknown[][] } }): string[] =>
-    (ap.mock.calls as unknown as Array<[{ files: string[] }]>).map((c) => path.basename(c[0].files[0]!));
   const readA = (f: Fixture): Record<string, unknown> => JSON.parse(readFileSync(path.join(f.dir, `${A_BASE}.rolling.json`), "utf-8"));
 
   const seasonUploaderB = (f: Fixture, append: ReturnType<typeof vi.fn>): RollingUploader =>
@@ -1229,7 +1253,7 @@ describe("RollingUploader — 接管前序会话残段(#46)", () => {
       now: () => f.bStartMs + 3_600_000,
     });
 
-  it("inherits a predecessor's pending season state and retries with membership preflight", async () => {
+  it("legacy predecessor hold preserves pending season state without association or adoption", async () => {
     seasonHook.calls.length = 0;
     const f = setup({ sidecar: { seasonState: "pending" } });
     const append = vi.fn(async () => {});
@@ -1244,15 +1268,14 @@ describe("RollingUploader — 接管前序会话残段(#46)", () => {
       f.bPaths.forEach((p) => u.noteSegment(p));
       await u.flush({ recordingActive: false });
       await u.drainSeason();
-      expect(seasonHook.calls).toHaveLength(1);
-      expect(seasonHook.calls[0]).toMatchObject({
-        bvid: FAKE_BV, persistedBv: FAKE_BV, persistedState: "pending", reconcileFirst: true,
-      });
-      expect(readA(f).seasonState).toBe("done");
+      expect(seasonHook.calls).toEqual([]);
+      expect(append).not.toHaveBeenCalled();
+      expect(readA(f).seasonState).toBe("pending");
+      expect(u.bv).toBeUndefined();
     } finally { seasonHook.onCall = undefined; }
   });
 
-  it("keeps a retryable predecessor season state pending across takeover and inheritance", async () => {
+  it("legacy predecessor hold cannot trigger retries of a pending season association", async () => {
     seasonHook.calls.length = 0;
     seasonHook.result = { status: "failed", sectionId: 456, error: "timeout", retryable: true };
     const f = setup({ sidecar: { seasonState: "pending" } });
@@ -1261,9 +1284,10 @@ describe("RollingUploader — 接管前序会话残段(#46)", () => {
     f.bPaths.forEach((p) => u.noteSegment(p));
     await u.flush({ recordingActive: false });
     await u.drainSeason();
-    expect(seasonHook.calls.length).toBeGreaterThanOrEqual(2);
-    expect(seasonHook.calls.at(-1)).toMatchObject({ bvid: FAKE_BV, reconcileFirst: true });
-    expect((JSON.parse(readFileSync(path.join(f.dir, `${B_BASE}.rolling.json`), "utf-8")) as { seasonState?: string }).seasonState).toBe("pending");
+    expect(seasonHook.calls).toEqual([]);
+    expect(append).not.toHaveBeenCalled();
+    expect(readA(f).seasonState).toBe("pending");
+    expect((JSON.parse(readFileSync(path.join(f.dir, `${B_BASE}.rolling.json`), "utf-8")) as { seasonState?: string }).seasonState).toBeUndefined();
   });
 
   it("does not retroactively associate a legacy predecessor without season state", async () => {
@@ -1278,23 +1302,25 @@ describe("RollingUploader — 接管前序会话残段(#46)", () => {
     expect((JSON.parse(readFileSync(path.join(f.dir, `${B_BASE}.rolling.json`), "utf-8")) as { seasonState?: string }).seasonState).toBeUndefined();
   });
 
-  it("restart with A's 2 sealed unconfirmed segments: B appends A1, A2 then B0 (A's parts before B's)", async () => {
+  it("legacy predecessor leftovers block B without confirmation, takeover or owner changes", async () => {
     const f = setup();
     const append = vi.fn(async () => {});
     const u = uploaderB(f, { append });
     f.bPaths.forEach((p) => u.noteSegment(p));
     await u.flush({ recordingActive: false });
-    expect(names(append)).toEqual([`${A_BASE}_001.ts`, `${A_BASE}_002.ts`, `${B_BASE}_000.ts`]);
-    expect(readA(f)).toMatchObject({ confirmed: [0, 1, 2], ownerPid: B_PID });
+    expect(append).not.toHaveBeenCalled();
+    expect(readA(f)).toMatchObject({ confirmed: [0], ownerPid: DEAD_PID });
     expect(readA(f).uploading).toBeUndefined();
-    expect(readA(f).closedAt, "a finished takeover closes A so the master stops waiting on B's live pid").toBe(f.bStartMs + 3_600_000);
+    expect(readA(f).closedAt).toBeUndefined();
     const b = JSON.parse(readFileSync(path.join(f.dir, `${B_BASE}.rolling.json`), "utf-8"));
-    // Inherited after the takeover: A's 3 confirmed parts, and the owner/heartbeat are stamped on every persist.
-    expect(b).toMatchObject({ bv: FAKE_BV, inheritedParts: 3, inheritedFrom: A_BASE, confirmed: [0], ownerPid: B_PID });
+    expect(b).toMatchObject({ confirmed: [], ownerPid: B_PID });
+    expect(b.bv).toBeUndefined();
+    expect(b.inheritedFrom).toBeUndefined();
     expect(typeof b.heartbeatAt).toBe("number");
+    [...f.aPaths, ...f.bPaths].forEach(file => expect(readFileSync(file, "utf-8")).toBe("x"));
   });
 
-  it("takeover deletes each source only after its own confirmation", async () => {
+  it("legacy predecessor confirmation cannot authorize any takeover append or deletion", async () => {
     const f = setup();
     const events: string[] = [];
     const append = vi.fn(async (o: { files: string[] }) => { events.push(`append ${path.basename(o.files[0]!)}`); });
@@ -1305,33 +1331,30 @@ describe("RollingUploader — 接管前序会话残段(#46)", () => {
     });
     f.bPaths.forEach((p) => u.noteSegment(p));
     await u.flush({ recordingActive: false });
-    // A0 was confirmed before the crash (its source is cleaned up first); every other source goes only after its own append.
-    expect(events).toEqual([
-      `remove ${A_BASE}_000.ts`,
-      `append ${A_BASE}_001.ts`, `remove ${A_BASE}_001.ts`,
-      `append ${A_BASE}_002.ts`, `remove ${A_BASE}_002.ts`,
-      `append ${B_BASE}_000.ts`, `remove ${B_BASE}_000.ts`,
-    ]);
+    expect(events).toEqual([]);
+    expect(readA(f)).toMatchObject({ confirmed: [0], ownerPid: DEAD_PID });
+    [...f.aPaths, ...f.bPaths].forEach(file => expect(readFileSync(file, "utf-8")).toBe("x"));
   });
 
-  it("dangling append intent that landed: confirmed without re-append; the rest follows in order", async () => {
+  it("a larger predecessor archive count cannot settle its dangling intent or advance B", async () => {
     // A confirmed [0] with an append of segment 1 in flight; the submission already has 2 parts.
     const f = setup({ sidecar: { uploading: { index: 1, kind: "append" } } });
     const append = vi.fn(async () => {});
     const u = uploaderB(f, { append, count: async () => 2 });
     f.bPaths.forEach((p) => u.noteSegment(p));
     await u.flush({ recordingActive: false });
-    expect(names(append)).toEqual([`${A_BASE}_002.ts`, `${B_BASE}_000.ts`]);
-    expect(readA(f)).toMatchObject({ confirmed: [0, 1, 2] });
+    expect(append).not.toHaveBeenCalled();
+    expect(readA(f)).toMatchObject({ confirmed: [0], uploading: { index: 1, kind: "append" }, ownerPid: DEAD_PID });
   });
 
-  it("dangling append intent that did not land: retried normally", async () => {
+  it("an unchanged predecessor archive count cannot authorize retrying its dangling append", async () => {
     const f = setup({ sidecar: { uploading: { index: 1, kind: "append" } } });
     const append = vi.fn(async () => {});
     const u = uploaderB(f, { append, count: async () => 1 });
     f.bPaths.forEach((p) => u.noteSegment(p));
     await u.flush({ recordingActive: false });
-    expect(names(append)).toEqual([`${A_BASE}_001.ts`, `${A_BASE}_002.ts`, `${B_BASE}_000.ts`]);
+    expect(append).not.toHaveBeenCalled();
+    expect(readA(f)).toMatchObject({ confirmed: [0], uploading: { index: 1, kind: "append" }, ownerPid: DEAD_PID });
   });
 
   it("dangling intent with unreadable part count: A goes uncertain, B uploads nothing and goes manual", async () => {
@@ -1341,23 +1364,24 @@ describe("RollingUploader — 接管前序会话残段(#46)", () => {
     f.bPaths.forEach((p) => u.noteSegment(p));
     await u.flush({ recordingActive: false });
     expect(append).not.toHaveBeenCalled();
-    expect(readA(f).ambiguous).toEqual([1]);
-    expect(u.ambiguousIndices).toEqual([0]);
+    expect(readA(f).ambiguous).toBeUndefined();
+    expect(readA(f).uploading).toEqual({ index: 1, kind: "append" });
+    expect(u.ambiguousIndices).toEqual([]);
   });
 
-  it("part-count recovery accounts for A's own inherited parts", async () => {
+  it("inherited predecessor counts cannot authorize takeover or a successor archive binding", async () => {
     // A continued an earlier session (2 inherited parts) and has 1 confirmed: 2 + 1 + 1 landed = 4.
     const f = setup({ sidecar: { inheritedParts: 2, uploading: { index: 1, kind: "append" } } });
     const append = vi.fn(async () => {});
     const landed = uploaderB(f, { append, count: async () => 4 });
     f.bPaths.forEach((p) => landed.noteSegment(p));
     await landed.flush({ recordingActive: false });
-    expect(names(append)).toEqual([`${A_BASE}_002.ts`, `${B_BASE}_000.ts`]);
-    // B's inherited parts include A's inherited ones: 2 + 3 confirmed.
-    expect(JSON.parse(readFileSync(path.join(f.dir, `${B_BASE}.rolling.json`), "utf-8")).inheritedParts).toBe(5);
+    expect(append).not.toHaveBeenCalled();
+    expect(readA(f)).toMatchObject({ inheritedParts: 2, confirmed: [0], uploading: { index: 1, kind: "append" } });
+    expect(JSON.parse(readFileSync(path.join(f.dir, `${B_BASE}.rolling.json`), "utf-8")).inheritedParts).toBeUndefined();
   });
 
-  it("owner pid alive: B waits (no upload, logged once) and proceeds once the owner is gone", async () => {
+  it("a legacy predecessor hold survives its owner exiting and is reported only once", async () => {
     const f = setup();
     const append = vi.fn(async () => {});
     let alive = true;
@@ -1371,13 +1395,14 @@ describe("RollingUploader — 接管前序会话残段(#46)", () => {
     expect(u.ambiguousIndices).toEqual([]); // waiting is not ambiguous
     expect(readA(f)).toMatchObject({ confirmed: [0], ownerPid: DEAD_PID }); // untouched
     expect(readA(f).closedAt).toBeUndefined();
-    expect(logs.filter((m) => m.includes("暂不接管"))).toHaveLength(1);
+    expect(logs.filter((m) => m.includes("manual review"))).toHaveLength(1);
     alive = false;
     await u.flush({ recordingActive: false });
-    expect(names(append)).toEqual([`${A_BASE}_001.ts`, `${A_BASE}_002.ts`, `${B_BASE}_000.ts`]);
+    expect(append).not.toHaveBeenCalled();
+    expect(readA(f)).toMatchObject({ confirmed: [0], ownerPid: DEAD_PID });
   });
 
-  it("legacy sidecar without owner pid: waits while its files are recent, takes over once quiet", async () => {
+  it("a legacy sidecar without an owner remains held after its files become quiet", async () => {
     const f = setup({ sidecar: { ownerPid: undefined, heartbeatAt: undefined } });
     const append = vi.fn(async () => {});
     const recent = uploaderB(f, { append, now: () => A_LAST_MS + 60_000 });
@@ -1387,10 +1412,12 @@ describe("RollingUploader — 接管前序会话残段(#46)", () => {
     const quiet = uploaderB(f, { append, now: () => A_LAST_MS + 30 * 60_000 });
     f.bPaths.forEach((p) => quiet.noteSegment(p));
     await quiet.flush({ recordingActive: false });
-    expect(names(append)).toEqual([`${A_BASE}_001.ts`, `${A_BASE}_002.ts`, `${B_BASE}_000.ts`]);
+    expect(append).not.toHaveBeenCalled();
+    expect(readA(f)).toMatchObject({ confirmed: [0] });
+    expect(readA(f).ownerPid).toBeUndefined();
   });
 
-  it("A's last segment still growing: not sealed yet, B waits without uploading", async () => {
+  it("a growing legacy predecessor remains held after its final source stops changing", async () => {
     const f = setup();
     const append = vi.fn(async () => {});
     const u = new RollingUploader({
@@ -1398,16 +1425,14 @@ describe("RollingUploader — 接管前序会话残段(#46)", () => {
       upload: fakeUploadTarget({ uploadPlain: vi.fn() as never, appendGroup: append as never }), countPartsRaw: async () => 1, now: () => f.bStartMs + 3_600_000,
     });
     f.bPaths.forEach((p) => u.noteSegment(p));
-    const run = u.flush({ recordingActive: false });
-    setTimeout(() => {
-      appendFileSync(f.aPaths[2]!, "more");
-      utimesSync(f.aPaths[2]!, new Date(BASE_MS + 120_000), new Date(BASE_MS + 120_000)); // keep the injected clock ahead of it
-    }, 10);
-    await run;
-    expect(append).not.toHaveBeenCalled();
-    // Size now stable → the next flush takes over.
     await u.flush({ recordingActive: false });
-    expect(names(append)).toEqual([`${A_BASE}_001.ts`, `${A_BASE}_002.ts`, `${B_BASE}_000.ts`]);
+    appendFileSync(f.aPaths[2]!, "more");
+    utimesSync(f.aPaths[2]!, new Date(BASE_MS + 120_000), new Date(BASE_MS + 120_000));
+    expect(append).not.toHaveBeenCalled();
+    await u.flush({ recordingActive: false });
+    expect(append).not.toHaveBeenCalled();
+    expect(readA(f)).toMatchObject({ confirmed: [0], ownerPid: DEAD_PID });
+    expect(readFileSync(f.aPaths[2]!, "utf-8")).toBe("xmore");
   });
 
   it("A without BV but with a create intent keeps failing closed", async () => {
@@ -1419,7 +1444,8 @@ describe("RollingUploader — 接管前序会话残段(#46)", () => {
     await u.flush({ recordingActive: false });
     expect(append).not.toHaveBeenCalled();
     expect(plain).not.toHaveBeenCalled();
-    expect(u.ambiguousIndices).toEqual([0]);
+    expect(u.ambiguousIndices).toEqual([]);
+    expect(readA(f).uploading).toEqual({ index: 0, kind: "create" });
   });
 
   it("A with ambiguous segments: B goes uncertain, A's leftovers are not touched", async () => {
@@ -1429,7 +1455,8 @@ describe("RollingUploader — 接管前序会话残段(#46)", () => {
     f.bPaths.forEach((p) => u.noteSegment(p));
     await u.flush({ recordingActive: false });
     expect(append).not.toHaveBeenCalled();
-    expect(u.ambiguousIndices).toEqual([0]);
+    expect(u.ambiguousIndices).toEqual([]);
+    expect(readA(f)).toMatchObject({ ambiguous: [1], confirmed: [0], ownerPid: DEAD_PID });
   });
 
   it("gap > 60 min: predecessor is not touched, B creates its own submission", async () => {
@@ -1444,15 +1471,17 @@ describe("RollingUploader — 接管前序会话残段(#46)", () => {
     expect(readA(f)).toMatchObject({ confirmed: [0], ownerPid: DEAD_PID });
   });
 
-  it("0-byte leftover is skipped like in a normal flush; the rest is taken over and B proceeds", async () => {
+  it("an empty legacy predecessor source cannot release the whole-order hold", async () => {
     const f = setup();
     writeFileSync(f.aPaths[1]!, ""); // 0-byte
     const append = vi.fn(async () => {});
     const u = uploaderB(f, { append });
     f.bPaths.forEach((p) => u.noteSegment(p));
     await u.flush({ recordingActive: false });
-    expect(names(append)).toEqual([`${A_BASE}_002.ts`, `${B_BASE}_000.ts`]);
-    expect(readA(f)).toMatchObject({ confirmed: [0, 2] });
+    expect(append).not.toHaveBeenCalled();
+    expect(readA(f)).toMatchObject({ confirmed: [0], ownerPid: DEAD_PID });
+    expect(readFileSync(f.aPaths[1]!, "utf-8")).toBe("");
+    expect(readFileSync(f.aPaths[2]!, "utf-8")).toBe("x");
   });
 
   it("#317 review: slot-starved A never created (no BV, unsent segments): B fails closed, nobody creates from A", async () => {
@@ -1514,21 +1543,20 @@ describe("RollingUploader — 接管前序会话残段(#46)", () => {
     expect(u.ambiguousIndices).toEqual([]);
   });
 
-  it("owner pid reused by an unrelated process: judged gone via /proc identity, takeover proceeds", async () => {
+  it("a reused owner pid cannot authorize legacy predecessor takeover", async () => {
     const f = setup();
     const append = vi.fn(async () => {});
-    // Default liveness (kill(pid,0)) on our own pid succeeds; only the cmdline identity check says "not a recorder".
     const u = new RollingUploader({
       room, uploadMeta, gate: new FakeGate(), pid: B_PID, stableCheckMs: 0, minSegmentSec: 0, removeFile: noRemove,
       upload: fakeUploadTarget({ uploadPlain: vi.fn() as never, appendGroup: append as never }), countPartsRaw: async () => 1,
       now: () => f.bStartMs + 3_600_000,
       procCmdline: () => ["/usr/sbin/nginx", "-g", "daemon off;"],
     });
-    // Point the sidecar owner at a pid that really exists (this test process) so only identity decides.
     writeFileSync(path.join(f.dir, `${A_BASE}.rolling.json`), JSON.stringify({ ...readA(f), ownerPid: process.pid }));
     f.bPaths.forEach((p) => u.noteSegment(p));
     await u.flush({ recordingActive: false });
-    expect(names(append)).toEqual([`${A_BASE}_001.ts`, `${A_BASE}_002.ts`, `${B_BASE}_000.ts`]);
+    expect(append).not.toHaveBeenCalled();
+    expect(readA(f)).toMatchObject({ confirmed: [0], ownerPid: process.pid });
   });
 
   it("owner pid held by a real record process of this program still counts as alive (B waits)", async () => {
@@ -1566,7 +1594,7 @@ describe("RollingUploader — 接管前序会话残段(#46)", () => {
     expect(looksLikeRecordProcess(["ffmpeg", "-i", "record"])).toBe(false);
   });
 
-  it("owner alive beyond the wait bound: fail closed (no create/append, sources kept) and notify exactly once", async () => {
+  it("a legacy predecessor hold is immediate and cannot expire with the owner wait bound", async () => {
     const f = setup();
     const append = vi.fn(async () => {});
     const plain = vi.fn(async () => FAKE_BV + "unexpected");
@@ -1578,17 +1606,17 @@ describe("RollingUploader — 接管前序会话残段(#46)", () => {
       isPidAlive: () => true, now: () => t, ownerWaitMs: 30 * 60_000, notify: (m) => alerts.push(m),
     });
     f.bPaths.forEach((p) => u.noteSegment(p));
-    await u.flush({ recordingActive: false }); // starts the wait clock
+    await u.flush({ recordingActive: false });
     t += 29 * 60_000;
-    await u.flush({ recordingActive: false }); // still within the bound
-    expect(alerts).toEqual([]);
+    await u.flush({ recordingActive: false });
+    expect(alerts).toHaveLength(1);
     t += 2 * 60_000;
-    await u.flush({ recordingActive: false }); // bound exceeded → give up
-    await u.flush({ recordingActive: false }); // later flushes stay closed, no second alert
+    await u.flush({ recordingActive: false });
+    await u.flush({ recordingActive: false });
     expect(alerts).toHaveLength(1);
     expect(append).not.toHaveBeenCalled();
     expect(plain).not.toHaveBeenCalled();
-    expect(u.ambiguousIndices).toEqual([0]);
+    expect(u.ambiguousIndices).toEqual([]);
     expect(readA(f)).toMatchObject({ confirmed: [0], ownerPid: DEAD_PID }); // predecessor untouched
   });
 });

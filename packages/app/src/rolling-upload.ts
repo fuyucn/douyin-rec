@@ -132,6 +132,21 @@ interface RollingState {
   updatedAt: number;
 }
 
+function hasLegacyDeliveryFacts(state: RollingState): boolean {
+  return !!state.bv || !!state.uploading || !!state.queueOrderKey || !!state.inheritedFrom
+    || (state.confirmed?.length ?? 0) > 0 || (state.ambiguous?.length ?? 0) > 0
+    || (state.inheritedParts ?? 0) > 0;
+}
+
+function legacyDeliverySnapshot(state: RollingState): string {
+  return JSON.stringify([
+    state.bv, state.uploading?.index, state.uploading?.kind, state.queueOrderKey,
+    state.inheritedFrom, state.inheritedParts,
+    [...(state.confirmed ?? [])].sort((left, right) => left - right),
+    [...(state.ambiguous ?? [])].sort((left, right) => left - right),
+  ]);
+}
+
 /** Outcome of looking for a predecessor session whose submission this session should continue. */
 type PredecessorLink =
   | { kind: "none" }
@@ -147,10 +162,6 @@ const DEFAULT_MIN_SEGMENT_SEC = 2;
 const LEGACY_OWNER_QUIET_MS = 10 * 60_000;
 /** Longest a successor waits for a predecessor's (identity-checked) live owner before failing closed. */
 const DEFAULT_OWNER_WAIT_MS = 30 * 60_000;
-/** How long a failed legacy-import archive proof is cached before the next flush measures it again. */
-const DEFAULT_PROOF_RETRY_MS = 60_000;
-/** Bounded archive-proof retries per session: a dead lookup must not poll forever (rework addendum 9). */
-const DEFAULT_PROOF_MAX_ATTEMPTS = 3;
 /** The predecessor's last segment must keep the same size across this pause before it counts as sealed. */
 const DEFAULT_STABLE_CHECK_MS = 2_000;
 
@@ -214,6 +225,7 @@ function writeStateFile(
   dir: string, state: RollingState, pid: number, nowMs: number,
   merge?: (disk: RollingState | null) => RollingState,
   lock?: { timeoutMs?: number; staleMs?: number },
+  preserveOwner?: (state: RollingState) => boolean,
 ): RollingState {
   const target = statePathFor(dir, state.sessionBase);
   return withFileLockSync(target, () => {
@@ -222,7 +234,7 @@ function writeStateFile(
     try {
       const fd = openSync(tmp, "w", 0o644);
       try {
-        const body = { ...merged, ownerPid: pid, heartbeatAt: nowMs, schemaVersion: ROLLING_STATE_SCHEMA_VERSION };
+        const body = { ...merged, ...(preserveOwner?.(merged) ? {} : { ownerPid: pid, heartbeatAt: nowMs }), schemaVersion: ROLLING_STATE_SCHEMA_VERSION };
         writeFileSync(fd, JSON.stringify(body), "utf-8");
         fsyncSync(fd);
       } finally {
@@ -338,18 +350,18 @@ export interface RollingUploaderOpts {
   enqueueQueuePart?: (input: {
     file: string; index: number; seq?: number; orderKey: string; bv?: string; expectedDurationSec?: number; taskId?: number;
     meta: { cookies: string; title: string; tid: number; tag: string; desc?: string; public: boolean; seasonSectionId?: number };
-  }) => "queued" | "already" | "failed" | "terminal";
+  }) => "queued" | "already" | "failed" | "terminal" | "blocked";
   /** Test seam for the skipped placeholder (empty/fragment parts). */
   enqueueQueueSkip?: (input: {
     file: string; index: number; seq?: number; orderKey: string; expectedDurationSec?: number; taskId?: number;
     meta: { cookies: string; title: string; tid: number; tag: string; desc?: string; public: boolean; seasonSectionId?: number };
-  }) => "queued" | "already" | "failed" | "terminal";
-  /** Test seam for the legacy-sidecar import (confirmed part => done row). */
+  }) => "queued" | "already" | "failed" | "terminal" | "blocked";
+  /** Compatibility seam retained while unqualified legacy imports are held. */
   importQueueConfirmed?: (input: {
     file: string; index: number; seq?: number; orderKey: string; bv: string; expectedDurationSec?: number; taskId?: number;
     withCleanup?: boolean;
     meta: { cookies: string; title: string; tid: number; tag: string; desc?: string; public: boolean; seasonSectionId?: number };
-  }) => "queued" | "already" | "failed" | "terminal";
+  }) => "queued" | "already" | "failed" | "terminal" | "blocked";
   /** Highest seq already present for one order key (restart/same-broadcast continuation). */
   queueMaxSeq?: (orderKey: string) => number;
   /**
@@ -425,19 +437,9 @@ export class RollingUploader {
   private queueRetryTimer: ReturnType<typeof setTimeout> | null = null;
   /** recordingActive of the latest failed queue flush (retry must not force false). */
   private queueRetryActive = false;
-  /** Confirmed legacy segments blocked by a failed import/proof (never enqueue them as fresh uploads). */
-  private readonly queueBlocked = new Set<number>();
-  /** Cached archive proof for the legacy sidecar import (one query per session). */
-  private queueImportProof: number | null = null;
-  /** When queueImportProof was measured (0 = never); a failed proof is re-measured after a bounded window. */
-  private queueImportProofAt = 0;
-  /** Failed archive-proof measurements this session (bounded, exponential backoff). */
-  private queueProofAttempts = 0;
-  /** Indices blocked only because the archive proof failed; released once a later proof succeeds. */
-  private readonly queueBlockedByProof = new Set<number>();
   /** Alerts already sent for this session (one per reason/index, not per flush). */
   private readonly queueNotified = new Set<string>();
-  /** True when this session loaded an existing sidecar from disk (the only safe trigger for legacy import). */
+  /** True when this session loaded existing delivery history rather than a fresh capture. */
   private loadedExistingSidecar = false;
   /** Rollback guard result (undefined = not computed yet): order key already owned by the queue. */
   private legacyQueueBlock: string | null | undefined = undefined;
@@ -494,7 +496,11 @@ export class RollingUploader {
   /** Load (or initialise) the sidecar of session `base` in `dir`; rebuilds the path → index map. */
   private loadSession(dir: string, base: string): void {
     const loaded = readState(dir, base);
-    this.loadedExistingSidecar = loaded !== null;
+    this.loadedExistingSidecar = loaded !== null || existsSync(statePathFor(dir, base));
+    if (!loaded && this.loadedExistingSidecar) {
+      this.stateUntrusted = true;
+      this.notifyOnce("legacy-delivery-read", "[rolling] Cannot read existing legacy delivery state; preserve source and history for manual review");
+    }
     this.state = loaded ?? {
       streamKey: this.o.streamKeyOf?.(base) ?? `${this.o.room.platform}:${this.o.room.roomSlug}:${base}`,
       sessionBase: base,
@@ -514,33 +520,6 @@ export class RollingUploader {
       if (s && typeof s.path === "string" && typeof s.index === "number") this.indexByPath.set(s.path, s.index);
     }
     this.segDir = dir;
-    // Owner flip (node -> master) or a sidecar left by an older build (addendum 10/11).
-    this.dropStaleQueueClaim();
-  }
-
-  /**
-   * A master-owned session must never keep claiming a node queue: the master's hold keys off exactly that
-   * field, so a leftover queueOrderKey would hold the broadcast with nobody uploading. Cleared only when the
-   * queue owns nothing any more (no pending/running/reconciling/failed/uncertain rows) - with open rows the
-   * claim is still true (the runner is uploading them) and must stay.
-   */
-  private dropStaleQueueClaim(): void {
-    if (this.o.uploadOwner?.() !== "master") return;
-    const key = this.state.queueOrderKey;
-    if (!key) return;
-    let openRows: boolean;
-    try { openRows = this.o.queueOrderHasRows?.(key) ?? false; } catch { openRows = true; } // unknown: keep holding
-    if (openRows) return;
-    // Race note (addendum 14): nothing can enqueue a NEW upload-part row for this order between the
-    // check and this clear. A hub-owned session only writes skipped rows (enqueueHubSkipped), the legacy
-    // import path is gated on !hubOwned, and the runner never inserts rows - it only drives existing
-    // ones. So an empty open-row set stays empty here unless an operator requeues manually.
-    const next: RollingState = { ...this.state };
-    delete next.queueOrderKey;
-    delete next.queueSeqBase;
-    this.state = next;
-    // Write it out now: the master reads the file, and a finished session may never persist again.
-    this.persist();
   }
 
   /** 当前 BV(建稿后;诊断/回传用)。 */
@@ -615,7 +594,7 @@ export class RollingUploader {
       // shared lock before writing so the recorder's in-memory state cannot erase them (two writers,
       // one file); the lock is what makes the merge race-free, not just best-effort.
       this.writeSidecar();
-      return true;
+      return !this.stateUntrusted;
     } catch (e) {
       this.stateUntrusted = true;
       this.log(
@@ -637,9 +616,21 @@ export class RollingUploader {
    */
   private writeSidecar(patch: Partial<RollingState> = {}): RollingState {
     const base = { ...this.state, ...patch };
+    let deliveryChanged = false;
     const merged = writeStateFile(this.segDir, base, this.pid, this.now(),
-      (disk) => this.mergeSidecarState(base, disk), this.o.sidecarLock);
+      (disk) => {
+        if (this.loadedExistingSidecar && !disk) throw new Error("Loaded legacy sidecar is unavailable");
+        const state = this.mergeSidecarState(base, disk);
+        deliveryChanged = this.loadedExistingSidecar && disk !== null && hasLegacyDeliveryFacts(disk)
+          && legacyDeliverySnapshot(base) !== legacyDeliverySnapshot(state);
+        return state;
+      }, this.o.sidecarLock,
+      (state) => this.loadedExistingSidecar && hasLegacyDeliveryFacts(state));
     this.state = merged;
+    if (deliveryChanged) {
+      this.stateUntrusted = true;
+      this.notifyOnce("legacy-delivery-merge", "[rolling] Durable legacy delivery changed during admission; preserve source, intent and ownership for manual review");
+    }
     return merged;
   }
 
@@ -654,19 +645,21 @@ export class RollingUploader {
       ...(state.hubOrderKey ? {} : disk.hubOrderKey ? { hubOrderKey: disk.hubOrderKey } : {}),
       confirmed,
       updatedAt: state.updatedAt,
+      ...(this.loadedExistingSidecar && (hasLegacyDeliveryFacts(state) || hasLegacyDeliveryFacts(disk))
+        ? {
+          bv: disk.bv ?? state.bv,
+          uploading: disk.uploading ?? state.uploading,
+          ambiguous: [...new Set([...(state.ambiguous ?? []), ...(disk.ambiguous ?? [])])].sort((a, b) => a - b),
+          queueOrderKey: disk.queueOrderKey ?? state.queueOrderKey,
+          queueSeqBase: disk.queueSeqBase ?? state.queueSeqBase,
+          inheritedFrom: disk.inheritedFrom ?? state.inheritedFrom,
+          inheritedParts: disk.inheritedParts ?? state.inheritedParts,
+          seasonState: disk.seasonState ?? state.seasonState,
+          ownerPid: disk.ownerPid,
+          heartbeatAt: disk.heartbeatAt,
+          closedAt: disk.closedAt,
+        } : {}),
     };
-    // Owner flip (node -> master) or a sidecar left by an older build: a hub-owned session must not keep
-    // claiming a node queue, or the master holds the broadcast forever. Only drop the key when the queue
-    // has no open rows left (otherwise the runner may still be uploading and the hold is correct).
-    const key = merged.queueOrderKey;
-    if (this.o.uploadOwner?.() === "master" && key) {
-      let openRows: boolean;
-      try { openRows = this.o.queueOrderHasRows?.(key) ?? false; } catch { openRows = true; } // unknown: keep holding
-      if (!openRows) {
-        delete merged.queueOrderKey;
-        delete merged.queueSeqBase;
-      }
-    }
     return merged;
   }
 
@@ -803,9 +796,27 @@ export class RollingUploader {
     return run;
   }
 
+  private holdLegacyDelivery(): boolean {
+    if (!this.loadedExistingSidecar) return false;
+    try {
+      this.state = withFileLockSync(statePathFor(this.segDir, this.state.sessionBase), () => {
+        const disk = readState(this.segDir, this.state.sessionBase);
+        if (!disk) throw new Error("Loaded legacy sidecar is unavailable");
+        return this.mergeSidecarState(this.state, disk);
+      }, this.o.sidecarLock);
+    } catch {
+      this.stateUntrusted = true;
+      this.notifyOnce("legacy-delivery-read", "[rolling] Cannot refresh legacy delivery state; preserve source and history for manual review");
+      return true;
+    }
+    if (!hasLegacyDeliveryFacts(this.state)) return false;
+    this.notifyOnce("legacy-delivery-hold", "[rolling] Legacy delivery has no qualified per-part observation; preserve source, intent and ownership for manual review");
+    return true;
+  }
+
   private async _flush(recordingActive: boolean): Promise<{ uploaded: number[]; deleted: string[]; ambiguous: number[] }> {
+    if (this.holdLegacyDelivery()) return { uploaded: [], deleted: [], ambiguous: this.ambiguousIndices };
     // Plan 046 PR6 (方案 A): queue mode only enqueues; the serve runner uploads and cleanup-part deletes.
-    // The legacy implementation below is untouched, so the default (off) path stays byte-identical.
     if (this.o.queueMode) return this._flushQueue(recordingActive);
     // Plan 046 PR6 rollback guard: turning the queue switch OFF while rows for this broadcast exist is
     // unsafe. The serve runner keeps claiming upload-part rows (its own process never reads the switch)
@@ -823,7 +834,7 @@ export class RollingUploader {
     }
     // 崩溃恢复:结算上次进程留下的 uploading 意图(可能补确认 / 安全重试 / 转人工)。
     await this.recoverDanglingUpload();
-    if (this.stateUntrusted) return { uploaded: [], deleted: [], ambiguous: this.ambiguousIndices };
+    if (this.stateUntrusted || this.holdLegacyDelivery()) return { uploaded: [], deleted: [], ambiguous: this.ambiguousIndices };
     const confirmed = new Set(this.state.confirmed);
     const ambiguous = new Set(this.state.ambiguous ?? []);
     const { rolling, sealed, pending, hubOwned } = this.planPending(recordingActive, nowMs, confirmed, ambiguous);
@@ -910,10 +921,10 @@ export class RollingUploader {
    * Nothing is uploaded or deleted here: no biliup spawn, no slot, no gate, no unlink.
    */
   private async _flushQueue(recordingActive: boolean): Promise<{ uploaded: number[]; deleted: string[]; ambiguous: number[] }> {
-    if (this.stopQueueUntrusted()) return { uploaded: [], deleted: [], ambiguous: this.ambiguousIndices };
+    if (this.holdLegacyDelivery() || this.stopQueueUntrusted()) return { uploaded: [], deleted: [], ambiguous: this.ambiguousIndices };
     // Same recovery as the legacy path: settle any dangling legacy intent before touching the queue.
     await this.recoverDanglingUpload();
-    if (this.stopQueueUntrusted()) return { uploaded: [], deleted: [], ambiguous: this.ambiguousIndices };
+    if (this.stopQueueUntrusted() || this.holdLegacyDelivery()) return { uploaded: [], deleted: [], ambiguous: this.ambiguousIndices };
     if (this.state.uploading) {
       // Fail closed: a legacy create/append was interrupted. Never re-enqueue it (a create could duplicate the draft).
       this.notifyOnce("intent:" + String(this.state.uploading.index),
@@ -926,79 +937,20 @@ export class RollingUploader {
     const rolling = plan.rolling;
     const sealed = plan.sealed;
     const hubOwned = this.o.uploadOwner?.() === "master";
-    // A mid-session owner flip must take effect on the very next flush, even when no new segment arrives.
-    if (hubOwned) this.dropStaleQueueClaim();
     // Master-owned rooms upload on the master, not here. Their order key must stay LOCAL: persisting
     // queueOrderKey would make the master's rolling short-circuit read "node queue still uploading"
     // and hold the whole broadcast forever (plan 046 PR6 addendum 8, P1).
     const orderKey = this.queueOrderKey(!hubOwned);
     if (orderKey === null) return { uploaded: [], deleted: [], ambiguous: [...ambiguous] };
     const seqBase = this.queueSeqBase(orderKey, !hubOwned);
+    if (this.stopQueueUntrusted()) return { uploaded: [], deleted: [], ambiguous: this.ambiguousIndices };
     if (ambiguous.size > 0) {
       // Ambiguous legacy segments are never retried automatically (duplicate append risk).
       this.notifyOnce("ambiguous", "边录边传队列模式:存在结果不确定的段,该段及之后不入队,保留源待人工");
     }
-    // Legacy sidecar import: only on a same-base reload, never for hub-owned rooms, and only with independent
-    // archive proof (a sidecar alone must not authorize a delete).
-    if (this.state.bv && this.loadedExistingSidecar && !hubOwned) {
-      const cookies = this.o.cookies ?? process.env.BILIUP_COOKIE ?? rootBiliupCookies();
-      // A failed lookup (0) is only cached for a bounded window: a transient archive error must not
-      // block every confirmed legacy part for the rest of the session, and a later good proof must win.
-      const proofRetryMs = this.o.queueProofRetryMs ?? DEFAULT_PROOF_RETRY_MS;
-      const maxAttempts = this.o.queueProofMaxAttempts ?? DEFAULT_PROOF_MAX_ATTEMPTS;
-      // Bounded, with exponential backoff: a permanently failing lookup must not re-query biliup and
-      // re-arm the retry once a minute for the whole session (rework addendum 9). After the cap the
-      // confirmed parts stay blocked (sources kept) under the single alert already sent.
-      const backoffMs = proofRetryMs * 2 ** Math.max(0, this.queueProofAttempts - 1);
-      const proofDue = this.queueImportProofAt > 0 && this.now() - this.queueImportProofAt >= backoffMs
-        && this.queueProofAttempts < maxAttempts;
-      let proof = this.queueImportProof;
-      if (proof === null || ((proof ?? 0) <= 0 && proofDue)) {
-        try { proof = await this.countPartsInner(this.state.bv, cookies) ?? 0; } catch { proof = 0; }
-        this.queueImportProof = proof;
-        this.queueImportProofAt = this.now();
-        if (proof <= 0) this.queueProofAttempts += 1;
-      }
-      if (proof <= 0) {
-        this.notifyOnce("import-proof", "边录边传队列模式:老 sidecar 的已确认段无法在稿件侧核对,保留源待人工");
-        // Never fall through to a fresh upload of an already-confirmed legacy part.
-        for (const seg of rolling) {
-          if (!confirmed.has(seg.index)) continue;
-          this.queueBlocked.add(seg.index);
-          this.queueBlockedByProof.add(seg.index);
-        }
-        // A transient archive failure must be re-checked: the session-end flush is one-shot, so
-        // schedule the ordinary queue retry instead of waiting for the next seal - but only while the
-        // attempt budget lasts.
-        if (this.queueProofAttempts < maxAttempts) this.scheduleQueueRetry(recordingActive);
-      } else {
-        // The proof recovered: parts blocked only by it may be imported now.
-        for (const i of this.queueBlockedByProof) this.queueBlocked.delete(i);
-        this.queueBlockedByProof.clear();
-        for (const seg of rolling) {
-          if (!confirmed.has(seg.index)) continue;
-          try {
-            const meta = this.queueMetaFor(seg);
-            const r = this.o.importQueueConfirmed?.({
-              file: seg.path, index: seg.index, seq: seqBase + seg.index + 1, orderKey, bv: this.state.bv,
-              withCleanup: true,
-              ...(this.o.taskId !== undefined ? { taskId: this.o.taskId } : {}), meta,
-            });
-            if (r === "failed" || r === "terminal") {
-              this.queueBlocked.add(seg.index);
-              this.queueFailed(seg.index, "兼容导入失败", recordingActive, r === "terminal");
-            }
-          } catch (e) {
-            this.queueBlocked.add(seg.index);
-            this.queueFailed(seg.index, "兼容导入异常: " + String((e as Error)?.message ?? e).slice(0, 160), recordingActive);
-          }
-        }
-      }
-    }
     const queued: number[] = [];
     for (const seg of rolling) {
       if (this.queuedIndices.has(seg.index)) continue;
-      if (this.queueBlocked.has(seg.index)) continue;
       if (!sealed.has(seg.index)) continue;
       if (this.state.hubSkipped?.includes(seg.index)) continue;
       // Ambiguous head-of-line: this segment and everything after it stays out of the queue (risk 7).
@@ -1034,6 +986,10 @@ export class RollingUploader {
           ...(this.state.bv ? { bv: this.state.bv } : {}),
           ...(this.o.taskId !== undefined ? { taskId: this.o.taskId } : {}), meta,
         });
+      if (r === "blocked") {
+        this.notifyOnce("delivery-blocked", "[rolling-queue] Delivery observation is unqualified; preserve this order for manual review");
+        return { uploaded: [], deleted: [], ambiguous: [...ambiguous] };
+      }
       if (r === "terminal") {
         // Already failed/cancelled: keep the source, stop retrying (notify once), let a human decide.
         this.notifyOnce("terminal:" + seg.index, "边录边传队列模式:段 " + seg.index + " 已有失败/取消记录,保留源待人工");
@@ -1096,6 +1052,10 @@ export class RollingUploader {
           return isSameBroadcastGap(startMs - ref);
         })();
       if (same) {
+        if (hasLegacyDeliveryFacts(prev.s)) {
+          this.notifyOnce("predecessor-delivery-hold", "[rolling-queue] Legacy predecessor has no qualified per-part observation; preserve both orders for manual review");
+          return null;
+        }
         key = (prev.s.queueOrderKey || prev.s.hubOrderKey) || prev.s.streamKey || key;
         if (!persist) {
           // Master-owned: persist ONE local key per broadcast so consecutive sessions keep the same
@@ -1467,12 +1427,7 @@ export class RollingUploader {
     // Sessions that never created or intended a submission have nothing to continue, unless they still hold
     // non-empty unconfirmed segments: a slot-starved session that never got to create (issue #309 review). Its
     // content would have to lead the submission; this session fails closed instead of creating one without it.
-    // A queue-mode predecessor is meaningful even with no bv/intent/unsent content: its parts may already
-    // be uploaded and their sources deleted (cleanup-part is the only deleter), and its bv never reached
-    // the sidecar. Without this the successor takes a fresh key and creates a SECOND draft.
-    // Scoped to queue mode so the legacy path (switch off) stays byte-identical (rework addendum 9).
-    const meaningful = cands.filter((c) => c.s.bv || c.s.uploading || (c.s.ambiguous?.length ?? 0) > 0
-      || hasUnsentContent(c.s) || (this.o.queueMode === true && !!c.s.queueOrderKey));
+    const meaningful = cands.filter((c) => hasLegacyDeliveryFacts(c.s) || hasUnsentContent(c.s));
     if (meaningful.length === 0) return { kind: "none" };
     const prev = meaningful.reduce((a, b) => (b.start > a.start ? b : a));
     const prevLiveId = readSessionLiveId(this.segDir, prev.base);
@@ -1499,6 +1454,7 @@ export class RollingUploader {
     if (found.kind !== "found") return found;
     const { prev } = found;
     const { s } = prev;
+    if (hasLegacyDeliveryFacts(s)) return { kind: "uncertain", reason: "Legacy predecessor has no qualified per-part observation" };
     if (s.uploading) return { kind: "uncertain", reason: `${prev.base} 有未结算的上传意图(${s.uploading.kind})` };
     if ((s.ambiguous?.length ?? 0) > 0) return { kind: "uncertain", reason: `${prev.base} 有结果不确定的段` };
     if (!s.bv) return { kind: "uncertain", reason: `${prev.base} 无稿件号` };
@@ -1538,6 +1494,10 @@ export class RollingUploader {
     const found = this.locatePredecessor();
     if (found.kind !== "found") return "proceed";
     const { prev } = found;
+    if (hasLegacyDeliveryFacts(prev.s)) {
+      this.notifyOnce("predecessor-delivery-hold", "[rolling] Legacy predecessor has no qualified per-part observation; preserve both orders for manual review");
+      return "wait";
+    }
     // No BV / ambiguous segments: fail closed (findPredecessor reports uncertain). A BV-less predecessor is never
     // taken over: it is an ordinary upload candidate for the master (run-now skips the reconnect window), so a
     // node-side create from its segments could duplicate a manuscript the master uploads (#317 review rounds 2-3).
@@ -1603,6 +1563,7 @@ export class RollingUploader {
   }
 
   private stampClosed(): void {
+    if (this.holdLegacyDelivery()) return;
     if (!this.state.sessionBase || this.state.closedAt) return;
     this.state = { ...this.state, closedAt: this.now(), updatedAt: this.now() };
     this.persist();
@@ -1610,6 +1571,7 @@ export class RollingUploader {
 
   /** Persist the write-ahead intent immediately before biliup starts; throws (source kept) when it cannot be written. */
   private writeIntent(index: number, kind: "create" | "append"): void {
+    if (this.holdLegacyDelivery()) throw new Error("Legacy delivery requires manual review before another attempt");
     this.state = { ...this.state, uploading: { index, kind }, updatedAt: this.now() };
     if (!this.persist()) throw new Error(`sidecar 写失败(${kind === "create" ? "建稿" : "append"} 意图),中止上传并保留源`);
   }

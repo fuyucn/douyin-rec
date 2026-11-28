@@ -1,6 +1,6 @@
 // plans/036 T3:ProcQueueStore —— 迁移 / 幂等入队 / 租约 / 认领 / 迁移合法性 / gc。
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { dirname, join } from "node:path";
 import { jobIdOf, parseJobId } from "@drec/core";
@@ -956,7 +956,7 @@ describe("A3 store helpers", () => {
     s.close();
   });
 
-  it("importConfirmedPart on an existing done row still enqueues the cleanup successor", () => {
+  it.each([false, true])("rejects a new legacy import without creating delivery or cleanup rows (cleanup=%s)", (withCleanup) => {
     const s = env.open();
     const p = env.file("a.ts");
     const base = {
@@ -969,9 +969,71 @@ describe("A3 store helpers", () => {
       ...base, jobId: jobIdOf("cleanup-part", base.logicalKey, 1), kind: "cleanup-part", orderKey: undefined, seq: undefined,
       params: { ctx: { ...(base.params.ctx as object), bv: "X" } },
     };
-    expect(s.importConfirmedPart(upload as never, { allowedRoots: [env.root], bv: "X" }).state).toBe("done");
-    expect(s.importConfirmedPart(upload as never, { allowedRoots: [env.root], bv: "X", cleanupJob: cleanup as never }).state).toBe("done");
-    expect(s.list({ kind: "cleanup-part" })).toHaveLength(1);
-    s.close();
+    const alias = join(env.rec, "a-upload.ts");
+    linkSync(p, alias);
+    const raw = new DatabaseSync(env.dbPath);
+    try {
+      const cursors = raw.prepare("SELECT * FROM proc_order_cursor").all();
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        expect(s.importConfirmedPart(upload as never, {
+          allowedRoots: [env.root], bv: "X", ...(withCleanup ? { cleanupJob: cleanup as never } : {}),
+        })).toMatchObject({ state: "rejected", error: expect.stringMatching(/per-part observation.*manual review/) });
+      }
+      expect(raw.prepare("SELECT * FROM proc_jobs").all()).toEqual([]);
+      expect(raw.prepare("SELECT * FROM proc_order_cursor").all()).toEqual(cursors);
+      expect(readFileSync(p, "utf-8")).toBe("x");
+      expect(readFileSync(alias, "utf-8")).toBe("x");
+      expect(statSync(alias).ino).toBe(statSync(p).ino);
+      s.close();
+      const reopened = env.open();
+      expect(reopened.importConfirmedPart(upload as never, { allowedRoots: [env.root], bv: "X", cleanupJob: cleanup as never }))
+        .toMatchObject({ state: "rejected", error: expect.stringContaining("manual review") });
+      expect(reopened.list()).toEqual([]);
+    } finally { raw.close(); }
+  });
+
+  it.each(["pending", "running", "reconciling", "done", "skipped", "failed", "uncertain", "cancelled"])(
+    "preserves every field of a historical %s row and never repairs cleanup on import or reopen", (state) => {
+      const originalStore = env.open();
+      const file = env.file("historical.ts", "original source");
+      const alias = join(env.rec, "historical-upload.ts");
+      linkSync(file, alias);
+      const logicalKey = "same-broadcast:part:1";
+      const upload = env.job("historical.ts", {
+        kind: "upload-part", logicalKey, jobId: jobIdOf("upload-part", logicalKey, 1),
+        orderKey: "same-broadcast", seq: 1,
+        params: { ctx: { v: 1, orderKey: "same-broadcast", index: 1, file, fp: { size: 15, mtimeMs: 1 } } },
+      });
+      expect(originalStore.enqueue(upload, roots()).state).toBe("pending");
+      const cleanup = { ...upload, kind: "cleanup-part", jobId: jobIdOf("cleanup-part", logicalKey, 1), orderKey: undefined, seq: undefined };
+      const raw = new DatabaseSync(env.dbPath);
+      try {
+        raw.prepare("UPDATE proc_jobs SET state=?, bv='historical', note='keep', attempts=3, updatedAt=123, finishedAt=122 WHERE jobId=?")
+          .run(state, upload.jobId);
+        const rows = raw.prepare("SELECT * FROM proc_jobs").all();
+        const cursors = raw.prepare("SELECT * FROM proc_order_cursor").all();
+        env.clock.t += 5_000;
+        for (const pass of [0, 1]) {
+          const store = pass === 0 ? originalStore : env.open();
+          expect(store.importConfirmedPart(upload, { allowedRoots: [env.root], bv: "replacement", cleanupJob: cleanup }))
+            .toMatchObject({ state: "rejected", error: expect.stringMatching(/per-part observation.*manual review/) });
+          expect(raw.prepare("SELECT * FROM proc_jobs").all()).toEqual(rows);
+          expect(raw.prepare("SELECT * FROM proc_order_cursor").all()).toEqual(cursors);
+          expect(store.list({ kind: "cleanup-part" })).toEqual([]);
+          expect(readFileSync(file, "utf-8")).toBe("original source");
+          expect(readFileSync(alias, "utf-8")).toBe("original source");
+          expect(statSync(alias).ino).toBe(statSync(file).ino);
+          store.close();
+        }
+      } finally { raw.close(); }
+    },
+  );
+
+  it("keeps invalid import paths rejected without adding upload or cleanup rows", () => {
+    const store = env.open();
+    const upload = env.job("outside.ts", { inputs: ["/outside/root/source.ts"] });
+    expect(store.importConfirmedPart(upload, { allowedRoots: [env.root], bv: "historical" }))
+      .toMatchObject({ state: "rejected", error: expect.stringMatching(/outside|allowedRoots/) });
+    expect(store.list()).toEqual([]);
   });
 });

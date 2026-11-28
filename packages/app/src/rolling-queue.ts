@@ -98,7 +98,7 @@ function partJob(input: QueuePartInput, generation: number, seq: number, fp: { s
 }
 
 /** Seal a part: pending/running/done/skipped all mean "this part needs no more enqueue work". */
-export type EnqueuePartResult = "queued" | "already" | "failed" | "terminal";
+export type EnqueuePartResult = "queued" | "already" | "failed" | "terminal" | "blocked";
 
 function classify(r: { state: string; error?: string; existingState?: string }): EnqueuePartResult {
   if (r.state === "pending" || r.state === "running") return "queued";
@@ -197,44 +197,11 @@ export function enqueueRollingSkipPart(input: QueuePartInput): EnqueuePartResult
   } finally { store.close(); }
 }
 
-/**
- * Backward-compat import: a part the legacy uploader already confirmed becomes a done row so later parts
- * inherit its bv. If its source still exists, also enqueue cleanup-part (the normal deletion path) so a
- * legacy confirm whose delete failed does not leave the file forever.
- */
 export function importRollingConfirmedPart(
   input: QueuePartInput & { bv: string; withCleanup?: boolean },
 ): EnqueuePartResult {
-  const seq = input.seq ?? input.index + 1;
-  const fp = fpOf(input.file);
-  if (!fp) return "already"; // source already deleted by the legacy path
-  const store = openQueue(input.log);
-  if (!store) return "failed";
-  try {
-    const generation = store.currentOrderGeneration(input.orderKey);
-    const ctx: PartCtx = { v: 1, orderKey: input.orderKey, index: seq, file: input.file, fp, bv: input.bv };
-    // Same logical key as completeAndChain's cleanup successor: one cleanup job id per part.
-    const cleanup: ProcessJob | undefined = input.withCleanup === true
-      ? {
-        jobId: jobIdOf(PART_KINDS.cleanup, partLogicalKey(input.orderKey, seq), generation),
-        kind: PART_KINDS.cleanup, logicalKey: partLogicalKey(input.orderKey, seq), generation, inputs: [input.file],
-        params: { ctx }, replaceInputs: false,
-        owner: { ...(input.taskId !== undefined ? { taskId: input.taskId } : {}), streamKey: input.orderKey },
-        createdAt: Date.now(),
-      }
-      : undefined;
-    const done = store.importConfirmedPart(partJob({ ...input, bv: input.bv }, generation, seq, fp), {
-      allowedRoots: nodeAllowedRoots(drecRoot()), bv: input.bv, ...(cleanup ? { cleanupJob: cleanup } : {}),
-    });
-    if (done.state !== "done") {
-      input.log?.("[rolling-queue] 段 " + input.index + " 兼容导入未成功(" + done.state + "): " + (done.error ?? ""));
-      return "failed";
-    }
-    return "already";
-  } catch (e) {
-    input.log?.("[rolling-queue] 段 " + input.index + " 兼容导入异常: " + String((e as Error)?.message ?? e));
-    return "failed";
-  } finally { store.close(); }
+  input.log?.("[rolling-queue] Legacy confirmation has no qualified per-part observation; import paused, preserve source and history for manual review");
+  return "blocked";
 }
 
 /**
