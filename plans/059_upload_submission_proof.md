@@ -1456,6 +1456,88 @@ runs no tests and changes no runtime files.
   mount/root drift or any unknown inventory holds before startup. Actual Docker
   named-volume and pending seed inventories must not fall back to host paths.
 
+### Managed installer enforcement implementation (bounded local gates passed)
+
+- The installer now stages its proposed environment and service configuration
+  before target writes. It verifies an installer-pinned helper digest and an
+  independent, immutable qualified scanner revision/digest, rather than trust
+  the candidate's self-declared scanner. Packaging includes the exact helper.
+  Actual replacement and post-reload/pre-start checks are unconditional;
+  force and no-start do not bypass them. Empty or malformed reports hold.
+- The bounded supported service grammar is deliberately conservative: only
+  an inactive/dead service with zero process identifiers, no pending job and
+  stable effective properties can proceed. Running, activating, wrapped,
+  remapped, stale or ambiguous services hold. This increment does not claim
+  running-process identity qualification, global quiescence or deployment
+  authorization. Optional installer side effects and legacy archives also hold.
+- Effective ordered environment files select the old root and explicit external
+  DB/output/hub inventory. Installer environment cannot supply scanner paths.
+  The old inventory remains in a private transaction receipt after configuration
+  replacement and is checked again, alongside the actual new configuration.
+  Existing and newly installed runtime assets are restricted to known asset
+  namespaces so the installer cannot treat proof/source files as disposable code.
+- A fresh first pass requires a genuinely empty inventory. An intermediate
+  created-directory check binds the new root inode before replacement. The final
+  fresh check admits only the exact selected asset tree and empty data folders,
+  with candidate/archive/scanner/helper/configuration digests unchanged. This
+  transaction-local empty-bootstrap exception grants no historical proof or
+  cleanup authority and creates no permanent topology or journal. A fresh same-
+  root old service with any external selector holds rather than exempt it.
+- Static self-review and independent review found and fixed an external-inventory
+  bootstrap bypass, acceptance of an arbitrary script wrapper, and an own-key
+  omission for a specially named file. Candidate asset pollution and explicit
+  empty selector semantics were also closed. Final independent bounded static
+  review reports no remaining findings. Source/test bb16f770 is pushed and exact-
+  remote verified. All 34 new installer cases and all related busy, packaging
+  and layering cases passed: 61 tests across four files. The exact final local
+  full gate passed 6482 tests, zero failures and 42 existing skips across 412
+  files in 401.11 seconds. The runner exited naturally with no timeout and no
+  owned process remnants. All 970 inventoried source/test/tool/config/bundle
+  hashes remained unchanged during the run. No completed earlier gate was
+  rerun as evidence for this new revision.
+- Preserve the first focused failure: 28 passed and 33 failed. The isolated
+  fixture correctly rejected a temporary path outside its sandbox because the
+  host temporary-directory command did not use the fixture location. The fixture
+  now provides a narrow sandbox-only temporary-directory command, while keeping
+  path confinement, exact trust pins and all prior assertions. Added diagnostic
+  checks also reject unexpected fixture requests. A diagnostic single case
+  passed before the complete 61-case rerun; that single-case pass is not the
+  full gate. No timeout, skip or production guard was relaxed.
+- Root and expanded-test types, generated architecture, shell/JavaScript syntax,
+  whitespace and committed source-aware privacy passed. The helper has 292
+  nonblank lines and its longest named function has 14 lines; the new test has
+  321 nonblank lines. TypeScript nesting remains unmeasured. Independent bounded
+  source review and the final fixture-adjustment review found no further
+  actionable issue. These are local results, not a new remote CI success; the
+  source commit explicitly skips remote CI because quota is exhausted.
+- Real systemd/platform verification, actual startup account binding, isolated
+  adoption, shared-wrapper/core/master integration and activation are not claimed.
+
+### Next isolated startup delivery increment
+
+- Use the existing hidden manual live-pump command as the bounded standalone
+  entry, not automatic task activation or a legacy queue handoff. Require an
+  explicit opt-in, explicit isolated spool path, actual submission selection
+  and a complete caller-selected observation budget. No temporary-path fallback
+  or invented policy default may silently activate qualified delivery.
+- Before recovery, acquisition or persistent mutation, qualify the real
+  submitter/account capability and supported fresh or already-bound inventory.
+  A flag or path-derived identity is not account evidence. Reject unknown or
+  historical inventory, incompatible spool/submit modes and handoff hooks.
+- Before a protected metadata request, require the actual sealed source
+  fingerprint and matching byte count plus the transport-produced native key.
+  Merely forwarding account binding does not close the current optional-source
+  boundary. Preserve pending/paused output and durable budget on restart; ACK
+  does not mean that membership was observed or the run is fully delivered.
+- Exercise the real command/run/startup/session seam, including zero-side-effect
+  refusal, source/native substitution, accepted restart without POST replay,
+  policy conflicts and retained sources on cancellation or exhaustion. All
+  existing unselected positives remain. No master-generation producer or journal
+  integration is required for this isolated seam; actual activation still needs
+  an approved budget and evidence that other writers/cleanup consumers cannot
+  touch the selected account/archive/source. These prerequisites are not proved
+  by the installer guard or a local snapshot.
+
 ## Out of scope
 
 - No production spool=none enablement, disk-watermark product decision, or
