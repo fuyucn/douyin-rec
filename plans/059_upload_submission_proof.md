@@ -850,6 +850,48 @@ runs no tests and changes no runtime files.
   open. No feature checkbox or issue is closed; no real upload, new persistent
   store, merge, release, deployment or activation occurred.
 
+### 2026-11-28: fresh rolling acceptance and intent preservation
+
+- Runtime source and tests 04a4785a, corrected by 35e1a833, are committed,
+  pushed and remote-verified, version 0.0.417. Ordinary create/append ACKs now
+  preserve accepted, archive reference and the original uploading intent. They
+  never become confirmed, uploaded results or source-deletion authority. The
+  acceptance hold precedes queue branching/recovery and follows each submission.
+- Repeated flush, restart, same-order successors and queue downgrade do not
+  resend or use counts to recover. Known acceptance survives later reporting,
+  persistence and season failures without fabricating a new ambiguous outcome.
+  Unknown exceptions preserve intent; pre-intent slot-busy remains retryable.
+- The existing writer lock refuses missing/corrupt history after local intent or
+  acceptance and contradictory intent, acceptance or archive facts. A fresh
+  capture cannot overwrite late external intent-only, ambiguous-only or accepted
+  facts. Already-loaded capture retains the existing safe merge, persisting new
+  segments without erasing held delivery or ownership facts.
+- Self-review found a real regression in the initial v417 candidate: a fresh-
+  capture guard also rejected safe already-loaded capture merges. Full CI
+  for 04a4785a failed with 5,880 passes, nine failures and 48 skips in 116.90
+  seconds. Seven failures exposed that source regression; the fix narrows the
+  guard to fresh instances and leaves all seven existing positive tests unchanged.
+  The other two cases expected ordinary ACK completion/deletion. Their updated
+  checks retain the first send exactly once and require accepted plus intent,
+  empty confirmation, intact sources, and no resend/cleanup through restart.
+  That earlier run remains failed; no skips or timeouts were added.
+- Exact 35e1a833 full CI passed 5,889 tests, zero failures and
+  48 skips across 390 files in 126.72 seconds. All other CI steps passed,
+  including root types, bundle, web build/types and browser regression. Local
+  root/expanded-test types, architecture, whitespace, privacy and independent
+  frozen static review passed. Static review is not runtime proof and missed
+  the initial capture regression. The ignored bundle is 0.0.417-486cdd;
+  TypeScript function-size/nesting metrics remain unmeasured. No local Vitest
+  was launched.
+- This slice does not close shared-wrapper internal replay or the remaining
+  whole-order paths, generic running-chain qualification, complete binding,
+  durable NONBLOCKING observation, typed master receipts or compatibility and
+  activation. The shared-wrapper/master seam must reuse PR #754's journal;
+  fresh inspection still finds that PR open and unmerged. Do not duplicate its
+  persistence or change #752 retry eligibility, budget or backoff. No full-
+  feature checkbox or issue is closed; no merge, release, deployment, activation,
+  real upload or new persistent store occurred.
+
 ## Out of scope
 
 - No production spool=none enablement, disk-watermark product decision, or

@@ -15,18 +15,21 @@
 
 ## 进行中
 
-T-251 latest validated checkpoint: 0bddb0ce is pushed, version 0.0.416.
-Built-in upload-part validation, run and direct-helper entries hold every workflow
-before metadata, filesystem, dependency or upload effects; validation precedes
-historical BV inheritance. Source, hard-link aliases and delivery facts stay intact;
-ordinary failed-row, blocking and alert lifecycle changes remain allowed.
-Exact CI passed 5,874 tests, 0 failed and 48 skipped across 390 files in 126.04s;
-all other CI gates passed. The initial v416 run had two invalid-fixture failures;
-canonical admission and initial-state assertions fixed them without weakening tests.
+T-251 latest validated checkpoint: 35e1a833 is pushed, version 0.0.417.
+Fresh rolling create/append ACKs persist accepted with the original intent and
+archive reference; they do not confirm a part, advance delivery, or delete sources.
+Repeated flush, restart, successor and queue downgrade preserve the hold. Missing,
+corrupt or conflicting history cannot silently recreate or replace delivery facts.
+Already-loaded capture still merges new segments while preserving held ownership.
+Exact CI passed 5,889 tests, 0 failed and 48 skipped across 390 files in 126.72s;
+all other CI gates passed. The initial v417 run had seven real capture-merge
+regressions and two obsolete ACK expectations; the source fix preserves all seven
+positive tests, and the two revised cases retain exactly-once first submission.
 Root/expanded-test types, architecture, bundle, privacy and independent static
-reviews passed. Earlier failed runs remain failed. Fresh rolling ACK/cursor/replay,
-generic running-chain qualification, complete identity, durable nonblocking
-observation, typed master receipts and compatibility/activation remain incomplete.
+reviews passed. Earlier failed runs remain failed. Shared-wrapper internal replay,
+remaining whole-order and generic running-chain qualification, complete identity,
+durable nonblocking observation, typed master receipts and compatibility/activation
+remain incomplete. The master seam depends on the unmerged PR #754 journal.
 No feature checkbox or issue is closed.
 This is development progress only, not completion, release or deployment.
 
