@@ -1513,30 +1513,115 @@ runs no tests and changes no runtime files.
 - Real systemd/platform verification, actual startup account binding, isolated
   adoption, shared-wrapper/core/master integration and activation are not claimed.
 
-### Next isolated startup delivery increment
+### Qualified isolated startup delivery checkpoint
 
-- Use the existing hidden manual live-pump command as the bounded standalone
-  entry, not automatic task activation or a legacy queue handoff. Require an
+- Source/test f2792925 is pushed and exact-remote verified. Runtime is 0.0.432;
+  the exact committed bundle reports 0.0.432-4419f3. This is an explicit
+  standalone entry, not automatic task activation or a legacy queue handoff.
+  The existing hidden manual live-pump command now requires an
   explicit opt-in, explicit isolated spool path, actual submission selection
   and a complete caller-selected observation budget. No temporary-path fallback
-  or invented policy default may silently activate qualified delivery.
-- Before recovery, acquisition or persistent mutation, qualify the real
+  or invented policy default silently activates qualified delivery.
+- Before recovery, acquisition or persistent mutation, the entry qualifies real
   submitter/account capability and supported fresh or already-bound inventory.
-  A flag or path-derived identity is not account evidence. Reject unknown or
-  historical inventory, incompatible spool/submit modes and handoff hooks.
-- Before a protected metadata request, require the actual sealed source
+  A flag or path-derived identity is not account evidence. Unknown or historical
+  inventory, incompatible spool/submit modes and handoff hooks are held.
+- Protected metadata requests require the actual sealed source
   fingerprint and matching byte count plus the transport-produced native key.
-  Merely forwarding account binding does not close the current optional-source
-  boundary. Preserve pending/paused output and durable budget on restart; ACK
-  does not mean that membership was observed or the run is fully delivered.
-- Exercise the real command/run/startup/session seam, including zero-side-effect
-  refusal, source/native substitution, accepted restart without POST replay,
-  policy conflicts and retained sources on cancellation or exhaustion. All
-  existing unselected positives remain. No master-generation producer or journal
-  integration is required for this isolated seam; actual activation still needs
+  Private per-session/index/root/account authority binds an actual transport
+  completion receipt, with single consumption after awaited identity lookup and
+  before intent. Source identity is checked again before metadata. Copying,
+  forging, cross-session/index reuse and replacement-source reuse do not acquire
+  submission authority. This is an in-process provenance check, not global CAS.
+- Self-review and independent review found and fixed mutable qualified options,
+  receipt cross-owner/replay, account substitution before preupload, source
+  replacement during awaited identity lookup, and a restart refusal caused by
+  a later proofless placeholder. Qualified options/policy are cloned/frozen and
+  account fetch is pinned before callback-bearing preflight. A lower accepted
+  pending part can resume observation with a later proofless placeholder, but
+  the placeholder gains no native/source proof or publication authority.
+  Missing observed historical files retain proof without permanently reserving
+  their reusable inode. Existing unselected shared-option semantics remain.
+- Exhausted preparation returns a validated copy without debit/persistence;
+  pause does not rewrite exhausted accounting or updatedAt. Qualified capture
+  refuses pre-existing/owned names before preupload and again before WAL,
+  creates the file exclusively without following links, and seals its original
+  file-descriptor fingerprint. Missing proof or local failure does not authorize
+  an automatic replacement-byte retry. Qualified signal forwarding is removed
+  in the command's finally path. Pending/paused output and durable policy survive
+  restart; delivered requires the uploaded outcome with neither flag present.
+- All 148 new cases and existing selected compatibility cases passed in the
+  final focused gate: 227 tests across nine files, 4.36 seconds. The four new
+  files contain 56 command, 57 qualification, 24 transfer and 11 capture cases.
+  Tests exercise the real command/run/startup/session seam with controlled
+  acquisition and fake HTTP, including zero-side-effect refusal, substitution,
+  accepted restart without POST replay, policy conflict and source retention.
+  They do not establish real media/network or production-isolation behavior.
+- Preserve the failed focused runs. The first executed focused gate had 127
+  passes and three failures: a real-run fixture waited normal idle polling,
+  wrong-index refusal lacked manual HOLD, and exhausted restart rewrote state.
+  The controlled fixture now uses the installed signal; the latter two source
+  defects were corrected. The next 198-case gate passed. A later 227-case gate
+  passed 225 and failed two newly added placeholder expectations: the existing
+  schema persists the absent native stem as an empty string. Only those new
+  expectations were corrected; proof/native/fingerprint absence, zero POST and
+  retention assertions remain. The final 227-case gate passed without changing
+  an earlier assertion or increasing a test timeout.
+- The first exact frozen full gate failed one existing heartbeat hello case:
+  6629 passed, one failed and 42 existing skips across 416 files in 371.47
+  seconds. Its runner exited naturally with code one, no timeout or owned
+  remnants. Without changing source, tests, timeout or skip selection, the
+  complete heartbeat file passed 17/17 in 9.64 seconds. The subsequent complete
+  full gate passed 6630 tests, zero failures and 42 existing skips across 416
+  files in 376.17 seconds. All 1107 inventoried source/test/tool/config/bundle
+  hashes stayed unchanged through both full runs and the diagnostic. The final
+  runner exited naturally with code zero and no timeout or owned remnants.
+  This demonstrates non-reproduction, not a diagnosed fix for the first hello
+  failure. No failed gate is rewritten as a pass.
+- Root and expanded-test types, generated architecture, bounded source/test
+  quality, source-aware privacy, whitespace and exact committed bundle passed.
+  TypeScript function/nesting metrics remain unmeasured. Final independent
+  bounded source review reports zero actionable findings; QA scores are
+  4/4/5/4/4. Earlier source and test typing errors were corrected before the
+  final gates. All results above are local; no new remote CI was started because
+  quota is exhausted and commits explicitly skip it.
+- No master-generation producer or journal integration was needed for this
+  isolated seam. Actual activation still needs
   an approved budget and evidence that other writers/cleanup consumers cannot
   touch the selected account/archive/source. These prerequisites are not proved
-  by the installer guard or a local snapshot.
+  by the installer guard, explicit selection or a local snapshot. Whole T-251
+  remains unfinished and is not deployable yet.
+
+### Next actual Docker inventory precheck increment
+
+- Wire a shared read-only inventory helper into the local deployment precheck,
+  independently of busy/API state. Host LOCAL_DATA_ROOT is not authoritative
+  for the named volume overlaid on the container's db directory. Resolve actual
+  container identity, image, effective selectors and all mounted namespaces;
+  reject unknown, conflicting, incomplete or changing configurations.
+- Keep immutable trusted scanner bytes separate from the exact candidate's
+  reader capability. Scan actual named-volume DB/WAL/SHM and the obscured host
+  seed source, retaining original logical topology paths. Include incomplete
+  seed inventory; a seed-complete marker does not prove compatibility. No
+  copying only a main database, immutable SQLite fallback or empty new volume
+  may stand in for actual persistent inventory.
+- A constrained temporary reader is an option, not already implemented or
+  authorized production activity: pin a pre-existing trusted image ID, forbid
+  pulling or image VOLUME side effects, use read-only existing data mounts,
+  disable networking/healthcheck/capabilities and verify identities before and
+  after. Container creation is still an operational side effect. Named-volume
+  removal/prune must be excluded; post-inspection alone cannot prevent Docker
+  from creating an absent named volume. Unknown prerequisites hold.
+- Add independent shim-backed tests for an incompatible actual volume behind a
+  clean host, WAL-visible records, pending seed data, wrong/nested mounts,
+  unknown configuration/reader/report, offline or stopped API and unchanged
+  sources. No real Docker operation has been run for this increment.
+- This completes precheck only when implemented and verified. A separate
+  stopped-service, pre-seed/start recheck is still needed; a precheck snapshot
+  is not a startup fence. Real Linux/systemd and Docker evidence, operational
+  isolation/activation, whole-order/extensions and joint shared-wrapper/core/
+  master receipt work with PR #754 remain. No parallel journal or #752 retry
+  eligibility/attempt/budget/backoff change is introduced.
 
 ## Out of scope
 
