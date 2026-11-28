@@ -15,15 +15,14 @@
 
 ## 进行中
 
-T-251 latest source checkpoint: 14ff4491 is pushed, version 0.0.414. Legacy
-confirmed imports are refused without repairing cleanup or changing history;
-loaded rolling delivery facts hold the whole order before recovery or enqueue.
-Late admission holds preserve the original sidecar instead of inventing ambiguity;
-the existing fresh-session success and no-request slot-wait cases remain covered.
-Source CI for 14ff4491 passed 5,863 tests, 0 failed and 48 skipped across 390 files;
+T-251 latest source checkpoint: bedfb230 is pushed, version 0.0.415. Legacy
+confirmed imports and loaded rolling delivery admission remain quarantined.
+Historical done plus an existing cleanup successor now refuses a completion
+receipt without changing history, cursors, leases, source or hard-link aliases.
+Source CI for bedfb230 passed 5,866 tests, 0 failed and 48 skipped across 390 files;
 bundle, web build/typecheck, CSS and browser gates also passed. Earlier failed
 source runs remain failed. Root/expanded-test typechecks, architecture, bundle,
-privacy and independent narrow static reviews passed. Generic old-done receipts,
+privacy and independent narrow static reviews passed. Running-chain qualification,
 queued rolling/whole-order execution, fresh confirmation/cursor/replay, complete
 identity, durable nonblocking observation and master receipts remain incomplete.
 No feature checkbox or issue is closed.

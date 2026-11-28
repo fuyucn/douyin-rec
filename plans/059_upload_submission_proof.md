@@ -790,6 +790,31 @@ runs no tests and changes no runtime files.
   No real upload, merge, deployment, release, activation or new store occurred;
   no full-feature checkbox or issue is closed.
 
+### 2026-11-28: historical done completion-receipt fence
+
+- Source bedfb230 is pushed and remote-verified, version 0.0.415. Re-entry into
+  done plus an existing deterministic cleanup successor returns a qualified-
+  observation refusal, not success based on row existence. Missing-successor
+  errors remain explicit. This read-only branch does not repair either row.
+- Two obsolete historical retry-success expectations now require refusal.
+  Three additional missing-context, different-part and different-archive cases
+  prove malformed historical successors cannot authorize completion or repair.
+  Repeated calls, reopen, expired leases and incorrect owner/attempts preserve
+  full job/cursor/lease snapshots, source and hard-link alias contents/identity;
+  the insertion callback is never invoked. Ten other original cases, including
+  fresh-running success, rollback, lease/CAS and missing successor, stay intact.
+- Exact source CI passed 5,866 tests, zero failures and 48 skips across 390 files
+  in 121.70 seconds. All other CI steps passed. Root and focused-test typechecks,
+  architecture, whitespace, privacy and independent source/test static review
+  passed; no local Vitest was launched. The ignored source bundle was rebuilt
+  as 0.0.415-1adbc5. Comment metrics pass; TypeScript function-size and nesting
+  metrics remain unavailable, and no file-size gate is claimed.
+- Scope is the store's done-history receipt only. Running-chain qualification,
+  old queued execution and runner delivery mutations are NOT thereby closed.
+  Other full-feature identity, observation, receipt and activation work remains
+  open. No full-feature checkbox or issue is closed; no real upload, merge,
+  release, deployment, activation or new persistent store occurred.
+
 ## Out of scope
 
 - No production spool=none enablement, disk-watermark product decision, or
