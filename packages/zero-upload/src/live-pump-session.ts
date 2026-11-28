@@ -1,5 +1,5 @@
 import { LivePumpSessionRecovery } from "./live-pump-session-recovery.js";
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, rmSync } from "node:fs";
 import { basename } from "node:path";
 import { noteRecorderProgress } from "@drec/core";
 import { lookupArchive, type StudioVideo } from "./upos-stream.js";
@@ -10,6 +10,32 @@ import { publishLegacyLivePumpPart } from "./live-pump-legacy-publication.js";
 import { resolveInterruptedPublication, type RecoveryResult } from "./live-pump-recovery.js";
 import type { LivePumpSessionOpts, PartSubmitInput, SpoolResubmitResult } from "./live-pump-session-options.js";
 import { LivePumpCheckpoint } from "./live-pump-checkpoint.js";
+
+function sameObservedSource(part: LivePumpState["parts"][number], expected: LivePumpState["parts"][number]): boolean {
+  const actualFp = part.sourceFp;
+  const expectedFp = expected.sourceFp;
+  return isLivePumpPartObserved(part) && isLivePumpPartObserved(expected)
+    && part.index === expected.index && part.stem === expected.stem
+    && part.nativeKey === expected.nativeKey && part.spoolPath === expected.spoolPath
+    && part.bytes === expected.bytes && part.observedAt === expected.observedAt
+    && ((actualFp === undefined && expectedFp === undefined) || (!!actualFp && !!expectedFp
+      && actualFp.size === expectedFp.size && actualFp.mtimeMs === expectedFp.mtimeMs
+      && actualFp.dev === expectedFp.dev && actualFp.ino === expectedFp.ino));
+}
+
+function matchesObservedInput(part: LivePumpState["parts"][number], input: PartSubmitInput): boolean {
+  if (part.nativeKey !== input.stem || part.spoolPath !== input.spoolPath || part.bytes !== input.bytes)
+    return false;
+  if (!part.sourceFp)
+    return true;
+  try {
+    lstatSync(input.spoolPath);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT";
+  }
+  return matchesLivePumpSource(input.spoolPath, part.sourceFp);
+}
+
 /** Stable session interface; remote publication and local checkpoint writes share one owner. */
 export class LivePumpSession {
   private readonly recovery: LivePumpSessionRecovery;
@@ -171,7 +197,10 @@ export class LivePumpSession {
     if (unconfirmed && unconfirmed.index !== input.index) {
       return { ok: false, error: `part ${unconfirmed.index} is not confirmed; refusing to submit part ${input.index}` };
     }
-    const existing = this.state.parts.find(p => p.index === input.index);
+    const matching = this.state.parts.filter(p => p.index === input.index);
+    if (matching.length > 1)
+      return { ok: false, needsManual: true, error: "duplicate local part index; source retained" };
+    const existing = matching[0];
     if (this.state.parts.some(part => part.index !== input.index && part.stem === input.stem && (part.confirmed || part.proof !== undefined)))
       return { ok: false, needsManual: true, error: "native part key is already bound to another local part; source retained" };
     if (this.state.parts.some(isLivePumpPartObserved) && !this.state.bvid && !this.state.aid)
@@ -181,6 +210,10 @@ export class LivePumpSession {
     if (existing && (existing.confirmed || existing.proof === "observed") && !isLivePumpPartObserved(existing))
       return { ok: false, needsManual: true, error: "unqualified prior confirmation cannot authorize resubmission" };
     if (existing && isLivePumpPartObserved(existing)) {
+      if (!matchesObservedInput(existing, input))
+        return { ok: false, needsManual: true, error: "observed part source or native identity differs from the original submission; source retained" };
+      if (!this.observedRepeatCandidate(readLivePumpState(this.checkpoint.statePath), input.index))
+        return { ok: false, needsManual: true, error: "durable observed part conflicts with its original owner; source retained" };
       if (this.o.submitter && existing.nativeKey) {
         try {
           this.o.submitter.observeStreamedPart({
@@ -191,7 +224,9 @@ export class LivePumpSession {
           return { ok: false, error: "cannot restore observed upload checkpoint: " + String((e as Error)?.message ?? e).slice(0, 200) };
         }
       }
-      this.cleanupConfirmed();
+      this.cleanupConfirmed(input.index);
+      if (!this.observedRepeatCandidate(readLivePumpState(this.checkpoint.statePath), input.index) || !matchesObservedInput(existing, input))
+        return { ok: false, needsManual: true, error: "durable observed part changed during checkpoint restoration; source retained" };
       return { ok: true, bvid: this.state.bvid, aid: this.state.aid };
     }
     if (existing?.confirmed)
@@ -487,21 +522,50 @@ export class LivePumpSession {
   async reconcileSeason(fetchImpl?: typeof fetch): Promise<void> {
     await this.season.reconcile(fetchImpl);
   }
-  private cleanupConfirmed(): void {
+  private observedCandidate(durable: LivePumpState | null, index: number): LivePumpState["parts"][number] | undefined {
+    if (this.stateUntrusted || !durable || durable.submissionProofVersion !== this.state.submissionProofVersion
+      || durable.createdAt !== this.state.createdAt || durable.room !== this.state.room
+      || durable.bvid !== this.state.bvid || durable.aid !== this.state.aid
+      || (!durable.bvid && !(Number.isSafeInteger(durable.aid) && durable.aid! > 0))
+      || durable.pending?.partIndex === index || this.state.pending?.partIndex === index)
+      return undefined;
+    const saved = durable.parts.filter(part => part.index === index);
+    const owned = this.state.parts.filter(part => part.index === index);
+    const part = saved[0];
+    const current = owned[0];
+    if (saved.length !== 1 || owned.length !== 1 || !part || !current || !sameObservedSource(part, current))
+      return undefined;
+    return part;
+  }
+  private observedRepeatCandidate(durable: LivePumpState | null, index: number): LivePumpState["parts"][number] | undefined {
+    const part = this.observedCandidate(durable, index);
+    if (!part || !durable || durable.pending || this.state.pending
+      || durable.queueManaged || this.state.queueManaged || durable.deliveryDeferred || this.state.deliveryDeferred
+      || durable.parts.length !== this.state.parts.length
+      || durable.parts.some(row => !this.observedCandidate(durable, row.index)))
+      return undefined;
+    return part;
+  }
+  private cleanupCandidate(durable: LivePumpState | null, index: number): LivePumpState["parts"][number] | undefined {
+    const part = this.observedCandidate(durable, index);
+    const current = this.state.parts.find(row => row.index === index);
+    if (!part || !current || durable?.submissionProofVersion !== 1 || !part.sourceFp
+      || part.sealed === false || current.sealed === false || part.spoolIncomplete || current.spoolIncomplete)
+      return undefined;
+    return part;
+  }
+  private cleanupConfirmed(observedRepeatIndex?: number): void {
     if (this.o.cleanupConfirmedSpool === false || this.stateUntrusted)
       return;
     const durable = readLivePumpState(this.checkpoint.statePath);
-    if (!durable || durable.createdAt !== this.state.createdAt || durable.room !== this.state.room
-      || durable.bvid !== this.state.bvid || durable.aid !== this.state.aid)
-      return;
-    if (!durable.bvid && !(Number.isSafeInteger(durable.aid) && durable.aid! > 0))
+    if (!durable || (observedRepeatIndex !== undefined && !this.observedRepeatCandidate(durable, observedRepeatIndex)))
       return;
     for (const p of durable.parts) {
-      if (!isLivePumpPartObserved(p) || durable.pending?.partIndex === p.index)
+      if (!this.cleanupCandidate(durable, p.index))
         continue;
       if (!existsSync(p.spoolPath))
         continue;
-      if (p.sealed === false || p.spoolIncomplete || !matchesLivePumpSource(p.spoolPath, p.sourceFp)) {
+      if (!matchesLivePumpSource(p.spoolPath, p.sourceFp)) {
         this.log("[live-pump] part " + p.index + " source fingerprint is missing or changed; spool retained");
         continue;
       }
@@ -510,6 +574,12 @@ export class LivePumpSession {
           ref: { targetId: this.o.submitterTargetId ?? "bilibili-upos", id: durable.bvid ?? String(durable.aid) },
           name: p.nativeKey!,
         });
+        const latestState = readLivePumpState(this.checkpoint.statePath);
+        if (observedRepeatIndex !== undefined && !this.observedRepeatCandidate(latestState, observedRepeatIndex))
+          continue;
+        const latest = this.cleanupCandidate(latestState, p.index);
+        if (!latest || !sameObservedSource(latest, p) || !matchesLivePumpSource(p.spoolPath, p.sourceFp))
+          continue;
         rmSync(p.spoolPath, { force: true });
         this.log(`[直播直传] confirmed part ${p.index}, removed spool ${p.spoolPath}`);
       }
