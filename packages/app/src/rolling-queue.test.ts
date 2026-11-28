@@ -345,13 +345,13 @@ describe("rolling-queue store adapters", () => {
 describe("rework findings (PR6 round 1)", () => {
   const meta = { cookies: "c", title: "rendered title", tid: 21, tag: "tag", public: false };
 
-  it("CRITICAL 1: rows carry full biliup metadata and pass upload-part validate", () => {
+  it("CRITICAL 1: rows retain full biliup metadata while the unqualified executor holds them", () => {
     const p = segs(1)[0]!;
     expect(enqueueRollingUploadPart({ file: p, index: 0, orderKey: orderKeyOf(), meta })).toBe("queued");
     const row = openQueue().list({ kind: PART_KINDS.upload })[0]!;
     expect(row.params).toMatchObject({ cookies: "c", title: "rendered title", tid: 21, tag: "tag", public: false });
     const v = makeUploadPartProcessor().validate(row);
-    expect(v).toBeNull();
+    expect(v).toMatch(/qualified per-part observation/);
   });
 
   it("CRITICAL 3: hub-owned segments write only skipped(hub-owned), no upload row", async () => {
@@ -1378,7 +1378,7 @@ describe("rework addendum 9", () => {
     expect(readFileSync(paths[0]!, "utf-8")).toBe("abcdefgh");
   });
 
-  it("A9-5: a bogus params.sidecarIndex is refused by the real processor validate", () => {
+  it("A9-5: producer sidecar metadata cannot bypass the real processor hold", () => {
     const f = segs(1)[0]!;
     expect(enqueueRollingUploadPart({ file: f, index: 0, orderKey: orderKeyOf(), meta })).toBe("queued");
     const s = openQueue();
@@ -1388,8 +1388,8 @@ describe("rework addendum 9", () => {
     } finally { s.close(); }
     expect(typeof params.sidecarIndex).toBe("number");
     const proc = makeUploadPartProcessor();
-    expect(proc.validate(jobFrom(f, { ...params, sidecarIndex: -1 }))).toMatch(/sidecarIndex/);
-    expect(proc.validate(jobFrom(f, params))).toBeNull();
+    expect(proc.validate(jobFrom(f, { ...params, sidecarIndex: -1 }))).toMatch(/qualified per-part observation/);
+    expect(proc.validate(jobFrom(f, params))).toMatch(/qualified per-part observation/);
   });
 });
 

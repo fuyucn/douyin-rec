@@ -623,7 +623,6 @@ export class ProcRunner {
     const { store, owner } = this.o;
     const ctx = this.ctxFor(job, ac);
     try {
-      if (job.kind === PART_KINDS.upload) this.inheritPartBv(job);
       const bad = proc.validate(job);
       if (bad !== null) {
         store.finish(job.jobId, owner, { state: "failed", error: `validate: ${bad}` });
@@ -631,6 +630,7 @@ export class ProcRunner {
         this.o.alert(job.owner.taskId, `${job.kind} 任务被拒: ${bad}`);
         return;
       }
+      if (job.kind === PART_KINDS.upload) this.inheritPartBv(job);
       const res = await proc.run(job, ctx);
       if (f.reason === "fenced") return; // 已失租:行不归我们,不写表
       if (res.bv) store.setBv(job.jobId, res.bv);
