@@ -66,7 +66,7 @@ export class LivePumpStartup {
   }> | undefined> {
     this.events.phase("finalizing");
     try {
-      const recovered = await session.recover();
+      const recovered = await session.recover(this.o.signal);
       if (!recovered.ok) {
         this.events.log(recovered.archiveExists ? "[直播直传] 稿件已存在但状态不确定,禁止新建稿件: " + recovered.reason : "[直播直传] 恢复失败,停止以避免重复建稿: " + recovered.reason);
         return { fail: this.result(session, {
@@ -152,7 +152,7 @@ export class LivePumpStartup {
     let pendingNeedsManual = false;
     if (session.hasUnconfirmed) {
       try {
-        const recovered = await session.recover();
+        const recovered = await session.recover(this.o.signal);
         if (!recovered.ok) {
           this.events.log(`[直播直传] ⚠️ 待决提交意图无法消歧(继续录制,该分 P 暂不入队): ${recovered.reason}`);
           pendingNeedsManual = recovered.needsManual === true;

@@ -15,6 +15,7 @@ export type RecoveryOptions = {
   archive: ArchiveIdentity;
   cookiesPath: string;
   fetchImpl?: typeof fetch;
+  signal?: AbortSignal;
 };
 
 export type RecoveryOutcome =
@@ -31,6 +32,8 @@ function matchesAcceptedArchive(pending: PendingPublication, archive: ArchiveIde
 
 /** Query only: the caller retains every pending row, durable write and cleanup decision. */
 export async function resolveInterruptedPublication(o: RecoveryOptions): Promise<RecoveryOutcome> {
+  if (o.signal?.aborted)
+    return { kind: "blocked", result: { ok: false, reason: "observation cancelled; source retained" } };
   const identity = o.archive;
   if (!matchesAcceptedArchive(o.pending, identity)) {
     return { kind: "blocked", result: { ok: false, needsManual: true,
@@ -48,7 +51,9 @@ export async function resolveInterruptedPublication(o: RecoveryOptions): Promise
       cookiesPath: o.cookiesPath,
       ...(identity.bvid ? { bvid: identity.bvid } : { aid: identity.aid }),
       fetchImpl: o.fetchImpl ?? fetch,
+      signal: o.signal,
     });
+    o.signal?.throwIfAborted();
   } catch (e) {
     return { kind: "blocked", result: { ok: false,
       reason: "cannot read archive during recovery: " + String((e as Error)?.message ?? e).slice(0, 200) } };
@@ -72,7 +77,8 @@ export async function resolveInterruptedPublication(o: RecoveryOptions): Promise
 async function resolveCreatedPublication(o: RecoveryOptions, title: string): Promise<RecoveryOutcome> {
   let found;
   try {
-    found = await findArchiveByTitle({ cookiesPath: o.cookiesPath, title, fetchImpl: o.fetchImpl ?? fetch });
+    found = await findArchiveByTitle({ cookiesPath: o.cookiesPath, title, fetchImpl: o.fetchImpl ?? fetch, signal: o.signal });
+    o.signal?.throwIfAborted();
   } catch (e) {
     return { kind: "blocked", result: { ok: false,
       reason: "cannot search archive during recovery: " + String((e as Error)?.message ?? e).slice(0, 200) } };

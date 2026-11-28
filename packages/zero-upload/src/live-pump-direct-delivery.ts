@@ -142,7 +142,7 @@ export class DirectPartDelivery {
     for (;;) {
       if (this.ctx.ac.signal.aborted)
         return { ok: false, error: "stopped" };
-      const recovered = await this.owner.session.recover().catch((error: unknown) => ({ ok: false, reason: String((error as Error)?.message ?? error).slice(0, 200) }));
+      const recovered = await this.owner.session.recover(this.ctx.ac.signal).catch((error: unknown) => ({ ok: false, reason: String((error as Error)?.message ?? error).slice(0, 200) }));
       if (!recovered.ok)
         lastError = recovered.reason ?? "状态恢复失败";
       else {
@@ -238,7 +238,7 @@ export class DirectPartDelivery {
       });
     }
     try {
-      const rec = await this.owner.session.recover();
+      const rec = await this.owner.session.recover(this.ctx.ac.signal);
       if (!rec.ok)
         this.owner.events.log(`[直播直传] ⚠️ 提交意图无法消歧(该分 P 收播后由队列补传或下次运行消歧): ${rec.reason}`);
     }

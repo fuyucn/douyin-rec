@@ -54,7 +54,7 @@ export class LivePumpSessionRecovery {
     if (!target)
       return { ok: true, bvid: this.checkpoint.state.bvid, aid: this.checkpoint.state.aid };
     if (target.proof === "accepted" || target.confirmed) {
-      const result = await this.recover();
+      const result = await this.recover(signal);
       return { ok: result.ok, bvid: this.checkpoint.state.bvid, aid: this.checkpoint.state.aid,
         ...(result.ok ? {} : { error: result.reason ?? "accepted part requires native observation" }) };
     }
@@ -147,7 +147,9 @@ export class LivePumpSessionRecovery {
     catch {
     }
   }
-  async recover(): Promise<RecoveryResult> {
+  async recover(signal?: AbortSignal): Promise<RecoveryResult> {
+    if (signal?.aborted)
+      return { ok: false, reason: "observation cancelled; source retained" };
     if (this.checkpoint.stateUntrusted)
       return { ok: false, needsManual: true, reason: "state sidecar is untrusted; source retained" };
     if (!this.checkpoint.state.pending) {
@@ -189,12 +191,16 @@ export class LivePumpSessionRecovery {
       return { ok: true };
     }
     const owner = this.checkpoint.capturePendingOwner();
+    const canCommitObservation = this.checkpoint.observation.captureCommitGuard(signal);
     const resolution = await this.checkpoint.observation.resolve({
       pending: p,
       cookiesPath: this.o.cookiesPath,
       fetchImpl: this.o.fetchImpl,
+      signal,
       archive: { title: this.checkpoint.state.title, bvid: this.checkpoint.state.bvid, aid: this.checkpoint.state.aid },
     });
+    if (!canCommitObservation())
+      return { ok: false, reason: "observation cancelled or paused; source retained" };
     if (!this.checkpoint.canCommitPendingRecovery(owner))
       return { ok: false, needsManual: true, reason: "pending recovery owner or durable state changed; source retained" };
     if (resolution.kind === "blocked")

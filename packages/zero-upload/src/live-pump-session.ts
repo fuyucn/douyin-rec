@@ -290,12 +290,21 @@ export class LivePumpSession {
     }
     return this.recordConfirmed(input, existing, pending.kind, result.bvid, result.aid);
   }
-  private recordConfirmed(input: PartSubmitInput, existing: LivePumpState["parts"][number] | undefined, kind: "create" | "append", bvid?: string, aid?: number): {
+  private recordConfirmed(input: PartSubmitInput, existing: LivePumpState["parts"][number] | undefined, kind: "create" | "append", bvid?: string, aid?: number, canCommit?: () => boolean): {
     ok: boolean;
     bvid?: string;
     aid?: number;
     error?: string;
   } {
+    if (kind === "create" && this.o.seasonSectionId) {
+      try {
+        this.o.reporter?.event({ at: Date.now(), kind: "season_pending", part: input.index });
+      }
+      catch {
+      }
+    }
+    if (canCommit && !canCommit())
+      return { ok: false, error: "observation cancelled or owner changed before confirmation; source retained" };
     const prior = this.state;
     this.state = {
       ...this.state,
@@ -334,13 +343,6 @@ export class LivePumpSession {
       pending: undefined,
       observation: undefined,
     };
-    if (kind === "create" && this.o.seasonSectionId) {
-      try {
-        this.o.reporter?.event({ at: Date.now(), kind: "season_pending", part: input.index });
-      }
-      catch {
-      }
-    }
     try {
       this.persist();
     }
@@ -497,12 +499,16 @@ export class LivePumpSession {
     catch (error) { return { ok: false, needsManual: true, error: "cannot schedule accepted observation: " + String(error).slice(0, 200) }; }
     if (signal?.aborted) return { ok: false, needsManual: true, error: "accepted upload awaits observation; source retained" };
     const owner = this.checkpoint.capturePendingOwner();
+    const canCommitObservation = this.checkpoint.observation.captureCommitGuard(signal);
     const resolution = await this.checkpoint.observation.resolve({
       pending: this.state.pending!,
       cookiesPath: this.o.cookiesPath,
       fetchImpl: this.o.fetchImpl,
+      signal,
       archive: { title: this.state.title, bvid: this.state.bvid, aid: this.state.aid },
     });
+    if (!canCommitObservation())
+      return { ok: false, needsManual: true, error: "accepted observation cancelled or paused; source retained" };
     if (!this.checkpoint.canCommitPendingRecovery(owner)) {
       return { ok: false, needsManual: true, error: "accepted observation owner or durable state changed; source retained" };
     }
@@ -522,6 +528,7 @@ export class LivePumpSession {
       kind,
       resolution.bvid ?? bvid ?? this.state.bvid,
       resolution.aid ?? aid ?? this.state.aid,
+      () => canCommitObservation() && this.checkpoint.canCommitPendingRecovery(owner),
     );
   }
   drainSeason(): Promise<void> {
@@ -620,7 +627,7 @@ export class LivePumpSession {
   resubmitUnconfirmedPart(signal?: AbortSignal): Promise<SpoolResubmitResult> {
     return this.recovery.resubmitUnconfirmedPart(signal);
   }
-  recover(): Promise<RecoveryResult> {
-    return this.recovery.recover();
+  recover(signal?: AbortSignal): Promise<RecoveryResult> {
+    return this.recovery.recover(signal);
   }
 }

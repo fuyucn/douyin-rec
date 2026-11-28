@@ -48,6 +48,7 @@ export class LivePumpObservation {
   private pauseVersion = 0;
   private chargedAt = 0;
   private lastRecord: LivePumpObservationState | undefined;
+  private readonly inFlight = new Set<AbortController>();
   private readonly now: () => number;
   private readonly activeNow: () => number;
   constructor(
@@ -101,22 +102,33 @@ export class LivePumpObservation {
       nextAt: now, activeDeadlineAt: now + this.policy.maxActiveMs, exhausted: false };
   }
   async resolve(options: RecoveryOptions): Promise<RecoveryOutcome> {
-    if (this.checkpoint.state.observation === undefined && this.policy === undefined
-      && (!this.lastRecord || this.lastRecord.ownerKey !== this.ownerKey()))
-      return resolveInterruptedPublication(options);
-    if (this.busy) return blocked("observation is already in flight; source retained");
-    this.busy = true;
+    if (options.signal?.aborted) return blocked("observation cancelled; source retained");
+    const budgeted = this.checkpoint.state.observation !== undefined || this.policy !== undefined
+      || this.lastRecord?.ownerKey === this.ownerKey();
+    if (budgeted && this.busy) return blocked("observation is already in flight; source retained");
+    if (budgeted) this.busy = true;
+    const controller = new AbortController();
+    const signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
+    this.inFlight.add(controller);
     const owner = this.checkpoint.capturePendingOwner();
     try {
+      if (!budgeted) return await this.readRound({ ...options, signal });
       if (!this.checkpoint.canCommitPendingRecovery(owner))
         return blocked("observation owner or durable state changed; source retained");
       const record = this.prepare()!;
       if (record.exhausted) return blocked("observation budget exhausted; source retained");
       if (this.time() < record.nextAt) return blocked("observation is not due; source retained");
-      return await this.readRound(options, { owner, record, pauseVersion: this.pauseVersion });
+      return await this.readRound({ ...options, signal }, { owner, record, pauseVersion: this.pauseVersion });
     } catch (error) {
       return blocked("observation held: " + String((error as Error)?.message ?? error).slice(0, 200));
-    } finally { this.busy = false; }
+    } finally {
+      this.inFlight.delete(controller);
+      if (budgeted) this.busy = false;
+    }
+  }
+  captureCommitGuard(signal?: AbortSignal): () => boolean {
+    const version = this.pauseVersion;
+    return () => version === this.pauseVersion && !signal?.aborted;
   }
   prepare(): LivePumpObservationState | undefined {
     if (this.checkpoint.state.observation === undefined && this.policy === undefined
@@ -159,22 +171,31 @@ export class LivePumpObservation {
     const delay = charged.policy.delaysMs[Math.min(attempts - 1, charged.policy.delaysMs.length - 1)]!;
     round.record = this.persist({ ...charged, attempts, nextAt: Math.max(charged.nextAt, this.time() + delay) });
   }
-  private async readRound(options: RecoveryOptions, round: ObservationRound): Promise<RecoveryOutcome> {
+  private async readRound(options: RecoveryOptions, round?: ObservationRound): Promise<RecoveryOutcome> {
     const fetchImpl: typeof fetch = async (input, init) => {
       if ((init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase() !== "GET")
         throw new Error("observation permits read-only requests");
-      this.prepareRead(round);
-      const response = await (options.fetchImpl ?? fetch)(input, init);
-      this.assertRound(round);
+      const signals = [options.signal, init?.signal, input instanceof Request ? input.signal : undefined]
+        .filter((signal): signal is AbortSignal => !!signal);
+      const signal = AbortSignal.any(signals);
+      signal.throwIfAborted();
+      if (round) this.prepareRead(round);
+      const response = await (options.fetchImpl ?? fetch)(input, { ...init, signal });
+      signal.throwIfAborted();
+      if (round) this.assertRound(round);
       return response;
     };
     const result = await resolveInterruptedPublication({ ...options, fetchImpl });
-    this.assertRound(round);
-    round.record = this.persist(this.charge(round.record));
+    options.signal?.throwIfAborted();
+    if (round) {
+      this.assertRound(round);
+      round.record = this.persist(this.charge(round.record));
+    }
     return result;
   }
   pause(): void {
     this.pauseVersion += 1;
+    for (const controller of this.inFlight) controller.abort();
     try {
       if (this.activeOwner !== undefined && this.activeOwner === this.ownerKey()) {
         if (!this.checkpoint.isDurableStateCurrent())
