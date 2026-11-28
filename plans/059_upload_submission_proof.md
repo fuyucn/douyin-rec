@@ -931,6 +931,53 @@ runs no tests and changes no runtime files.
   issue is closed; no real upload, merge, release, deployment, activation or new
   persistent store occurred.
 
+### 2026-11-28: direct repeat and cleanup owner/source binding
+
+- Initial a98dbc23 and corrected 14f1fd9a are committed, pushed and remote-
+  verified; the final runtime version is 0.0.420. An observed local index cannot
+  borrow a different native stem, source path or hard-link alias, byte count or
+  existing-file fingerprint. Duplicate local indexes fail closed. Exact repeats
+  after real source removal remain idempotent; lstat distinguishes a missing
+  file from a dangling final symlink or an uninspectable/non-file replacement.
+- Repeat restoration requires matching owner/durable archive/session/version
+  and the complete observed part inventory, with no pending or ownership hold.
+  Read-only failure, extra or changed rows and another part's pending evidence
+  refuse success before observer restoration. Self-review and independent review
+  found that merely skipping cleanup still returned success and let a later
+  whole-memory write erase the conflict. Checks now run before and after
+  restoration and at cleanup entry plus after each observer, before unlink.
+- Cleanup independently matches each unique durable row to its current owner,
+  including observed/native/source identity, byte count, proof timestamp and all
+  fingerprint fields; sealed/completeness and actual-file checks remain. Repeat
+  callbacks cannot substitute a row/source or introduce held inventory and then
+  remove the source. Ordinary publication/recovery cleanup retains its separate
+  eligibility to clean an earlier observed part while another part is pending.
+- The initial full CI for a98dbc23 failed with 5,999 passes, five failures and
+  48 skips across 390 files in 131.64 seconds. All 108 new scenarios passed; the
+  five existing positive recovery tests exposed a real source regression that
+  static review missed. A newly mandatory optional top-level version check
+  rejected already source-bound native observations in supported older states.
+  The fix removes only that new requirement, not version consistency or row
+  proof. No version is fabricated, raw confirmed remains insufficient, and
+  missing historical fingerprints never gain cleanup authority. All five
+  original positives and all existing test bodies remain unchanged.
+- Exact final 14f1fd9a full CI passed 6,004 tests, zero failures and 48 skips
+  across 390 files in 97.79 seconds; every CI step passed, including root/web
+  types, bundle, CSS and Chromium browser regression. Both independent static
+  review axes support the bounded corrected slice. Root/expanded-test types,
+  architecture, whitespace, privacy and bundle passed locally. The ignored exact
+  bundle is 0.0.420-5d5444. No local Vitest, new skip or timeout was introduced;
+  TypeScript function-size/nesting metrics remain unmeasured. The initial failed
+  run remains failed and is not substituted for final-candidate evidence.
+- This is not full target/account/order/generation/owner binding, a content hash
+  or an atomic/global concurrent-write fence. Remaining recovery/extension and
+  whole-order qualification, shared-wrapper replay, durable NONBLOCKING
+  observation, typed master receipts, mixed-version and activation work remain.
+  The shared-wrapper/master seam must reuse unmerged PR #754's journal, without
+  changing #752 retry policy. Budget and activation decisions are not implicit
+  defaults. No feature checkbox or issue is closed; no real upload, merge,
+  release, deployment, activation or new persistent store occurred.
+
 ## Out of scope
 
 - No production spool=none enablement, disk-watermark product decision, or

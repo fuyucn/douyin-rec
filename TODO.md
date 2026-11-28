@@ -15,23 +15,27 @@
 
 ## 进行中
 
-T-251 latest validated checkpoint: 979edc92 is pushed, version 0.0.418.
-Queued upload results cannot infer completion or cleanup from ordinary ACKs,
-archive references, fingerprints or byte samples. Preserve archive facts and
-sources in an uncertain hold and block same-order successors. Running/historical
-completion receipts refuse cleanup chaining. Orphan recover cannot authorize
-done/replay; post-ACK checkpoint errors may repair evidence only, never retry POST.
-Prior v417 rolling accepted/intent and safe capture-merge protections remain.
-Exact CI passed 5,896 tests, 0 failed and 48 skipped across 390 files in 96.38s;
-all other CI gates passed. Two P1 review findings, orphan recovery and ACK-write
-retry bypasses, were fixed; both review axes passed on the exact final candidate.
+T-251 latest validated checkpoint: 14f1fd9a is pushed, version 0.0.420.
+Direct observed repeats require original native/source identity and consistent
+owner/durable part inventory. Conflicting or duplicate rows, pending evidence,
+held ownership and source replacements cannot authorize observer restoration or
+success. Recheck repeat inventory and source fingerprints after callbacks before
+unlink; distinguish true missing files from dangling symlinks. Ordinary/recovery
+cleanup retains its separate prior-observed-part eligibility. This is local
+binding containment, not full identity or a global concurrent-write fence.
+Exact final CI passed 6,004 tests, 0 failed and 48 skipped across 390 files in
+97.79s; every other CI step passed. All 108 additive scenarios and five original
+recovery positives pass unchanged. Initial a98dbc23 CI failed 5,999/5/48: a new
+mandatory optional-version check broke those positives. Only that check was
+removed; version consistency, native/source proof and missing-fingerprint holds
+remain. Both static review axes support the bounded corrected slice.
 Root/expanded-test types, architecture, bundle, privacy and whitespace passed;
-no local Vitest was launched. Earlier failed runs remain failed. Shared-wrapper
-replay, remaining whole-order/extension qualification, full identity, durable
-nonblocking observation, typed master receipts and compatibility/activation remain
-incomplete. The master seam depends on the unmerged PR #754 journal.
-No feature checkbox or issue is closed.
-This is development progress only, not completion, release or deployment.
+no local Vitest or new skip/timeout was introduced. Prior queued/rolling safety
+gates remain. Shared-wrapper replay, remaining whole-order/extension qualification,
+full identity, durable NONBLOCKING observation, typed master receipts and
+compatibility/activation remain incomplete. The master seam depends on the
+unmerged PR #754 journal; observation-budget/activation decisions are not defaults.
+No feature checkbox or issue is closed. This is not release or deployment.
 
 - [~] **T-251 提交证据与逐P清理安全闸（issue [#755](https://github.com/fuyucn/douyin-rec/issues/755)，plan [059](plans/059_upload_submission_proof.md)，2026-11-27）** — **做什么**:禁止 rolling/直播直传/恢复路径用数量、空查询或普通 ACK 推断未提交或本P已完成；持久区分 accepted 与 observed，只有同稿同P正向证据才能清理源文件。**为什么**:响应丢失、读回延迟或其他P先到达时，旧路径可能重复投稿或删除仍需恢复的源。**验收**:未知不重发、不清 intent、不假确认；accepted 跨重启保留且不重发；无稳定P身份的旧 target 保源待核验；所有 cleanup 入口检查同一 proof；新增四路故障回归并通过全量门禁。**不做**:不新增数据库/队列/跨机租约，不改 #752 已批准的明确限流回队，不做直播磁盘产品决策或强制停止协议。
 
