@@ -53,6 +53,19 @@ case "$ARCHES" in all|amd64|arm64) ;; *) echo "--arch 只支持 all|amd64|arm64"
 [ -f "$WEB_DIST/index.html" ] || { echo "找不到前端: $WEB_DIST；先构建 packages/web" >&2; exit 1; }
 [ -f "$HUB_CONFIG" ] || { echo "找不到 hub 配置模板: $HUB_CONFIG" >&2; exit 1; }
 command -v tar >/dev/null 2>&1 || { echo "缺少 tar" >&2; exit 1; }
+PROOF_CAPABILITIES="$(node -e '
+  const fs = require("node:fs");
+  const value = JSON.parse(fs.readFileSync(process.argv[1], "utf8")).proofCompatibility;
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Missing proof capabilities");
+  console.log(JSON.stringify(value));
+' "$ROOT/scripts/proof-reader-capabilities.json")"
+PROOF_SCANNER="$ROOT/scripts/proof-compatibility.mjs"
+node --check "$PROOF_SCANNER"
+PROOF_SCANNER_SHA256="$(node -e '
+  const fs = require("node:fs");
+  const crypto = require("node:crypto");
+  console.log(crypto.createHash("sha256").update(fs.readFileSync(process.argv[1])).digest("hex"));
+' "$PROOF_SCANNER")"
 
 download() {
   local url="$1" dst="$2"
@@ -91,15 +104,22 @@ build_one() {
   mkdir -p \
     "$stage/packages/base/dist" \
     "$stage/packages/base/bin" \
+    "$stage/packages/base/scripts" \
     "$stage/packages/web/dist" \
     "$stage/packages/hub/config"
   cp "$BUNDLE" "$stage/packages/base/dist/douyin-rec.mjs"
+  cp "$PROOF_SCANNER" "$stage/packages/base/scripts/proof-compatibility.mjs"
+  [ "$(sha256 "$stage/packages/base/scripts/proof-compatibility.mjs")" = "$PROOF_SCANNER_SHA256" ] || {
+    echo "Proof scanner changed during packaging" >&2; exit 1;
+  }
   cp -R "$WEB_DIST"/. "$stage/packages/web/dist/"
   cp "$HUB_CONFIG" "$stage/packages/hub/config/hub.config.example.json"
   printf '%s\n' "$VERSION" >"$stage/VERSION"
   cat >"$stage/manifest.json" <<EOF
 {
   "version": "$VERSION",
+  "proofCompatibility": $PROOF_CAPABILITIES,
+  "proofScanner": { "schema": 1, "path": "packages/base/scripts/proof-compatibility.mjs", "sha256": "$PROOF_SCANNER_SHA256" },
   "packages": {
     "base": { "required": true },
     "web": { "requires": ["base"] },
