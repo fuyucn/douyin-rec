@@ -153,6 +153,8 @@ export class LivePumpSessionRecovery {
     if (!this.checkpoint.state.pending) {
       const accepted = this.checkpoint.state.parts.find(part => part.proof === "accepted");
       if (accepted) {
+        if (!this.checkpoint.isDurableStateCurrent())
+          return { ok: false, needsManual: true, reason: "accepted recovery owner or durable state changed; source retained" };
         if (!accepted.nativeKey || accepted.nativeKey !== accepted.stem)
           return { ok: false, needsManual: true, reason: "accepted part has no bound native key; source retained" };
         this.checkpoint.state = { ...this.checkpoint.state, pending: {
@@ -184,12 +186,15 @@ export class LivePumpSessionRecovery {
         return { ok: false, needsManual: true, reason: "legacy confirmation is not native part proof; source retained" };
       return { ok: true };
     }
+    const owner = this.checkpoint.capturePendingOwner();
     const resolution = await resolveInterruptedPublication({
       pending: p,
       cookiesPath: this.o.cookiesPath,
       fetchImpl: this.o.fetchImpl,
       archive: { title: this.checkpoint.state.title, bvid: this.checkpoint.state.bvid, aid: this.checkpoint.state.aid },
     });
+    if (!this.checkpoint.canCommitPendingRecovery(owner))
+      return { ok: false, needsManual: true, reason: "pending recovery owner or durable state changed; source retained" };
     if (resolution.kind === "blocked")
       return resolution.result;
     if (resolution.kind === "existing" && this.checkpoint.state.aid !== undefined && resolution.aid !== this.checkpoint.state.aid) {

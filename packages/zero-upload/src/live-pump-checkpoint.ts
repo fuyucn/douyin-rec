@@ -1,14 +1,31 @@
 import { mkdirSync, statSync } from "node:fs";
 import { basename } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { hasUnobservedLivePumpWork, isLivePumpPartObserved, livePumpStatePath, readLivePumpState, writeLivePumpState, type LivePumpState } from "./live-pump-state.js";
 import { markActivity, rolloverStaleState } from "./live-pump-spool-policy.js";
 import type { LivePumpSessionOpts } from "./live-pump-session-options.js";
+
+type PendingRecoveryOwner = Pick<LivePumpState,
+  "schemaVersion" | "submissionProofVersion" | "room" | "createdAt" | "bvid" | "aid" | "pending" | "queueManaged"
+> & { title?: string; partRows: LivePumpState["parts"] };
+
+function pendingRecoveryOwner(state: LivePumpState): PendingRecoveryOwner {
+  return JSON.parse(JSON.stringify({
+    schemaVersion: state.schemaVersion, submissionProofVersion: state.submissionProofVersion,
+    room: state.room, createdAt: state.createdAt, bvid: state.bvid, aid: state.aid,
+    pending: state.pending, queueManaged: state.queueManaged,
+    title: !state.bvid && !state.aid ? state.title : undefined,
+    partRows: state.parts.filter(part => part.index === state.pending?.partIndex),
+  })) as PendingRecoveryOwner;
+}
+
 /** Sole local writer: staged publication changes persist before any irreversible request. */
 export class LivePumpCheckpoint {
   readonly statePath: string;
   state: LivePumpState;
   private readonly log: (msg: string) => void;
   stateUntrusted = false;
+  private recoveryWriteHeld = false;
   private readonly resumed: boolean;
   private lastActivityMarkMs = 0;
   constructor(private readonly o: LivePumpSessionOpts) {
@@ -84,6 +101,34 @@ export class LivePumpCheckpoint {
   }
   snapshot(): LivePumpState {
     return JSON.parse(JSON.stringify(this.state)) as LivePumpState;
+  }
+  capturePendingOwner(): PendingRecoveryOwner {
+    return pendingRecoveryOwner(this.state);
+  }
+  isDurableStateCurrent(durable = readLivePumpState(this.statePath)): boolean {
+    if (this.stateUntrusted)
+      return false;
+    const current = !!durable
+      && isDeepStrictEqual(
+        { ...durable, updatedAt: 0, seasonState: undefined },
+        { ...this.snapshot(), updatedAt: 0, seasonState: undefined },
+      );
+    if (!current) {
+      this.stateUntrusted = true;
+      this.recoveryWriteHeld = true;
+    }
+    return current;
+  }
+  canCommitPendingRecovery(expected: PendingRecoveryOwner): boolean {
+    try {
+      const durable = readLivePumpState(this.statePath);
+      if (!this.isDurableStateCurrent(durable) || !expected.pending)
+        return false;
+      return isDeepStrictEqual(pendingRecoveryOwner(this.state), expected)
+        && isDeepStrictEqual(pendingRecoveryOwner(durable!), expected);
+    } catch {
+      return false;
+    }
   }
   lowestUnconfirmed(): LivePumpState["parts"][number] | undefined {
     let best: LivePumpState["parts"][number] | undefined;
@@ -217,6 +262,8 @@ export class LivePumpCheckpoint {
   persist(opts?: {
     seasonOnly?: boolean;
   }): void {
+    if (this.recoveryWriteHeld)
+      throw new Error("recovery lost durable state ownership; restart required before checkpoint writes");
     try {
       writeLivePumpState(this.statePath, this.state);
     }

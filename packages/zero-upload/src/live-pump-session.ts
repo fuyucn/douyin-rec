@@ -489,12 +489,16 @@ export class LivePumpSession {
       return { ok: false, error: "cannot persist accepted upload: " + String((e as Error)?.message ?? e).slice(0, 200) };
     }
     if (signal?.aborted) return { ok: false, needsManual: true, error: "accepted upload awaits observation; source retained" };
+    const owner = this.checkpoint.capturePendingOwner();
     const resolution = await resolveInterruptedPublication({
       pending: this.state.pending!,
       cookiesPath: this.o.cookiesPath,
       fetchImpl: this.o.fetchImpl,
       archive: { title: this.state.title, bvid: this.state.bvid, aid: this.state.aid },
     });
+    if (!this.checkpoint.canCommitPendingRecovery(owner)) {
+      return { ok: false, needsManual: true, error: "accepted observation owner or durable state changed; source retained" };
+    }
     if (resolution.kind === "blocked") {
       return { ok: false, needsManual: true, error: resolution.result.reason ?? "accepted part is not yet positively observed; source retained" };
     }
