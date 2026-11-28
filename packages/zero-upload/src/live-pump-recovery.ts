@@ -9,7 +9,7 @@ export interface RecoveryResult {
 }
 
 type ArchiveIdentity = Readonly<Pick<LivePumpState, "title" | "bvid" | "aid">>;
-type PendingPublication = Readonly<Pick<NonNullable<LivePumpState["pending"]>, "kind" | "stem">>;
+type PendingPublication = Readonly<Pick<NonNullable<LivePumpState["pending"]>, "kind" | "stem" | "acceptedBvid" | "acceptedAid">>;
 type RecoveryOptions = {
   pending: PendingPublication;
   archive: ArchiveIdentity;
@@ -22,9 +22,20 @@ type RecoveryOutcome =
   | { kind: "existing"; bvid?: string; aid: number }
   | { kind: "blocked"; result: RecoveryResult };
 
+function matchesAcceptedArchive(pending: PendingPublication, archive: ArchiveIdentity): boolean {
+  return (pending.acceptedBvid === undefined || (typeof pending.acceptedBvid === "string"
+    && pending.acceptedBvid.trim().length > 0 && pending.acceptedBvid === archive.bvid))
+    && (pending.acceptedAid === undefined || (Number.isSafeInteger(pending.acceptedAid)
+      && pending.acceptedAid > 0 && pending.acceptedAid === archive.aid));
+}
+
 /** Query only: the caller retains every pending row, durable write and cleanup decision. */
 export async function resolveInterruptedPublication(o: RecoveryOptions): Promise<RecoveryOutcome> {
   const identity = o.archive;
+  if (!matchesAcceptedArchive(o.pending, identity)) {
+    return { kind: "blocked", result: { ok: false, needsManual: true,
+      reason: "accepted archive binding mismatch during recovery; source retained" } };
+  }
   if (o.pending.kind === "create" && !identity.bvid && !identity.aid) {
     return resolveCreatedPublication(o, identity.title);
   }
