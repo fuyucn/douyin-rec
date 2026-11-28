@@ -1,6 +1,7 @@
 import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
 
 const FAMILIES = ['live-pump', 'live-ack-history', 'rolling', 'proc-queue', 'master-journal'];
@@ -52,20 +53,32 @@ function json(path) {
 
 function candidateFamilies(candidate) {
   const capability = candidate?.proofCompatibility;
-  if (!object(capability) || capability.schema !== 1 || !object(capability.families)) unknown('unknown-candidate');
+  if (!object(capability) || ![1, 2].includes(capability.schema) || !object(capability.families)
+    || (capability.schema === 2 && Object.keys(capability.families).length === 0)) unknown('unknown-candidate');
   for (const [family, value] of Object.entries(capability.families)) {
     if (!FAMILIES.includes(family) || !object(value) || !Array.isArray(value.schemas)
       || value.schemas.length === 0 || value.schemas.some(schema => !Number.isSafeInteger(schema) || schema < 1)
       || value.retain !== true || value.noReplay !== true
-      || !['proof-required', 'reject-protected'].includes(value.cleanup)) unknown('unknown-candidate');
+      || !['proof-required', 'reject-protected'].includes(value.cleanup)
+      || ((value.qualifier !== undefined || capability.schema === 2) && (capability.schema !== 2 || family !== 'live-pump'
+        || value.qualifier !== 'account-bound-only' || value.cleanup !== 'proof-required'))) unknown('unknown-candidate');
   }
   return capability.families;
 }
 
-function addRecord(context, family, schema) {
+function accountBound(value) {
+  const account = value?.submissionAccount;
+  return value?.submissionProofVersion === 1 && object(account)
+    && account.targetId === 'bilibili-upos' && /^[a-f0-9]{64}$/.test(account.accountHash)
+    && value.parts.every(part => isDeepStrictEqual(part.submissionAccount, account))
+    && (value.pending === undefined || isDeepStrictEqual(value.pending.submissionAccount, account));
+}
+
+function addRecord(context, family, schema, value) {
   context.counts[family] = (context.counts[family] ?? 0) + 1;
   const support = context.families[family];
-  if (!support?.schemas.includes(schema)) context.blocked = true;
+  if (!support?.schemas.includes(schema)
+    || (support.qualifier === 'account-bound-only' && !accountBound(value))) context.blocked = true;
 }
 
 function addRoot(context, path, optional = false) {
@@ -231,7 +244,7 @@ function scanSidecar(context, path, name) {
       addRoot(context, dirname(absolute(segment.path)));
     }
   }
-  addRecord(context, live ? 'live-pump' : 'rolling', schema);
+  addRecord(context, live ? 'live-pump' : 'rolling', schema, value);
 }
 
 function walk(context, path, options) {

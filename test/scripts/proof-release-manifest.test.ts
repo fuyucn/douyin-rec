@@ -12,6 +12,10 @@ import { afterEach, describe, expect, it } from "vitest";
 const SCRIPT = fileURLToPath(new URL("../../scripts/build-worker-release.sh", import.meta.url));
 const CAPABILITIES = fileURLToPath(new URL("../../scripts/proof-reader-capabilities.json", import.meta.url));
 const SCANNER = fileURLToPath(new URL("../../scripts/proof-compatibility.mjs", import.meta.url));
+const QUALIFIED_FAMILIES = {
+  "live-pump": { schemas: [1], retain: true, noReplay: true,
+    cleanup: "proof-required", qualifier: "account-bound-only" },
+};
 const roots: string[] = [];
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
@@ -87,15 +91,15 @@ describe("worker release proof-reader manifest", () => {
     const expected = JSON.parse(readFileSync(CAPABILITIES, "utf8")).proofCompatibility;
     const scanner = readFileSync(SCANNER);
     const scannerDigest = createHash("sha256").update(scanner).digest("hex");
-    expect(expected).toEqual({ schema: 1, families: {} });
+    expect(expected).toEqual({ schema: 2, families: QUALIFIED_FAMILIES });
     const result = build(f, SCRIPT, arch, version);
     expect(result.status, result.stdout + result.stderr).toBe(0);
     const archive = join(f.output, "douyin-rec-worker-linux-" + arch + ".tar.gz");
     const manifest = JSON.parse(entry(archive, "manifest.json").toString("utf8"));
     expect(manifest.version).toBe(version);
     expect(manifest.proofCompatibility).toEqual(expected);
-    expect(manifest.proofCompatibility.schema).toBe(1);
-    expect(manifest.proofCompatibility.families).toEqual({});
+    expect(manifest.proofCompatibility.schema).toBe(2);
+    expect(manifest.proofCompatibility.families).toEqual(QUALIFIED_FAMILIES);
     expect(manifest.proofScanner).toEqual({
       schema: 1, path: "packages/base/scripts/proof-compatibility.mjs", sha256: scannerDigest,
     });

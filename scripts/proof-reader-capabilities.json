@@ -1,6 +1,14 @@
 {
   "proofCompatibility": {
-    "schema": 1,
-    "families": {}
+    "schema": 2,
+    "families": {
+      "live-pump": {
+        "schemas": [1],
+        "retain": true,
+        "noReplay": true,
+        "cleanup": "proof-required",
+        "qualifier": "account-bound-only"
+      }
+    }
   }
 }
