@@ -385,6 +385,8 @@ export interface RollingUploaderOpts {
   taskId?: number;
 }
 
+class RollingAdmissionHold extends Error {}
+
 /**
  * 边录边传执行器(一个会话一个实例)。调用方:
  *   - `onSegment(path)` → {@link noteSegment} 记录段序 + 触发一次 {@link flush}(fire-and-forget);
@@ -892,6 +894,10 @@ export class RollingUploader {
         if (this.deleteConfirmedSource(seg, confirmed, sealed.has(seg.index))) deleted.push(seg.path);
       } catch (e) {
         const msg = String((e as Error)?.message ?? e);
+        if (e instanceof RollingAdmissionHold) {
+          this.log(`[rolling] Segment ${seg.index} admission refused before submission; preserve source and history: ${msg.slice(0, 200)}`);
+          break;
+        }
         // 槽被别的上传占着(队列上传/另一会话)→ **暂时**状态:什么都没上传,保留源,下一轮再试。
         // 绝不能记 ambiguous:那会让后续段永久被头阻塞挡回,线上的队列上传一旦跑起来就必然撞上。
         if (isSlotBusy(e)) {
@@ -1577,9 +1583,9 @@ export class RollingUploader {
 
   /** Persist the write-ahead intent immediately before biliup starts; throws (source kept) when it cannot be written. */
   private writeIntent(index: number, kind: "create" | "append"): void {
-    if (this.holdLegacyDelivery()) throw new Error("Legacy delivery requires manual review before another attempt");
+    if (this.holdLegacyDelivery()) throw new RollingAdmissionHold("Legacy delivery requires manual review before another attempt");
     this.state = { ...this.state, uploading: { index, kind }, updatedAt: this.now() };
-    if (!this.persist(true)) throw new Error(`sidecar 写失败(${kind === "create" ? "建稿" : "append"} 意图),中止上传并保留源`);
+    if (!this.persist(true)) throw new RollingAdmissionHold(`sidecar write failed (${kind} intent); abort before submission and preserve source`);
   }
 
   /**
