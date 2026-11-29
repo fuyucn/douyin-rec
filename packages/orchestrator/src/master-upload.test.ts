@@ -36,16 +36,22 @@ function fixture() {
 }
 
 describe("master submission evidence", () => {
-  it("commits BV and part evidence together and preserves accepted versus observed", async () => {
+  it("commits created evidence but holds accepted append without a part checkpoint", async () => {
     const f = fixture();
     await createMasterArchive(f.deps, KEY, f.opts);
     f.append.mockResolvedValueOnce({ proof: "accepted" } as never);
-    await appendMasterParts(f.deps, KEY, ARCHIVE, "append_danmu", [0], [f.files[1]], true);
+    await expect(appendMasterParts(f.deps, KEY, ARCHIVE, "append_danmu", [0], [f.files[1]], true))
+      .rejects.toThrow("[append-ambiguous]");
     const j = JSON.parse(f.ledger.get(KEY)!.uploadJournal!);
     expect(j.entries.map((e: { proof: string }) => e.proof)).toEqual(["created", "accepted"]);
     expect(f.ledger.doneParts(KEY, "plain")).toEqual(new Set([0]));
-    expect(f.ledger.doneParts(KEY, "append_danmu")).toEqual(new Set([0]));
+    expect(f.ledger.doneParts(KEY, "append_danmu")).toEqual(new Set());
     expect(f.ledger.get(KEY)?.bv).toBe(ARCHIVE);
+    expect(j.entries[1]).toMatchObject({ state: "intent", proof: "accepted", bv: ARCHIVE });
+    expect(masterUploadHasUnresolvedSubmission(f.ledger, KEY)).toBe(true);
+    await expect(appendMasterParts(f.deps, KEY, ARCHIVE, "append_danmu", [0], [f.files[1]], true))
+      .rejects.toThrow("[append-ambiguous]");
+    expect(f.append).toHaveBeenCalledTimes(1);
   });
 
   it("records every part index for a multi-file archive create", async () => {
@@ -816,7 +822,7 @@ describe("master retry scheduling", () => {
     const down: Transport = { ...original.transport, id: "down",
       listInventory: vi.fn<() => Promise<NodeInventory>>().mockRejectedValue(new Error("offline")) };
     const r = new Reconciler({ platform: "douyin", ledger: f.ledger,
-      transports: new Map([["local", original.transport], ["down", down]]), pipelineDeps: f.deps,
+      transports: new Map<string, Transport>([["local", original.transport], ["down", down]]), pipelineDeps: f.deps,
       reconnectWindowMs: 0, blockedManualRounds: 1,
       resolveCfg: () => ({ ...f.deps.cfg, workers: ["local", "down"] }) });
     await r.pollUploadRetries(); await r.pollUploadRetries();

@@ -326,13 +326,13 @@ export async function appendGroup(o: {
   proofOnly?: boolean;
   /** 重读间隔的等待实现(测试注入以免真等)。 */
   sleep?: (ms: number) => Promise<void>;
-}): Promise<void> {
+}): Promise<void | { proof: "accepted"; bv: string }> {
   if (o.files.length === 0) return;
   const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const run = o.run ?? runBiliup;
   const tried: UploadLine[] = [];
   let last: unknown;
-  const before = o.countParts ? await o.countParts().catch(() => null) : null;
+  const before = !o.proofOnly && o.countParts ? await o.countParts().catch(() => null) : null;
   for (const line of uploadLineCandidates(o.line, o.lines)) {
     tried.push(line);
     try {
@@ -340,6 +340,7 @@ export async function appendGroup(o: {
     } catch (e) {
       last = e;
       if (!isRetryableLineError(e)) throw e;
+      if (o.proofOnly) throw new Error(`${APPEND_AMBIGUOUS_MARKER} append outcome is unknown; refusing count-derived success or resend`);
       if (o.countParts) {
         let after = await o.countParts().catch(() => null);
         // Issue #310: baseline known but the first re-read failed (view API throttled/erroring): wait for it to
@@ -361,9 +362,6 @@ export async function appendGroup(o: {
         // A count below the baseline is a truncated/degraded list, not proof of anything: ambiguous (#318 review).
         if (before != null && after != null && after >= before) {
           if (after > before) {
-            if (o.proofOnly && after !== before + o.files.length) {
-              throw new Error(`${APPEND_AMBIGUOUS_MARKER} append 部分或异常落地,禁止重发`);
-            }
             return;
           }
         } else {
@@ -372,21 +370,14 @@ export async function appendGroup(o: {
           );
         }
       }
-      if (o.proofOnly) throw new Error(`${APPEND_AMBIGUOUS_MARKER} append 未取得提交结果,列表未变不证明未提交`);
       continue; // Legacy policy: unchanged through the read window permits a different line.
     }
-    // run returned successfully. Under proof-only mode, require a baseline unless a later cleanup read will verify it.
-    if (o.proofOnly && !o.deferVerificationUntilCleanup && (before == null || !o.countParts)) {
-      throw new Error(`${APPEND_AMBIGUOUS_MARKER} append returned success without a verifiable baseline`);
-    }
+    if (o.proofOnly) return { proof: "accepted", bv: o.bv };
     // rc=0 does not prove that parts landed. With a baseline, verify the server count unless cleanup will do so later.
     if (o.deferVerificationUntilCleanup || !o.countParts || before == null) return;
     const v = await confirmAppendLanded({ before, added: o.files.length, countParts: o.countParts, sleep });
     if (v.kind === "ok") return;
     if (v.kind === "unknown") {
-      if (o.proofOnly) {
-        throw new Error(`${APPEND_AMBIGUOUS_MARKER} append returned success but verification remained unreadable`);
-      }
       return;
     }
     throw new Error(

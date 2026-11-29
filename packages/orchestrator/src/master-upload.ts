@@ -1,9 +1,9 @@
 import { createReadStream, existsSync, readFileSync, statSync, type Stats } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import {
-  appendArchive, createArchive, classifyRetryableFailure, classifyUploadOutcome,
+  appendArchiveReceipt, createArchiveReceipt, classifyRetryableFailure, classifyUploadOutcome,
   isAppendAmbiguous, isPlainNoBv, isJobAbort, isUncertainOutcome, isUploadRateLimited, throwIfAborted,
-  type UploadFailurePlan, type UploadOpts,
+  type AppendPartsResult, type ArchiveRef, type CreateArchiveResult, type UploadFailurePlan, type UploadOpts,
 } from "@drec/core";
 import type { SyncLedger } from "./ledger.js";
 import type { PipelineDeps } from "./pipeline.js";
@@ -11,10 +11,12 @@ import { PART_GROUP_CANONICAL, type CanonicalPartGroup } from "./verify.js";
 
 export const MASTER_UPLOAD_STEPS = new Set(["upload_plain", "append_danmu", "append_livechat"]);
 const UPLOAD_GROUPS: readonly CanonicalPartGroup[] = Object.values(PART_GROUP_CANONICAL);
+const SUBMISSION_PROOFS = ["created", "found-existing", "accepted", "observed", "confirmed-not-submitted", "unknown"] as const;
 type Submission = {
   kind: "create" | "append"; group: CanonicalPartGroup; indices: number[]; fingerprint: string;
   state: "intent" | "submitted" | "not-submitted";
-  proof?: "created" | "accepted" | "observed"; bv?: string;
+  proof?: typeof SUBMISSION_PROOFS[number]; bv?: string;
+  ref?: ArchiveRef;
 };
 type Failure = { message: string; code: string; ambiguous: boolean; runId?: string; rateLimitAttempt?: number };
 type MasterUploadFailurePlan = UploadFailurePlan & { retryAttempt?: number };
@@ -36,6 +38,9 @@ function parseJournal(raw: string | null | undefined): Journal | null {
       && e.indices.every((i) => Number.isSafeInteger(i) && i >= 0)
       && new Set(e.indices).size === e.indices.length
       && ["intent", "submitted", "not-submitted"].includes(e.state)
+      && (e.proof === undefined || SUBMISSION_PROOFS.includes(e.proof))
+      && (e.ref === undefined || (e.ref && typeof e.ref.id === "string" && !!e.ref.id
+        && typeof e.ref.targetId === "string" && !!e.ref.targetId))
       && (e.state !== "submitted" || (typeof e.bv === "string" && !!e.bv
         && ["created", "accepted", "observed"].includes(e.proof ?? ""))))) return null;
     if (j.entries.some((e, index) => j.entries.slice(index + 1)
@@ -95,7 +100,7 @@ export function masterUploadHasUnresolvedSubmission(ledger: MasterHistoryLedger,
   const journal = parseJournal(raw);
   return !journal || journal.legacy
     || (!job.bv && hasNodeUploadActivity(ledger, key))
-    || journal.entries.some((entry) => entry.state === "intent");
+    || journal.entries.some((entry) => entry.state === "intent" || entry.proof === "accepted");
 }
 
 /** Called before workflow start events: absence of old upload evidence is not retroactive proof. */
@@ -219,6 +224,9 @@ export async function validateMasterParts(
     if (requireComplete && files.length > 0) throw ambiguous("completed upload group has no submission evidence");
     return;
   }
+  if (journal.entries.some((entry) => entry.state === "intent" || entry.proof === "accepted")) {
+    throw ambiguous("submission has no qualified observation; refusing completion");
+  }
   const submittedEntries = journal.entries.filter((entry) => entry.group === group && entry.state === "submitted");
   for (const entry of submittedEntries) {
     let parsed: unknown;
@@ -262,20 +270,29 @@ function ambiguous(message: string): Error {
   return new Error(`[append-ambiguous] ${message}`);
 }
 
-function preserveCreatedArchiveResult(
-  deps: PipelineDeps, key: string, intent: string, journal: Journal, entry: Submission, bv: string, reason: string,
+function preserveSubmissionReceipt(
+  deps: PipelineDeps, key: string, intent: string, journal: Journal, entry: Submission, reason: string,
 ): never {
   entry.state = "intent";
-  delete entry.proof;
-  entry.bv = bv;
-  const message = `[append-ambiguous] archive creation returned BV=${bv}, but ${reason}; submission evidence remains unresolved`;
+  const subject = entry.proof === "created" ? `archive creation returned BV=${entry.bv}` : `${entry.proof ?? "unknown"} submission`;
+  const message = `[append-ambiguous] ${subject}: ${reason}; evidence remains unresolved`;
   journal.failure = { message, code: "unknown", ambiguous: true, runId: journal.runId };
+  const next = JSON.stringify(journal);
+  const knownBv = ["created", "accepted", "observed"].includes(entry.proof ?? "")
+    && entry.ref?.targetId === journal.identity?.targetId && entry.ref?.id === entry.bv ? entry.bv : undefined;
   try {
-    const currentBv = deps.ledger.get(key)?.bv;
-    if (!currentBv || currentBv === bv) deps.ledger.setBv(key, bv);
-  } catch {}
-  try { deps.ledger.saveUploadJournal(key, intent, JSON.stringify(journal)); } catch {}
+    deps.ledger.saveUploadJournal(key, intent, next, knownBv ? { bv: knownBv, group: entry.group, indices: [] } : undefined);
+  } catch {
+    if (!matchesJournal(deps.ledger, key, next)) {
+      throw ambiguous(`${message}; receipt checkpoint could not be confirmed`);
+    }
+  }
   throw ambiguous(message.slice("[append-ambiguous] ".length));
+}
+
+function matchesJournal(ledger: SyncLedger, key: string, expected: string): boolean {
+  try { return ledger.get(key)?.uploadJournal === expected; }
+  catch { return false; }
 }
 
 /** Validate both representations of successful submissions, never infer a missing part from visibility. */
@@ -299,7 +316,8 @@ export function masterUploadFailurePlan(ledger: SyncLedger, key: string, error?:
   const failureIsCurrent = !!journal.failure?.runId && journal.failure.runId === journal.runId;
   const durableRateLimit = failureIsCurrent && journal.failure?.code === "rate-limit" && !journal.failure.ambiguous;
   const last = durableRateLimit ? journal.failure!.message : error ?? job?.error ?? journal.failure;
-  if (journal.legacy || journal.entries.length === 0 || !consistent(ledger, key, journal)) {
+  if (journal.legacy || journal.entries.length === 0 || journal.entries.some((entry) => entry.proof === "accepted")
+    || !consistent(ledger, key, journal)) {
     return classifyUploadOutcome({ ambiguous: true, error: last });
   }
   const hasSingleRateLimitedRejection = journal.failure?.code === "rate-limit"
@@ -355,7 +373,7 @@ async function submit(input: SubmitInput): Promise<string> {
     || (previous.fingerprint !== fp.value && previous.state !== "not-submitted")))) {
     throw ambiguous("upload inputs changed since submission");
   }
-  if (boundJournal.entries.some((e) => e.state === "intent")) throw ambiguous("unresolved submission intent; refusing to resend");
+  if (boundJournal.entries.some((e) => e.state === "intent" || e.proof === "accepted")) throw ambiguous("unresolved submission intent; refusing to resend");
   if (previous?.state === "submitted") {
     if (!consistent(deps.ledger, key, boundJournal)) throw ambiguous("submission checkpoints disagree");
     return previous.bv!;
@@ -371,7 +389,7 @@ async function submit(input: SubmitInput): Promise<string> {
   catch {
     const latestRaw = deps.ledger.get(key)?.uploadJournal ?? null;
     const latest = parseJournal(latestRaw);
-    if (latest?.entries.some((entry) => entry.state === "intent")) throw ambiguous("unresolved submission intent; refusing to resend");
+    if (latest?.entries.some((entry) => entry.state === "intent" || entry.proof === "accepted")) throw ambiguous("unresolved submission intent; refusing to resend");
     const completed = latest?.entries.find((entry) => entry.group === group && entry.kind === (input.create ? "create" : "append")
       && entry.state === "submitted" && JSON.stringify(entry.indices) === JSON.stringify(indices) && entry.fingerprint === fp.value);
     if (completed && consistent(deps.ledger, key, latest!)) return completed.bv!;
@@ -384,13 +402,12 @@ async function submit(input: SubmitInput): Promise<string> {
     catch { throw ambiguous("upload input changed before submission; durable status remains blocked"); }
     throw ambiguous("upload input changed before submission");
   }
-  let bv: string;
+  let receipt: CreateArchiveResult | AppendPartsResult;
   try {
-    if (input.create) bv = await createArchive(deps.upload, { ...input.create, proofOnly: true });
+    if (input.create) receipt = await createArchiveReceipt(deps.upload, { ...input.create, proofOnly: true });
     else {
-      bv = input.bv!;
-      await appendArchive(deps.upload, {
-        bv, files, cookies: deps.cfg.cookies, public: deps.cfg.uploadPrivate === false,
+      receipt = await appendArchiveReceipt(deps.upload, {
+        bv: input.bv!, files, cookies: deps.cfg.cookies, public: deps.cfg.uploadPrivate === false,
         deferVerificationUntilCleanup: input.deferred, proofOnly: true,
       });
     }
@@ -408,27 +425,31 @@ async function submit(input: SubmitInput): Promise<string> {
     if (isJobAbort(error) || rejected) throw error;
     throw ambiguous(boundJournal.failure.message);
   }
+  const bv = input.create ? receipt.ref?.id : input.bv;
+  if (receipt.ref) entry.ref = { targetId: receipt.ref.targetId, id: receipt.ref.id };
+  if (bv) entry.bv = bv;
+  if (SUBMISSION_PROOFS.includes(receipt.proof)) entry.proof = receipt.proof;
+  if (!bv || (receipt.ref && (receipt.ref.targetId !== boundJournal.identity?.targetId || receipt.ref.id !== bv))
+    || (input.create ? receipt.proof !== "created" : !["accepted", "observed"].includes(receipt.proof))) {
+    return preserveSubmissionReceipt(deps, key, intent, boundJournal, entry, "target returned no matching submission receipt");
+  }
+  if (receipt.proof === "accepted") {
+    return preserveSubmissionReceipt(deps, key, intent, boundJournal, entry, "qualified observation is still required");
+  }
   if (!sameFileStamps(files, fp.stamps)) {
-    if (input.create) {
-      return preserveCreatedArchiveResult(deps, key, intent, boundJournal, entry, bv, "the source file changed after submission");
-    }
-    boundJournal.failure = { message: "[append-ambiguous] upload input changed while submitting", code: "unknown", ambiguous: true, runId: boundJournal.runId };
-    try { deps.ledger.saveUploadJournal(key, intent, JSON.stringify(boundJournal)); }
-    catch { throw ambiguous("upload input changed while submitting; durable status remains blocked"); }
-    throw ambiguous("upload input changed while submitting");
+    return preserveSubmissionReceipt(deps, key, intent, boundJournal, entry, "the source file changed after submission");
   }
   entry.state = "submitted";
   entry.bv = bv;
-  // Deferred returns guarantee acceptance, not observation. Never promote it to observed here.
-  entry.proof = input.create ? "created" : input.deferred ? "accepted" : "observed";
+  const completed = JSON.stringify(boundJournal);
   try {
-    deps.ledger.saveUploadJournal(key, intent, JSON.stringify(boundJournal), {
+    deps.ledger.saveUploadJournal(key, intent, completed, {
       bv, group, indices, seasonPending: !!input.create && !!deps.cfg.uploadMeta.seasonSectionId,
     });
   } catch (error) {
+    if (matchesJournal(deps.ledger, key, completed) && consistent(deps.ledger, key, boundJournal)) return bv;
     const reason = `the local success checkpoint failed: ${String((error as Error)?.message ?? error).slice(-200)}`;
-    if (input.create) return preserveCreatedArchiveResult(deps, key, intent, boundJournal, entry, bv, reason);
-    throw ambiguous(`upload was accepted but ${reason}; existing submission evidence remains unresolved`);
+    return preserveSubmissionReceipt(deps, key, intent, boundJournal, entry, reason);
   }
   return bv;
 }
@@ -447,13 +468,14 @@ export async function appendMasterParts(
 
 export function hasVerifiedMasterHistory(ledger: SyncLedger, key: string): boolean {
   const journal = parseJournal(ledger.get(key)?.uploadJournal);
-  return !!journal && !journal.legacy && consistent(ledger, key, journal);
+  return !!journal && !journal.legacy && !journal.entries.some((entry) => entry.state === "intent" || entry.proof === "accepted")
+    && consistent(ledger, key, journal);
 }
 
 export function hasMasterUploadFailure(ledger: SyncLedger, key: string): boolean {
   const raw = ledger.get(key)?.uploadJournal;
   const journal = parseJournal(raw);
-  return !!raw && (!journal || !!journal.failure || journal.entries.some((e) => e.state === "intent"));
+  return !!raw && (!journal || !!journal.failure || journal.entries.some((e) => e.state === "intent" || e.proof === "accepted"));
 }
 
 /** Pipeline-returned failures and thrown failures share one counting rule. */

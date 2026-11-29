@@ -151,11 +151,12 @@ export interface AppendPartsInput {
   policy: UploadPolicy;
 }
 
-/** Accepted submission is not observed persistence; only callers with final cleanup verification may defer it. */
+/** Acceptance is a request fact, never an observation or permission to clean up source files. */
 export type AppendProof = "observed" | "accepted" | "confirmed-not-submitted" | "unknown";
 
 export interface AppendPartsResult {
   proof: AppendProof;
+  ref?: ArchiveRef;
 }
 
 /**

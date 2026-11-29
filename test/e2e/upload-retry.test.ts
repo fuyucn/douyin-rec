@@ -6,7 +6,7 @@ import { ResourcePool } from "../../packages/orchestrator/src/workflow.js";
 import { clusterBroadcasts } from "../../packages/orchestrator/src/identity.js";
 import type { Transport } from "../../packages/orchestrator/src/transport.js";
 import { join } from "node:path";
-import { rmSync } from "node:fs";
+import { readFileSync, rmSync, statSync } from "node:fs";
 
 let s: Scenario;
 afterEach(() => s?.dispose());
@@ -17,6 +17,41 @@ const rec = (sc: Scenario): void => {
 };
 const create = (): Promise<Scenario> => Scenario.create({ cfg: { cleanup: FULL_CLEANUP } });
 const tsLeft = (sc: Scenario): number => sc.recordingFiles().filter((f) => f.endsWith(".ts")).length;
+
+async function expectHeldAfterRestart(scenario: Scenario, key: string): Promise<void> {
+  const snapshot = () => [...scenario.sessions.flatMap((session) => [...session.tsFiles, session.xmlPath, session.sessionJson]),
+    ...scenario.stageResidue().map((file) => join(scenario.stageDir, file))].map((file) => {
+    const stats = statSync(file);
+    return { file, bytes: readFileSync(file).toString("hex"), dev: stats.dev, ino: stats.ino,
+      size: stats.size, links: stats.nlink, mtime: stats.mtimeMs, ctime: stats.ctimeMs };
+  });
+  const retained = snapshot();
+  const calls = scenario.fake.calls.length;
+  const journal = scenario.ledger.get(key)!.uploadJournal;
+  expect(scenario.jobState(key)).toBe("needs_manual");
+  expect(scenario.ledger.get(key)?.bv).toBe(scenario.fake.onlyArchive.bv);
+  expect(scenario.ledger.doneParts(key, "append_danmu")).toEqual(new Set());
+  expect(scenario.ledger.doneParts(key, "append_livechat")).toEqual(new Set());
+  expect(scenario.fake.draftCount).toBe(1);
+  expect(scenario.fake.onlyArchive).toMatchObject({ watermarkOff: true, onlySelf: true });
+  for (const call of scenario.fake.calls.filter((entry) => entry.op === "append")) {
+    expect(call.argv).toContain('{"watermark":{"state":0}}');
+    const visibilityIndex = call.argv.indexOf("--is-only-self");
+    expect(visibilityIndex >= 0 && call.argv[visibilityIndex + 1] === "1").toBe(true);
+  }
+  expectSourceSidecarsKept(scenario);
+  await scenario.restart();
+  await scenario.reconcile();
+  expect(scenario.jobState(key)).toBe("needs_manual");
+  expect(scenario.fake.calls).toHaveLength(calls);
+  expect(scenario.ledger.get(key)!.uploadJournal).toBe(journal);
+  expect(scenario.ledger.doneParts(key, "append_danmu")).toEqual(new Set());
+  expect(scenario.ledger.doneParts(key, "append_livechat")).toEqual(new Set());
+  expect(snapshot()).toEqual(retained);
+  expect(tsLeft(scenario)).toBe(3);
+  expectLegalTrail(scenario, key);
+  expect(scenario.ledgerRejections()).toEqual([]);
+}
 
 describe("e2e: 上传超时/故障后的重试与降级", () => {
   it.each([
@@ -361,7 +396,7 @@ describe("e2e: 上传超时/故障后的重试与降级", () => {
     expect(s.ledger.get(key)?.error).toContain("自动重试上限");
     expect(s.fake.calls.filter((call) => call.op === "upload")).toHaveLength(3);
     expect(s.fake.draftCount).toBe(0);
-    expect(s.notifications.filter((event) => event.message?.includes("已自动回队列"))).toHaveLength(1);
+    expect(s.notifications.filter((event) => "message" in event && event.message?.includes("已自动回队列"))).toHaveLength(1);
   });
 
   it("退避期间过滤规则变化不能让旧下标跳过另一源段并误删源", async () => {
@@ -452,11 +487,12 @@ describe("e2e: 上传超时/故障后的重试与降级", () => {
     expect(tsLeft(s)).toBe(3);
   });
 
-  it("append 已提交但响应丢失,分P数可查 → 识别为已成功,不重复追加", async () => {
+  it("holds an append with a lost response despite readable counts, without reposting", async () => {
     s = await create(); rec(s);
     s.fake.inject({ op: "append", mode: "ambiguous" });
     await s.reconcile();
-    expectHealthyDone(s, s.onlyKey(), { parts: THREE });
+    expect(s.fake.onlyArchive.parts).toEqual(THREE.slice(0, 2));
+    await expectHeldAfterRestart(s, s.onlyKey());
     expect(s.fake.calls.filter((c) => c.files[0]?.endsWith("_danmu.mp4"))).toHaveLength(1);
   });
 
@@ -545,10 +581,6 @@ describe("e2e: 上传超时/故障后的重试与降级", () => {
     expect(s.ledgerRejections()).toEqual([]);
   });
 
-  // #66: the part list refreshes about 0.5-1s after an append returns. If the append was applied but the
-  // response was lost, appendGroup re-reads at intervals before switching line (no duplicate part).
-  // The fake lag is counted in reads and the fake injects a no-op sleep; backoff timing is unit-tested
-  // next to appendGroup (test/upload/biliup-append.test.ts).
   it("fake: countLagReads keeps the pre-append count for N reads", async () => {
     // appendGroup 成功后现在也会回读并消耗 lag（生产行为）；这里用不带 countParts 的裸 append 验证 fake 语义。
     s = await Scenario.create({ cfg: { cleanup: FULL_CLEANUP }, deps: { countParts: undefined } }); rec(s);
@@ -564,18 +596,19 @@ describe("e2e: 上传超时/故障后的重试与降级", () => {
     expect(await s.fake.countVideoParts(bv)).toBe(4);
   });
 
-  it.each([true, false])("continues later uploads after accepted but missing parts, then retains sources (merge=%s)", async (mergeSegments) => {
+  it.each([true, false])("holds accepted missing parts before later uploads and retains sources (merge=%s)", async (mergeSegments) => {
     s = await Scenario.create({ cfg: { steps: { mergeSegments }, cleanup: FULL_CLEANUP } }); rec(s);
     s.fake.inject({ op: "append", mode: "drop", match: (files) => files.some((f) => f.endsWith("_danmu.mp4")) });
     await s.reconcile();
     const key = s.onlyKey();
     const appended = s.fake.calls.filter((c) => c.op === "append");
-    expect(appended.some((call) => call.files.some((file) => file.endsWith("_livechat.mp4")))).toBe(true);
-    expect(s.fake.onlyArchive.parts).toHaveLength(mergeSegments ? 2 : 8);
+    expect(appended.some((call) => call.files.some((file) => file.endsWith("_livechat.mp4")))).toBe(false);
+    expect(s.fake.onlyArchive.parts).toHaveLength(mergeSegments ? 1 : 3);
     expect(s.jobState(key)).toBe("needs_manual");
-    expect(s.ledger.get(key)?.error).toContain("分 P 数不足");
+    expect(s.ledger.get(key)?.error).toContain("[append-ambiguous]");
     expect(tsLeft(s)).toBe(3);
     expectSourceSidecarsKept(s);
+    await expectHeldAfterRestart(s, key);
     const calls = s.fake.calls.length;
     await s.restart();
     await s.reconcile();
@@ -621,6 +654,7 @@ describe("e2e: 上传超时/故障后的重试与降级", () => {
     s.fake.inject({ op: "append", mode: "ambiguous" });
     await s.reconcile();
     expect(s.fake.calls.filter((c) => c.files[0]?.endsWith("_danmu.mp4")), "danmu appended once").toHaveLength(1);
-    expectHealthyDone(s, s.onlyKey(), { parts: THREE });
+    expect(s.fake.onlyArchive.parts).toEqual(THREE.slice(0, 2));
+    await expectHeldAfterRestart(s, s.onlyKey());
   });
 });
