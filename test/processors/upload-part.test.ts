@@ -1,15 +1,21 @@
-// plan 046 §5.4: upload-part — one part, explicit bv/ack + byte/fp proof; no B 站查询、无目录扫描。
-import { describe, it, expect, vi } from "vitest";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync, statSync, rmSync, symlinkSync, utimesSync } from "node:fs";
+import { describe, it, expect, afterEach, vi } from "vitest";
+import { existsSync, linkSync, lstatSync, mkdtempSync, readFileSync, writeFileSync, statSync, rmSync, symlinkSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   APPEND_AMBIGUOUS_MARKER, PART_KINDS, jobIdOf, type ProcessContext, type ProcessJob, type PartCtx,
 } from "@drec/core";
-import { makeUploadPartProcessor, shouldChainCleanup, PART_WORKFLOW_PARAM, uploadPartProcessor } from "@drec/bilibili-upload";
+import { makeUploadPartProcessor, runOneBiliupPart, shouldChainCleanup, PART_WORKFLOW_PARAM, uploadPartProcessor, type UploadPartDeps, type Supervisor } from "@drec/bilibili-upload";
 import { livePumpStatePath, readConfirmedJournal, readLivePumpState, writeLivePumpState, type LivePumpState } from "@drec/zero-upload";
 import type { BiliupHooks } from "../../packages/bilibili-upload/src/run-biliup.js";
 import { parseSsAcked } from "../../packages/bilibili-upload/src/biliup-progress.js";
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return { ...actual, existsSync: vi.fn(actual.existsSync), readFileSync: vi.fn(actual.readFileSync), statSync: vi.fn(actual.statSync) };
+});
+
+afterEach(() => { vi.clearAllMocks(); });
 
 let dir: string;
 const setup = (): void => { dir = mkdtempSync(join(tmpdir(), "upload-part-")); };
@@ -61,8 +67,141 @@ const processor = (s: Seam, extra: Record<string, unknown> = {}) => makeUploadPa
   expectedDurationSec: 60, lookup: { run: async () => "[]", trustNo: true }, probe: () => null,
   ...extra,
 });
+const proofHold = /qualified per-part observation/;
 
 describe("upload-part processor", () => {
+  it.each(["rolling", "whole-order", "live-pump", undefined, "invalid"] as const)(
+    "holds workflow %s at every execution entry without reading or changing legacy history", async (workflow) => {
+      setup();
+      try {
+        const file = put();
+        const alias = join(dir, "part-alias.ts");
+        linkSync(file, alias);
+        const sidecar = join(dir, "a_000.rolling.json");
+        const journal = join(dir, "live.state.json.confirmed");
+        const history = JSON.stringify({ bv: BV, confirmed: [0], uploading: 1, queueMode: true, updatedAt: 1 });
+        writeFileSync(sidecar, history);
+        writeFileSync(journal, "0\n");
+        const queued = job(file, { params: {
+          ...(workflow === undefined ? {} : { partWorkflow: workflow }),
+          ctx: ctxOf(file, BV), sidecarPath: sidecar, sidecarIndex: 0,
+          liveStatePath: join(dir, "live.state.json"), seasonSectionId: 9,
+        } });
+        const before = structuredClone(queued);
+        const inode = statSync(file).ino;
+        const seam = seams();
+        const effects = {
+          run: seam.run, readAcked: vi.fn(seam.readAcked), localCookies: vi.fn(() => "unused"),
+          stat: vi.fn(() => fp(file)), countParts: vi.fn(async () => 1),
+          addSeason: vi.fn(async () => ({ status: "added" as const, sectionId: 9, aid: 1, cid: 2, title: "t" })),
+          gate: vi.fn(() => ({ run: async <T,>(_key: string, perform: () => Promise<T>): Promise<T> => perform() })),
+          accountKey: vi.fn(() => "unused"), probe: vi.fn(() => null), kill: vi.fn(),
+          sizeOf: vi.fn(() => 10), now: vi.fn(() => 1_000), probeDuration: vi.fn(async () => 60),
+        };
+        const acquire = vi.fn(async () => true);
+        const release = vi.fn();
+        const touch = vi.fn();
+        const close = vi.fn();
+        const deps: UploadPartDeps = { ...effects, slot: { index: null, acquire, release, touch, close } };
+        const supervisorAccess = vi.fn(() => { throw new Error("supervisor must not be accessed"); });
+        const supervisor = new Proxy({} as Supervisor, { get: supervisorAccess });
+        const context = { ...pc(), assertLease: vi.fn(), markProgress: vi.fn(), log: vi.fn(), alert: vi.fn() };
+        const held = makeUploadPartProcessor(deps);
+        vi.mocked(existsSync).mockClear();
+        vi.mocked(readFileSync).mockClear();
+        vi.mocked(statSync).mockClear();
+
+        for (const entry of [held, uploadPartProcessor]) {
+          expect(entry.validate(queued)).toMatch(proofHold);
+          await expect(entry.run(queued, context)).rejects.toThrow(proofHold);
+        }
+        await expect(runOneBiliupPart(queued, context, deps, supervisor)).rejects.toThrow(proofHold);
+
+        expect(existsSync).not.toHaveBeenCalled();
+        expect(readFileSync).not.toHaveBeenCalled();
+        expect(statSync).not.toHaveBeenCalled();
+        for (const effect of Object.values(effects)) expect(effect).not.toHaveBeenCalled();
+        expect(acquire).not.toHaveBeenCalled();
+        expect(release).not.toHaveBeenCalled();
+        expect(touch).not.toHaveBeenCalled();
+        expect(close).not.toHaveBeenCalled();
+        expect(supervisorAccess).not.toHaveBeenCalled();
+        expect(context.assertLease).not.toHaveBeenCalled();
+        expect(context.markProgress).not.toHaveBeenCalled();
+        expect(context.log).not.toHaveBeenCalled();
+        expect(context.alert).not.toHaveBeenCalled();
+        expect(context.setState).not.toHaveBeenCalled();
+        expect(queued).toEqual(before);
+        expect(readFileSync(file, "utf-8")).toBe("abcdefghij");
+        expect(readFileSync(alias, "utf-8")).toBe("abcdefghij");
+        expect(statSync(file).ino).toBe(inode);
+        expect(statSync(alias).ino).toBe(inode);
+        expect(readFileSync(sidecar, "utf-8")).toBe(history);
+        expect(readFileSync(journal, "utf-8")).toBe("0\n");
+      } finally { teardown(); }
+    },
+  );
+
+  it("holds before inspecting malformed jobs, dependencies, context or supervisor properties", async () => {
+    const accessed = vi.fn(() => { throw new Error("held entry must not inspect arguments"); });
+    const queued = new Proxy({} as ProcessJob, { get: accessed });
+    const context = new Proxy({} as ProcessContext, { get: accessed });
+    const deps = new Proxy({} as UploadPartDeps, { get: accessed });
+    const supervisor = new Proxy({} as Supervisor, { get: accessed });
+    for (const entry of [makeUploadPartProcessor(deps), uploadPartProcessor]) {
+      expect(entry.validate(queued)).toMatch(proofHold);
+      await expect(entry.run(queued, context)).rejects.toThrow(proofHold);
+      await expect(entry.recover!(queued, context)).resolves.toBe("uncertain");
+      await expect(entry.verifyStopped!(queued, context)).resolves.toBe("uncertain");
+    }
+    await expect(runOneBiliupPart(queued, context, deps, supervisor)).rejects.toThrow(proofHold);
+    expect(accessed).not.toHaveBeenCalled();
+  });
+
+  it.each(["protected", "legacy", "legacy confirmed", "missing state"] as const)(
+    "rejects persisted %s live-pump work before credentials, filesystem, slots or upload effects", async (history) => {
+    setup();
+    try {
+      const file = put("part.ts");
+      const liveStatePath = join(dir, "live-pump-test.state.json");
+      if (history !== "missing state") writeFileSync(liveStatePath, JSON.stringify({
+        schemaVersion: 1, room: "test", createdAt: 1, title: "t", tid: 21, tag: "x", private: true,
+        ...(history === "protected" ? { submissionProofVersion: 1 } : {}), queueManaged: true,
+        parts: [{ index: 0, spoolPath: file, filename: "part.ts", stem: "old", title: "P1",
+          bytes: 10, durationSec: 2, confirmed: history === "legacy confirmed" }],
+      }));
+      const before = history === "missing state" ? undefined : readFileSync(liveStatePath, "utf-8");
+      const seam = seams();
+      const localCookies = vi.fn(() => "unused");
+      const stat = vi.fn(() => fp(file));
+      const acquire = vi.fn(async () => true);
+      const addSeason = vi.fn();
+      const gate = vi.fn();
+      const proc = processor(seam, { localCookies, stat, slot: { acquire }, gate, addSeason });
+      const persisted = job(file, { params: { partWorkflow: "live-pump", liveStatePath, liveStateIndex: 0, seasonSectionId: 3 } });
+      const context = pc();
+      vi.mocked(existsSync).mockClear();
+      vi.mocked(readFileSync).mockClear();
+      vi.mocked(statSync).mockClear();
+      expect(proc.validate(persisted)).toMatch(proofHold);
+      await expect(proc.run(persisted, context)).rejects.toThrow(proofHold);
+
+      expect(existsSync).not.toHaveBeenCalled();
+      expect(readFileSync).not.toHaveBeenCalled();
+      expect(statSync).not.toHaveBeenCalled();
+      expect(localCookies).not.toHaveBeenCalled();
+      expect(stat).not.toHaveBeenCalled();
+      expect(acquire).not.toHaveBeenCalled();
+      expect(gate).not.toHaveBeenCalled();
+      expect(addSeason).not.toHaveBeenCalled();
+      expect(context.setState).not.toHaveBeenCalled();
+      expect(seam.run).not.toHaveBeenCalled();
+      expect(readFileSync(file, "utf-8")).toBe("abcdefghij");
+      if (before !== undefined) expect(readFileSync(liveStatePath, "utf-8")).toBe(before);
+      expect(existsSync(liveStatePath + ".confirmed")).toBe(false);
+    } finally { teardown(); }
+    },
+  );
   it("contract table + workflow template decisions", () => {
     setup();
     expect(uploadPartProcessor).toMatchObject({ kind: PART_KINDS.upload, resource: "upload", lane: "biliup", retryable: false, interruptible: false });
@@ -75,68 +214,68 @@ describe("upload-part processor", () => {
     teardown();
   });
 
-  it("create returns explicit bv/confirmation; append uses ctx.bv and never creates", async () => {
+  it("neither fresh create nor inherited append can execute or return ACK confirmation", async () => {
     setup();
     try {
       const f = put();
       const s = seams();
       const p = processor(s);
-      const r = await p.run(job(f), pc());
-      expect(r.bv).toBe(BV);
-      expect(r.confirmed).toMatchObject({ size: fp(f).size });
-      expect(r.confirmed!.ackedBytes).toBeGreaterThanOrEqual(r.confirmed!.size);
-      expect(s.pids!.length).toBeGreaterThan(0);
-      expect(s.pids!.every((pid) => pid > 0)).toBe(true);
-      expect(s.run.mock.calls[0]![0]).toContain("upload");
+      await expect(p.run(job(f), pc())).rejects.toThrow(proofHold);
+      expect(s.pids).toEqual([]);
+      expect(s.run).not.toHaveBeenCalled();
+      expect(readFileSync(f, "utf-8")).toBe("abcdefghij");
       teardown();
 
       setup();
       const f2 = put();
       const s2 = seams();
-      const r2 = await processor(s2).run(job(f2, { params: { ctx: ctxOf(f2, "INHERITED") } }), pc());
-      expect(r2.bv).toBe("INHERITED");
-      expect(s2.run.mock.calls[0]![0]).toContain("append");
-      expect(s2.run).toHaveBeenCalledTimes(1);
+      await expect(processor(s2).run(job(f2, { params: { ctx: ctxOf(f2, "INHERITED") } }), pc())).rejects.toThrow(proofHold);
+      expect(s2.run).not.toHaveBeenCalled();
+      expect(readFileSync(f2, "utf-8")).toBe("abcdefghij");
     } finally { teardown(); }
   });
 
-  it("validate rejects non-video, missing metadata, bad ctx, and mismatched inputs", () => {
+  it("holds valid and malformed payloads before shape, metadata, path or fingerprint inspection", () => {
     setup();
     try {
       const f = put();
       const p = processor(seams());
-      expect(p.validate(job(f))).toBeNull();
-      expect(p.validate(job(f, { inputs: [f, put("b.ts")] }))).toMatch(/exactly one/);
-      expect(p.validate(job(f, { inputs: [put("a.xml")] }))).toMatch(/video/);
-      expect(p.validate(job(f, { params: { ctx: { ...ctxOf(f), file: "a_000.ts" } } }))).toMatch(/ctx/);
-      expect(p.validate(job(f, { params: { cookies: "" } }))).toMatch(/metadata/);
-      // A caller-supplied sidecar path is validated against the canonical one (path traversal guard).
-      expect(p.validate(job(f, { params: { sidecarPath: join(dir, "a_000.rolling.json") } }))).toBeNull();
-      expect(p.validate(job(f, { params: { sidecarPath: "/etc/passwd" } }))).toMatch(/sidecarPath/);
-      expect(p.validate(job(f, { params: { sidecarPath: join(dir, "..", "x.rolling.json") } }))).toMatch(/sidecarPath/);
-      expect(p.validate(job(f, { params: { ctx: { ...ctxOf(f), fp: { size: 0, mtimeMs: 0 } } } }))).toBeNull(); // fp shape ok; run compares
+      expect(p.validate(job(f))).toMatch(proofHold);
+      expect(p.validate(job(f, { inputs: [f, put("b.ts")] }))).toMatch(proofHold);
+      expect(p.validate(job(f, { inputs: [put("a.xml")] }))).toMatch(proofHold);
+      expect(p.validate(job(f, { params: { ctx: { ...ctxOf(f), file: "a_000.ts" } } }))).toMatch(proofHold);
+      expect(p.validate(job(f, { params: { cookies: "" } }))).toMatch(proofHold);
+      expect(p.validate(job(f, { params: { sidecarPath: join(dir, "a_000.rolling.json") } }))).toMatch(proofHold);
+      expect(p.validate(job(f, { params: { sidecarPath: "/etc/passwd" } }))).toMatch(proofHold);
+      expect(p.validate(job(f, { params: { sidecarPath: join(dir, "..", "x.rolling.json") } }))).toMatch(proofHold);
+      expect(p.validate(job(f, { params: { ctx: { ...ctxOf(f), fp: { size: 0, mtimeMs: 0 } } } }))).toMatch(proofHold);
     } finally { teardown(); }
   });
 
-  it("no file-complete boundary means the byte proof is missing and success is refused", async () => {
+  it("a missing transfer boundary cannot bypass the admission hold", async () => {
     setup();
     try {
       const f = put("a_000.ts", "x".repeat(100));
       const s = seams(200);
-      const p = processor(s, { run: async () => BV });
-      await expect(p.run(job(f), pc())).rejects.toThrow(/explicit transfer ack/);
+      const run = vi.fn(async () => BV);
+      const p = processor(s, { run });
+      await expect(p.run(job(f), pc())).rejects.toThrow(proofHold);
+      expect(run).not.toHaveBeenCalled();
     } finally { teardown(); }
   });
 
-  it("a readable boundary sample below the file size is NOT success (truncated transfer)", async () => {
+  it("a short byte sample is never consulted to authorize execution", async () => {
     setup();
     try {
       const f = put("a_000.ts", "x".repeat(100));
-      await expect(processor(seams(99)).run(job(f), pc())).rejects.toThrow(/acked bytes 99 < file size 100/);
+      const seam = seams(99);
+      await expect(processor(seam).run(job(f), pc())).rejects.toThrow(proofHold);
+      expect(seam.run).not.toHaveBeenCalled();
+      expect(seam.pids).toEqual([]);
     } finally { teardown(); }
   });
 
-  it("no usable sample (null / empty listing / all-zero listing) is unknown: confirm + log, never fail", async () => {
+  it("null, empty and zero byte samples cannot turn held work into confirmation", async () => {
     setup();
     try {
       const f = put("a_000.ts", "x".repeat(100));
@@ -147,16 +286,18 @@ describe("upload-part processor", () => {
       ];
       for (const [label, readAcked] of listings) {
         const logs: string[] = [];
-        const r = await processor({ run: ackedRun(), readAcked }).run(job(f), pc(logs));
-        expect(r.confirmed, label).toMatchObject({ ackedBytes: null, size: 100 });
-        expect(logs.join(" "), label).toMatch(/byte check unavailable/);
+        const run = ackedRun();
+        const sample = vi.fn(readAcked);
+        await expect(processor({ run, readAcked: sample }).run(job(f), pc(logs)), label).rejects.toThrow(proofHold);
+        expect(run, label).not.toHaveBeenCalled();
+        expect(sample, label).not.toHaveBeenCalled();
+        expect(logs, label).toEqual([]);
       }
-      // Nothing is deleted or refused: a confirmed part still flows to the cleanup chain.
       expect(existsSync(f)).toBe(true);
     } finally { teardown(); }
   });
 
-  it("a boundary listing whose sockets carry no bytes_acked token is unknown, not 0 bytes (ss fixture)", async () => {
+  it("a socket listing without bytes_acked remains unknown and cannot bypass admission", async () => {
     setup();
     try {
       const f = put("a_000.ts", "x".repeat(100));
@@ -165,13 +306,17 @@ describe("upload-part processor", () => {
         "\t cubic bytes_sent:904 segs_out:3",
       ].join("\n");
       const logs: string[] = [];
-      const r = await processor({ run: ackedRun(), readAcked: () => parseSsAcked(fixture, 4242) }).run(job(f), pc(logs));
-      expect(r.confirmed).toMatchObject({ ackedBytes: null });
-      expect(logs.join(" ")).toMatch(/byte check unavailable/);
+      expect(parseSsAcked(fixture, 4242)).toEqual(new Map([["local:53844>peer-a:443", 0]]));
+      const run = ackedRun();
+      const readAcked = vi.fn(() => parseSsAcked(fixture, 4242));
+      await expect(processor({ run, readAcked }).run(job(f), pc(logs))).rejects.toThrow(proofHold);
+      expect(run).not.toHaveBeenCalled();
+      expect(readAcked).not.toHaveBeenCalled();
+      expect(logs).toEqual([]);
     } finally { teardown(); }
   });
 
-  it("a socket that closed before the boundary never fails a legitimately confirmed part", async () => {
+  it("closed-socket byte history is not sampled before the executor hold", async () => {
     setup();
     try {
       const f = put("a_000.ts", "x".repeat(100));
@@ -179,7 +324,6 @@ describe("upload-part processor", () => {
       let reads = 0;
       const readAcked = (pid: number) => {
         reads += 1;
-        // b disappears before the boundary read: the remaining total (70) is a lower bound, not a count.
         return phase === "early" ? new Map([["a", 40], ["b", 60]]) : new Map([["a", 70]]);
       };
       const run = vi.fn(async (argv: string[], hooks?: BiliupHooks) => {
@@ -190,13 +334,14 @@ describe("upload-part processor", () => {
         return argv[2] === "upload" ? "All files uploaded successfully\n" + BV : "All files uploaded successfully\nok";
       });
       const logs: string[] = [];
-      const r = await processor({ run, readAcked }).run(job(f), pc(logs));
-      expect(r.confirmed).toMatchObject({ ackedBytes: null });
-      expect(logs.join(" ")).toMatch(/byte check unavailable/);
+      await expect(processor({ run, readAcked }).run(job(f), pc(logs))).rejects.toThrow(proofHold);
+      expect(run).not.toHaveBeenCalled();
+      expect(reads).toBe(0);
+      expect(logs).toEqual([]);
     } finally { teardown(); }
   });
 
-  it("the boundary reading uses the live child pid while the run is still unresolved (pid=0 root cause)", async () => {
+  it("the held executor never spawns a child or samples its boundary pid", async () => {
     setup();
     try {
       const f = put("a_000.ts", "x".repeat(100));
@@ -204,7 +349,6 @@ describe("upload-part processor", () => {
       const reads: Array<{ pid: number; alive: boolean }> = [];
       const readAcked = (pid: number) => {
         reads.push({ pid, alive: !resolved });
-        // The pid=0 root cause: an unusable pid could only ever read an empty listing.
         return pid > 0 ? new Map([["local>peer", 200]]) : new Map();
       };
       const run = vi.fn(async (argv: string[], hooks?: BiliupHooks) => {
@@ -214,178 +358,184 @@ describe("upload-part processor", () => {
         resolved = true;
         return argv[2] === "upload" ? "All files uploaded successfully\n" + BV : "All files uploaded successfully\nok";
       });
-      const r = await processor({ run, readAcked }).run(job(f), pc());
-      expect(reads.length).toBeGreaterThan(0);
-      expect(reads.every((x) => x.pid > 0)).toBe(true);
-      expect(reads.some((x) => x.alive)).toBe(true);
-      expect(r.confirmed).toMatchObject({ ackedBytes: 200 });
+      await expect(processor({ run, readAcked }).run(job(f), pc())).rejects.toThrow(proofHold);
+      expect(run).not.toHaveBeenCalled();
+      expect(reads).toEqual([]);
+      expect(resolved).toBe(false);
     } finally { teardown(); }
   });
 
-  it("mid-transfer samples alone never judge the part (the live boundary snapshot is the proof)", async () => {
+  it("mid-transfer progress cannot authorize a held part or start a watchdog", async () => {
     setup();
     try {
       const f = put("a_000.ts", "x".repeat(100));
-      // Samples arrive while transferring but the boundary line never reaches the hooks: the last
-      // sample is by definition short of the final acked bytes, so it must not fail the part.
       let reads = 0;
       const readAcked = () => { reads += 1; return new Map([["local>peer", 40]]); };
       const run = vi.fn(async (argv: string[], hooks?: BiliupHooks) => {
         hooks?.onSpawn?.(4242);
         hooks?.onLine?.("uploading chunk 1/2");
-        // Wait for at least one real mid-transfer sample before finishing the transfer.
         await vi.waitFor(() => expect(reads).toBeGreaterThan(0));
         return argv[2] === "upload" ? "All files uploaded successfully\n" + BV : "All files uploaded successfully\nok";
       });
       const logs: string[] = [];
-      const r = await processor({ run, readAcked }).run(job(f), pc(logs));
-      expect(r.confirmed).toMatchObject({ ackedBytes: null });
-      expect(logs.join(" ")).toMatch(/byte check unavailable/);
+      await expect(processor({ run, readAcked }).run(job(f), pc(logs))).rejects.toThrow(proofHold);
+      expect(run).not.toHaveBeenCalled();
+      expect(reads).toBe(0);
+      expect(logs).toEqual([]);
     } finally { teardown(); }
   });
 
-  it("a changed fingerprint after transfer is NOT success", async () => {
+  it("admission stops before a transfer callback can replace the source", async () => {
     setup();
     try {
       const f = put();
       const original = fp(f);
       const s = seams();
-      const p = processor(s, {
-        run: async (argv: string[]) => { writeFileSync(f, "replaced-after-seal"); return argv[2] === "upload" ? BV : "All files uploaded successfully\nok"; },
-      });
-      await expect(p.run(job(f), pc())).rejects.toThrow(/fp changed/);
+      const run = vi.fn(async (argv: string[]) => { writeFileSync(f, "replaced-after-seal"); return argv[2] === "upload" ? BV : "All files uploaded successfully\nok"; });
+      const p = processor(s, { run });
+      await expect(p.run(job(f), pc())).rejects.toThrow(proofHold);
+      expect(run).not.toHaveBeenCalled();
+      expect(fp(f)).toEqual(original);
+      expect(readFileSync(f, "utf-8")).toBe("abcdefghij");
       expect(original.size).toBe(10);
     } finally { teardown(); }
   });
 
-  it("append ambiguity is NOT success and never returns a bv", async () => {
+  it("an inherited BV cannot start an append or reach its ambiguous outcome", async () => {
     setup();
     try {
       const f = put();
       const s = seams();
-      const p = processor(s, {
-        run: async () => { throw new Error(APPEND_AMBIGUOUS_MARKER + " append not confirmed"); },
-      });
+      const run = vi.fn(async () => { throw new Error(APPEND_AMBIGUOUS_MARKER + " append not confirmed"); });
+      const p = processor(s, { run });
       await expect(p.run(job(f, { params: { ctx: ctxOf(f, "INHERITED") } }), pc()))
-        .rejects.toThrow(/upload-part append outcome unknown; no confirmation, no cleanup chain/);
+        .rejects.toThrow(proofHold);
+      expect(run).not.toHaveBeenCalled();
     } finally { teardown(); }
   });
 
-  it("no explicit all-files-uploaded ack is NOT success", async () => {
+  it("a BV-only callback cannot supply confirmation or bypass the hold", async () => {
     setup();
     try {
       const f = put();
       const s = seams();
-      const p = processor(s, { run: async () => BV });
-      await expect(p.run(job(f), pc())).rejects.toThrow(/explicit transfer ack/);
+      const run = vi.fn(async () => BV);
+      const p = processor(s, { run });
+      await expect(p.run(job(f), pc())).rejects.toThrow(proofHold);
+      expect(run).not.toHaveBeenCalled();
     } finally { teardown(); }
   });
 
-  it("mtime-only drift after seal is NOT success", async () => {
+  it("admission stops before a transfer callback can change source mtime", async () => {
     setup();
     try {
       const f = put();
       const s = seams();
-      const p = processor(s, {
-        run: async (argv: string[]) => { utimesSync(f, new Date(1_700_000_000), new Date(1_700_000_000)); return argv[2] === "upload" ? "All files uploaded successfully\n" + BV : "All files uploaded successfully\nok"; },
-      });
-      await expect(p.run(job(f), pc())).rejects.toThrow(/fp changed/);
+      const before = fp(f);
+      const run = vi.fn(async (argv: string[]) => { utimesSync(f, new Date(1_700_000_000), new Date(1_700_000_000)); return argv[2] === "upload" ? "All files uploaded successfully\n" + BV : "All files uploaded successfully\nok"; });
+      const p = processor(s, { run });
+      await expect(p.run(job(f), pc())).rejects.toThrow(proofHold);
+      expect(run).not.toHaveBeenCalled();
+      expect(fp(f)).toEqual(before);
     } finally { teardown(); }
   });
 
-  it("P2: create associates the season with the same helper/checkpoints", async () => {
+  it("P2: held create cannot associate a season or checkpoint archive state", async () => {
     setup();
     try {
       const f = put();
-      const addSeason = vi.fn(async () => ({ status: "added" as const, sectionId: 9, aid: 1, cid: 2, title: "t" }));
+      const addSeason = vi.fn(async (_input: unknown) => ({ status: "added" as const, sectionId: 9, aid: 1, cid: 2, title: "t" }));
       const c = pc();
       const p = makeUploadPartProcessor({ run: seams().run as never, readAcked: seams().readAcked, addSeason: addSeason as never });
-      await p.run(job(f, { params: { seasonSectionId: 9 } }), c);
-      expect(addSeason).toHaveBeenCalledTimes(1);
-      expect(addSeason.mock.calls[0]![0]).toMatchObject({ sectionId: 9, bvid: BV });
+      await expect(p.run(job(f, { params: { seasonSectionId: 9 } }), c)).rejects.toThrow(proofHold);
+      expect(addSeason).not.toHaveBeenCalled();
       const setState = (c as unknown as { setState: ReturnType<typeof vi.fn> }).setState;
-      expect(setState).toHaveBeenCalledWith({ bv: BV, seasonState: "pending", targetState: { targetId: "bilibili-biliup", archiveId: BV, parts: 1, season: "pending" } });
-      expect(setState).toHaveBeenCalledWith({ seasonState: "done" });
+      expect(setState).not.toHaveBeenCalled();
     } finally { teardown(); }
   });
 
-  it("B3: the confirmed part is written back to the canonical sidecar next to the part file", async () => {
+  it("B3: held work leaves the canonical sidecar unchanged without ACK confirmation", async () => {
     setup();
     try {
       const f = put("主播_2026-06-27_08-00-00_000.ts");
       const sidecar = join(dir, "主播_2026-06-27_08-00-00.rolling.json");
       writeFileSync(sidecar, JSON.stringify({ streamKey: "k", sessionBase: "b", segments: [{ index: 0, path: f }], confirmed: [], updatedAt: 1 }));
+      const before = readFileSync(sidecar, "utf-8");
       const p = makeUploadPartProcessor({ run: seams().run as never, readAcked: seams().readAcked });
-      // The job names the canonical path; the processor derives the same one from ctx.file.
-      await p.run(job(f, { params: { sidecarPath: sidecar, sidecarIndex: 0, queueOrderKey: "k" } }), pc());
+      await expect(p.run(job(f, { params: { sidecarPath: sidecar, sidecarIndex: 0, queueOrderKey: "k" } }), pc())).rejects.toThrow(proofHold);
       const st = JSON.parse(readFileSync(sidecar, "utf-8")) as { bv?: string; confirmed?: number[]; queueOrderKey?: string };
-      expect(st.bv).toBe(BV);
-      expect(st.confirmed).toEqual([0]);
-      expect(st.queueOrderKey).toBe("k");
+      expect(st.bv).toBeUndefined();
+      expect(st.confirmed).toEqual([]);
+      expect(st.queueOrderKey).toBeUndefined();
+      expect(readFileSync(sidecar, "utf-8")).toBe(before);
+      expect(readFileSync(f, "utf-8")).toBe("abcdefghij");
     } finally { teardown(); }
   });
 
   it("B3b: a sidecar path that is a symlink to an outside file is never followed", async () => {
     setup();
+    const outside = dir + ".outside.json";
     try {
       const f = put();
-      const outside = join(dir, "..", "outside-" + String(Date.now()) + ".json");
       writeFileSync(outside, JSON.stringify({ keep: true }));
       const sidecar = join(dir, "a_000.rolling.json");
-      // The canonical path itself is a symlink: writeFileAtomicSync renames over the link, so the
-      // target outside the part directory keeps its bytes.
-      try { symlinkSync(outside, sidecar); }
-      catch { rmSync(outside, { force: true }); return; } // symlinks unavailable (permissions): skip
+      symlinkSync(outside, sidecar);
       const p = makeUploadPartProcessor({ run: seams().run as never, readAcked: seams().readAcked });
-      await p.run(job(f, { params: { sidecarIndex: 0, queueOrderKey: "k" } }), pc());
+      await expect(p.run(job(f, { params: { sidecarIndex: 0, queueOrderKey: "k" } }), pc())).rejects.toThrow(proofHold);
       expect(JSON.parse(readFileSync(outside, "utf-8"))).toEqual({ keep: true });
-      expect(JSON.parse(readFileSync(sidecar, "utf-8"))).toMatchObject({ bv: BV });
-      rmSync(outside, { force: true });
-    } finally { teardown(); }
+      expect(JSON.parse(readFileSync(sidecar, "utf-8"))).toEqual({ keep: true });
+      expect(lstatSync(sidecar).isSymbolicLink()).toBe(true);
+      expect(readFileSync(f, "utf-8")).toBe("abcdefghij");
+    } finally { rmSync(outside, { force: true }); teardown(); }
   });
 
-  it("B3c: a missing rolling sidecar is alerted (master may re-upload), never created", async () => {
+  it("B3c: a missing rolling sidecar cannot cause upload, creation or misleading ACK alerts", async () => {
     setup();
     try {
       const f = put();
       const alerts: string[] = [];
       const c = { ...pc(), alert: (m: string) => { alerts.push(m); } };
-      const p = makeUploadPartProcessor({ run: seams().run as never, readAcked: seams().readAcked });
-      // The producer declared a sidecar path (the queue always does); the file never appeared.
-      await p.run(job(f, { params: { sidecarIndex: 0, sidecarPath: join(dir, "a_000.rolling.json") } }), c as never);
+      const seam = seams();
+      const p = makeUploadPartProcessor({ run: seam.run as never, readAcked: seam.readAcked });
+      await expect(p.run(job(f, { params: { sidecarIndex: 0, sidecarPath: join(dir, "a_000.rolling.json") } }), c)).rejects.toThrow(proofHold);
       expect(existsSync(join(dir, "a_000.rolling.json"))).toBe(false);
-      expect(alerts.join(" ")).toMatch(/sidecar is missing/);
+      expect(alerts).toEqual([]);
+      expect(seam.run).not.toHaveBeenCalled();
+      expect(readFileSync(f, "utf-8")).toBe("abcdefghij");
     } finally { teardown(); }
   });
 
 
-  it("live-pump: confirms the pump state (not the rolling sidecar) before cleanup can chain", async () => {
+  it("live-pump: refuses legacy submission without a journal or rolling sidecar confirmation", async () => {
     setup();
     try {
       const f = put("a_000.live.ts");
       const statePath = livePumpStatePath(dir, "r");
       const st: LivePumpState = {
-        schemaVersion: 1, room: "r", createdAt: 1, title: "t", tid: 21, tag: "x", private: true,
+        schemaVersion: 1, room: "r", createdAt: 1, title: "t", tid: 21, tag: "x", private: true, updatedAt: 1,
         parts: [{ index: 0, spoolPath: f, filename: "a_000.live.ts", stem: "s", title: "P1", bytes: 10, durationSec: 2, confirmed: false }],
       };
       writeLivePumpState(statePath, st);
-      const p = processor(seams());
+      const seam = seams();
+      const p = processor(seam);
       const jobLive = job(f, { params: { [PART_WORKFLOW_PARAM]: "live-pump", liveStatePath: statePath } });
-      expect(p.validate(jobLive)).toBeNull();
-      await p.run(jobLive, pc());
-      // T-221: the confirmation lands in the journal, not in the state (the pump owns the state
-      // file while it keeps recording). Cleanup may chain, but the state is untouched.
+      const before = readFileSync(statePath, "utf-8");
+      expect(p.validate(jobLive)).toContain("no qualified per-part observation");
+      await expect(p.run(jobLive, pc())).rejects.toThrow("no qualified per-part observation");
       const after = readLivePumpState(statePath);
       expect(after?.parts[0]?.confirmed).toBe(false);
       expect(after?.bvid).toBeUndefined();
-      expect(readConfirmedJournal(statePath).get(0)?.bv).toBe(BV);
+      expect(readConfirmedJournal(statePath).size).toBe(0);
+      expect(readFileSync(statePath, "utf-8")).toBe(before);
+      expect(seam.run).not.toHaveBeenCalled();
+      expect(readFileSync(f, "utf-8")).toBe("abcdefghij");
       expect(existsSync(join(dir, "a_000.rolling.json"))).toBe(false);
-      // The untrusted path rule is enforced before the transfer starts.
-      expect(p.validate(job(f, { params: { [PART_WORKFLOW_PARAM]: "live-pump", liveStatePath: "/tmp/nope.json" } }))).toMatch(/state/);
+      expect(p.validate(job(f, { params: { [PART_WORKFLOW_PARAM]: "live-pump", liveStatePath: "/tmp/nope.json" } })))
+        .toContain("no qualified per-part observation");
     } finally { teardown(); }
   });
 
-  it("B3d: a bogus sidecarIndex is refused by validate and never written by run", async () => {
+  it("B3d: a bogus sidecarIndex remains held and cannot write legacy confirmation", async () => {
     setup();
     try {
       const f = put("主播_2026-06-27_08-00-00_000.ts");
@@ -393,11 +543,15 @@ describe("upload-part processor", () => {
       writeFileSync(sidecar, JSON.stringify({ streamKey: "k", sessionBase: "b", segments: [], confirmed: [], updatedAt: 1 }));
       const s = seams();
       const p = makeUploadPartProcessor({ run: s.run as never, readAcked: s.readAcked });
-      expect(p.validate(job(f, { params: { sidecarPath: sidecar, sidecarIndex: -1 } }))).toMatch(/sidecarIndex/);
-      await p.run(job(f, { params: { sidecarIndex: -1 } }), pc()); // run guards it too
+      const before = readFileSync(sidecar, "utf-8");
+      expect(p.validate(job(f, { params: { sidecarPath: sidecar, sidecarIndex: -1 } }))).toMatch(proofHold);
+      await expect(p.run(job(f, { params: { sidecarIndex: -1 } }), pc())).rejects.toThrow(proofHold);
       const st = JSON.parse(readFileSync(sidecar, "utf-8")) as { confirmed?: number[]; bv?: string };
       expect(st.confirmed).toEqual([]);
-      expect(st.bv).toBe(BV);
+      expect(st.bv).toBeUndefined();
+      expect(readFileSync(sidecar, "utf-8")).toBe(before);
+      expect(s.run).not.toHaveBeenCalled();
+      expect(readFileSync(f, "utf-8")).toBe("abcdefghij");
     } finally { teardown(); }
   });
 });

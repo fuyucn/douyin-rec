@@ -421,10 +421,6 @@ export class ProcQueueStore {
     return this.enqueueTerminalSkip(job, { ...opts, reason: "skip-source-gone" });
   }
 
-  /**
-   * Plan 046 PR6 sidecar import: a segment the legacy rolling uploader already confirmed becomes a done
-   * row so later parts can inherit its bv. Idempotent: an existing row is reported, never rewritten.
-   */
   importConfirmedPart(
     job: ProcessJob,
     opts: { allowedRoots: readonly string[]; bv: string; cleanupJob?: ProcessJob },
@@ -434,49 +430,10 @@ export class ProcQueueStore {
     } catch (e) {
       return { jobId: job.jobId, state: "rejected", error: (e as Error).message };
     }
-    return this.tx(() => {
-      const existing = this.get(job.jobId);
-      if (existing) {
-        if (existing.state === "done") {
-          // A row written by an earlier build may have no cleanup successor: still enqueue it (idempotent).
-          if (opts.cleanupJob) {
-            assertJobInvariants(opts.cleanupJob, { allowedRoots: opts.allowedRoots });
-            const c = this.enqueueTx(opts.cleanupJob, opts.cleanupJob.logicalKey);
-            if (c.state === "rejected" || c.state === "stale") {
-              throw new Error("cleanup enqueue rejected: " + (c.error ?? c.state));
-            }
-          }
-          return { jobId: job.jobId, state: "done" };
-        }
-        return {
-          jobId: job.jobId, state: "rejected", error: "已存在且 state=" + existing.state,
-          existingState: existing.state as Exclude<JobState, "pending" | "running" | "done">,
-        };
-      }
-      const t = this.now();
-      this.db.prepare(
-        "INSERT INTO proc_jobs(jobId, kind, logicalKey, generation, state, inputs, outputs, params, replaceInputs, " +
-        "ownerTaskId, ownerStreamKey, createdAt, updatedAt, finishedAt, resultOutputs, bv, orderKey, seq, prepJobId) " +
-        "VALUES(?, ?, ?, ?, 'done', ?, '[]', ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?)",
-      ).run(
-        job.jobId, job.kind, job.logicalKey, job.generation, JSON.stringify(job.inputs),
-        JSON.stringify(job.params), job.replaceInputs ? 1 : 0,
-        job.owner.taskId ?? null, job.owner.streamKey ?? null, t, t, t, opts.bv,
-        job.orderKey ?? null, job.seq ?? null, job.prepJobId ?? null,
-      );
-      if (this.hasTargetState && opts.bv) {
-        this.db.prepare("UPDATE proc_jobs SET targetState=? WHERE jobId=?")
-          .run(JSON.stringify(mergeTarget(null, { archiveId: opts.bv })), job.jobId);
-      }
-      if (opts.cleanupJob) {
-        assertJobInvariants(opts.cleanupJob, { allowedRoots: opts.allowedRoots });
-        const c = this.enqueueTx(opts.cleanupJob, opts.cleanupJob.logicalKey);
-        if (c.state === "rejected" || c.state === "stale") {
-          throw new Error("cleanup enqueue rejected: " + (c.error ?? c.state));
-        }
-      }
-      return { jobId: job.jobId, state: "done" };
-    });
+    return {
+      jobId: job.jobId, state: "rejected",
+      error: "Legacy confirmation has no qualified per-part observation; preserve source and history for manual review",
+    };
   }
 
   private enqueueTerminalSkip(
@@ -931,15 +888,13 @@ export class ProcQueueStore {
 
   /**
    * Finish the current running upload row and insert its deterministic cleanup successor in one
-   * transaction. Crash re-entry is read-only idempotent and needs NO valid lease: done + successor
-   * in the same database is itself the proof of completion, while done without the successor is
-   * rejected so a chain step can never be silently lost. The successor ctx is rebuilt with the
-   * confirmed upload row's bv as the single truth; a caller-supplied bv is overwritten.
+   * transaction only with qualified per-part observation. No current queued executor supplies
+   * that authority, so both running results and historical done receipts preserve their rows.
    */
   completeAndChain(
     jobId: string,
     owner: string,
-    finish: { state: "done"; outputs: string[]; note?: string },
+    _finish: { state: "done"; outputs: string[]; note?: string },
     next: ChainJob,
     opts: { allowedRoots: readonly string[]; attempts?: number },
   ): CompleteAndChainResult {
@@ -956,8 +911,9 @@ export class ProcQueueStore {
       const successor = this.get(nextJobId);
       if (!row) return { ok: false, error: "unknown job" };
       if (row.state === "done") {
-        // 只读幂等回执(P1):崩溃重入时租约多半已过期,done+下一行同时在库即为完成证明,不再查租约。
-        return successor ? { ok: true, nextJobId, chained: false } : { ok: false, error: "done without successor" };
+        return { ok: false, error: successor
+          ? "Historical done and successor lack qualified per-part observation; preserve history for manual review"
+          : "done without successor" };
       }
       if (row.state !== "running") return { ok: false, error: "job is not running or done" };
       if (row.claimedBy !== owner) return { ok: false, error: "lease owner mismatch" };
@@ -978,10 +934,7 @@ export class ProcQueueStore {
       } catch (e) {
         return { ok: false, error: (e as Error).message };
       }
-      next.beforeInsert?.();
-      if (!this.applyFinish(row, finish)) return { ok: false, error: "invalid finish transition" };
-      this.insertPendingTx(finalNext, nextJobId);
-      return { ok: true, nextJobId, chained: true };
+      return { ok: false, error: "Queued upload completion lacks qualified per-part observation; preserve sources for manual review" };
     });
   }
 

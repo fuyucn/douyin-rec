@@ -18,6 +18,7 @@ export type UploadOutcome =
   | { action: "needs_manual"; reason: string };
 
 const manual = (reason: string): UploadOutcome => ({ action: "needs_manual", reason });
+const PART_CHAIN_OBSERVATION_HOLD = "Queued part receipts lack qualified per-part observation; preserve source and history for manual review";
 
 function enqueueFailure(what: string, r: { state: string; error?: string; existingState?: string }): UploadOutcome | null {
   if (r.state === "rejected") return manual(`${what} enqueue rejected: ${r.error ?? "unknown"}${r.existingState ? ` (existing row ${r.existingState})` : ""}`);
@@ -38,18 +39,18 @@ export function mapUploadOutcome(d: UploadDispatch): UploadOutcome {
       for (const r of d.results) {
         const bad = enqueueFailure("upload-part", r);
         if (bad) return bad;
+        if (r.state === "done") return manual(PART_CHAIN_OBSERVATION_HOLD);
       }
       return { action: "none" };
     }
     case "part-chain-waiting": {
-      const bv = [...d.receipts].reverse().find((r) => r.state === "done" && r.bv)?.bv;
-      return bv ? { action: "checkpoint", bv } : { action: "none" };
+      return d.receipts.some((receipt) => receipt.state === "done")
+        ? manual(PART_CHAIN_OBSERVATION_HOLD) : { action: "none" };
     }
     case "part-chain-failed":
       return manual(`upload-part chain ${d.state}${d.error ? `: ${d.error}` : ""} (sources kept; verify the draft)`);
     case "part-chain": {
-      const last = d.receipts[d.receipts.length - 1];
-      return last?.bv ? { action: "done", bv: last.bv } : manual("upload-part chain finished without a BV; verify on the creator center");
+      return manual(PART_CHAIN_OBSERVATION_HOLD);
     }
   }
 }

@@ -23,6 +23,15 @@ function uploadingLedger(): SyncLedger {
 }
 
 describe("mapUploadOutcome", () => {
+  it.each([
+    { phase: "part-chain-enqueued", results: [{ jobId: "part", state: "done" }] },
+    { phase: "part-chain-waiting", receipts: [receipt({ state: "done", bv: BV }), receipt({ jobId: "pending", state: "pending" })] },
+    { phase: "part-chain", receipts: [receipt({ state: "done", bv: BV })] },
+  ] satisfies UploadDispatch[])("$phase does not promote historical part ACKs into completion or a BV checkpoint", (dispatch) => {
+    expect(mapUploadOutcome(dispatch)).toEqual({ action: "needs_manual", reason: expect.stringContaining("qualified per-part observation") });
+    expect(mapUploadOutcome(dispatch)).not.toHaveProperty("bv");
+  });
+
   it("done with a BV completes; done without a BV needs a human", () => {
     expect(mapUploadOutcome(biliup({ state: "done", bv: BV }))).toEqual({ action: "done", bv: BV });
     expect(mapUploadOutcome(biliup({ state: "done" }))).toMatchObject({ action: "needs_manual", reason: expect.stringMatching(/without reporting a BV/) });
