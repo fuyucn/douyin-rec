@@ -15,15 +15,16 @@
 
 ## 进行中
 
-Latest T-251 Docker inventory precheck source/test 9654837, version 0.0.434,
-is pushed and exact-remote verified. The trusted immutable scanner artifact
-was independently read from that published history and its blob matched.
-Final local full gate: 6704 passed, zero failures and 42 existing skips across
-417 files in 405.03 seconds. All 1112 frozen input hashes stayed unchanged;
-the runner exited naturally with no owned remnants. Exact ignored bundle:
-0.0.434-696706. This is running-container precheck, not a startup fence.
-Next is the managed stopped-service / pre-seed / pre-start transaction.
-Whole T-251 remains unfinished and not deployable; CI is skipped for quota.
+Latest T-251 managed Docker transaction source/test 363dbd13 is pushed and
+exact-remote verified. This tool-only increment leaves runtime 0.0.434 and
+the exact ignored bundle 0.0.434-696706 unchanged. Final local full gate:
+6754 passed, zero failures and 42 existing skips across 418 files in 409.07
+seconds. All 1115 frozen input hashes stayed unchanged; the runner exited
+naturally with no owned remnants. The transaction requires an external real
+isolation authority and an exact precreated candidate; it is not wired into
+the deployment entry yet. Ordinary stopped precheck still holds. Actual
+operational isolation, platform evidence and joint receipt work remain;
+whole T-251 is not deployable. CI is skipped for quota.
 
 Historical T-251 runtime/test d241e9db, version 0.0.431, is pushed and remote-verified.
 Its final local full gate passed 6403 tests, zero failures and 42 existing skips
@@ -71,7 +72,7 @@ from authorized development. No feature checkbox or issue is closed. No real
 upload, merge, release, deployment or activation.
 
 - [~] **T-251 提交证据与逐P清理安全闸（issue [#755](https://github.com/fuyucn/douyin-rec/issues/755)，plan [059](plans/059_upload_submission_proof.md)，2026-11-27）** — **做什么**:禁止 rolling/直播直传/恢复路径用数量、空查询或普通 ACK 推断未提交或本P已完成；持久区分 accepted 与 observed，只有同稿同P正向证据才能清理源文件。**为什么**:响应丢失、读回延迟或其他P先到达时，旧路径可能重复投稿或删除仍需恢复的源。**验收**:未知不重发、不清 intent、不假确认；accepted 跨重启保留且不重发；无稳定P身份的旧 target 保源待核验；所有 cleanup 入口检查同一 proof；新增四路故障回归并通过全量门禁。**不做**:不新增数据库/队列/跨机租约，不改 #752 已批准的明确限流回队，不做直播磁盘产品决策或强制停止协议。
-  - Latest development checkpoint: running Docker inventory precheck 9654837 (0.0.434) is pushed and exact-remote verified. It scans the actual named-volume DB/WAL/SHM and hidden seed through a pinned, isolated reader; unknown identity/configuration/report, changing mounts and ordinary stopped-service checks HOLD. Final local full gate: 6704 passed, zero failures, 42 existing skips, 417 files, 405.03 seconds; all 1112 frozen inputs unchanged and no owned process remnants. New Docker cases: 74. Preserve the initial WAL fixture failure, 34 installer trust-pin failures and intentionally cancelled naming-only rerun in plan 059. Earlier qualified standalone delivery f2792925 remains verified, not activated. Remote CI is intentionally skipped for quota. Managed stopped-service/pre-seed/start enforcement, real-platform evidence, writer isolation/approved activation budget and shared-wrapper/core/master receipt integration remain unfinished; T-251 is not yet deployable.
+  - Latest development checkpoint: managed Docker transaction library 363dbd13 is pushed and exact-remote verified. It pins original/seed/precreated-candidate identity and requires real external isolation across stop, fresh attached seed, post-seed scanning and exact candidate start; uncertain owned cleanup retains isolation. Fifty new cases and existing assertions pass. Final local full gate: 6754 passed, zero failures, 42 existing skips, 418 files, 409.07 seconds; all 1115 frozen inputs unchanged and no owned remnants. Tool-only change: runtime/bundle stay 0.0.434 / 0.0.434-696706. The existing deployment entry is not connected to this library; actual operational isolation, real-platform evidence, approved activation budget and joint shared-wrapper/core/master receipts remain. Preserve previous failures and checkpoints in plan 059. No remote CI, deployment or activation; whole T-251 remains unfinished and not deployable.
 
 - [~] **T-249 四库收口为「控制库 + 处理队列库」并把库放进 named volume（issue [#750](https://github.com/fuyucn/douyin-rec/issues/750)，2026-11-25）** — **做什么**: `db/drec-control.db` 一个文件装 tasks/settings/merge_jobs/hub_rules + hub 台账 `sync_*`(7 表) + `room_sessions` + `upload_limits`；`proc-queue.db` 保持独立（多进程 claim/租约独占 WAL）。`compose` 把 `db/` 改挂 named volume `drec-db`，新增一次性 `db-seed`（拷完跑 `integrity_check` 才落 `.seed-complete`）。**为什么**: #747 的 522 是 SQLite `-wal`/`-shm` 经宿主 bind mount 转发时视图分叉，只能重启容器恢复；顺带把「4 份 WAL/4 个连接/4 个备份点」收成一份。**验收**: 主控已部署 `0.0.406`，控制库 12 表 `integrity ok`、tasks 23 / sync_jobs 570 / room_sessions 192 / upload_limits 1 与迁移前一致；宿主侧对 bind 目录改名→改回，`/api/tasks`、`/api/hub/jobs`、`/api/stats` 仍 200（注入验证）。**剩余**: 两台节点当前都在录制（`recording:1`），按部署 guard 等收播后再升级，升级时旧库自动并入并保留原文件。
 

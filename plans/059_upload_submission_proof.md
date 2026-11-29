@@ -1682,6 +1682,66 @@ runs no tests and changes no runtime files.
   shared-wrapper/core/master seam using PR #754's existing journal still remain.
   This does not change #752 retry policy or create another journal.
 
+### Managed Docker transaction library checkpoint
+
+- Source/test 363dbd13 is committed, pushed and exact-remote verified. This
+  changes only tool/test paths, so runtime 0.0.434 and the previously verified
+  ignored bundle 0.0.434-696706 are unchanged under the tool-path exemption.
+- The library binds the original live instance, exact precreated and never
+  started candidate, fixed image identities, mounts, selected roots, hidden
+  seed and an external isolation authority to one private in-process handle.
+  The handle cannot be copied, serialized, forged, replayed or used out of
+  order. No default isolation implementation or new durable store is added.
+- Stop is followed by fresh actual-volume and hidden-seed scans. Legitimate
+  shutdown metadata and Docker network detachment are accepted, while mounted
+  object substitution still holds. Seed is freshly executed through the exact
+  pinned container with the reviewed Compose program, fixed execution
+  configuration and empty writable layer; historical seed success is not
+  authority. Post-seed incompatibility prevents candidate start. Only the
+  exact verified candidate may start, followed by actual namespace checks.
+- Self-review and independent review found four defects and the source fixes
+  retain every existing assertion: pinning a seed image did not pin its actual
+  shell program; cleanup failure incorrectly released isolation; a reentrant
+  verify callback could cancel then permit late dispatch; full inspect equality
+  incorrectly rejected normal NetworkSettings changes. The final bounded
+  independent static review found no remaining actionable P1/P2 findings.
+  Failed owned cleanup retains the private handle and isolation for cancel
+  retry; no old-binary rollback or untouched-container cleanup is introduced.
+- Fifty additive lifecycle cases pass. The final focused gate passed all 207
+  cases across four files in 44.34 seconds. The final full gate passed 6754
+  cases, with zero failures and 42 existing skips across 418 collected files
+  in 409.07 seconds. The full runner exited naturally, without timeout or
+  owned remnants; all 1115 frozen input hashes, including the ignored bundle,
+  remained unchanged. Root and expanded test types, architecture, syntax,
+  source-aware privacy, whitespace and bounded quality checks pass. QA scores
+  are 4/4/5/4/4; JavaScript/TypeScript function/nesting metrics are unmeasured.
+  One local Vitest invocation/worker was used; no nested or remote CI ran.
+- These tests use a Docker command shim with the real scanner, SQLite/WAL
+  files and retained-source fingerprints. They do not execute the seed shell,
+  prove a real Docker namespace or establish operational exclusion. The real
+  external authority must exclude other submitters, cleanup consumers and
+  start/remove/prune paths, and keep isolation after driver crash or uncertain
+  cleanup. A local lock, true-returning callback or owner declaration alone
+  does not establish that property.
+- Actual caller integration is still absent: auto-deploy retains its generic
+  stop then compose-up path. The next integration must replace that master
+  path with a same-process driver over the private transaction and exact
+  precreated candidate; no generic compose-up may follow or bypass it. Missing
+  operational isolation must hold before stopping, and cleanup-held cannot
+  become an ordinary exiting error that silently releases isolation. Existing
+  serve shutdown and no-schedule controls do not cover other CLI/container or
+  shared-root consumers. No honest automatic isolation authority exists in
+  the current repository; choosing and implementing its real mapping is an
+  operational prerequisite, not a PR #754 dependency or a new distributed
+  lease authorized by this checkpoint.
+- Ordinary stopped precheck still holds. Real Linux/systemd and Docker
+  evidence, approved activation/observation budget, whole-order/extensions
+  and the joint shared-wrapper/typed-core/master work using PR #754's existing
+  journal remain. PR #754 was freshly verified open and unmerged at eeb2caf9.
+  No retry eligibility, attempts, budget or backoff policy from #752 changes.
+  No deployment, release, real upload or activation occurred; whole T-251 is
+  unfinished and not deployable, with no reliable deployment ETA established.
+
 ## Out of scope
 
 - No production spool=none enablement, disk-watermark product decision, or
