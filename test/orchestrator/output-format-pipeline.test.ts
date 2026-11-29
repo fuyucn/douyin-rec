@@ -14,6 +14,7 @@ import { deriveSegmentPlan, deriveStageProducts, segWorkPath, withOutputStem } f
 import type { Broadcast } from "../../packages/orchestrator/src/identity.js";
 import type { NodeRecording, Transport } from "../../packages/orchestrator/src/transport.js";
 import { fakeUploadTarget } from "@drec/core";
+import { UPLOAD_FINALIZATION_HOLD } from "../../packages/orchestrator/src/upload-finalization.js";
 
 const STREAM_KEY = "douyin:test-room:2026-06-27";
 const SUB = "douyin_test-room_2026-06-27";
@@ -120,7 +121,9 @@ describe("合并路径产物容器", () => {
     const b = broadcast(["/remote/a.ts"]);
     deps.ledger.upsertPending(b.streamKey);
     const r = await runPipeline(b, deps);
-    expect(r.state).toBe("done");
+    expect(r.state).toBe("needs_manual");
+    expect(deps.ledger.get(b.streamKey)?.error).toBe(UPLOAD_FINALIZATION_HOLD);
+    expect(deps.transports.get("node-1")?.cleanup).not.toHaveBeenCalled();
     expect(cmds().find((c) => c.includes(" merge "))).not.toContain("--format");
     const sent = (deps as unknown as { upload: { uploadPlain: { mock: { calls: Array<[{ video: string }]> } } } }).upload.uploadPlain.mock.calls[0]![0];
     const video = sent.video;
@@ -177,7 +180,10 @@ describe("分段路径产物容器(mergeSegments=false,存档)", () => {
     const h = segDeps({ outputFormat: "mkv", uploadMode: "upload" });
     h.deps.ledger.upsertPending(STREAM_KEY);
     const r = await runPipeline(SEG_BC(), h.deps);
-    expect(r.state).toBe("done");
+    expect(r.state).toBe("needs_manual");
+    expect(h.deps.ledger.get(STREAM_KEY)?.error).toBe(UPLOAD_FINALIZATION_HOLD);
+    expect(h.deps.rmStage).not.toHaveBeenCalled();
+    expect(h.deps.transports.get("node-1")?.cleanup).not.toHaveBeenCalled();
     expect(h.remuxOuts.every((p) => p.endsWith(".mp4"))).toBe(true);
     const uploaded = (h.deps.upload as unknown as { uploadPlain: Mock }).uploadPlain.mock.calls[0]![0] as { videos?: string[]; video?: string };
     expect((uploaded.video ?? uploaded.videos?.[0]!).endsWith(".mp4")).toBe(true);

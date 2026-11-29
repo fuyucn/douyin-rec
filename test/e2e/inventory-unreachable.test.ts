@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Transport } from "@drec/orchestrator";
 import { FULL_CLEANUP, Scenario } from "./harness/scenario.js";
 import { pastStartMs } from "./harness/fake-recordings.js";
-import { expectHealthyDone } from "./harness/invariants.js";
+import { expectSubmittedHeld } from "./harness/invariants.js";
 
 let s: Scenario;
 afterEach(() => { s?.dispose(); mode = "ok"; });
@@ -42,7 +42,7 @@ describe("e2e: 节点清单失联(#27)", () => {
 
       mode = "ok";
       await s.reconcile();
-      expectHealthyDone(s, s.onlyKey(), { parts: 3 });
+      expectSubmittedHeld(s, s.onlyKey(), { parts: 3 });
     });
   }
 });
@@ -79,7 +79,7 @@ describe("e2e: two nodes, one unreachable (#69)", () => {
       mode = "ok";
       await s.reconcile();
       const key = s.onlyKey();
-      expectHealthyDone(s, key, { parts: 3 });
+      expectSubmittedHeld(s, key, { parts: 3 });
       // n2 has the longer copy, so it wins once both inventories are in.
       expect(s.ledger.get(key)?.winnerWorker).toBe("n2");
       expect(s.ledger.getCandidates(key).map((c) => c.workerId).sort()).toEqual(["local", "n2"]);
@@ -125,7 +125,7 @@ describe("e2e: two nodes, one unreachable (#69)", () => {
     s = await Scenario.create({ extraNodes: ["n2"], cfg: { cleanup: FULL_CLEANUP } });
     s.record({ node: "local", sessions: [{ startMs: pastStartMs(0, 10, 0), segments: 2, segSec: 600 }] });
     await s.reconcile();
-    expectHealthyDone(s, s.onlyKey(), { parts: 3 });
+    expectSubmittedHeld(s, s.onlyKey(), { parts: 3 });
     expect(s.ledger.get(s.onlyKey())?.winnerWorker).toBe("local");
   });
 });

@@ -5,11 +5,21 @@ import { join } from "node:path";
 
 import { SyncLedger } from "../../packages/orchestrator/src/ledger.js";
 import { finalizeAfterUpload, type PipelineDeps } from "../../packages/orchestrator/src/pipeline.js";
+import { UPLOAD_FINALIZATION_HOLD } from "../../packages/orchestrator/src/upload-finalization.js";
 
 const KEY = "douyin:123:2026-10-12";
 let dir: string;
 let ledger: SyncLedger;
 let warn: ReturnType<typeof vi.spyOn>;
+
+function expectFinalizationAlert(notify: ReturnType<typeof vi.fn>, outcome = "held"): void {
+  const message = outcome === "held" ? UPLOAD_FINALIZATION_HOLD
+    : "Upload finalization blocked; durable hold unconfirmed (" + outcome + "); evidence and sources retained for manual review";
+  expect(notify.mock.calls).toEqual([[{
+    kind: "error", stage: "finalization", message,
+    ctx: { streamKey: KEY, step: "upload-finalization", result: "error", next: "Review native member identity before cleanup" },
+  }]]);
+}
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "finalize-block-"));
@@ -22,7 +32,7 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-describe("finalizeAfterUpload read-back gate x real SyncLedger (#327)", () => {
+describe("finalizeAfterUpload native-proof hold with real SyncLedger", () => {
   const on = { plain: true, danmu: false, livechat: false };
   const seedUploading = (): void => {
     ledger.upsertPending(KEY);
@@ -30,13 +40,13 @@ describe("finalizeAfterUpload read-back gate x real SyncLedger (#327)", () => {
     ledger.markPartDone(KEY, "plain", 0); // baseline: 1 part expected
   };
 
-  it("job stays uploading while waiting; done only after the gate passes (late correct read)", async () => {
+  it("late matching counts cannot authorize done or cleanup without native proof", async () => {
     seedUploading();
     const seen: string[] = [];
     let reads = 0;
     const cleanupSources = vi.fn(async () => ({ ok: true }) as never);
     const notify = vi.fn();
-    await finalizeAfterUpload({
+    const result = await finalizeAfterUpload({
       streamKey: KEY, bv: "BV1", log: () => {}, notify, cleanupSources, on,
       deps: {
         ledger, sleep: async () => { seen.push(String(ledger.get(KEY)?.state)); },
@@ -45,12 +55,16 @@ describe("finalizeAfterUpload read-back gate x real SyncLedger (#327)", () => {
       commitDone: () => { ledger.markDone(KEY, "BV1"); },
     });
     expect(seen.every((st) => st === "uploading")).toBe(true);
-    expect(ledger.get(KEY)?.state).toBe("done");
-    expect(cleanupSources).toHaveBeenCalledTimes(1);
-    expect(notify).not.toHaveBeenCalled();
+    expect(seen).toEqual([]);
+    expect(reads).toBe(0);
+    expect(result.blocked).toBe(UPLOAD_FINALIZATION_HOLD);
+    expect(ledger.get(KEY)?.state).toBe("needs_manual");
+    expect(ledger.doneParts(KEY, "plain")).toEqual(new Set([0]));
+    expect(cleanupSources).not.toHaveBeenCalled();
+    expectFinalizationAlert(notify);
   });
 
-  it("persistent short on a not-yet-done job -> needs_manual via normal transition, error carries expected/read-back, sources kept", async () => {
+  it("persistent short on a not-yet-done job is held before readback, with sources kept", async () => {
     seedUploading();
     const cleanupSources = vi.fn(async () => ({ ok: true }) as never);
     const notify = vi.fn();
@@ -60,25 +74,28 @@ describe("finalizeAfterUpload read-back gate x real SyncLedger (#327)", () => {
       deps: { ledger, countParts: async () => 0, sleep: async () => {} } as unknown as PipelineDeps,
     });
     expect(ledger.get(KEY)?.state).toBe("needs_manual");
-    expect(ledger.get(KEY)?.error).toMatch(/期望 1.*回读 0/);
+    expect(ledger.get(KEY)?.error).toBe(UPLOAD_FINALIZATION_HOLD);
+    expect(ledger.doneParts(KEY, "plain")).toEqual(new Set([0]));
     expect(commit).not.toHaveBeenCalled();
     expect(cleanupSources).not.toHaveBeenCalled();
-    expect(notify).toHaveBeenCalledTimes(1);
+    expectFinalizationAlert(notify);
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it("mismatch 时附上实际分 P 的标题/时长（诊断），不改变放行判定", async () => {
+  it("diagnostic titles and durations cannot authorize cleanup or bypass the native-proof hold", async () => {
     seedUploading();
     const cleanupSources = vi.fn(async () => ({ ok: true }) as never);
+    const readParts = vi.fn(async () => [{ page: 1, title: "P1", durationSec: 3601 }]);
     await finalizeAfterUpload({
       streamKey: KEY, bv: "BV1", log: () => {}, notify: () => {}, cleanupSources, on,
       deps: {
         ledger, countParts: async () => 0, sleep: async () => {},
-        readParts: async () => [{ page: 1, title: "P1", durationSec: 3601 }],
+        readParts,
       } as unknown as PipelineDeps,
     });
     expect(ledger.get(KEY)?.state).toBe("needs_manual");
-    expect(ledger.get(KEY)?.error).toContain("实际分P: P1(3601s)");
+    expect(ledger.get(KEY)?.error).toBe(UPLOAD_FINALIZATION_HOLD);
+    expect(readParts).not.toHaveBeenCalled();
     expect(cleanupSources).not.toHaveBeenCalled();
   });
 
@@ -93,7 +110,7 @@ describe("finalizeAfterUpload read-back gate x real SyncLedger (#327)", () => {
     });
     expect(ledger.get(KEY)?.state).toBe("needs_manual");
     expect(cleanupSources).not.toHaveBeenCalled();
-    expect(notify).toHaveBeenCalledTimes(1);
+    expectFinalizationAlert(notify);
     expect(warn).not.toHaveBeenCalled();
   });
 });

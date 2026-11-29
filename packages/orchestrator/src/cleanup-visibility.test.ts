@@ -2,8 +2,8 @@
  * issue #429 返工:清理失败的记账 / 告警 / 复位口径(单点 helper + cleanupSourcesShared + finalizeOnly)。
  * 删哪些文件的判定不在此测(见 survivors-cleanup.test.ts);这里只验「失败是否被看见、是否收敛」。
  */
-import { describe, it, expect, afterEach } from "vitest";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { describe, it, expect, afterEach, vi } from "vitest";
+import { linkSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { JobAbortedError, type NotifyEvent } from "@drec/core";
@@ -107,6 +107,42 @@ describe("cleanupSourcesShared:失败记账 + 无可删/开关关 → 复位", (
     await run(cfg, { stagePulledSources: ["/s/a.ts"] });
     expect(l.getNodeState(K, "clean_stage_src")?.state).toBe("done");
   });
+
+  it("an empty staged-source selection resets an eligible stage failure without deleting XML", async () => {
+    dir = mkdtempSync(join(tmpdir(), "cv-empty-"));
+    const xml = join(dir, "a.xml"); writeFileSync(xml, "retained XML");
+    const { l: ledger, ev, run } = mk(async () => {});
+    const rmStage = vi.fn(async (_paths: string[]) => {});
+    try {
+      ledger.syncNodeState(K, "clean_stage_src", "failed", { error: "old failure", attempts: 2 });
+      expect(await run({ stageSourceAfterMerge: true }, { stagePulledSources: [], rmStage })).toEqual({ ok: true, failed: [] });
+      expect(ledger.getNodeState(K, "clean_stage_src")).toMatchObject({ state: "done", error: null, attempts: 0 });
+      expect(rmStage).not.toHaveBeenCalled();
+      expect(readFileSync(xml, "utf8")).toBe("retained XML");
+      expect(ledger.get(K)).toMatchObject({ state: "pending", bv: null });
+      expect(ev).toEqual([]);
+    } finally { ledger.close(); }
+  });
+
+  it("an eligible staged-source abort preserves files without recording a cleanup failure", async () => {
+    dir = mkdtempSync(join(tmpdir(), "cv-abort-"));
+    const source = join(dir, "a.ts"), xml = join(dir, "a.xml");
+    writeFileSync(source, "retained source"); writeFileSync(xml, "retained XML");
+    const { l: ledger, ev, run } = mk(async () => {});
+    const rmStage = vi.fn(async (_paths: string[]) => { throw new JobAbortedError(); });
+    try {
+      const outcome = await run({ stageSourceAfterMerge: true }, { stagePulledSources: [source], rmStage });
+      expect(outcome.ok).toBe(false);
+      expect(outcome.failed).toEqual([expect.objectContaining({ aborted: true })]);
+      expect(rmStage).toHaveBeenCalledTimes(1);
+      expect(rmStage).toHaveBeenCalledWith([source]);
+      expect(ledger.getNodeState(K, "clean_stage_src")).toBeNull();
+      expect(ledger.getSteps(K)).toContainEqual(expect.objectContaining({ step: "clean_stage_src", phase: "done" }));
+      expect(readFileSync(source, "utf8")).toBe("retained source");
+      expect(readFileSync(xml, "utf8")).toBe("retained XML");
+      expect(ev).toEqual([]);
+    } finally { ledger.close(); }
+  });
 });
 
 describe("clean_source 失败节点集合(同场多节点,#429 二轮)", () => {
@@ -193,51 +229,102 @@ describe("真实 SshTransport 包装路径:用户停止的远端删源(#429 三�
   });
 });
 
-describe("finalizeOnly:补清 stage 的记账 / 复位", () => {
-  const setup = (cleanup: PipelineCfg["cleanup"], rmStage: (p: string[]) => Promise<void>, withLeftover: boolean) => {
+describe("finalizeOnly holds historical cleanup without consuming retained evidence", () => {
+  const setup = (cleanup: PipelineCfg["cleanup"], rmStage: (paths: string[]) => Promise<void>, withLeftover: boolean) => {
     dir = mkdtempSync(join(tmpdir(), "cv-"));
     const stageSub = join(dir, "sub"); mkdirSync(stageSub);
-    if (withLeftover) writeFileSync(join(stageSub, "a.ts"), "x");
+    const source = join(dir, "source.ts");
+    const evidence = new Map([[source, "retained source"]]);
+    if (withLeftover) {
+      evidence.set(join(stageSub, "a.ts"), "retained stage video");
+      evidence.set(join(stageSub, "a.xml"), "retained XML");
+    }
+    for (const [filename, contents] of evidence) writeFileSync(filename, contents);
+    if (withLeftover) {
+      mkdirSync(join(stageSub, ".upload"));
+      const alias = join(stageSub, ".upload", "source.ts"); linkSync(source, alias);
+      evidence.set(alias, "retained source");
+    }
     const ledger = new SyncLedger(":memory:"); ledger.upsertPending(K);
     ledger.markDone(K, "BV1");
+    ledger.markPartDone(K, "plain", 0);
+    ledger.logStep(K, "upload_plain", "done", "historical archive submission");
     const ev: NotifyEvent[] = [];
+    const notify = vi.fn((event: NotifyEvent) => { ev.push(event); });
+    const countParts = vi.fn(async () => 0), removeStage = vi.fn(rmStage);
     const deps = {
       ledger, transports: new Map(), cfg: { stageDir: dir, cleanup } as PipelineCfg,
-      rmStage, notify: (e: NotifyEvent) => ev.push(e), countParts: async () => 0, sleep: async () => {},
+      rmStage: removeStage, notify, countParts, sleep: async () => {},
     } as unknown as PipelineDeps;
-    const run = () => finalizeOnly(K, "BV1", deps, () => {}, (e) => ev.push(e), [], stageSub);
-    return { ledger, ev, run };
+    const run = () => finalizeOnly(K, "BV1", deps, () => {}, notify, [], stageSub);
+    return { ledger, ev, run, notify, countParts, rmStage: removeStage, evidence, stageSub };
   };
 
-  it("rmStage 失败 → clean_stage failed + 告警;换成功后补跑 → 复位 done", async () => {
+  const assertHeld = async (fixture: ReturnType<typeof setup>) => {
+    const before = fixture.ledger.get(K)!;
+    const nodes = fixture.ledger.getNodeStates(K), steps = fixture.ledger.getSteps(K), parts = fixture.ledger.doneParts(K, "plain");
+    expect(await fixture.run()).toEqual({ state: "needs_manual", bv: "BV1" });
+    expect(fixture.ledger.get(K)).toEqual({
+      ...before, state: "needs_manual", error: expect.stringContaining("native member identity"), updatedAt: expect.any(Number),
+    });
+    expect(fixture.ledger.getNodeStates(K)).toEqual(nodes);
+    expect(fixture.ledger.getSteps(K)).toEqual(steps);
+    expect(fixture.ledger.doneParts(K, "plain")).toEqual(parts);
+    expect(fixture.rmStage).not.toHaveBeenCalled();
+    expect(fixture.countParts).not.toHaveBeenCalled();
+    expect(alerts(fixture.ev)).toHaveLength(0);
+    expect(fixture.notify).toHaveBeenCalledTimes(1);
+    expect(fixture.notify).toHaveBeenCalledWith(expect.objectContaining({
+      kind: "error", stage: "finalization", ctx: expect.objectContaining({ streamKey: K }),
+    }));
+    for (const [filename, contents] of fixture.evidence) expect(readFileSync(filename, "utf8")).toBe(contents);
+    return fixture.ledger.captureFinalizationSnapshot(K);
+  };
+
+  it("retains an existing cleanup failure even after its remover becomes available", async () => {
     let fail = true;
-    const { ledger, ev, run } = setup({ stageAfterDone: true }, async () => { if (fail) throw new Error("busy"); }, true);
-    await run();
-    expect(ledger.getNodeState(K, "clean_stage")?.state).toBe("failed");
-    expect(alerts(ev)).toHaveLength(1);
-    fail = false;
-    await run();
-    expect(ledger.getNodeState(K, "clean_stage")?.state).toBe("done");
+    const fixture = setup({ stageAfterDone: true }, async () => { if (fail) throw new Error("busy"); }, true);
+    try {
+      fixture.ledger.syncNodeState(K, "clean_stage", "failed", { error: "busy", attempts: 2 });
+      const held = await assertHeld(fixture);
+      expect(fixture.ledger.getNodeState(K, "clean_stage")).toMatchObject({ state: "failed", error: "busy", attempts: 2 });
+      fail = false;
+      await assertHeld(fixture);
+      expect(fixture.ledger.captureFinalizationSnapshot(K)).toEqual(held);
+    } finally { fixture.ledger.close(); }
   });
 
-  it("补跑时 stage 已无可补清内容(left 为空)→ 直接复位 done", async () => {
-    const { ledger, run } = setup({ stageAfterDone: true }, async () => { throw new Error("不该被调用"); }, false);
-    ledger.syncNodeState(K, "clean_stage", "failed", { error: "旧", attempts: 2 });
-    await run();
-    expect(ledger.getNodeState(K, "clean_stage")).toMatchObject({ state: "done", attempts: 0 });
+  it("an empty historical stage does not reset the prior cleanup failure", async () => {
+    const fixture = setup({ stageAfterDone: true }, async () => { throw new Error("must not run"); }, false);
+    try {
+      fixture.ledger.syncNodeState(K, "clean_stage", "failed", { error: "old failure", attempts: 2 });
+      expect(readdirSync(fixture.stageSub)).toEqual([]);
+      const held = await assertHeld(fixture);
+      await assertHeld(fixture);
+      expect(fixture.ledger.captureFinalizationSnapshot(K)).toEqual(held);
+      expect(fixture.ledger.getNodeState(K, "clean_stage")).toMatchObject({ state: "failed", error: "old failure", attempts: 2 });
+    } finally { fixture.ledger.close(); }
   });
 
-  it("stageAfterDone 已关 → 旧 failed 复位 done", async () => {
-    const { ledger, run } = setup({ stageAfterDone: false }, async () => {}, true);
-    ledger.syncNodeState(K, "clean_stage", "failed", { error: "旧" });
-    await run();
-    expect(ledger.getNodeState(K, "clean_stage")?.state).toBe("done");
+  it("disabling historical stage cleanup does not erase its failure", async () => {
+    const fixture = setup({ stageAfterDone: false }, async () => {}, true);
+    try {
+      fixture.ledger.syncNodeState(K, "clean_stage", "failed", { error: "old failure" });
+      const held = await assertHeld(fixture);
+      await assertHeld(fixture);
+      expect(fixture.ledger.captureFinalizationSnapshot(K)).toEqual(held);
+      expect(fixture.ledger.getNodeState(K, "clean_stage")).toMatchObject({ state: "failed", error: "old failure" });
+    } finally { fixture.ledger.close(); }
   });
 
-  it("rmStage 抛 abort → 不记 failed、不告警", async () => {
-    const { ledger, ev, run } = setup({ stageAfterDone: true }, async () => { throw new JobAbortedError(); }, true);
-    await run();
-    expect(ledger.getNodeState(K, "clean_stage")).toBeNull();
-    expect(alerts(ev)).toHaveLength(0);
+  it("holds before an aborting remover and does not fabricate a cleanup failure", async () => {
+    const fixture = setup({ stageAfterDone: true }, async () => { throw new JobAbortedError(); }, true);
+    try {
+      const held = await assertHeld(fixture);
+      await assertHeld(fixture);
+      expect(fixture.ledger.captureFinalizationSnapshot(K)).toEqual(held);
+      expect(fixture.ledger.getNodeState(K, "clean_stage")).toBeNull();
+      expect(alerts(fixture.ev)).toHaveLength(0);
+    } finally { fixture.ledger.close(); }
   });
 });

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FULL_CLEANUP, Scenario } from "./harness/scenario.js";
 import { pastStartMs } from "./harness/fake-recordings.js";
-import { expectHealthyDone, expectLegalTrail, expectSourceSidecarsKept } from "./harness/invariants.js";
+import { expectSubmittedHeld, expectLegalTrail, expectSourceSidecarsKept } from "./harness/invariants.js";
 import { ResourcePool } from "../../packages/orchestrator/src/workflow.js";
 import { clusterBroadcasts } from "../../packages/orchestrator/src/identity.js";
 import type { Transport } from "../../packages/orchestrator/src/transport.js";
@@ -73,8 +73,7 @@ describe("e2e: 上传超时/故障后的重试与降级", () => {
     await s.restart();
     s.ledger.setFailurePlan(key, { failureClass: queued.failureClass, nextAttemptAt: 0 });
     await s.reconciler.pollUploadRetries();
-    await vi.waitFor(() => expect(s.jobState(key)).toBe("done"), { timeout: 4_000 });
-    expectHealthyDone(s, key, { parts: mergeSegments ? 3 : 9 });
+    await vi.waitFor(() => expectSubmittedHeld(s, key, { parts: mergeSegments ? 3 : 9 }), { timeout: 4_000 });
     expect(s.fake.draftCount).toBe(1);
     const accepted = s.fake.calls.filter((call) => call.outcome === "ok").flatMap((call) => call.files);
     expect(new Set(accepted).size).toBe(accepted.length);
@@ -96,11 +95,11 @@ describe("e2e: 上传超时/故障后的重试与降级", () => {
 
     s.ledger.setFailurePlan(key, { failureClass: "safe-retry", nextAttemptAt: 0 });
     await s.reconciler.pollUploadRetries();
-    await vi.waitFor(() => expect(s.jobState(key)).toBe("done"), { timeout: 4_000 });
+    await vi.waitFor(() => expectSubmittedHeld(s, key, { parts: 1 }), { timeout: 4_000 });
 
     expect(s.fake.calls.filter((call) => call.op === "upload")).toHaveLength(2);
     expect(s.fake.draftCount).toBe(1);
-    expect(tsLeft(s)).toBe(0);
+    expect(tsLeft(s)).toBe(3);
   });
 
   it("retries master upload after the node-side disk gate falls back", async () => {
@@ -132,7 +131,7 @@ describe("e2e: 上传超时/故障后的重试与降级", () => {
 
     s.ledger.setFailurePlan(key, { failureClass: "safe-retry", nextAttemptAt: 0 });
     await s.reconciler.pollUploadRetries();
-    await vi.waitFor(() => expect(s.jobState(key)).toBe("done"), { timeout: 4_000 });
+    await vi.waitFor(() => expectSubmittedHeld(s, key, { parts: 1 }), { timeout: 4_000 });
 
     expect(s.fake.calls.filter((call) => call.op === "upload")).toHaveLength(2);
     expect(s.fake.draftCount).toBe(1);
@@ -170,10 +169,10 @@ describe("e2e: 上传超时/故障后的重试与降级", () => {
     recording = false;
     s.ledger.setFailurePlan(retryKey, { failureClass: "safe-retry", nextAttemptAt: 0 });
     await s.reconciler.pollUploadRetries();
-    await vi.waitFor(() => expect(s.jobState(retryKey)).toBe("done"), { timeout: 4_000 });
+    await vi.waitFor(() => expectSubmittedHeld(s, retryKey, { parts: 3 }), { timeout: 4_000 });
     expect(s.fake.calls.filter((call) => call.op === "upload")).toHaveLength(2);
     expect(s.fake.draftCount).toBe(1);
-    expect(tsLeft(s)).toBe(0);
+    expect(tsLeft(s)).toBe(3);
   });
 
   it("forced new submission cancels a sibling safe retry before creating its archive", async () => {
@@ -284,7 +283,7 @@ describe("e2e: 上传超时/故障后的重试与降级", () => {
     diskFreeGB = 100;
     s.ledger.setFailurePlan(key, { failureClass: "safe-retry", nextAttemptAt: 0 });
     await s.reconciler.pollUploadRetries();
-    await vi.waitFor(() => expect(s.jobState(key)).toBe("done"), { timeout: 4_000 });
+    await vi.waitFor(() => expectSubmittedHeld(s, key, { parts: 1 }), { timeout: 4_000 });
 
     expect(s.fake.calls.filter((call) => call.op === "upload")).toHaveLength(2);
     expect(s.fake.draftCount).toBe(1);
@@ -306,7 +305,7 @@ describe("e2e: 上传超时/故障后的重试与降级", () => {
     const result = await s.reconciler.runNow({ streamKey: key, wait: true, force: true });
 
     expect(result.ok).toBe(true);
-    expect(s.jobState(key)).toBe("done");
+    expectSubmittedHeld(s, key, { parts: 3 });
     expect(s.fake.calls.filter((call) => call.op === "upload")).toHaveLength(2);
     expect(s.fake.draftCount).toBe(1);
   });
@@ -334,7 +333,7 @@ describe("e2e: 上传超时/故障后的重试与降级", () => {
     expect(s.fake.draftCount).toBe(0);
     s.ledger.setFailurePlan(key + "-1", { failureClass: "safe-retry", nextAttemptAt: 0 });
     await s.reconciler.pollUploadRetries();
-    await vi.waitFor(() => expect(s.jobState(key + "-1")).toBe("done"), { timeout: 4_000 });
+    await vi.waitFor(() => expectSubmittedHeld(s, key + "-1", { parts: 3 }), { timeout: 4_000 });
     expect(s.fake.calls.filter((call) => call.op === "upload")).toHaveLength(3);
     expect(s.fake.draftCount).toBe(1);
   });
@@ -616,7 +615,7 @@ describe("e2e: 上传超时/故障后的重试与降级", () => {
     expect(tsLeft(s)).toBe(3);
   });
 
-  it.each([true, false])("uploads later parts while visibility lags and verifies before cleanup (merge=%s)", async (mergeSegments) => {
+  it.each([true, false])("uploads each later part once while visibility lags, then holds without a count-based finalizer (merge=%s)", async (mergeSegments) => {
     let finalReads = 0;
     s = await Scenario.create({
       cfg: { steps: { mergeSegments }, cleanup: FULL_CLEANUP },
@@ -632,8 +631,9 @@ describe("e2e: 上传超时/故障后的重试与降级", () => {
     rec(s);
     s.fake.countLagReads = 6;
     await s.reconcile();
-    expect(finalReads).toBeGreaterThanOrEqual(3);
-    expectHealthyDone(s, s.onlyKey(), { parts: mergeSegments ? 3 : 9 });
+    expect(finalReads).toBe(0);
+    expect(s.fake.calls.some((call) => call.files.some((file) => file.endsWith("_livechat.mp4")))).toBe(true);
+    expectSubmittedHeld(s, s.onlyKey(), { parts: mergeSegments ? 3 : 9 });
     const appendedFiles = s.fake.calls.filter((call) => call.op === "append").flatMap((call) => call.files);
     expect(new Set(appendedFiles).size).toBe(appendedFiles.length);
   });

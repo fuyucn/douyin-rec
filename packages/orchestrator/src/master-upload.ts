@@ -341,10 +341,16 @@ type SubmitInput = {
   bv?: string; create?: UploadOpts; deferred?: boolean;
 };
 
+function assertMasterSubmissionActive(ledger: SyncLedger, key: string): void {
+  const state = ledger.get(key)?.state;
+  if (!state || state === "done" || state === "needs_manual") throw ambiguous("master submission owner is terminal or missing");
+}
+
 /** Every master submit is write-ahead fenced. The caller still owns the existing upload slot. */
 async function submit(input: SubmitInput): Promise<string> {
   const { deps, key, group, indices, files } = input;
   throwIfAborted(key);
+  assertMasterSubmissionActive(deps.ledger, key);
   prepareMasterUpload(deps.ledger, key);
   const raw = deps.ledger.get(key)?.uploadJournal ?? null;
   const journal = parseJournal(raw);
@@ -366,6 +372,7 @@ async function submit(input: SubmitInput): Promise<string> {
     throw ambiguous("upload archive identity changed");
   }
   const fp = await fingerprint(files);
+  assertMasterSubmissionActive(deps.ledger, key);
   const overlapping = boundJournal.entries.filter((e) => e.group === group && e.indices.some((i) => indices.includes(i)));
   const previous = overlapping[0];
   if (overlapping.length > 1 || (previous && (JSON.stringify(previous.indices) !== JSON.stringify(indices)
@@ -403,6 +410,7 @@ async function submit(input: SubmitInput): Promise<string> {
     throw ambiguous("upload input changed before submission");
   }
   let receipt: CreateArchiveResult | AppendPartsResult;
+  assertMasterSubmissionActive(deps.ledger, key);
   try {
     if (input.create) receipt = await createArchiveReceipt(deps.upload, { ...input.create, proofOnly: true });
     else {

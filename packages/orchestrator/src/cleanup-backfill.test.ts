@@ -9,11 +9,11 @@
  *  ② 观察期放宽 mismatch 后,若 B站**少了**分 P(可能真丢片 / 也可能只是没同步完),
  *     仍照删节点源 = 不可逆地销毁最后一份源。
  */
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { Reconciler } from "./reconciler.js";
 import { runPipeline } from "./pipeline.js";
 import { SyncLedger } from "./ledger.js";
-import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PipelineDeps, PipelineCfg } from "./pipeline.js";
@@ -83,7 +83,7 @@ describe("cleanupBackfillDue:分段模式不补跑 / 合并模式上限 3(issue 
   });
 });
 
-describe("删最后一份源之前的延后回读闸门(issue #327,取代 #92 的「不保源」口径)", () => {
+describe("count-only finalization retains sources without native member identity", () => {
   function deps(actual: number | null) {
     const dir = mkdtempSync(join(tmpdir(), "t33-"));
     mkdirSync(join(dir, "sub"), { recursive: true });
@@ -93,7 +93,8 @@ describe("删最后一份源之前的延后回读闸门(issue #327,取代 #92 �
       cleanMaxGapSec: 30, stageDir: dir, cookies: "/tmp/c.json", uploadMode: "upload",
       uploadMeta: { tag: "t", tid: 21, desc: "d" }, cleanup: { sourceAfterDone: true },
     } as PipelineCfg;
-    return {
+    const countParts = vi.fn(async () => actual);
+    const pipelineDeps = {
       ledger,
       sh: async () => {},
       upload: fakeUploadTarget({ uploadPlain: async () => "BV1" }),
@@ -101,39 +102,64 @@ describe("删最后一份源之前的延后回读闸门(issue #327,取代 #92 �
       splitForUpload: async (m: string) => [m],
       notify: () => {},
       cfg,
-      countParts: async () => actual,
+      countParts,
       sleep: async () => {},
     } as unknown as PipelineDeps;
+    return { pipelineDeps, dir, countParts };
   }
 
   const finalizeWith = async (actual: number | null, parts: number) => {
     const { finalizeAfterUpload } = await import("./pipeline.js");
-    const d = deps(actual);
-    d.ledger.upsertPending("k");
-    for (let i = 0; i < parts; i++) d.ledger.markPartDone("k", "plain", i);
-    let cleaned = 0;
-    await finalizeAfterUpload({
-      streamKey: "k", bv: "BV1", deps: d, log: () => {},
-      cleanupSources: async () => { cleaned++; return { ok: true, failed: [] }; },
-      on: { plain: true, danmu: false, livechat: false }, notify: () => {},
-    });
-    return { cleaned, state: d.ledger.get("k")?.state };
+    const { pipelineDeps, dir, countParts } = deps(actual);
+    const { ledger } = pipelineDeps;
+    const source = join(dir, "sub", "a.ts");
+    try {
+      ledger.upsertPending("k");
+      ledger.setBv("k", "BV1");
+      for (let index = 0; index < parts; index++) ledger.markPartDone("k", "plain", index);
+      const before = ledger.get("k")!, recordedParts = ledger.doneParts("k", "plain");
+      const cleanup = vi.fn(async () => { rmSync(source); return { ok: true, failed: [] }; });
+      const commitDone = vi.fn(() => ledger.markDone("k", "BV1"));
+      const notify = vi.fn();
+      const result = await finalizeAfterUpload({
+        streamKey: "k", bv: "BV1", deps: pipelineDeps, log: () => {},
+        cleanupSources: cleanup, commitDone,
+        on: { plain: true, danmu: false, livechat: false }, notify,
+      });
+      expect(result).toEqual({ ok: false, failed: [], blocked: expect.stringContaining("native member identity") });
+      expect(countParts).not.toHaveBeenCalled();
+      expect(cleanup).not.toHaveBeenCalled();
+      expect(commitDone).not.toHaveBeenCalled();
+      expect(ledger.get("k")).toEqual({ ...before, state: "needs_manual", error: result.blocked, updatedAt: expect.any(Number) });
+      expect(ledger.doneParts("k", "plain")).toEqual(recordedParts);
+      expect(readFileSync(source, "utf8")).toBe("x");
+      expect(notify).toHaveBeenCalledTimes(1);
+      expect(notify).toHaveBeenCalledWith(expect.objectContaining({
+        kind: "error", stage: "finalization", ctx: expect.objectContaining({ streamKey: "k" }),
+      }));
+      return { cleaned: cleanup.mock.calls.length, state: ledger.get("k")?.state };
+    } finally {
+      ledger.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
   };
 
-  it("actual < expected(回读少,期望 3 实际 1,窗口耗尽仍少)→ 不清理,转人工", async () => {
-    const r = await finalizeWith(1, 3);
-    expect(r.cleaned).toBe(0);
-    expect(r.state).toBe("needs_manual");
+  it("a short count cannot authorize cleanup or a new readback", async () => {
+    const result = await finalizeWith(1, 3);
+    expect(result.cleaned).toBe(0);
+    expect(result.state).toBe("needs_manual");
   });
 
-  it("actual === expected → 正常清理", async () => {
-    expect((await finalizeWith(3, 3)).cleaned).toBe(1);
+  it("a matching count still holds without native member identity", async () => {
+    const result = await finalizeWith(3, 3);
+    expect(result.cleaned).toBe(0);
+    expect(result.state).toBe("needs_manual");
   });
 
-  it("actual > expected(多出分 P,可能重复)→ 不清理,转人工", async () => {
-    const r = await finalizeWith(5, 1);
-    expect(r.cleaned).toBe(0);
-    expect(r.state).toBe("needs_manual");
+  it("an excess count cannot authorize cleanup or a new readback", async () => {
+    const result = await finalizeWith(5, 1);
+    expect(result.cleaned).toBe(0);
+    expect(result.state).toBe("needs_manual");
   });
 });
 

@@ -143,36 +143,58 @@ describe("offline archive view", () => {
   it("refuses a real or missing request credential without forwarding it", async () => {
     record(operation("upload", 2));
     const view = createArchiveViewFetch(env(), forward);
-    for (const requestHeaders of [{}, { Cookie: "SESSDATA=not-a-dev-value" }, { Cookie: headers.Cookie + "; SESSDATA=not-a-dev-value" }]) {
+    for (const requestHeaders of [{}, { Cookie: "SESSDATA=not-a-dev-value" }, { Cookie: headers.Cookie + "; SESSDATA=not-a-dev-value" }] as Record<string, string>[]) {
       expect((await view(endpoint(), { headers: requestHeaders })).ok).toBe(false);
     }
     expect(forward).not.toHaveBeenCalled();
   });
 
-  it.each([["match", 2], ["short", 1], ["excess", 3], ["unknown", null]] as const)("keeps the real finalization gate strict for %s", async (_label, count) => {
+  it.each([["match", 2], ["short", 1], ["excess", 3], ["unknown", null]] as const)("observes %s counts without granting finalization authority", async (_label, count) => {
     if (count !== null) record(operation("upload", count));
-    install();
+    const archiveFetch = vi.fn(createArchiveViewFetch(env(), forward));
+    vi.stubGlobal("fetch", archiveFetch);
+    expect(await countVideoParts(bv, credentials)).toBe(count);
+    expect(archiveFetch).toHaveBeenCalledTimes(1);
+    const observedRequests = [...archiveFetch.mock.calls];
     const ledger = new SyncLedger(join(root, "sync.db"));
     try {
       ledger.upsertPending(key);
       for (const state of ["syncing", "merging", "uploading"] as const) ledger.setState(key, state);
+      ledger.setBv(key, bv);
       ledger.markPartDone(key, "plain", 0); ledger.markPartDone(key, "plain", 1);
+      const before = ledger.get(key)!;
+      const parts = ledger.doneParts(key, "plain"), nodes = ledger.getNodeStates(key), steps = ledger.getSteps(key);
       const source = join(root, "source-video"), stage = join(root, "stage-video");
       writeFileSync(source, "fixture source"); writeFileSync(stage, "fixture stage");
       const cleanup = vi.fn(async () => { rmSync(source); rmSync(stage); return { ok: true, failed: [] }; });
       const commitDone = vi.fn(() => ledger.markDone(key, bv));
+      const countParts = vi.fn((id: string) => countVideoParts(id, credentials));
       const notify = vi.fn();
       const result = await finalizeAfterUpload({
         streamKey: key, bv, on: { plain: true, danmu: false, livechat: false }, log: () => {},
         cleanupSources: cleanup, commitDone, notify,
-        deps: { ledger, countParts: (id: string) => countVideoParts(id, credentials), sideCheckDelayMs: 0 } as PipelineDeps,
+        deps: { ledger, countParts, sideCheckDelayMs: 0 } as unknown as PipelineDeps,
       });
-      expect(ledger.get(key)?.state).toBe(count === 2 ? "done" : "needs_manual");
-      expect(cleanup).toHaveBeenCalledTimes(count === 2 ? 1 : 0);
-      expect(commitDone).toHaveBeenCalledTimes(count === 2 ? 1 : 0);
-      expect(existsSync(source)).toBe(count !== 2); expect(existsSync(stage)).toBe(count !== 2);
-      expect(Boolean(result.blocked)).toBe(count !== 2);
-      expect(notify).toHaveBeenCalledTimes(count === 2 ? 0 : 1);
+      expect(result).toEqual({ ok: false, failed: [], blocked: expect.stringContaining("native member identity") });
+      expect(ledger.get(key)).toEqual({
+        ...before, state: "needs_manual", error: result.blocked, updatedAt: expect.any(Number),
+      });
+      expect(ledger.get(key)!.updatedAt).toBeGreaterThan(before.updatedAt);
+      expect(ledger.doneParts(key, "plain")).toEqual(parts);
+      expect(ledger.getNodeStates(key)).toEqual(nodes);
+      expect(ledger.getSteps(key)).toEqual(steps);
+      expect(countParts).not.toHaveBeenCalled();
+      expect(archiveFetch.mock.calls).toEqual(observedRequests);
+      expect(forward).not.toHaveBeenCalled();
+      expect(cleanup).not.toHaveBeenCalled();
+      expect(commitDone).not.toHaveBeenCalled();
+      expect(existsSync(source)).toBe(true); expect(existsSync(stage)).toBe(true);
+      expect(readFileSync(source, "utf8")).toBe("fixture source");
+      expect(readFileSync(stage, "utf8")).toBe("fixture stage");
+      expect(notify).toHaveBeenCalledTimes(1);
+      expect(notify).toHaveBeenCalledWith(expect.objectContaining({
+        kind: "error", stage: "finalization", message: result.blocked, ctx: expect.objectContaining({ streamKey: key }),
+      }));
     } finally { ledger.close(); }
   });
 });

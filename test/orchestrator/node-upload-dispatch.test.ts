@@ -1,6 +1,6 @@
 // plan 038 T15b: the master queue entry point (decide → persist plan → advance once; plan owns the order).
 import { describe, it, expect, vi } from "vitest";
-import { mkdtempSync } from "node:fs";
+import { linkSync, lstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { EnqueueRequest, EnqueueResponse, ProcessJob } from "@drec/core";
@@ -9,6 +9,7 @@ import { tryQueueUpload, queueUploadInput } from "../../packages/orchestrator/sr
 import { tryNodeSideUpload, type NodeSideUploadArgs } from "../../packages/orchestrator/src/node-side-upload.js";
 import { DEFAULT_NODE_UPLOAD, type NodeUploadConfig } from "../../packages/orchestrator/src/node-upload-config.js";
 import type { PipelineCfg } from "../../packages/orchestrator/src/pipeline.js";
+import { UPLOAD_FINALIZATION_HOLD } from "../../packages/orchestrator/src/upload-finalization.js";
 
 const KEY = "douyin:1:2026-10-17";
 const QUEUE: NodeUploadConfig = { ...DEFAULT_NODE_UPLOAD, mode: "queue" };
@@ -102,12 +103,41 @@ describe("tryQueueUpload", () => {
   });
 
   it("tryNodeSideUpload: once a plan exists no blocking upload is ever started", async () => {
-    const n = node();
-    const a = args(n.t, QUEUE);
-    expect((await tryNodeSideUpload(a))?.state).toBe("syncing");
-    expect((await tryNodeSideUpload({ ...a, deps: { nodeUpload: DEFAULT_NODE_UPLOAD } as never }))?.state).toBe("syncing");
-    expect(n.t.nodePipeline).not.toHaveBeenCalled();
-    expect(n.jobs).toHaveLength(1);
+    const worker = node();
+    const input = args(worker.t, QUEUE);
+    const directory = mkdtempSync(join(tmpdir(), "nud-retained-"));
+    const sources = [join(directory, "source-a.ts"), join(directory, "source-b.ts")];
+    const xml = join(directory, "session.xml");
+    const alias = join(directory, "source-alias.ts");
+    sources.forEach((file, index) => writeFileSync(file, "original source " + index));
+    writeFileSync(xml, "<i>retained danmu</i>");
+    linkSync(sources[0]!, alias);
+    const member = { ...input.winner, rec: { ...input.winner.rec, tsFiles: sources, xmlPath: xml } };
+    input.winner = member;
+    input.winnerMembers = [member];
+    const image = () => [...sources, xml, alias].map((file) => {
+      const metadata = lstatSync(file);
+      return { file, bytes: readFileSync(file, "hex"), dev: metadata.dev, ino: metadata.ino, size: metadata.size, mtimeMs: metadata.mtimeMs };
+    });
+    const original = image();
+    try {
+      expect(await tryQueueUpload(input, ["biliup-queue"])).toEqual({ state: "syncing" });
+      const plan = input.ledger.getUploadPlan(KEY);
+      expect(plan).not.toBeNull();
+      expect((await tryNodeSideUpload(input))?.state).toBe("needs_manual");
+      expect(input.ledger.get(KEY)).toMatchObject({ state: "needs_manual", error: UPLOAD_FINALIZATION_HOLD });
+      const held = input.ledger.captureFinalizationSnapshot(KEY).image;
+      expect((await tryNodeSideUpload({ ...input, deps: { nodeUpload: DEFAULT_NODE_UPLOAD } as never }))?.state).toBe("needs_manual");
+      expect(input.ledger.captureFinalizationSnapshot(KEY).image).toBe(held);
+      expect(input.ledger.getUploadPlan(KEY)).toBe(plan);
+      expect(worker.t.nodePipeline).not.toHaveBeenCalled();
+      expect(worker.t.enqueue).toHaveBeenCalledTimes(1);
+      expect(worker.jobs).toHaveLength(1);
+      expect(image()).toEqual(original);
+    } finally {
+      input.ledger.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 });
 

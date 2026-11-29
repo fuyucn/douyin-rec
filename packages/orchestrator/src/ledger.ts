@@ -112,6 +112,13 @@ export interface JobRow {
   updatedAt: number;
 }
 
+export interface FinalizationSnapshot {
+  streamKey: string;
+  image: string;
+}
+
+export type FinalizationHold = "held" | "already-held" | "changed" | "missing" | "unconfirmed";
+
 /** 一个节点候选的选优指标(落库供复盘"为什么这台赢")。 */
 export interface CandidateRow {
   streamKey: string;
@@ -428,6 +435,63 @@ export class SyncLedger {
     } catch (error) {
       this.db.exec("ROLLBACK");
       throw error;
+    }
+  }
+
+  private finalizationImage(streamKey: string): string {
+    return JSON.stringify({
+      job: this.get(streamKey) ?? null,
+      parts: this.db.prepare("SELECT * FROM sync_parts WHERE streamKey=? ORDER BY groupName, partIndex").all(streamKey),
+      nodes: this.db.prepare("SELECT * FROM sync_node_states WHERE streamKey=? ORDER BY node").all(streamKey),
+      steps: this.db.prepare("SELECT * FROM sync_job_steps WHERE streamKey=? ORDER BY rowid").all(streamKey),
+      events: this.db.prepare("SELECT * FROM sync_job_events WHERE streamKey=? ORDER BY rowid").all(streamKey),
+    });
+  }
+
+  captureFinalizationSnapshot(streamKey: string): FinalizationSnapshot {
+    this.db.exec("BEGIN");
+    try {
+      const image = this.finalizationImage(streamKey);
+      this.db.exec("COMMIT");
+      return { streamKey, image };
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  holdUnqualifiedFinalization(snapshot: FinalizationSnapshot, reason: string): FinalizationHold {
+    let postImage: string | undefined;
+    let began = false;
+    try {
+      const at = this.now();
+      this.db.exec("BEGIN IMMEDIATE");
+      began = true;
+      const current = this.get(snapshot.streamKey);
+      let result: FinalizationHold = "missing";
+      if (current) {
+        if (this.finalizationImage(snapshot.streamKey) !== snapshot.image) result = "changed";
+        else if (current.state === "needs_manual" && current.error === reason
+          && current.failureClass == null && current.nextAttemptAt == null && current.retryDeferredAt == null) result = "already-held";
+        else {
+          this.db.prepare("UPDATE sync_jobs SET state='needs_manual', error=?, ackedAt=NULL, ackNote=NULL, "
+            + "failureClass=NULL, nextAttemptAt=NULL, retryDeferredAt=NULL, updatedAt=? WHERE streamKey=?")
+            .run(reason, at, snapshot.streamKey);
+          this.logEvent(snapshot.streamKey, "needs_manual", at);
+          postImage = this.finalizationImage(snapshot.streamKey);
+          result = "held";
+        }
+      }
+      this.db.exec("COMMIT");
+      return result;
+    } catch {
+      if (began) { try { this.db.exec("ROLLBACK"); } catch {} }
+      if (postImage) {
+        try {
+          if (this.captureFinalizationSnapshot(snapshot.streamKey).image === postImage) return "held";
+        } catch {}
+      }
+      return "unconfirmed";
     }
   }
 

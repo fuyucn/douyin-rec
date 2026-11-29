@@ -218,7 +218,21 @@ describe("master submission evidence", () => {
     expect(masterUploadFailurePlan(f.ledger, KEY)).toMatchObject({ class: "verify-manual", retryable: false });
     markMasterFailure(f.deps, KEY, "journal write failed after explicit rejection");
     expect(f.ledger.get(KEY)).toMatchObject({ state: "needs_manual", fails: 0 });
-    await expect(createMasterArchive(f.deps, KEY, f.opts)).rejects.toThrow("unresolved submission intent");
+    const journal = f.ledger.get(KEY)!.uploadJournal;
+    expect(masterUploadHasUnresolvedSubmission(f.ledger, KEY)).toBe(true);
+    await expect(createMasterArchive(f.deps, KEY, f.opts)).rejects.toThrow("master submission owner is terminal or missing");
+    expect(f.ledger.get(KEY)!.uploadJournal).toBe(journal);
+    const reopened = new SyncLedger(f.dbPath);
+    resources.push(reopened);
+    expect(reopened.get(KEY)).toMatchObject({ state: "needs_manual", fails: 0, uploadJournal: journal });
+    expect(masterUploadHasUnresolvedSubmission(reopened, KEY)).toBe(true);
+    await expect(createMasterArchive({ ...f.deps, ledger: reopened }, KEY, f.opts))
+      .rejects.toThrow("master submission owner is terminal or missing");
+    expect(reopened.get(KEY)!.uploadJournal).toBe(journal);
+    for (const group of ["plain", "append_danmu", "append_livechat"]) {
+      expect(f.ledger.doneParts(KEY, group)).toEqual(new Set());
+      expect(reopened.doneParts(KEY, group)).toEqual(new Set());
+    }
     expect(f.create).toHaveBeenCalledTimes(1);
   });
 

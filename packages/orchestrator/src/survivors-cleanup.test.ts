@@ -38,19 +38,24 @@ async function runCleanup(c: Required<PipelineCleanup>, keepNodeXml: boolean, me
   for (const p of Object.values(files)) writeFileSync(p, "x");
   const transport = { id: "n1", cleanup: async (ps: string[]) => { for (const p of ps) rmSync(p, { force: true }); } } as unknown as Transport;
   const ledger = new SyncLedger(path.join(dir, "t.db"));
-  const out = await cleanupSourcesShared({
-    streamKey: "douyin:1:2026-01-01", ledger, transports: new Map([["n1", transport]]),
-    members: [{ workerId: "n1", rec: { tsFiles: [files.nodeSeg], xmlPath: files.nodeXml } }],
-    cleanup: c, ...(merge ? { stagePulledSources: [files.stageSeg] } : {}),
-    ...(keepNodeXml ? { keepNodeXml: true } : {}),
-    rmStage: async (ps) => { for (const p of ps) rmSync(p, { force: true }); }, log: () => {},
-  });
-  expect(out.ok).toBe(true);
-  return {
-    nodeSeg: !existsSync(files.nodeSeg), nodeXml: !existsSync(files.nodeXml),
-    stageSeg: !existsSync(files.stageSeg), stageXml: !existsSync(files.stageXml),
-    stageAss: !existsSync(files.stageAss),
-  };
+  try {
+    ledger.upsertPending("douyin:1:2026-01-01");
+    const out = await cleanupSourcesShared({
+      streamKey: "douyin:1:2026-01-01", ledger, transports: new Map([["n1", transport]]),
+      members: [{ workerId: "n1", rec: { tsFiles: [files.nodeSeg], xmlPath: files.nodeXml } }],
+      cleanup: c, ...(merge ? { stagePulledSources: [files.stageSeg] } : {}),
+      ...(keepNodeXml ? { keepNodeXml: true } : {}),
+      rmStage: async (ps) => { for (const p of ps) rmSync(p, { force: true }); }, log: () => {},
+    });
+    expect(out.ok).toBe(true);
+    return {
+      nodeSeg: !existsSync(files.nodeSeg), nodeXml: !existsSync(files.nodeXml),
+      stageSeg: !existsSync(files.stageSeg), stageXml: !existsSync(files.stageXml),
+      stageAss: !existsSync(files.stageAss),
+    };
+  } finally {
+    ledger.close();
+  }
 }
 
 describe("cleanupSourcesShared × survivingArtifacts 逐组合对照(sourceAfterDone × stageAfterDone × stageSourceAfterMerge × keepNodeXml × 交付模式)", () => {

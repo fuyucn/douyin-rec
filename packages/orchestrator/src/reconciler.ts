@@ -5,6 +5,7 @@ import type { UnclaimedSegment } from "./unclaimed.js";
 import type { JobState, StepName, SyncLedger } from "./ledger.js";
 import type { PipelineDeps, PipelineCfg } from "./pipeline.js";
 import { runPipeline, CLEANUP_BACKFILL_MAX } from "./pipeline.js";
+import { blockUploadFinalization, hasUploadFinalizationHistory } from "./upload-finalization.js";
 import { pollFollowups } from "./finalize-format.js";
 import { createUploadQueuePoller, type UploadPollerOpts } from "./node-upload-poll.js";
 import { isDerivedKey, runNowConflict, sameBroadcastJobKeys } from "./run-now-guard.js";
@@ -932,6 +933,10 @@ private cleanupBackfillDue(streamKey: string, segmentMode = false): string | nul
           // 分段模式按**该房间当前配置**判(cleanupBackfillDue 对其恒 false)。
           const due = this.cleanupBackfillDue(b.streamKey, cfg.steps?.mergeSegments === false);
           if (due) {
+            if (cfg.uploadMode === "upload" || hasUploadFinalizationHistory(this.ledger, b.streamKey)) {
+              blockUploadFinalization(this.ledger, b.streamKey, jlogInfo, undefined, this.notify);
+              continue;
+            }
             jlogInfo(`[reconciler] ${b.streamKey} 上传后收尾未完成(${due}) → 补跑`);
             // 也派发出去(收尾补跑同样是长 IO)—— 失败**不改终态**:上传已成功,
             // 不该把 job 打成 failed(会诱导重传 = 重复稿)。只记日志 + 下轮再来。

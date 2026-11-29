@@ -12,6 +12,7 @@ import type { JobState } from "./ledger.js";
 import { processTimeZone, zonedStamp, JobAbortedError, USER_STOP, _resetJobAbort, beginJob, endJob, isJobLive } from "@drec/core";
 import type { NotifyEvent } from "@drec/core";
 import { fakeUploadTarget } from "@drec/core";
+import { UPLOAD_FINALIZATION_HOLD } from "./upload-finalization.js";
 
 function freshLedger(): SyncLedger {
   return new SyncLedger(join(mkdtempSync(join(tmpdir(), "rec-test-")), "test.db"));
@@ -1621,12 +1622,20 @@ describe("磁盘看门狗(节点剩余空间告警)", () => {
   });
   // ── T12:上传后收尾补跑(清理失败 / 核验待重试的 done job)────────────────────
   describe("收尾补跑(T12:done job 的 clean_* failed / clean_verify pending)", () => {
+    function historySnapshot(ledger: SyncLedger, key: string) {
+      const row = ledger.get(key)!;
+      return {
+        bv: row.bv, journal: row.uploadJournal, plan: row.uploadPlan, status: row.uploadStatus,
+        nodes: ledger.getNodeStates(key),
+        parts: ["plain", "append_danmu", "append_livechat"].map((group) => [...ledger.doneParts(key, group)]),
+      };
+    }
     /** 造一个已 done 的 job + 一份节点清单(源仍在 → 能被扫到)。 */
     async function doneJobWith(depsExtra: {
       /** 待补的节点名;undefined = 无待补(对照组)。 */
       node?: "clean_source" | "clean_stage" | "clean_verify";
       nodeState?: "failed" | "pending" | "done";
-    }): Promise<{ ledger: SyncLedger; runPipeline: ReturnType<typeof vi.fn>; reconciler: Reconciler }> {
+    }): Promise<{ ledger: SyncLedger; runPipeline: ReturnType<typeof vi.fn>; reconciler: Reconciler; key: string }> {
       const ledger = freshLedger();
       const rec = makeRec();
       // key 必须与 reconciler 实际聚出来的 streamKey 一致:已有 job 会让聚类强制加 _HHMM 后缀
@@ -1651,16 +1660,17 @@ describe("磁盘看门狗(节点剩余空间告警)", () => {
         reconnectWindowMs: 0,
         cleanupBackfillThrottleMs: 0, // 0 = 无节流,便于测试
       });
-      return { ledger, runPipeline, reconciler };
+      return { ledger, runPipeline, reconciler, key };
     }
 
-    it("done + clean_source=failed → 补跑一次(终态短路之前!)", async () => {
-      const { ledger, runPipeline, reconciler } = await doneJobWith({ node: "clean_source" });
+    it("historical done with failed source cleanup holds before dispatch and retains the failed node", async () => {
+      const { ledger, runPipeline, reconciler, key } = await doneJobWith({ node: "clean_source" });
+      const history = historySnapshot(ledger, key);
       await reconciler.reconcileAll();
-      expect(runPipeline).toHaveBeenCalledTimes(1);
-      // 补跑**不改终态**:上传已成功,不能变 failed(否则自动重跑 = 重复投稿)。
+      expect(runPipeline).not.toHaveBeenCalled();
       const [job] = ledger.listKeys();
-      expect(ledger.get(job.streamKey)?.state).toBe("done");
+      expect(ledger.get(job.streamKey)).toMatchObject({ state: "needs_manual", error: UPLOAD_FINALIZATION_HOLD });
+      expect(historySnapshot(ledger, key)).toEqual(history);
       ledger.close();
     });
 
@@ -1671,12 +1681,13 @@ describe("磁盘看门狗(节点剩余空间告警)", () => {
       ledger.close();
     });
 
-    it("台账单调时钟 vs 墙钟(updatedAt 可能比 Date.now() 大 1ms)→ throttle=0 也必须补跑", async () => {
-      // 回归:SyncLedger.now() 进程内单调递增,同一毫秒内多次写入会 +1 递推,
-      // 于是 `Date.now() - updatedAt` 可能是负数 → 未夹到 0 时 throttleMs=0 也被判「刚失败」而跳过。
-      const { ledger, runPipeline, reconciler } = await doneJobWith({ node: "clean_source" });
+    it("zero throttle reaches the hold despite monotonic ledger timestamps instead of dispatching cleanup", async () => {
+      const { ledger, runPipeline, reconciler, key } = await doneJobWith({ node: "clean_source" });
+      const history = historySnapshot(ledger, key);
       await reconciler.reconcileAll();
-      expect(runPipeline).toHaveBeenCalledTimes(1);
+      expect(runPipeline).not.toHaveBeenCalled();
+      expect(ledger.get(key)).toMatchObject({ state: "needs_manual", error: UPLOAD_FINALIZATION_HOLD });
+      expect(historySnapshot(ledger, key)).toEqual(history);
       ledger.close();
     });
 
@@ -1707,17 +1718,22 @@ describe("磁盘看门狗(节点剩余空间告警)", () => {
       ledger.close();
     });
 
-    it("补跑抛错 → job 仍 done(不改 failed),下轮再试", async () => {
-      const { ledger } = await doneJobWith({ node: "clean_source" });
+    it("a throwing cleanup executor is never entered or retried for historical upload completion", async () => {
+      const { ledger, key } = await doneJobWith({ node: "clean_source" });
+      const history = historySnapshot(ledger, key);
       const [jobRow] = ledger.listKeys();
+      const runPipeline = vi.fn(async () => { throw new Error("ssh 不通"); });
       const boom = new Reconciler({
         platform: "douyin", transports: new Map([["node-1", makeTransport("node-1", [makeRec()])]]),
         ledger, pipelineDeps: makePipelineDeps(ledger, new Map()),
-        runPipeline: (async () => { throw new Error("ssh 不通"); }) as never,
+        runPipeline: runPipeline as never,
         settle: fastSettle, sleep: fastSleep, reconnectWindowMs: 0, cleanupBackfillThrottleMs: 0,
       });
       await boom.reconcileAll();
-      expect(ledger.get(jobRow.streamKey)?.state).toBe("done");   // 绝不被补跑失败改成 failed
+      await boom.reconcileAll();
+      expect(runPipeline).not.toHaveBeenCalled();
+      expect(ledger.get(jobRow.streamKey)).toMatchObject({ state: "needs_manual", error: UPLOAD_FINALIZATION_HOLD });
+      expect(historySnapshot(ledger, key)).toEqual(history);
       ledger.close();
     });
   });
@@ -2031,7 +2047,7 @@ describe("清单三态:失联节点所在的场不选优不收口(#27)", () => {
     ledger.close();
   });
 
-  it("已 done 的场不受影响:失联期间仍可做收尾补跑,状态不变", async () => {
+  it("an offline selected worker cannot authorize historical done cleanup or discard its failure evidence", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const rec = makeRec();
     const live = flaky("live", [rec], "ok");
@@ -2045,10 +2061,13 @@ describe("清单三态:失联节点所在的场不选优不收口(#27)", () => {
     ledger.setBv(key, "BV1");
     ledger.markDone(key, "BV1");
     ledger.syncNodeState(key, "clean_source", "failed", { error: "清理失败" });
+    const nodes = ledger.getNodeStates(key);
+    const journal = ledger.get(key)!.uploadJournal;
 
     await reconciler.reconcileAll();
-    expect(runPipeline).toHaveBeenCalledTimes(1);            // 补跑照常
-    expect(ledger.get(key)?.state).toBe("done");
+    expect(runPipeline).not.toHaveBeenCalled();
+    expect(ledger.get(key)).toMatchObject({ state: "needs_manual", bv: "BV1", error: UPLOAD_FINALIZATION_HOLD, uploadJournal: journal });
+    expect(ledger.getNodeStates(key)).toEqual(nodes);
     ledger.close();
   });
 
