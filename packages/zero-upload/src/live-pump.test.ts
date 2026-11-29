@@ -1994,10 +1994,6 @@ describe("封口信号来自进程退出而非后继段(设计约束回归)", ()
     expect(r.chunksUploaded).toBe(3);
     expect(r.streamedBytes).toBe(total);
   });
-
-  it("vi 未被误用(mock 已被替身接缝取代)", () => {
-    expect(typeof vi.fn).toBe("function");
-  });
 });
 
 const TOTAL = CHUNK * 6;

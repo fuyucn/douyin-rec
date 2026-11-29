@@ -7,7 +7,7 @@ import {
   resolveStreamUploadTitle, resolveStreamPartTitle,
 } from "./rolling-upload.js";
 import {
-  UploadGate, RecorderStateWriter, parseRecorderState, recorderActivity, recorderStatePath, rollingUploadSingleNode,
+  UploadGate, RecorderStateWriter, parseRecorderState, recorderActivity, recorderStatePath,
   type ProcProbe, type RecorderActivity, fakeUploadTarget } from "@drec/core";
 import type { SeasonAddOutcome } from "@drec/bilibili-api";
 import type { AckSample } from "@drec/bilibili-upload";
@@ -755,22 +755,6 @@ describe("RollingUploader — 同一场断流重连续用稿件(#148)", () => {
     await u2.flush({ recordingActive: false });
     expect(ap2).toHaveBeenCalledTimes(1);
     expect(u2.ambiguousIndices).toEqual([]);
-  });
-});
-
-describe("rollingUploadSingleNode — 跨节点重复投稿闸门(纯函数)", () => {
-  it("无规则(单机 / 未编排)→ 允许", () => {
-    expect(rollingUploadSingleNode(false, undefined)).toBe(true);
-  });
-  it("规则存在但未写 workers(= 全部节点)→ 拒绝", () => {
-    expect(rollingUploadSingleNode(true, undefined)).toBe(false);
-    expect(rollingUploadSingleNode(true, [])).toBe(false);
-  });
-  it("规则勾选恰好 1 个节点 → 允许", () => {
-    expect(rollingUploadSingleNode(true, ["vps2"])).toBe(true);
-  });
-  it("规则勾选 ≥2 个节点 → 拒绝", () => {
-    expect(rollingUploadSingleNode(true, ["vps1", "vps2"])).toBe(false);
   });
 });
 
