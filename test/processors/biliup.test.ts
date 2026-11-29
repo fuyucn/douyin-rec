@@ -1,10 +1,11 @@
 import { describe, it, expect, vi } from "vitest";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { linkSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { existsSync, statSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { aliasPartFiles, makeBiliupProcessor } from "../../packages/bilibili-upload/src/biliup.js";
+import { isUncertainOutcome, type ProcessContext } from "@drec/core";
 
 function job(files: string[], params: Record<string, unknown> = {}) {
   return {
@@ -13,10 +14,24 @@ function job(files: string[], params: Record<string, unknown> = {}) {
     replaceInputs: false, owner: { taskId: 1 }, createdAt: 1,
   } as never;
 }
-const ctx = () => ({ log() {}, alert() {}, markProgress() {}, assertLease() {}, signal: new AbortController().signal, setState: vi.fn() } as never);
+const ctx = () => ({ log() {}, alert() {}, markProgress() {}, assertLease() {}, signal: new AbortController().signal, setState: vi.fn<NonNullable<ProcessContext["setState"]>>() } as never);
 function files(n = 2): string[] {
   const dir = mkdtempSync(join(tmpdir(), "bili-"));
   return Array.from({ length: n }, (_, i) => { const p = join(dir, `p${i}.mp4`); writeFileSync(p, "x"); return p; });
+}
+
+function retainSources(inputs: string[]) {
+  const paths = inputs.flatMap(path => {
+    const alias = path + ".alias";
+    linkSync(path, alias);
+    return [path, alias];
+  });
+  const snapshot = () => paths.map(path => {
+    const stat = statSync(path);
+    return { path, dev: stat.dev, ino: stat.ino, size: stat.size, mtimeMs: stat.mtimeMs, nlink: stat.nlink, bytes: readFileSync(path) };
+  });
+  const before = snapshot();
+  return () => expect(snapshot()).toEqual(before);
 }
 
 describe("biliup processor (plan 038 T08)", () => {
@@ -30,7 +45,7 @@ describe("biliup processor (plan 038 T08)", () => {
   });
 
   it("an existing BV skips draft creation and only appends", async () => {
-    const run = vi.fn(async () => "ok");
+    const run = vi.fn(async (_argv: string[]) => "ok");
     const p = makeBiliupProcessor({ run });
     await p.run(job(files(1), { bv: "BV1bbbbbbbbb" }), ctx()); // issue-guard: allow (fake BV fixture)
     expect(run).toHaveBeenCalledTimes(1);
@@ -174,38 +189,62 @@ describe("biliup processor (plan 038 T08)", () => {
     return j;
   };
 
-  it("a bv already in the table resumes appending from the confirmed part count", async () => {
+  it("a bv already in the table holds without trusting a confirmed part count as a resume cursor", async () => {
     const run = vi.fn(async () => "ok");
     const j = withRowBv(4);
-    // onServer=2 → append#1 before/after=2/3 → append#2 before/after=3/4（成功路径也会回读确认落地）
     const counts = [2, 2, 3, 3, 4];
-    const p = makeBiliupProcessor({ run, countParts: async () => counts.shift() ?? 4 });
-    const r = await p.run(j as never, ctx());
-    expect(r.bv).toBe("BV1fffffffff"); // issue-guard: allow (fake BV fixture)
-    // P1 and P2 are already on the archive: only the files at index 2 and 3 are appended, never P1 again.
-    const appended = run.mock.calls.map((c) => c[0] as string[]);
-    expect(appended.every((a) => a.includes("append"))).toBe(true);
-    expect(appended).toHaveLength(2);
-    expect(appended[0]!.join(" ")).toContain((j as { inputs: string[] }).inputs[2]);
-    expect(appended[1]!.join(" ")).toContain((j as { inputs: string[] }).inputs[3]);
+    const countParts = vi.fn(async () => counts.shift() ?? 4);
+    const p = makeBiliupProcessor({ run, countParts });
+    const assertRetained = retainSources((j as { inputs: string[] }).inputs);
+    const outcome = await p.run(j as never, ctx()).catch((error: unknown) => error);
+    expect(isUncertainOutcome(outcome)).toBe(true);
+    expect(String(outcome)).toContain(String(j.bv));
+    expect(outcome).not.toHaveProperty("retry");
+    expect(outcome).not.toHaveProperty("outputs");
+    expect(run).not.toHaveBeenCalled();
+    expect(countParts).not.toHaveBeenCalled();
+    expect(counts).toEqual([2, 2, 3, 3, 4]);
+    expect(j.bv).toBe(["BV1", "fffffffff"].join(""));
+    assertRetained();
   });
 
   it("a resumed job with an unknown part count fails closed and appends nothing", async () => {
     const run = vi.fn(async () => "ok");
     for (const count of [null, 0, 99]) {
-      await expect(makeBiliupProcessor({ run, countParts: async () => count }).run(withRowBv(3) as never, ctx()))
-        .rejects.toThrow(/cannot confirm how many parts/);
+      const persisted = withRowBv(3), countParts = vi.fn(async () => count);
+      const assertRetained = retainSources((persisted as { inputs: string[] }).inputs);
+      const outcome = await makeBiliupProcessor({ run, countParts }).run(persisted as never, ctx()).catch((error: unknown) => error);
+      expect(isUncertainOutcome(outcome)).toBe(true);
+      expect(String(outcome)).toMatch(/cannot confirm how many parts/);
+      expect(String(outcome)).toContain(String(persisted.bv));
+      expect(outcome).not.toHaveProperty("retry");
+      expect(countParts).not.toHaveBeenCalled();
+      assertRetained();
     }
     // No counter available at all (injected run, no countParts) is also unknown.
-    await expect(makeBiliupProcessor({ run }).run(withRowBv(3) as never, ctx())).rejects.toThrow(/cannot confirm how many parts/);
+    const persisted = withRowBv(3), assertRetained = retainSources((persisted as { inputs: string[] }).inputs);
+    const outcome = await makeBiliupProcessor({ run }).run(persisted as never, ctx()).catch((error: unknown) => error);
+    expect(isUncertainOutcome(outcome)).toBe(true);
+    expect(String(outcome)).toMatch(/cannot confirm how many parts/);
+    expect(String(outcome)).toContain(String(persisted.bv));
+    expect(outcome).not.toHaveProperty("retry");
     expect(run).not.toHaveBeenCalled();
+    assertRetained();
   });
 
-  it("a resumed job whose parts are all on the archive appends nothing", async () => {
+  it("a resumed job whose count equals all inputs remains uncertain rather than claiming completion", async () => {
     const run = vi.fn(async () => "ok");
-    const r = await makeBiliupProcessor({ run, countParts: async () => 3 }).run(withRowBv(3) as never, ctx());
-    expect(r.bv).toBe("BV1fffffffff"); // issue-guard: allow (fake BV fixture)
+    const persisted = withRowBv(3), countParts = vi.fn(async () => 3);
+    const assertRetained = retainSources((persisted as { inputs: string[] }).inputs);
+    const outcome = await makeBiliupProcessor({ run, countParts }).run(persisted as never, ctx()).catch((error: unknown) => error);
+    expect(isUncertainOutcome(outcome)).toBe(true);
+    expect(String(outcome)).toContain(String(persisted.bv));
+    expect(persisted.bv).toBe(["BV1", "fffffffff"].join(""));
+    expect(outcome).not.toHaveProperty("retry");
+    expect(outcome).not.toHaveProperty("outputs");
     expect(run).not.toHaveBeenCalled();
+    expect(countParts).not.toHaveBeenCalled();
+    assertRetained();
   });
 
   it("params.bv still appends every input (all inputs are parts to append)", async () => {

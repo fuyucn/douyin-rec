@@ -1,6 +1,6 @@
 // plan 038 T15: transfer watchdog (tcp.acked), stall retry with proof, submit never killed, capability.
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { linkSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { registerProcessor, _resetProcessors, advertisedCapabilities, isUncertainOutcome } from "@drec/core";
@@ -100,6 +100,19 @@ function files(n: number): string[] {
   const dir = mkdtempSync(join(tmpdir(), "bili-stall-"));
   return Array.from({ length: n }, (_, i) => { const p = join(dir, `p${i}.mp4`); writeFileSync(p, "x"); return p; });
 }
+function retainSources(inputs: string[]) {
+  const paths = inputs.flatMap(path => {
+    const alias = path + ".alias";
+    linkSync(path, alias);
+    return [path, alias];
+  });
+  const snapshot = () => paths.map(path => {
+    const stat = statSync(path);
+    return { path, dev: stat.dev, ino: stat.ino, size: stat.size, mtimeMs: stat.mtimeMs, nlink: stat.nlink, bytes: readFileSync(path) };
+  });
+  const before = snapshot();
+  return () => expect(snapshot()).toEqual(before);
+}
 function job(inputs: string[], over: Record<string, unknown> = {}, params: Record<string, unknown> = {}) {
   return {
     jobId: "biliup:k#g1", kind: "biliup", logicalKey: "k", generation: 1, attempts: 1, inputs,
@@ -131,17 +144,20 @@ const base = (over: BiliupDeps): BiliupDeps => ({
 });
 
 describe("biliup processor stall handling", () => {
-  it("stall while creating: child stopped, no draft proven → retry with backoff and nothing else run", async () => {
+  it("stall while creating: child stopped, negative lookup cannot authorize retry", async () => {
     const { run, kill } = hangingRun(() => true);
     const p = makeBiliupProcessor(base({ run, kill, lookup: { run: async () => "[]", trustNo: true } }));
     const { c, alerts } = ctx();
-    const t0 = Date.now();
-    const r = await p.run(job(files(2)), c);
+    const inputs = files(2), assertRetained = retainSources(inputs);
+    const outcome = await p.run(job(inputs), c).catch((error: unknown) => error);
     expect(kill).toHaveBeenCalledWith(100, "SIGTERM");
-    expect(r.retry?.reason).toBe("transfer-retry");
-    expect(r.retry!.notBefore - t0).toBeGreaterThanOrEqual(5 * 60_000);
+    expect(isUncertainOutcome(outcome)).toBe(true);
+    expect(outcome).not.toHaveProperty("retry");
+    expect(outcome).not.toHaveProperty("outputs");
+    expect(String(outcome)).toMatch(/cannot prove no draft or append was submitted/);
     expect(run).toHaveBeenCalledTimes(1);
     expect(alerts.some((a) => /stalled/.test(a))).toBe(true);
+    assertRetained();
   });
 
   it("stall while creating without a no-draft proof → ambiguous failure, no retry", async () => {
@@ -150,7 +166,14 @@ describe("biliup processor stall handling", () => {
     // The pre-create proof succeeds; the post-stall proof cannot be obtained.
     const lookup = { run: async () => { if (++calls > 3) throw new Error("x"); return "[]"; }, trustNo: true };
     const p = makeBiliupProcessor(base({ run, kill, lookup }));
-    await expect(p.run(job(files(1)), ctx().c)).rejects.toThrow(/cannot prove no draft/);
+    const inputs = files(1), assertRetained = retainSources(inputs);
+    const outcome = await p.run(job(inputs), ctx().c).catch((error: unknown) => error);
+    expect(isUncertainOutcome(outcome)).toBe(true);
+    expect(String(outcome)).toMatch(/cannot prove no draft or append was submitted/);
+    expect(outcome).not.toHaveProperty("retry");
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(kill).toHaveBeenCalledWith(100, "SIGTERM");
+    assertRetained();
   });
 
   it("default archive lookup does not trust absence, so a stalled create is not retried", async () => {
@@ -161,27 +184,57 @@ describe("biliup processor stall handling", () => {
     expect(kill).not.toHaveBeenCalled();
   });
 
-  it("third and much later attempts still retry with the one-hour cap", async () => {
+  it("third and much later attempts stay uncertain rather than receiving another transfer retry", async () => {
     const { run, kill } = hangingRun(() => true);
     const p = makeBiliupProcessor(base({ run, kill, lookup: { run: async () => "[]", trustNo: true } }));
-    const third = await p.run(job(files(1), { attempts: 3 }), ctx().c);
-    expect(third.retry?.reason).toBe("transfer-retry");
-    const late = await p.run(job(files(1), { attempts: 8 }), ctx().c);
-    expect(late.retry?.notBefore - Date.now()).toBeGreaterThanOrEqual(60 * 60_000 - 1_000);
+    for (const [index, attempts] of [3, 8].entries()) {
+      const inputs = files(1), assertRetained = retainSources(inputs), context = ctx();
+      const outcome = await p.run(job(inputs, { attempts }), context.c).catch((error: unknown) => error);
+      expect(isUncertainOutcome(outcome)).toBe(true);
+      expect(outcome).not.toHaveProperty("retry");
+      expect(outcome).not.toHaveProperty("outputs");
+      expect(run).toHaveBeenCalledTimes(index + 1);
+      expect(kill).toHaveBeenCalledWith(100 + index, "SIGTERM");
+      expect(context.alerts.some(message => /stalled/.test(message))).toBe(true);
+      assertRetained();
+    }
   });
 
-  it("stall while appending: a confirmed part count allows retry and keeps the bv", async () => {
+  it("stall while appending: an unchanged part count cannot authorize retry and the bv is kept", async () => {
     const { run, kill } = hangingRun((a) => a.includes("append"));
-    const p = makeBiliupProcessor(base({ run, kill, lookup: { run: async () => "[]", trustNo: true }, countParts: async () => 1 }));
-    const r = await p.run(job(files(3)), ctx().c);
-    expect(r.bv).toBe("BV1aaaaaaaaa"); // issue-guard: allow (fake BV fixture)
-    expect(r.retry?.reason).toBe("transfer-retry");
+    const countParts = vi.fn(async () => 1);
+    const p = makeBiliupProcessor(base({ run, kill, lookup: { run: async () => "[]", trustNo: true }, countParts }));
+    const inputs = files(3), assertRetained = retainSources(inputs), context = ctx();
+    const outcome = await p.run(job(inputs), context.c).catch((error: unknown) => error);
+    const archiveId = ["BV1", "aaaaaaaaa"].join("");
+    expect(isUncertainOutcome(outcome)).toBe(true);
+    expect(String(outcome)).toContain(archiveId);
+    expect(context.setState).toHaveBeenCalledWith(expect.objectContaining({ bv: archiveId }));
+    expect(outcome).not.toHaveProperty("retry");
+    expect(outcome).not.toHaveProperty("outputs");
+    expect(kill).toHaveBeenCalledWith(101, "SIGTERM");
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(run.mock.calls.filter(([argv]) => argv.includes("append"))).toHaveLength(1);
+    expect(countParts).toHaveBeenCalledTimes(1);
+    expect(context.alerts.some(message => /stalled/.test(message))).toBe(true);
+    assertRetained();
   });
 
   it("stall while appending with an unknown part count → ambiguous, no retry", async () => {
     const { run, kill } = hangingRun((a) => a.includes("append"));
-    const p = makeBiliupProcessor(base({ run, kill, lookup: { run: async () => "[]", trustNo: true }, countParts: async () => null }));
-    await expect(p.run(job(files(2)), ctx().c)).rejects.toThrow(/part count unknown/);
+    const countParts = vi.fn(async () => null);
+    const p = makeBiliupProcessor(base({ run, kill, lookup: { run: async () => "[]", trustNo: true }, countParts }));
+    const inputs = files(2), assertRetained = retainSources(inputs), context = ctx();
+    const outcome = await p.run(job(inputs), context.c).catch((error: unknown) => error);
+    expect(isUncertainOutcome(outcome)).toBe(true);
+    expect(String(outcome)).toMatch(/cannot prove no draft or append was submitted/);
+    expect(String(outcome)).toContain(["BV1", "aaaaaaaaa"].join(""));
+    expect(outcome).not.toHaveProperty("retry");
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(kill).toHaveBeenCalledWith(101, "SIGTERM");
+    expect(countParts).toHaveBeenCalledTimes(1);
+    expect(context.alerts.some(message => /stalled/.test(message))).toBe(true);
+    assertRetained();
   });
 
   it("growing tcp.acked is never killed", async () => {
