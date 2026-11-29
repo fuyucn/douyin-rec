@@ -512,6 +512,7 @@ export class ProcRunner {
    * 产生新文件的 cleanup-part)在低水位下仍放行 —— 它们正是释放磁盘的工作,拦住会形成
    * "水位低 → 不上传/不清理 → 永不释放"的循环等待。 */
   private diskDenied(p: Processor, job: ProcJobRecord): string | null {
+    if (job.kind === PART_KINDS.upload) return null;
     const minGB = this.o.diskMinGB();
     if (!(minGB > 0)) return null;
     const dir = dirname(job.outputs?.[0] ?? job.inputs[0]);
@@ -618,9 +619,35 @@ export class ProcRunner {
     }
   }
 
+  private holdUnqualifiedUpload(job: ProcJobRecord): void {
+    if (this.o.store.get(job.jobId)?.state !== "running") return;
+    const error = "Queued upload executor lacks qualified per-part observation; preserve sources for manual review";
+    if (!this.o.store.finish(job.jobId, this.o.owner, { state: "uncertain", error })) {
+      this.log(`${job.jobId}: observation hold could not be persisted`);
+      this.alertSafely(job, "upload-part: observation hold could not be persisted");
+      return;
+    }
+    this.cascadePartBlocked(job);
+    this.alertSafely(job, `${job.kind}: ${error}`);
+  }
+
+  private holdUploadOnShutdown(job: ProcJobRecord): boolean {
+    if (job.kind !== PART_KINDS.upload) return false;
+    try {
+      this.holdUnqualifiedUpload(job);
+    } catch (error) {
+      this.alertSafely(job, `upload-part: shutdown observation hold failed; preserve running history: ${String(error)}`);
+    }
+    return true;
+  }
+
   private async execute(f: Inflight): Promise<void> {
     const { job, proc, ac } = f;
     const { store, owner } = this.o;
+    if (job.kind === PART_KINDS.upload) {
+      this.holdUnqualifiedUpload(job);
+      return;
+    }
     const ctx = this.ctxFor(job, ac);
     let unqualifiedUpload: { bv?: string } | undefined;
     try {
@@ -652,14 +679,7 @@ export class ProcRunner {
         return;
       }
       if (job.kind === PART_KINDS.upload) {
-        const error = "Queued upload result lacks qualified per-part observation; preserve sources for manual review";
-        if (!store.finish(job.jobId, owner, { state: "uncertain", error })) {
-          this.log(`${job.jobId}: observation hold could not be persisted`);
-          this.alertSafely(job, "upload-part: observation hold could not be persisted");
-        } else {
-          this.cascadePartBlocked(job);
-          this.alertSafely(job, `${job.kind}: ${error}`);
-        }
+        this.holdUnqualifiedUpload(job);
         return;
       } else if (!store.finish(job.jobId, owner, { state: "done", outputs: res.outputs, note: res.note })) {
         this.log(`${job.jobId}: 完成但收尾失败(持有者已换人),忽略`);
@@ -737,17 +757,15 @@ export class ProcRunner {
     const { store, owner } = this.o;
     let outcome: "rerun" | "done" | "uncertain" = "uncertain";
     let why = "该处理器未实现 recover";
-    if (p.recover) {
+    if (row.kind === PART_KINDS.upload) {
+      why = "Queued upload recovery lacks qualified per-part observation; preserve sources for manual review";
+    } else if (p.recover) {
       try {
         outcome = await p.recover(row, this.ctxFor(row, new AbortController()));
         why = "recover() 判定无法确定";
       } catch (e) {
         why = `recover 异常: ${e instanceof Error ? e.message : String(e)}`;
       }
-    }
-    if (row.kind === PART_KINDS.upload) {
-      outcome = "uncertain";
-      why = "Queued upload recovery lacks qualified per-part observation; preserve sources for manual review";
     }
     if (!this.leaseOk(p.kind)) return false; // recover 期间失租,不再写
     // 以快照行 attempts 做代际 CAS:行已被重新认领(新一轮在跑)则拒写,不打回、不告警、不记 recover 落点。
@@ -814,7 +832,8 @@ export class ProcRunner {
     if (!(await withTimeout(interruptible.map((f) => f.settled), abortWait))) {
       // 处理器无视 abort:强制回 pending(租约随后删除,其后续 assertLease 必失败)。
       for (const f of interruptible) {
-        if (this.inflight.has(f.job.jobId)) store.releaseForShutdown(f.job.jobId, owner, true, { kind: f.job.kind, step: f.job.step });
+        if (!this.inflight.has(f.job.jobId) || this.holdUploadOnShutdown(f.job)) continue;
+        store.releaseForShutdown(f.job.jobId, owner, true, { kind: f.job.kind, step: f.job.step });
       }
     }
     const rest = all.filter((f) => !f.proc.interruptible);
@@ -823,9 +842,10 @@ export class ProcRunner {
         if (!this.inflight.has(f.job.jobId)) continue;
         f.reason = "shutdown";
         f.ac.abort();
+        if (this.holdUploadOnShutdown(f.job)) continue;
         const current = store.get(f.job.jobId);
         const stopped = await this.childStopped(current);
-        const verified = stopped && f.proc.verifyStopped
+        const verified = f.job.kind !== PART_KINDS.upload && stopped && f.proc.verifyStopped
           ? await f.proc.verifyStopped(current ?? f.job, this.ctxFor(f.job, f.ac)).catch(() => "uncertain")
           : "uncertain";
         if (verified === "safe") {

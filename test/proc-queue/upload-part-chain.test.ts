@@ -80,6 +80,7 @@ describe("upload-part runner chain", () => {
     const id = s.enqueue(job, allowed()).jobId;
     const later = partJob(env.file("a_001.ts"), "rolling", "same-broadcast:part-2", "same-broadcast", 2);
     const laterId = s.enqueue(later, allowed()).jobId;
+    expect(s.setBv(id, "CONFIRMED")).toBe(true);
     s.acquireLease(PART_KINDS.upload, "A", { pid: process.pid });
     r.tick();
     await vi.waitFor(() => expect(s.get(id)?.state).toBe("uncertain"));
@@ -90,7 +91,7 @@ describe("upload-part runner chain", () => {
     const cleanupId = jobIdOf(PART_KINDS.cleanup, job.logicalKey, 1);
     expect(s.get(cleanupId)).toBeNull();
     expect(s.list({ kind: PART_KINDS.cleanup })).toHaveLength(0);
-    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).not.toHaveBeenCalled();
     expect(alerts.some(message => message.includes("qualified per-part observation"))).toBe(true);
     r.tick();
     await r.stop();
@@ -102,7 +103,7 @@ describe("upload-part runner chain", () => {
     expect(reopened.get(laterId)?.state).toBe("cancelled");
     expect(reopened.get(laterId)?.error).toContain("order-blocked");
     expect(reopened.list({ kind: PART_KINDS.cleanup })).toHaveLength(0);
-    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).not.toHaveBeenCalled();
     for (const [index, path] of [file, alias].entries()) {
       expect(readFileSync(path)).toEqual(before[index]!.bytes);
       const stat = statSync(path);
@@ -120,11 +121,12 @@ describe("upload-part runner chain", () => {
     const r = mkRunner();
     const s = env.open();
     const id = s.enqueue(partJob(file, mode), allowed()).jobId;
+    expect(s.setBv(id, "CONFIRMED")).toBe(true);
     s.acquireLease(PART_KINDS.upload, "A", { pid: process.pid });
     r.tick();
     await vi.waitFor(() => expect(s.get(id)?.state).toBe("uncertain"));
     expect(s.get(id)?.bv).toBe("CONFIRMED");
-    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).not.toHaveBeenCalled();
     expect(existsSync(file)).toBe(true);
     expect(s.list({ kind: PART_KINDS.cleanup })).toHaveLength(0);
   });
@@ -135,21 +137,25 @@ describe("upload-part runner chain", () => {
     const injected = new Error("injected chain insert failure");
     const store = env.open();
     const completeAndChain = vi.spyOn(store, "completeAndChain").mockImplementation(() => { throw injected; });
-    registerProcessor(proc({ run: async () => ({ ...confirmed("CONFIRMED"), confirmed: { size: c.fp.size, mtimeMs: c.fp.mtimeMs, ackedBytes: c.fp.size } }) }));
+    const run = vi.fn(async () => ({ ...confirmed("CONFIRMED"), confirmed: { size: c.fp.size, mtimeMs: c.fp.mtimeMs, ackedBytes: c.fp.size } }));
+    registerProcessor(proc({ run }));
     const r = mkRunner({ store });
     const job = partJob(file, "rolling");
     const id = store.enqueue(job, allowed()).jobId;
+    expect(store.setBv(id, "CONFIRMED")).toBe(true);
     store.acquireLease(PART_KINDS.upload, "A", { pid: process.pid });
     r.tick();
     await vi.waitFor(() => expect(alerts.some((m) => m.includes("qualified per-part observation"))).toBe(true));
     expect(store.get(id)).toMatchObject({ state: "uncertain", bv: "CONFIRMED" });
     expect(store.list({ kind: PART_KINDS.cleanup })).toHaveLength(0);
     expect(completeAndChain).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
   });
 
   it("no confirmation evidence means no chain (the source cannot be deleted by an unconfirmed upload)", async () => {
     const file = env.file("a_000.ts");
-    registerProcessor(proc({ run: async () => ({ outputs: [], bv: "CONFIRMED" }) }));
+    const run = vi.fn(async () => ({ outputs: [], bv: "CONFIRMED" }));
+    registerProcessor(proc({ run }));
     const r = mkRunner();
     const s = env.open();
     const job = partJob(file, "rolling");
@@ -159,12 +165,14 @@ describe("upload-part runner chain", () => {
     await vi.waitFor(() => expect(s.get(id)?.state).toBe("uncertain"));
     expect(existsSync(file)).toBe(true);
     expect(s.list({ kind: PART_KINDS.cleanup })).toHaveLength(0);
+    expect(run).not.toHaveBeenCalled();
   });
 
   it("unsampled byte progress cannot authorize completion or cleanup", async () => {
     const file = env.file("a_000.ts");
     const c = ctxOf(file);
-    registerProcessor(proc({ run: async () => ({ outputs: [], bv: "CONFIRMED", confirmed: { size: c.fp.size, mtimeMs: c.fp.mtimeMs, ackedBytes: null } }) }));
+    const run = vi.fn(async () => ({ outputs: [], bv: "CONFIRMED", confirmed: { size: c.fp.size, mtimeMs: c.fp.mtimeMs, ackedBytes: null } }));
+    registerProcessor(proc({ run }));
     const r = mkRunner();
     const s = env.open();
     const job = partJob(file, "rolling");
@@ -174,6 +182,7 @@ describe("upload-part runner chain", () => {
     await vi.waitFor(() => expect(s.get(id)?.state).toBe("uncertain"));
     expect(s.list({ kind: PART_KINDS.cleanup })).toHaveLength(0);
     expect(existsSync(file)).toBe(true);
+    expect(run).not.toHaveBeenCalled();
   });
 
   it("local byte evidence without an archive cannot manufacture completion", async () => {
@@ -189,7 +198,7 @@ describe("upload-part runner chain", () => {
     await vi.waitFor(() => expect(store.get(id)?.state).toBe("uncertain"));
     expect(store.get(id)?.bv).toBeFalsy();
     expect(store.list({ kind: PART_KINDS.cleanup })).toHaveLength(0);
-    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).not.toHaveBeenCalled();
     expect(existsSync(file)).toBe(true);
   });
 
@@ -203,7 +212,8 @@ describe("upload-part runner chain", () => {
     ];
     for (const [i, evidence] of bad.entries()) {
       _resetProcessors();
-      registerProcessor(proc({ run: async () => ({ outputs: [], bv: "CONFIRMED", confirmed: evidence }) }));
+      const run = vi.fn(async () => ({ outputs: [], bv: "CONFIRMED", confirmed: evidence }));
+      registerProcessor(proc({ run }));
       const r = mkRunner();
       const s = env.open();
       const key = "same-broadcast:bad-" + String(i);
@@ -213,6 +223,7 @@ describe("upload-part runner chain", () => {
       await vi.waitFor(() => expect(alerts.some((m) => m.includes("qualified per-part observation"))).toBe(true));
       expect(s.get(id)?.state).toBe("uncertain");
       expect(s.list({ kind: PART_KINDS.cleanup })).toHaveLength(0);
+      expect(run).not.toHaveBeenCalled();
       alerts.length = 0;
       await r.stop();
     }
@@ -227,10 +238,16 @@ describe("upload-part runner chain", () => {
       raw.prepare("UPDATE proc_jobs SET attempts=attempts+1 WHERE state='running'").run();
       raw.close();
     });
-    registerProcessor(proc({ run: async () => {
+    const run = vi.fn(async () => {
       bump();
       return { ...confirmed("CONFIRMED"), confirmed: { size: c.fp.size, mtimeMs: c.fp.mtimeMs, ackedBytes: c.fp.size } };
-    } }));
+    });
+    registerProcessor(proc({ run }));
+    const finish = s.finish.bind(s);
+    vi.spyOn(s, "finish").mockImplementationOnce((jobId, owner, outcome) => {
+      bump();
+      return finish(jobId, owner, outcome);
+    });
     const r = mkRunner({ store: s });
     const id = s.enqueue(partJob(file, "rolling"), allowed()).jobId;
     s.acquireLease(PART_KINDS.upload, "A", { pid: process.pid });
@@ -238,9 +255,11 @@ describe("upload-part runner chain", () => {
     await vi.waitFor(() => expect(s.get(id)?.state).toBe("uncertain"));
     expect(s.list({ kind: PART_KINDS.cleanup })).toHaveLength(0);
     expect(bump).toHaveBeenCalledTimes(1);
+    expect(run).not.toHaveBeenCalled();
+    expect(s.get(id)?.attempts).toBe(2);
   });
 
-  it("rate-limit re-entry never chains cleanup and does not double-submit the same claim", async () => {
+  it("an offered rate-limit retry cannot enter an unqualified upload callback or chain cleanup", async () => {
     let phase: "rate" | "ok" = "rate";
     const upFile = env.file("a_000.ts");
     const c0 = ctxOf(upFile);
@@ -255,19 +274,20 @@ describe("upload-part runner chain", () => {
     const id = s.enqueue(partJob(upFile, "rolling"), allowed()).jobId;
     s.acquireLease(PART_KINDS.upload, "A", { pid: process.pid });
     r.tick();
-    await vi.waitFor(() => expect(s.get(id)?.state).toBe("pending"));
+    await vi.waitFor(() => expect(s.get(id)?.state).toBe("uncertain"));
     expect(s.list({ kind: PART_KINDS.cleanup })).toHaveLength(0);
-    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).not.toHaveBeenCalled();
     phase = "ok";
     for (const rr of runners) rr.heartbeat();
     await advanceRetryClock(5 * 60_000);
-    await vi.waitFor(() => { r.tick(); expect(run).toHaveBeenCalledTimes(2); expect(s.get(id)?.state).toBe("uncertain"); });
+    await vi.waitFor(() => { r.tick(); expect(run).not.toHaveBeenCalled(); expect(s.get(id)?.state).toBe("uncertain"); });
     expect(s.list({ kind: PART_KINDS.cleanup })).toHaveLength(0);
-    expect(run).toHaveBeenCalledTimes(2);
+    expect(run).not.toHaveBeenCalled();
+    expect(retryTasks).toHaveLength(0);
     expect(existsSync(upFile)).toBe(true);
   });
 
-  it("HIGH 5: a skipped placeholder predecessor does not block the next part (create is allowed)", async () => {
+  it("HIGH 5: a skipped placeholder predecessor cannot authorize an unqualified create", async () => {
     const file1 = env.file("a_000.ts");
     const file2 = env.file("a_001.ts");
     const s = env.open();
@@ -286,8 +306,12 @@ describe("upload-part runner chain", () => {
     s.acquireLease(PART_KINDS.upload, "A", { pid: process.pid });
     r.tick();
     await vi.waitFor(() => expect(s.get(id2)?.state).toBe("uncertain"));
-    expect(seenBv).toEqual([undefined]); // no confirmed predecessor => create, not a thrown failure
-    expect(s.get(id2)?.bv).toBe("NEWDRAFT01");
+    expect(seenBv).toEqual([]);
+    expect(s.get(id2)?.bv).toBeNull();
+    expect(s.get(j1.jobId)?.state).toBe("skipped");
+    expect(s.list({ kind: PART_KINDS.cleanup })).toHaveLength(0);
+    expect(readFileSync(file1, "utf-8")).toBe("x");
+    expect(readFileSync(file2, "utf-8")).toBe("x");
   });
 
 
@@ -310,9 +334,10 @@ describe("upload-part runner chain", () => {
     registerProcessor(proc({ run }));
     const r = mkRunner();
     r.tick();
-    await vi.waitFor(() => expect(s.get(id2)?.state).toBe("failed"));
+    await vi.waitFor(() => expect(s.get(id2)?.state).toBe("uncertain"));
     expect(run).not.toHaveBeenCalled();
-    expect(s.get(id2)?.error).toMatch(/inherit/i);
+    expect(s.get(id2)?.error).toMatch(/qualified per-part observation/i);
+    expect(s.list({ kind: PART_KINDS.cleanup })).toHaveLength(0);
   });
 
 
@@ -326,16 +351,23 @@ describe("upload-part runner chain", () => {
       inputs: [file1], params: { ctx: ctxOf(file1, undefined, 1), partWorkflow: "rolling" },
       replaceInputs: false, owner: { taskId: 1 }, createdAt: 1, orderKey: "same-broadcast", seq: 1,
     };
-    expect(s.enqueueSourceGone(skip as never, { allowedRoots: [env.root] }).state).toBe("skipped");
+    const skippedReceipt = s.enqueueSourceGone(skip as never, { allowedRoots: [env.root] });
+    expect(skippedReceipt.state).toBe("skipped");
     const j2 = partJob(file2, "rolling", "same-broadcast:part:2", "same-broadcast", 2);
     const id2 = s.enqueue({ ...j2, jobId: jobIdOf(PART_KINDS.upload, "same-broadcast:part:2", 1) }, allowed()).jobId;
     const c2 = ctxOf(file2, undefined, 2);
-    registerProcessor(proc({ run: async () => ({ outputs: [], bv: "NEWDRAFT02", confirmed: { size: c2.fp.size, mtimeMs: c2.fp.mtimeMs, ackedBytes: c2.fp.size } }) }));
+    const run = vi.fn(async () => ({ outputs: [], bv: "NEWDRAFT02", confirmed: { size: c2.fp.size, mtimeMs: c2.fp.mtimeMs, ackedBytes: c2.fp.size } }));
+    registerProcessor(proc({ run }));
     const r = mkRunner();
     s.acquireLease(PART_KINDS.upload, "A", { pid: process.pid });
     r.tick();
     await vi.waitFor(() => expect(s.get(id2)?.state).toBe("uncertain"));
-    expect(s.get(id2)?.bv).toBe("NEWDRAFT02");
+    expect(s.get(id2)?.bv).toBeNull();
+    expect(run).not.toHaveBeenCalled();
+    expect(s.get(skippedReceipt.jobId)?.state).toBe("skipped");
+    expect(s.list({ kind: PART_KINDS.cleanup })).toHaveLength(0);
+    expect(readFileSync(file1, "utf-8")).toBe("x");
+    expect(readFileSync(file2, "utf-8")).toBe("x");
   });
 
 });
