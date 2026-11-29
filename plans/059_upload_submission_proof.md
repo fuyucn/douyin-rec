@@ -1592,7 +1592,7 @@ runs no tests and changes no runtime files.
   by the installer guard, explicit selection or a local snapshot. Whole T-251
   remains unfinished and is not deployable yet.
 
-### Next actual Docker inventory precheck increment
+### Actual Docker inventory precheck increment
 
 - Wire a shared read-only inventory helper into the local deployment precheck,
   independently of busy/API state. Host LOCAL_DATA_ROOT is not authoritative
@@ -1622,6 +1622,65 @@ runs no tests and changes no runtime files.
   isolation/activation, whole-order/extensions and joint shared-wrapper/core/
   master receipt work with PR #754 remain. No parallel journal or #752 retry
   eligibility/attempt/budget/backoff change is introduced.
+
+#### Implemented checkpoint and validation
+
+- Source/test 9654837 (version 0.0.434) is pushed and exact-remote verified.
+  The immutable scanner artifact published by the first source commit was
+  independently read back; its Git blob matches the local fixed scanner.
+  Running-container precheck is now mandatory independently of API/busy state.
+  Ordinary stopped containers HOLD because no managed lifecycle provenance
+  exists yet. This checkpoint does not claim startup enforcement.
+- The implementation resolves actual image, configuration, selectors, mounts,
+  process namespace and seed identity. It scans actual DB/WAL/SHM and obscured
+  host seed through read-only existing engine-side bind mounts, not potentially
+  auto-created named volumes. Reader containers use pre-existing exact images,
+  no network, no healthcheck, dropped capabilities and verified owned cleanup.
+  Unmodeled mounts, incomplete seed, conflicting identity and drift HOLD.
+  No real Docker operation, deployment, upload or activation was performed.
+- Seventy-four additive Docker cases cover these boundaries. The first focused
+  gate passed 90 and failed one fixture that had not enabled WAL; enabling WAL
+  retained every source/alias assertion. Two subsequent focused gates passed
+  246/246. The first full gate passed 6670 and failed 34 installer cases because
+  the immutable scanner pin was stale after the scanner extension. Updating
+  that pin and its exact-ref fixture fixed the actual integration regression,
+  without relaxing digest checks. The post-fix focused gate passed 295/295.
+- The second full gate was intentionally cancelled for new-code descriptive
+  identifier compliance; its runner exited after 59.524 seconds, with no
+  timeout or owned remnants. It is not a passing or failing complete gate.
+  Only new identifiers were renamed; lexical comparison retained all test
+  strings, assertions, case names, timeouts and skips.
+- Final exact full gate: 6704 passed, zero failures and 42 existing skips
+  across 417 files in 405.03 seconds. All 1112 frozen source/test/tool/config/
+  bundle hashes remained unchanged. Natural exit zero, no timeout, owned
+  processes empty before and after cleanup. Exact ignored bundle is
+  0.0.434-696706. Root and expanded-test types, architecture, syntax,
+  source-aware privacy, bounded quality and whitespace passed. JavaScript/
+  TypeScript function/nesting metrics remain unmeasured. Independent bounded
+  source review found no actionable findings; QA scores are 4/4/5/4/4.
+  These are local results, not remote CI; new commits skip exhausted CI.
+
+### Next managed Docker lifecycle transaction
+
+- Keep ordinary stopped precheck fail-closed. Before stopping, pin effective
+  Compose configuration, exact candidate/reader/seed images, original service
+  identity and mounted objects while running precheck succeeds.
+- After a confirmed stop and before any seed/replacement/start, revalidate
+  transaction identities and independently scan actual volume plus hidden
+  seed. A previous successful snapshot or old completed seed is not authority.
+  Preserve mounted-object identity across legitimate SQLite shutdown changes;
+  freshly scan metadata/content rather than require old timestamps unchanged.
+- After seed and before application start, scan again and qualify the exact
+  not-yet-started candidate image/configuration/mounts. Start only that verified
+  instance. Any failure leaves service stopped; no implicit old-binary rollback.
+- Use in-process transaction provenance, not a new durable store. Replacement
+  identity, image/configuration drift, unknown shared writers or cleanup
+  consumers HOLD. A stopped PID alone does not prove operational isolation.
+- Add zero-side-effect refusal, post-seed incompatibility, drift, stale-seed
+  and exact-start regressions. Real platform and operational-isolation evidence,
+  approved observation/activation policy, whole-order/extensions and the joint
+  shared-wrapper/core/master seam using PR #754's existing journal still remain.
+  This does not change #752 retry policy or create another journal.
 
 ## Out of scope
 
