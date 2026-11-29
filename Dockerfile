@@ -117,6 +117,7 @@ RUN if [ "$IMAGE_ROLE" = "master" ]; then \
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/packages/web/dist ./web/dist
 COPY --from=builder /app/assets ./assets
+COPY scripts/proof-reader-capabilities.json /app/proof-reader-capabilities.json
 
 # 单一数据根 /output-data（compose 挂载卷，与代码默认根 DEFAULT_ROOT 同名）→ 内部固定 db/ recordings/ config/。
 # 可被 compose env 覆盖。

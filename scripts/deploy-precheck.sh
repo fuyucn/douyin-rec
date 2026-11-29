@@ -145,6 +145,36 @@ worst() { # BLOCK(1) beats UNKNOWN(2) beats OK(0)
 }
 check_and_merge() { local nrc=0; check_node "$@" || nrc=$?; rc="$(worst "$rc" "$nrc")"; }
 case "$NODE_ONLY" in
+  local|"")
+    proof_rc=0
+    node "$(dirname "$0")/deploy-precheck-proof.mjs" \
+      --container "${DREC_DEPLOY_CONTAINER:-douyin-rec}" \
+      --seed-container "${DREC_DEPLOY_SEED_CONTAINER:-}" \
+      --candidate-image "${DREC_DEPLOY_CANDIDATE_IMAGE:-}" \
+      --reader-image "${DREC_PROOF_READER_IMAGE:-}" > "$TMP/proof.json" || proof_rc=$?
+    proof_command_rc="$proof_rc"
+    proof_rc=0
+    python3 -I - "$TMP/proof.json" "$proof_command_rc" <<'PY' || proof_rc=$?
+import json, sys
+try:
+    value = json.load(open(sys.argv[1]))
+    code = value["code"]
+    assert set(value) == {"schema", "code", "status", "counts", "reasons"}
+    assert type(value["schema"]) is int and value["schema"] == 1
+    assert type(code) is int and code in (0, 1, 2) and code == int(sys.argv[2])
+    assert value["status"] == ("compatible", "blocked", "unknown")[code]
+    assert type(value["counts"]) is dict and all(type(n) is int and n >= 0 for n in value["counts"].values())
+    assert type(value["reasons"]) is list and all(type(reason) is str for reason in value["reasons"])
+    assert bool(value["reasons"]) == (code != 0)
+    print("Docker proof inventory: " + value["status"])
+except Exception:
+    print("Docker proof inventory: unknown (invalid or missing report)")
+    sys.exit(2)
+sys.exit(code)
+PY
+    rc="$(worst "$rc" "$proof_rc")" ;;
+esac
+case "$NODE_ONLY" in
   local) check_and_merge "master(本机)" local "$LOCAL_API" "$LOCAL_DATA_ROOT" ;;
   vps1)  check_and_merge "VPS1($VPS_HOST)" ssh "$VPS_HOST" "$VPS_DATA_ROOT" ;;
   vps2)  check_and_merge "VPS2(${VPS2_HOST:-video-rec-2})" ssh "${VPS2_HOST:-video-rec-2}" "$VPS_DATA_ROOT" ;;
@@ -158,7 +188,7 @@ esac
 echo
 case "$rc" in
   0) echo "OK 可以安全部署" ;;
-  1) echo "BLOCK 有任务正在录制或上传 —— 不要部署。等结束再跑本脚本确认。" ;;
-  *) echo "WARN 有节点状态未知(不可达/超时/503) —— 先弄清状态再决定(勿盲部署)。" ;;
+  1) echo "BLOCK Recording, upload or incompatible proof inventory prevents deployment." ;;
+  *) echo "WARN Unknown node or Docker proof inventory; deployment remains blocked." ;;
 esac
 exit "$rc"

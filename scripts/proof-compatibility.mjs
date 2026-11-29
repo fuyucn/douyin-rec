@@ -83,6 +83,7 @@ function addRecord(context, family, schema, value) {
 
 function addRoot(context, path, optional = false) {
   const full = absolute(path);
+  namespacePath(context, full);
   const value = safePath(full, optional);
   if (!value) return;
   if (!value.isDirectory()) unknown('unreadable-root');
@@ -90,7 +91,7 @@ function addRoot(context, path, optional = false) {
 }
 
 function addHubConfig(context, value) {
-  if (typeof value === 'string') value = json(absolute(value));
+  if (typeof value === 'string') { namespacePath(context, value); value = json(absolute(value)); }
   if (!object(value)) unknown('unknown-hub-config');
   if (value.stageDir !== undefined) addRoot(context, value.stageDir);
   if (value.dataRoot !== undefined) addRoot(context, value.dataRoot);
@@ -175,6 +176,7 @@ function scanQueue(context, db) {
 }
 
 function scanDatabase(context, path, options) {
+  namespacePath(context, path);
   if (context.databases.has(path)) return;
   if (!safePath(path)?.isFile()) unknown('unreadable-database');
   context.databases.add(path);
@@ -266,6 +268,7 @@ function walk(context, path, options) {
 
 function discover(context, options, fresh) {
   const dbPath = options.dbPath ?? join(context.root, 'db', 'drec-control.db');
+  namespacePath(context, dbPath);
   const control = safePath(dbPath, true);
   if (control) scanDatabase(context, dbPath, options);
   else if (!fresh || options.dbPath !== undefined) unknown('missing-control-database');
@@ -281,12 +284,21 @@ function discover(context, options, fresh) {
   for (const path of context.roots) walk(context, path, options);
 }
 
+function namespacePath(context, path) {
+  if (context.namespaceRoots && !context.namespaceRoots.some(root => absolute(path) === root || absolute(path).startsWith(root + '/'))) unknown('unknown-unmounted-root');
+}
+
 export function checkProofCompatibility(input) {
   const context = { counts: {}, roots: new Set(), databases: new Set(), visited: new Set(), entries: 0, blocked: false };
   try {
     const options = { ...input };
     context.families = candidateFamilies(options.candidate);
+    if (options.namespaceRoots !== undefined) {
+      if (!Array.isArray(options.namespaceRoots) || !options.namespaceRoots.length) unknown('unknown-mount-namespace');
+      context.namespaceRoots = options.namespaceRoots.map(absolute);
+    }
     context.root = absolute(options.root);
+    namespacePath(context, context.root);
     const fresh = isFresh(context.root);
     readTopology(context, options, fresh);
     discover(context, options, fresh);
@@ -301,7 +313,7 @@ export function checkProofCompatibility(input) {
 }
 
 function argumentsOf(args) {
-  const options = { spoolRoots: [] };
+  const options = { spoolRoots: [], namespaceRoots: undefined };
   const names = { '--root': 'root', '--db': 'dbPath', '--output': 'outputDir', '--hub-config': 'hubConfig' };
   for (let index = 0; index < args.length; index += 2) {
     const flag = args[index], value = args[index + 1];
@@ -310,13 +322,14 @@ function argumentsOf(args) {
     else if (flag === '--candidate-json') options.candidate = JSON.parse(value);
     else if (flag === '--hub-config-json') options.hubConfigJson = JSON.parse(value);
     else if (flag === '--spool-root') options.spoolRoots.push(value);
+    else if (flag === '--namespace-root') (options.namespaceRoots ??= []).push(value);
     else if (names[flag]) options[names[flag]] = value;
     else unknown('invalid-arguments');
   }
   for (const [key, name] of [['dbPath', 'DOUYIN_REC_DB'], ['outputDir', 'DOUYIN_REC_OUTPUT']]) {
     const value = process.env[name];
     if (value && options[key] && absolute(value) !== absolute(options[key])) unknown('conflicting-topology');
-    options[key] ??= value;
+    if (value) options[key] ??= value;
   }
   const hubPath = process.env.DOUYIN_REC_HUB_CONFIG?.trim();
   if (hubPath && options.hubConfig && absolute(hubPath) !== absolute(options.hubConfig)) unknown('conflicting-topology');

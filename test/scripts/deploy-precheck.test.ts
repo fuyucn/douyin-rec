@@ -9,6 +9,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { proofDockerFixture } from "./deploy-precheck-proof-fixtures.js";
 
 const ROOT = join(import.meta.dirname, "..", "..");
 const PY = join(ROOT, "scripts", "deploy-precheck.py");
@@ -91,6 +92,7 @@ d("deploy-precheck.sh (stubbed curl/ssh)", () => {
   }
   // Stubs answer by URL; `ssh host cmd` runs cmd's curl through the same stub.
   function runSh(procReply: string, opts: { root?: string; tasksReply?: string } = {}): { code: number | null; out: string; args: string } {
+    const proof = proofDockerFixture();
     const tasksReply = opts.tasksReply ?? "[]";
     const bin = mkdtempSync(join(tmpdir(), "dpc-bin-"));
     const stub = (name: string, body: string): void => { writeFileSync(join(bin, name), `#!/usr/bin/env bash\n${body}\n`); chmodSync(join(bin, name), 0o755); };
@@ -116,7 +118,8 @@ case "$cmd" in
   *) ${join(bin, "curl")} $cmd ;;
 esac`);
     stub("df", "printf 'h\\nx 1 1 50 1%% /\\n'");
-    const r = spawnSync("bash", [SH], { encoding: "utf-8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, LOCAL_DATA_ROOT: opts.root ?? dataRoot() } });
+    const r = spawnSync("bash", [SH], { encoding: "utf-8", env: { ...process.env, ...proof.environment, PATH: `${bin}:${proof.environment.PATH}`, LOCAL_DATA_ROOT: opts.root ?? dataRoot() } });
+    expect(proof.saved().unexpected).toEqual([]);
     const args = readFileSyncSafe(argsFile);
     return { code: r.status, out: r.stdout, args };
   }
