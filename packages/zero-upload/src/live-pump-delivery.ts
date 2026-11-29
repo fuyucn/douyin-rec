@@ -1,4 +1,3 @@
-import { rmSync } from "node:fs";
 import { ffprobeDuration } from "@drec/post-process";
 import { LivePumpFinalization, type LivePumpPartContext as PartCtx, type PartDisposition as Disposition } from "./live-pump-finalization.js";
 import { LivePumpObserver } from "./live-pump-observer.js";
@@ -55,6 +54,12 @@ export class LivePumpDelivery {
         this.spoolWalBroken = note.error;
     }
   }
+  private holdTail(): Disposition {
+    const message = "Qualified tail cleanup held; original owner and sources retained";
+    const disposition = this.finalization.fail(this.pending(message));
+    try { this.events.log("[live-pump] " + message); } catch {}
+    return disposition;
+  }
   async keepOrLose(ctx: PartCtx, part: SealedPart, why: string, probe: boolean): Promise<void> {
     if (this.closed)
       return;
@@ -76,6 +81,10 @@ export class LivePumpDelivery {
     const bytes = part.sink.spooledBytes;
     const sinkIncomplete = part.sink.incomplete;
     if (negligibleTail(part) && !sinkIncomplete) {
+      if (this.o.qualifiedDelivery && !part.sink.matchesSealedSource) {
+        this.holdTail();
+        return;
+      }
       this.events.log(`[直播直传] ${label} ${why};只有不足两帧的尾巴,不值得保留`);
       this.session.dropPart(ctx.index);
       return;
@@ -117,22 +126,23 @@ export class LivePumpDelivery {
   }
   private async finalizeOne(part: SealedPart, exit?: SegmentExit): Promise<Disposition> {
     const ctx = this.finalization.context(part.sink)!;
-    const { index, seg, fileName, spoolPath } = ctx;
+    const { index, seg } = ctx;
     const sig = ctx.ac.signal;
     const sinkRes = await part.sink.finished;
     if (this.closed)
       return { kind: "ended" };
     const spoolIncomplete = sinkRes.spoolIncomplete || part.sink.incomplete;
     if (negligibleTail(part) && sinkRes.spooledBytes > 0 && !spoolIncomplete) {
-      this.events.log(`[直播直传] 段${seg + 1} 只有不足两帧(${sinkRes.spooledBytes}B),判定为切点后的尾巴,丢弃`);
       if (this.spoolMode === "full") {
         try {
-          rmSync(spoolPath, { force: true });
+          part.sink.discard();
         }
         catch {
+          return this.holdTail();
         }
         this.session.dropPart(index);
       }
+      this.events.log(`[直播直传] 段${seg + 1} 只有不足两帧(${sinkRes.spooledBytes}B),判定为切点后的尾巴,丢弃`);
       return part.sealedBy === "stalled" ? { kind: "stall-empty" } : { kind: "ended" };
     }
     return this.spoolOnlyRun ? new SpoolPartDelivery(this, ctx, part, exit, sinkRes).run() : new DirectPartDelivery(this, ctx, part, exit, sinkRes).run();

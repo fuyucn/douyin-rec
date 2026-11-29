@@ -103,6 +103,7 @@ export class PartSink {
 
   get spooledBytes(): number { return this.spool.bytes; }
   get incomplete(): boolean { return this.spool.incomplete; }
+  get matchesSealedSource(): boolean { return this.spool.matchesSealedSource; }
 
   /** A non-upload failure suppresses the uploader's expected end-of-queue degradation. */
   fail(message: string): void {

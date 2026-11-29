@@ -142,7 +142,14 @@ class StreamCapture {
       if (timer) clearInterval(timer);
       this.process.clearDestroyTimer();
     }
-    const tail = this.finishTail();
+    let tail: ReturnType<StreamCapture["finishTail"]>;
+    try { tail = this.finishTail(); }
+    catch (error) {
+      if (!this.process.closed) this.process.stop();
+      await this.process.exit(this.o.signal?.aborted === true, this.o.exitGraceMs);
+      this.process.clearDestroyTimer();
+      throw error;
+    }
     const exit = await this.process.exit(tail.endedBy === "abort", this.o.exitGraceMs);
     if (this.finalPart) this.finalPart.tsDiscontinuities = this.process.discontinuities - this.discBase;
     return {

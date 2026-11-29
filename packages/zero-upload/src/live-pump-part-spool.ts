@@ -14,12 +14,14 @@ export class PartSpool {
   private readonly fd: number | undefined;
   private written = 0;
   private truncated = false;
+  private closed = false;
+  private sealedSource: LivePumpSourceFingerprint | undefined;
 
   constructor(
     private readonly path: string,
     mode: "full" | "none" = "full",
     private readonly write: SpoolWrite = (fd, buf) => writeSync(fd, buf),
-    exclusive = false,
+    private readonly exclusive = false,
   ) {
     mkdirSync(dirname(path), { recursive: true });
     this.fd = mode === "full" ? openSync(path, exclusive ? constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW : "w") : undefined;
@@ -28,6 +30,7 @@ export class PartSpool {
   get enabled(): boolean { return this.fd !== undefined; }
   get bytes(): number { return this.written; }
   get incomplete(): boolean { return this.truncated; }
+  get matchesSealedSource(): boolean { return this.closed && matchesLivePumpSource(this.path, this.sealedSource); }
 
   append(buf: Buffer): void {
     if (this.fd === undefined) {
@@ -53,19 +56,25 @@ export class PartSpool {
 
   close(): LivePumpSourceFingerprint | undefined {
     if (this.fd === undefined) return;
-    let fingerprint: LivePumpSourceFingerprint | undefined;
+    if (this.closed) return this.sealedSource && { ...this.sealedSource };
+    this.closed = true;
     try {
       const stat = fstatSync(this.fd);
       const candidate = { size: stat.size, mtimeMs: stat.mtimeMs, dev: stat.dev, ino: stat.ino };
-      if (stat.isFile() && stat.size === this.written && !this.truncated && matchesLivePumpSource(this.path, candidate)) fingerprint = candidate;
+      if (stat.isFile() && stat.size === this.written && !this.truncated && matchesLivePumpSource(this.path, candidate)) this.sealedSource = candidate;
     } catch {}
     try { closeSync(this.fd); } catch { /* Already closed. */ }
-    return fingerprint;
+    return this.sealedSource && { ...this.sealedSource };
   }
 
   /** The sink seals first; discard then removes only an enabled spool. */
   discard(): void {
     if (this.fd === undefined) return;
-    try { rmSync(this.path, { force: true }); } catch { /* Best effort. */ }
+    if (this.exclusive && !this.matchesSealedSource)
+      throw new Error("qualified spool discard held: source identity changed or unavailable");
+    try { rmSync(this.path, { force: true }); }
+    catch (error) {
+      if (this.exclusive) throw new Error("qualified spool discard held: cleanup failed", { cause: error });
+    }
   }
 }
