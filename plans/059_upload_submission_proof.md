@@ -1939,6 +1939,76 @@ platform behavior but cannot substitute for these gates or authorize production
 writes now. Whole T-251 remains unfinished and not deployable; there is no
 reliable deployment ETA yet.
 
+### 2026-11-28: queue extension pre-execution containment, not positive settlement
+
+- The generic runner now claims upload-part only to persist an uncertainty hold,
+  before calling extension disk estimation, validate, run or predecessor archive
+  inheritance. Whole-order, rolling and missing workflow cannot opt out. There
+  is no qualification switch or new positive queue executor. The former
+  post-result guard remains defense in depth, not a reachable submit path.
+- Orphan recovery selects the same uncertainty hold before extension recover,
+  retaining the existing lease and attempts CAS, known archive/target facts,
+  generation, sources and blocked successors. A hold write failure or owner-CAS
+  rejection cannot enter generic retry or cascade as though persistence passed.
+- Independent review found a P1 in the first shutdown version: after an initial
+  hold write failure, generic interruptible shutdown could return pending and
+  noninterruptible shutdown could mark cancelled, exposing history to ordinary
+  GC. Both timeout branches now try the existing uncertain hold first; failure
+  preserves running for takeover. Extension verifyStopped is never called.
+  Already-held rows are not downgraded. The final bounded Standards/Spec review
+  has zero remaining actionable findings.
+- Thirty-one new cases cover workflow/low-disk callbacks, real local SQLite
+  restart/fencing/CAS, exact source/hardlink/sidecar facts, no cleanup/retry and
+  eight interruptible x initial-write-failure x shutdown-write-failure cases.
+  All 76 original runner cases and 14 original chain cases remain. Twelve
+  runner cases and the chain expectations were explicitly strengthened to
+  pre-execution holds and zero callbacks, not silently removed or marked skip.
+  Existing archive fixtures seed actual row facts before admission; an offered
+  callback ACK that was never produced cannot fabricate a fresh archive fact.
+  Attempt races now occur at the real finish boundary rather than an unreachable
+  upload callback. Non-upload success/recovery/retry/budget cases are unchanged.
+- Focused validation passes 121 cases across those three files in 5.06 seconds;
+  the runner exited naturally in 5.488 seconds without timeout or owned remnants.
+  Root and expanded-test types, architecture, bundle and whitespace pass. The
+  new test has 295 nonblank lines; the two new helpers are 11 and 9 AST-measured
+  raw lines. Universal function/nesting metrics remain unmeasured. The earlier
+  mistyped checker command is retained as a failed invocation, not a passing
+  architecture gate; the official architecture command passes.
+- Runtime 0.0.437 source/test 06c3d03d is pushed and exact-remote verified.
+  Final full validation passed 6838, zero failed, with 42 existing skips across
+  423 collected files (422 passed, one skipped) in 379.88 seconds. The runner
+  exited naturally in 380.305 seconds, no timeout and no owned remnants. All
+  1123 frozen input hashes, including the ignored bundle, remained unchanged
+  before this documentation update. Committed added-line privacy passes. QA
+  scores are 4/4/4/4/4. No nested invocation was started.
+- Synthetic historical-child fingerprints are injected; these local fixtures
+  do not execute real uploads or certify Docker/systemd/operational isolation.
+  No remote CI, deployment, release, real recording/upload or activation ran.
+  The exact tested ignored bundle is 0.0.437-b0fc3f; do not rebuild merely to
+  replace its parent-commit suffix after committing the frozen candidate.
+
+The master receipt/journal seam, authoritative generation/handoff, complete
+whole-order behavior, real deployment caller/isolation/platform evidence and
+explicit observation/activation budget remain. The master-plus-one-worker
+canary in the preceding checkpoint is still future acceptance, not current
+permission to deploy or activate. A real live room cannot unblock the missing
+integration or substitute for fault gates. T-251 remains unfinished and not
+fully deployable; there is no reliable whole-feature deployment ETA.
+
+### Actual next decision after the bounded current-tree review
+
+The read-only inventory review did not establish another complete independent
+source slice under the current branch-only constraints. This is not an exhaustive
+defect audit. The next demonstrated coherent increment is the shared-wrapper/
+target/typed-core/master receipt seam on the existing PR #754 journal/CAS.
+Choose its joint candidate base and source owner without merging, cherry-picking
+or copying that journal here; otherwise hold this integration rather than
+creating a green partial adapter. The actual operational isolation authority,
+managed caller and observation/activation budget are independent prerequisites.
+No real-room test, repeated green gate or generic compose-up bypass resolves
+those decisions. T-251 is marked blocked pending these explicit unblock steps,
+not complete. Continue only genuinely unblocked work or new approved decisions.
+
 ## Out of scope
 
 - No production spool=none enablement, disk-watermark product decision, or
