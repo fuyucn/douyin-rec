@@ -2160,6 +2160,38 @@ deployment caller and Linux/systemd/Docker evidence are independent prerequisite
 The observation/activation budget remains unapproved. A real-room canary cannot
 replace these fault gates and is not authorized by this engineering decision.
 
+## Joint historical finalization checkpoint (2026-11-29)
+
+- Existing PR #754 journal branch source/test 298164d8, runtime 0.0.440, is
+  pushed and exact-remote verified. No merge or alternate journal was used.
+- Historical master-done, segment, season, direct finalizer/shared cleanup and
+  node-side completion retain sources and evidence before irreversible actions
+  when native member identity is unqualified. Existing journal/ledger CAS guards
+  against concurrent archive and checkpoint changes. Request-level receipts,
+  count equality and commit callbacks do not grant cleanup authority.
+- Independent review found notification-Promise reentry; finalization now keeps
+  the reporting latch until the asynchronous callback settles. Bounded final
+  Standards/Spec review passes. These are negative holds, not positive proof.
+- Final focused passed 237 across five files. Final full passed 6133, zero
+  failed, 42 existing skips across 396 collected files in 402.70 seconds;
+  natural runner exit in 403.793 seconds, no timeout and no owned remnants.
+  All 1079 frozen inputs, including the exact tested bundle, stayed unchanged.
+  Retain the earlier failed full gates; they are not retroactively green.
+- Root/expanded-test types, architecture, bundle, added-line privacy and
+  whitespace pass. New-helper AST measurements are bounded; universal function
+  and nesting metrics remain unmeasured. No remote CI, nested Vitest, real
+  upload, Docker, deployment, release or activation ran.
+- Next consolidate the original explicit standalone UPOS path as a complete
+  dependency closure: actual transport, durable accepted state, same-account/
+  archive/native-member observation, exact source cleanup, recovery and
+  CLI/handoff isolation. Preserve joint proof-only admission, typed request-bound
+  receipts and the same existing journal/CAS; do not replace shared interfaces
+  wholesale or weaken explicit-rejection retry positives. This does not qualify
+  master whole-order/generation or authorize queue execution and activation.
+- Real crash-surviving operational isolation, the managed deployment entry,
+  Linux/systemd/Docker fault evidence and the selected observation/activation
+  budget remain independent prerequisites. Whole T-251 is not deployable.
+
 ## Out of scope
 
 - No production spool=none enablement, disk-watermark product decision, or

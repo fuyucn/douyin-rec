@@ -41,8 +41,20 @@ final full 6060 passed, zero failed, 42 existing skips across 394 files in 342.6
 seconds. All 1076 frozen inputs stayed unchanged; natural exit, no owned remnants.
 Retain focused failures, the two-obsolete-expectation full failure and the later
 unchanged WAL timeout; isolated WAL and the complete final full then passed with
-no timeout or assertion relaxation. Next: contain historical master-done
-finalization and season/cleanup exports before any irreversible action.
+no timeout or assertion relaxation.
+Joint finalization source/test 298164d8 is pushed and exact-remote verified.
+Runtime is 0.0.440. Historical master-done, segment, season, direct finalizer
+and node-side completion now hold before irreversible actions unless native
+member identity is qualified. The same journal and ledger CAS retain sources,
+archive facts and evidence; a pending notification cannot reenter finalization.
+Final focused passed 237 across five files; final full passed 6133, zero failed,
+42 existing skips across 396 files in 402.70 seconds. All 1079 frozen inputs
+stayed unchanged, natural exit, no timeout and no owned remnants. Earlier failed
+full gates remain failed history. Independent bounded review passes. This is
+negative containment, not positive native qualification. Next: consolidate the
+explicit standalone UPOS transfer, durable acceptance, native observation,
+source disposal, recovery and CLI/handoff isolation as one dependency closure;
+retain joint typed receipts, proof-only admission and the existing journal/CAS.
 Real operational
 isolation, deployment caller/platform proof and observation/activation budget
 remain separate blockers. Whole T-251 is unfinished and not deployable.
