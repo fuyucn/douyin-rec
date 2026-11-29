@@ -2,7 +2,7 @@
 
 > 本文件是本仓库 **agent 工作的唯一待办台账**。管理规则见 `AGENTS.md`「任务与 TODO 管理」。
 > 编号 `T-N` 稳定不变（引用/提交信息里用它指代条目）。
-> 最后更新：2026-11-28
+> 最后更新：2026-11-29
 
 ## 状态约定
 
@@ -14,6 +14,24 @@
 每条至少写清：**做什么 + 为什么 + 验收标准**；有计划的挂 `plans/NNN_*.md` 链接。
 
 ## 进行中
+
+Latest joint T-251 standalone UPOS consolidation source/test 3fc19200 is pushed
+and exact-remote verified on the existing PR #754 journal branch. Runtime is
+0.0.441; exact tested bundle is 0.0.441-a0d113. Explicitly selected account-bound
+delivery now includes durable acceptance, bounded nonblocking observation,
+exact-source retention and recovery/CLI/handoff isolation; no queue executor or
+production activation is enabled. The reviewed cleanup removes ten redundant
+passing cases and one file across six paths, not ten behaviors or a proven
+speedup. Full-v1 retained one obsolete boolean-confirmation expectation failure;
+that expectation is strengthened and one native-observed positive added.
+Final full-v2: 6796 passed, zero failed, 42 existing skips, 422 collected files,
+342.95 seconds; natural exit, no timeout, owned remnants empty. All 1111 frozen
+inputs stayed unchanged. Root/new-case types pass; optional broader legacy scopes
+remain non-green with zero added diagnostics. Next consolidate node whole-order
+containment without changing request-bound joint receipts or #752 retry policy.
+Real operational isolation, managed deployment entry/platform fault evidence,
+generation/whole-order qualification and observation/activation budget remain.
+Whole T-251 is not deployable; no production operation or remote CI ran.
 
 Latest original-branch T-251 queue containment source/test 06c3d03d is pushed and
 exact-remote verified. Runtime is 0.0.437; tested bundle 0.0.437-b0fc3f.

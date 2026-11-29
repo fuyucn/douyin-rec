@@ -2192,6 +2192,52 @@ replace these fault gates and is not authorized by this engineering decision.
   Linux/systemd/Docker fault evidence and the selected observation/activation
   budget remain independent prerequisites. Whole T-251 is not deployable.
 
+## Joint standalone UPOS consolidation checkpoint (2026-11-29)
+
+- Existing PR #754 journal branch source/test 3fc19200, runtime 0.0.441, is
+  pushed and exact-remote verified. The exact tested ignored bundle remains
+  0.0.441-a0d113; its suffix is not rewritten after the source commit.
+- Explicitly selected standalone UPOS delivery consolidates account-bound actual
+  transport, durable accepted state, same-account/archive/native-member
+  observation, bounded nonblocking observation wakes, exact-source retention and
+  recovery, plus CLI/handoff isolation. Existing proof-only queue admission,
+  typed request-bound receipts and the same joint journal/CAS remain intact.
+  No queue executor, default observation budget or production activation is added.
+- Integrate the three reviewed cleanup rounds at six paths: ten redundant
+  passing cases and one file removed, not ten removed behaviors. Thirty-nine
+  imported donor test files remain byte-identical; one other differs only by
+  the reviewed framework-existence assertion deletion. No measured speedup is
+  claimed and no further speculative deletion is authorized by this checkpoint.
+- Final focused history remains 1242 original cases across 50 files, cleaned
+  541 across seven files, and repaired live-gate 51 across one file. Full-v1
+  naturally exited with 6794 passed, one failed and 42 existing skips; retain
+  that failure. The old boolean-only confirmed fixture incorrectly expected
+  settled delivery. Strengthen it to require recovery and add one distinct
+  native-observed/no-queue-marker positive; this does not grant cleanup or
+  repost authority and makes no runtime change.
+- Final full-v2: 6796 passed, zero failed, 42 existing skips across 422 collected
+  files (421 passed, one skipped), 342.95 seconds; runner naturally exited zero
+  in 343.608 seconds, no timeout and no owned remnants. All 1111 frozen inputs,
+  including the exact tested bundle, stayed unchanged before documentation edits.
+- Root and original expanded new-case types, official architecture, exact
+  bundle, committed added-line privacy and whitespace pass. Optional wider
+  legacy-test typing is not green: cleanup comparison 50 to 49 diagnostics,
+  and the live-gate scope one to one, both with zero added diagnostics. The
+  inherited async helper signature and unrelated legacy fixture issues remain
+  explicit. Quality measurements are bounded; universal JS/TS function and
+  nesting metrics remain unmeasured. Independent bounded Standards/Spec review
+  reports no actionable findings; QA scores are 4/4/4/4/4.
+- Next consolidate node whole-order containment before alias/query/dispatch,
+  preserving the existing joint receipt and explicit-rejection retry positives.
+  This does not qualify legacy internal count-based append success, native
+  positive whole-order identity or authoritative generation/handoff. Remaining
+  original nonqueue rolling and extension protections must also be reconciled.
+- Real crash-surviving host operational isolation, the same-process managed
+  deployment entry and Linux/systemd/Docker fault evidence remain independent
+  requirements. The observation/activation budget is unapproved. No remote CI,
+  nested Vitest, real upload, Docker, deployment, release or activation ran.
+  Whole T-251 remains unfinished and not deployable.
+
 ## Out of scope
 
 - No production spool=none enablement, disk-watermark product decision, or
