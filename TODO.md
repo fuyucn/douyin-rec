@@ -25,12 +25,25 @@ skips across 423 files in 379.88 seconds. All 1123 frozen inputs stayed unchange
 with natural exit and no owned remnants. No nested or remote CI was launched.
 The user resolved the existing-journal joint baseline and source-owner decision.
 The joint candidate uses PR #754 history directly, without copying its journal;
-its new runtime 0.0.438 does not yet contain all original T-251 protections.
+its joint history does not yet contain all original T-251 protections.
 Joint receipt source/test fb160e61 is pushed and exact-remote verified. Its
 receipt-chain integration passes 480 focused cases and final local full 5941
 passed, zero failed, 42 existing skips across 392 files in 333.83 seconds. All
 1074 frozen inputs remained unchanged, with natural exit and no owned remnants.
-The earlier joint full failed 61 cases and remains failed history. Real operational
+The earlier joint full failed 61 cases and remains failed history.
+Latest joint source/test d7d4820b is pushed and exact-remote verified. Runtime is
+0.0.439; exact tested bundle is 0.0.439-5d3daf. Queue admission, legacy import,
+cleanup and real queue-to-master part-chain receipts now hold without qualified
+observation. External sidecar facts/ownership survive writes; sequence-lookup
+and blocked-head reentry gaps are closed. All prior cases remain, with unsafe
+positive expectations strengthened and 119 new cases. Focused 632 across 19 files;
+final full 6060 passed, zero failed, 42 existing skips across 394 files in 342.62
+seconds. All 1076 frozen inputs stayed unchanged; natural exit, no owned remnants.
+Retain focused failures, the two-obsolete-expectation full failure and the later
+unchanged WAL timeout; isolated WAL and the complete final full then passed with
+no timeout or assertion relaxation. Next: contain historical master-done
+finalization and season/cleanup exports before any irreversible action.
+Real operational
 isolation, deployment caller/platform proof and observation/activation budget
 remain separate blockers. Whole T-251 is unfinished and not deployable.
 Future master plus one-worker canary remains unapproved production activity.
@@ -124,6 +137,7 @@ from authorized development. No feature checkbox or issue is closed. No real
 upload, merge, release, deployment or activation.
 
 - [!] **T-251 提交证据与逐P清理安全闸（issue [#755](https://github.com/fuyucn/douyin-rec/issues/755)，plan [059](plans/059_upload_submission_proof.md)，2026-11-27）** — **做什么**:禁止 rolling/直播直传/恢复路径用数量、空查询或普通 ACK 推断未提交或本P已完成；持久区分 accepted 与 observed，只有同稿同P正向证据才能清理源文件。**为什么**:响应丢失、读回延迟或其他P先到达时，旧路径可能重复投稿或删除仍需恢复的源。**验收**:未知不重发、不清 intent、不假确认；accepted 跨重启保留且不重发；无稳定P身份的旧 target 保源待核验；所有 cleanup 入口检查同一 proof；新增四路故障回归并通过全量门禁。**不做**:不新增数据库/队列/跨机租约，不改 #752 已批准的明确限流回队，不做直播磁盘产品决策或强制停止协议。 **Blocked / unblock:** the joint base and main source owner are resolved; finish its actual integration and establish real isolation authority, managed deployment caller/platform evidence and explicit observation/activation budget; do not invent a parallel journal or treat repeated green tests as deployment readiness.
+  - Latest joint queue checkpoint: d7d4820b is pushed and exact-remote verified on the existing PR #754 branch; runtime 0.0.439, tested bundle 0.0.439-5d3daf. Focused 632 and final full 6060 pass, zero failures, 42 existing skips, 394 files, 342.62 seconds; all 1076 frozen inputs unchanged, no owned remnants. Add 119 cases and preserve prior scenarios with explicit safety strengthening. Retain every failed gate, including the unchanged WAL timeout; no skips/timeouts were relaxed. Next unblocked engineering: historical master-done finalization, exported finalizers/shared cleanup and season/node-side paths using the same journal/CAS. This is negative containment, not native positive qualification or deployment readiness.
   - Joint receipt checkpoint: fb160e61 is pushed and exact-remote verified on the existing PR #754 journal branch; runtime 0.0.438, tested bundle 0.0.438-f4c1f3. Focused 480 and final local full 5941 pass, zero failures, 42 existing skips, 392 files, 333.83 seconds, all 1074 frozen inputs unchanged and no owned remnants. Preserve the failed first full gate and all 108 new receipt/model cases. Next: port original queue submission/recovery/cleanup containment and test the real queue-to-master polling seam. This joint baseline does not yet include all original T-251 protections and is not deployable.
   - Previous original-branch checkpoint: queue extension admission 06c3d03d is pushed and exact-remote verified; runtime 0.0.437, tested bundle 0.0.437-b0fc3f. Focused 121 and final local full 6838 pass, zero failures, 42 existing skips, 423 files, 379.88 seconds; all 1123 frozen inputs unchanged, no owned remnants. Preserve 90 prior scenarios with explicit strengthening and add 31 cases. Review P1 fixed shutdown downgrade to pending/cancelled after hold failure. The joint baseline decision is now resolved and integration is under validation; actual isolation/caller/budget decisions remain blocked; no deployment or activation, no reliable whole-feature ETA.
   - Historical managed Docker checkpoint: library 363dbd13 pins original/seed/precreated-candidate identity and requires real external isolation across stop, fresh attached seed, post-seed scanning and exact candidate start; uncertain owned cleanup retains isolation. Fifty additive cases passed; local full 6754 passed, zero failures, 42 skips, 418 files, 409.07 seconds, all 1115 frozen inputs unchanged. It did not connect the deployment entry or prove real operational isolation. Preserve every previous failure and checkpoint in plan 059.

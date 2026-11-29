@@ -2074,14 +2074,84 @@ cherry-pick nor copied/parallel journal is used.
   unmeasured. No remote CI, nested call, deployment, release, real upload or
   activation ran. Do not rebuild the tested bundle merely to change its suffix.
 
-The next coherent integration is the original P0a part-queue containment across
-the runner, queue store, direct upload/cleanup processors and rolling queue.
-The current joint branch still lacks those protections. Retain the existing
-queue lease/attempt CAS and master journal, and test the actual SQLite runner
-through master polling: uncertainty must become manual hold with no fallback,
-repost or cleanup while preserving original identity, generation and sources.
-This development has no new external decision dependency; positive native
-qualification and deployment authority are not implied by the containment.
+The next coherent integration selected here was the original P0a part-queue
+containment across the runner, queue store, direct upload/cleanup processors and
+rolling consumer. Its completed bounded checkpoint follows; this is not a claim
+that the entire original branch has been consolidated.
+
+### 2026-11-28: joint queue admission and real master polling containment
+
+- Source/test d7d4820b is pushed and exact-remote verified on the existing
+  PR #754 journal branch. Runtime is 0.0.439; exact tested ignored bundle is
+  0.0.439-5d3daf. The joint worktree remains detached, with the other worktree's
+  local branch untouched. No merge, cherry-pick or alternate journal is used.
+- Generic upload-part admission holds before built-in/extension estimation,
+  validation, inheritance, execution, recovery or stopped-process verification.
+  Shutdown hold-write failure preserves running/uncertain history, never a
+  fabricated safe pending/cancelled state. Existing lease/attempt CAS remains.
+  The store rejects legacy confirmation import and unqualified completion/
+  cleanup replay, including an existing done row. Direct built-in execution and
+  cleanup preserve source and alias; the deletion guard now permits zero cleanup
+  deletion calls while retaining its other three legacy pins and scan scope.
+- The real rolling consumer uses the shared blocked outcome. It no longer uses
+  archive counts to recover/import legacy delivery. External uploading, inherited
+  parts and other historical facts are merged at the locked write boundary;
+  conflicts or a missing/corrupt established sidecar hold instead of overwriting
+  evidence. Held owner, heartbeat, closed time and update time are retained.
+  A fresh empty start still admits normal queue rows; a blocked head never
+  reports upload or dispatches successors across later flushes.
+- Actual SQLite runner-to-master polling holds part-chain enqueue/done/partial
+  receipts without upgrading them to archive checkpoints or master completion.
+  Original generation, raw receipts, target state, archive facts, existing journal,
+  files and hardlinks are preserved across both sides' restarts. The generic
+  whole-order receipt mapping remains unchanged in this increment.
+- Runtime gates exposed a real interleaving: sequence lookup can add a durable
+  intent after the earlier guard, and persistence correctly merged it but flush
+  still continued. A fresh post-sequence hold closes that dispatch gap. Another
+  retained assertion exposed repeated sequence bookkeeping after a callback held
+  the head; the latched early return now preserves that hold and ambiguity.
+  Independent final bounded Standards/Spec review passes with no actionable
+  finding, including the tighter deletion and historical-store tests.
+- All earlier scenarios remain. Ten modified/new queue suites grow from 205 to
+  324 cases, a net 119; two additional existing store/architecture suites retain
+  their 74 cases. Unsafe positive expectations are explicitly strengthened, not
+  presented as additive-only edits. Canonical sidecars are real per-source paths;
+  historical done rows are explicitly seeded, not fabricated through a rejected
+  import. No skip, timeout or unrelated retry-budget positive is weakened.
+- Preserve the first focused failure: 540 passed and 18 failed, natural exit in
+  20.397 runner seconds, no owned remnants. The second focused passed 554 and
+  failed four in 17.69 runner seconds, also natural with no remnants. The third
+  focused passed all 558 across 17 files. Its full gate passed 6058 and failed two
+  obsolete deletion/import expectations, with 42 existing skips across 394 files,
+  in 380.49 seconds; natural runner exit in 381.215 seconds, no owned remnants.
+  All 1076 frozen inputs stayed unchanged before the targeted test repairs.
+- The final expanded focused gate passed 632 across 19 files in 22.49 seconds,
+  natural runner exit in 23.332 seconds, no owned remnants. The next full gate
+  passed 6059 but hit the unchanged legacy WAL concurrency test's existing
+  five-second timeout; it is retained as a failed full gate, not relabeled green.
+  Source, tests, assertions and timeouts were not changed for the retry. Its
+  isolated six-case diagnostic passed in 1.53 seconds, then the complete final
+  full passed 6060, zero failed, 42 existing skips across 394 collected files
+  (393 passed, one skipped) in 342.62 seconds. The runner exited naturally in
+  343.368 seconds, no timeout, with no owned processes before or after cleanup.
+  All 1076 frozen inputs, including the exact bundle, remained unchanged.
+- Root/expanded-test types, architecture, bundle, working/committed added-line
+  privacy and whitespace pass. QA scores are 4/4/4/4/4. The seven new helpers are
+  three, three, five, 17, 16, 11 and nine AST-measured raw lines; universal function/
+  nesting metrics remain unmeasured. No remote CI, nested Vitest, real upload,
+  Docker operation, deployment, release or activation ran. Do not rebuild the
+  tested bundle merely to align its suffix after the commit.
+
+The next unblocked coherent increment is historical master-already-done
+finalization. Existing done branches still reach season association and exported
+finalizers before the journal guard, and count/no-baseline cleanup is not native
+identity proof. Close the done/restart, direct finalizer/shared-cleanup, segment,
+season and node-side completion paths together using the same existing journal
+and ledger transaction/CAS. Preserve evidence and sources; do not let a commitDone
+callback, request-level created/observed label or a count grant cleanup authority.
+Cover CAS/write acknowledgment loss, concurrent archive/journal changes, pending
+season history, stage already empty and direct export calls. This negative
+containment needs no new owner decision; native positive qualification is separate.
 
 Joint consolidation of the original T-251 protections, authoritative generation
 and handoff, positive native identity qualification, complete whole-order and
