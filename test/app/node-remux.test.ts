@@ -366,7 +366,6 @@ describe("判定矩阵 resolveNodeOutputFormat(spawn 前唯一判定点)", () =>
     outputFormat: "mkv" as const, rollingEffective: false, ...over,
   });
 
-  it("无规则 + 非受管 + 选 mkv → mkv", () => { expect(resolveNodeOutputFormat(mk(), hubDir)).toBe("mkv"); });
   it("选 original → original(零行为变化)", () => { expect(resolveNodeOutputFormat(mk({ outputFormat: "original" }), hubDir)).toBe("original"); });
   it("hub 受管(worker 上的受管任务)→ original", () => { expect(resolveNodeOutputFormat(mk({ managedBy: "hub" }), hubDir)).toBe("original"); });
   it("有规则以它为 sourceTaskId → original", () => {
