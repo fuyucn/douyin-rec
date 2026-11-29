@@ -1823,6 +1823,122 @@ runs no tests and changes no runtime files.
   seam remain. No deployment, release, real upload or activation occurred.
   Whole T-251 is still unfinished and not deployable, without a reliable ETA.
 
+### 2026-11-28: bounded node whole-order containment, not deployment readiness
+
+- The node processor now holds a persisted archive before alias creation,
+  archive queries, season callbacks or child dispatch. A remote count cannot
+  choose a resumed append cursor or certify completion. A watchdog stop and
+  negative archive lookup cannot authorize another transfer or certify a safe
+  stopped job; both remain uncertain with sources retained.
+- Dispatch latches when the wrapper actually invokes its supplied runner,
+  before the supervisor call. Only a never-dispatched job without persisted
+  archive facts may yield for slot-busy. Errors escaping the wrapper after
+  dispatch are uncertain, including mixed explicit-rate-limit text, so the
+  generic runner cannot treat that text as permission to requeue this job.
+  Shared-wrapper internal line retries/count-growth success and the existing
+  explicit-rejection eligibility, attempts, budget and backoff are unchanged.
+- Self-review and independent review found and fixed loss of a newly known
+  archive when slot release or the account gate throws after create: latch it
+  inside the slotted callback first. Best-effort repair uses the existing row,
+  asserts the lease before writing and retains uncertainty if the write fails.
+  No second journal, queue, cleanup permission or shutdown proof was added.
+- Five contradictory old positive expectations were explicitly strengthened:
+  three negative-query watchdog retry/backoff outcomes and two count-derived
+  resume/completion outcomes now require uncertain/no-retry/no-dispatch.
+  All original scenarios and fifty-four old cases remain, including child
+  termination, alerts, known facts and source/alias fingerprint assertions.
+  Three other old cases have stronger assertions; eighteen new cases cover
+  pre/post-dispatch slot-busy, real classifier-matching mixed rejection errors,
+  checkpoint failure, post-create callback failure and lost-lease repair.
+  No cases, skips or timeouts were removed or weakened. These three suites
+  pass all seventy-two cases; this is not a claim of additive-only file edits.
+- The first expanded-test type check exposed a zero-argument mock inference
+  error. Corrected the mock declaration without removing its assertions; the
+  final expanded-test and root type checks pass. The final static Standards/
+  Spec review has zero actionable findings; QA scores are 4/4/4/4/4. The new
+  test has 214 nonblank lines; function/nesting metrics remain unmeasured.
+- The first full invocation was deliberately cancelled after fixture Git
+  commits waited for interactive signing inherited from the host. It ran for
+  533.602 seconds, exited on TERM and left no owned remnants; it is neither a
+  passing gate nor a timeout. The second invocation disables signing only
+  through its inherited per-process Git configuration, not repository/global
+  configuration or changed test expectations. Keep both logs and receipts.
+- Runtime 0.0.436 source/test 54f8abe0 is pushed and exact-remote verified;
+  the tested ignored bundle is 0.0.436-5fe9dd. Focused validation passed 72
+  cases across three files in 2.90 seconds. Final full validation passed 6807,
+  zero failed, with 42 existing skips across 422 collected files (421 passed,
+  one skipped), in 373.44 seconds. The runner exited naturally in 374.243
+  seconds, no timeout and no owned remnants. All 1122 frozen input hashes,
+  including the ignored bundle, remained unchanged before documentation edits.
+  Root/expanded-test types, architecture, bundle, source-aware committed-diff
+  privacy and whitespace checks pass. This is local validation, not remote CI.
+- No remote CI was started because quota is exhausted. No real upload,
+  recording, Docker operation, deployment, release or activation took place.
+
+### Next independently actionable queue-extension containment
+
+- The built-in upload-part processor already refuses unqualified work, but the
+  generic runner currently calls extension validate/run before its result hold
+  and extension recover before forcing uncertainty. Disk estimation is another
+  callback before admission. Moving the hold ahead of those callbacks is a
+  coherent P0a slice in this branch, independent of PR #754 or operational
+  isolation. It is the current next implementation, not a completed gate.
+- Preserve lease/attempt CAS, existing facts, blocked successors and sources;
+  do not introduce a qualification switch or positive queue settlement. Hold
+  persistence failure must not fall into generic retry classification. Existing
+  recovery expectations that require the forbidden callback must be explicitly
+  strengthened, not skipped or changed to an unrelated kind.
+
+### Joint receipt integration and independent operational prerequisites
+
+- Read-only verification confirms this branch has no master upload journal
+  or its CAS seam. The existing journal on the still-open, unmerged PR #754
+  candidate remains the only permitted authority. Its intent/submit/receipt
+  path and atomic archive/part checkpoint must be updated together with the
+  shared wrapper, target and typed core/upload-call consumers. Do not copy it
+  into this branch, create parallel persistence or erase ACK/ref while waiting.
+- Current wrapper count inference, deferred-derived target proof and core
+  create/append receipt erasure remain. The next joint candidate must persist
+  actual accepted/ref on the same journal entry even with deferred=false;
+  ACK followed by landing/write failure or restart may only repair/observe,
+  never repeat the original request. Preserve the approved rejection policy.
+- Concrete integration decision: choose ownership and a coordinated candidate
+  based on the existing PR #754 journal, under joint review. The current
+  branch-only/no-merge/no-cherry-pick constraints do not provide that seam.
+  No branch/base change, merge, cherry-pick or journal copy is performed here.
+- Separately, real operational isolation of every shared-root submitter and
+  cleanup consumer plus container start/remove/prune control is still absent.
+  The managed Docker library is not wired into the master deployment entry.
+  The same-process caller must retain its opaque token and real exclusion
+  through stop/fresh seed/exact start and crash/cleanup uncertainty. A local
+  lock, operator declaration or true-returning test callback is not authority.
+  Real Linux/systemd/Docker evidence and an approved observation/activation
+  budget remain prerequisites, not mock-derived completed work.
+
+### Planned master and worker acceptance, not present deployment authorization
+
+1. Finish the joint receipt/generation/whole-order implementation and fault
+   matrix, then freeze and fully validate the exact candidate and bundle.
+2. Inventory every participating node/root/owner and establish real maintenance
+   isolation; confirm no recording/upload and no incompatible submitter or
+   cleanup process can access protected work. Unknown status holds.
+3. Install proof-aware readers on every possible consumer, or isolate old
+   consumers from protected roots; keep protected writers disabled initially.
+4. After separate scope/budget/activation approval, use master plus ONE worker
+   as the first canary, not every node at once. Confirm exact deployed versions,
+   reader compatibility and the same durable identities on both sides.
+5. Exercise accepted restart with zero resubmission, held successors, delayed
+   same-identity observation, cross-node receipt retention, mixed-version
+   refusal and cleanup only after observed evidence with no final-source loss.
+   Expand only after the canary evidence passes. Rollback pauses and retains
+   proof-aware readers; it must not replay protected work on an old binary.
+
+A real live room is not needed to unblock the current local fault gates or
+missing integration. A later bounded real-room/account canary can validate
+platform behavior but cannot substitute for these gates or authorize production
+writes now. Whole T-251 remains unfinished and not deployable; there is no
+reliable deployment ETA yet.
+
 ## Out of scope
 
 - No production spool=none enablement, disk-watermark product decision, or
