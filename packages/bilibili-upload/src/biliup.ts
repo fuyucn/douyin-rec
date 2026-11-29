@@ -1,10 +1,10 @@
 /**
  * biliup processor (plan 038 T08/T15): create the first part, then append each later part.
- * A transfer with no tcp progress for stallMs is stopped and retried with proof; submit is never killed.
+ * A transfer with no tcp progress for stallMs is stopped and held uncertain; submit is never killed.
  */
 import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, extname, join } from "node:path";
-import { APPEND_AMBIGUOUS_MARKER, BILIUP_QUEUE_CAPABILITY, BILIUP_SLOT_CAPABILITY, isSlotBusy, SLOT_BUSY_MARKER, UncertainOutcome, formatPartTitle, linkOrCopy, resolvePartAliasStem, probeChild, retryBackoffMs, RETRY_BACKOFF_MS, type ProcessContext, type ProcessJob, type ProcessResult, type Processor, type TitleContext, type UploadProgress, type UploadSlot } from "@drec/core";
+import { APPEND_AMBIGUOUS_MARKER, BILIUP_QUEUE_CAPABILITY, BILIUP_SLOT_CAPABILITY, isSlotBusy, SLOT_BUSY_MARKER, UncertainOutcome, formatPartTitle, linkOrCopy, resolvePartAliasStem, probeChild, RETRY_BACKOFF_MS, type ProcessContext, type ProcessJob, type ProcessResult, type Processor, type TitleContext, type UploadProgress, type UploadSlot } from "@drec/core";
 import { addArchiveToSeasonIfConfigured, normalizeSeasonSectionId, seasonCheckpointState } from "@drec/bilibili-api";
 import { appendGroup, countVideoParts, isAllFilesUploadedLine, runBiliup, uploadPlain, type BiliupHooks } from "./run-biliup.js";
 import { TransferWatch, readTcpAcked, watchConfigOf, type AckSample } from "./biliup-progress.js";
@@ -120,9 +120,7 @@ export function aliasPartFiles(files: readonly string[], template?: string, ctx?
   });
 }
 
-/** Transfer retries are counted by claims (plan 038 §4.3): 1 claim + 2 retries. */
-
-/** The watchdog killed a stalled child; the processor decides retry vs manual. */
+/** The watchdog killed a stalled child; submission still requires manual verification. */
 export class StallError extends Error {}
 
 /** Expected duration comes from the job (master/prep), never silently defaulted to "safe". */
@@ -252,10 +250,18 @@ export function supervise(job: ProcessJob, ctx: ProcessContext, deps: BiliupDeps
 }
 
 /** Mutable progress of one run, read by the stall handler. */
-export interface RunState { bv?: string }
+export interface RunState { bv?: string; dispatched?: boolean }
 
 async function uploadAll(job: ProcessJob, ctx: ProcessContext, deps: BiliupDeps, sup: Supervisor, st: RunState): Promise<ProcessResult> {
   const p = params(job);
+  st.bv = p.bv;
+  if (persistedBv(job)) {
+    throw new UncertainOutcome(`${APPEND_AMBIGUOUS_MARKER} resumed upload of ${st.bv} cannot confirm how many parts belong to this job; archive counts are not per-part identity proof, needs manual verification`);
+  }
+  const run: Supervisor["run"] = (argv) => {
+    st.dispatched = true;
+    return sup.run(argv);
+  };
   const files = aliasPartFiles(job.inputs, p.partTitleTemplate, p.titleCtx);
   const cookies = cookiesOf(p, deps);
   const meta = {
@@ -275,13 +281,12 @@ async function uploadAll(job: ProcessJob, ctx: ProcessContext, deps: BiliupDeps,
     const slot = deps.slot;
     if (!slot) return gated(fn);
     sup.setStep("gate_wait");
-    if (!(await slot.acquire("queue", deps.slotWaitMs ?? 6 * 3600_000))) throw new Error(`${SLOT_BUSY_MARKER} within the wait limit; nothing was uploaded`);
+    if (!(await slot.acquire("queue", deps.slotWaitMs ?? 6 * 3600_000))) throw new Error(`${SLOT_BUSY_MARKER} within the wait limit; this acquisition started no child`);
     try { return await gated(fn); } finally { slot.release(); }
   };
   const sizes = files.map((f) => { try { return (deps.sizeOf ?? ((x: string) => statSync(x).size))(f); } catch { return 0; } });
   const total = sizes.reduce((a, b) => a + b, 0);
   const partAt = (i: number): void => sup.setPart(sizes.slice(0, i).reduce((a, b) => a + b, 0), sizes[i] ?? 0, total);
-  st.bv = p.bv;
   let seasonCheckpointReady = false;
   if (!st.bv) {
     sup.setStep("gate_wait");
@@ -292,7 +297,11 @@ async function uploadAll(job: ProcessJob, ctx: ProcessContext, deps: BiliupDeps,
     if (proof === "yes") throw new Error("an archive with the same title and duration already exists; refusing to create a duplicate");
     if (proof === "unknown") throw new Error("cannot confirm whether a draft exists; needs manual verification");
     partAt(0);
-    st.bv = await slotted(() => uploadPlain({ plain: { ...meta, video: files[0]! }, run: sup.run }));
+    st.bv = await slotted(async () => {
+      const created = await uploadPlain({ plain: { ...meta, video: files[0]! }, run });
+      st.bv = created;
+      return created;
+    });
     if (p.seasonSectionId) {
       let lastError: unknown;
       for (let attempt = 0; attempt < 2; attempt++) {
@@ -334,26 +343,15 @@ async function uploadAll(job: ProcessJob, ctx: ProcessContext, deps: BiliupDeps,
     });
   }
   const countParts = countPartsOf(deps);
-  // params.bv: the draft exists and every input is a part still to append.
-  // Row bv only (a resumed attempt of this job): inputs[0] is P1 and some later parts may already be on
-  // the archive, so appending from index 0 or 1 could duplicate a part. Resume only from a confirmed count.
-  let appendFrom = p.bv ? 0 : 1;
-  if (persistedBv(job) && !(job.params as { bv?: unknown }).bv) {
-    const onServer = countParts ? await countParts(bv, cookies).catch(() => null) : null;
-    if (onServer == null || onServer < 1 || onServer > files.length) {
-      const err = new Error(`${APPEND_AMBIGUOUS_MARKER} resumed upload of ${bv} cannot confirm how many parts are already on the archive (count=${onServer ?? "unknown"}); needs manual verification`);
-      await seasonTail;
-      throw err;
-    }
-    appendFrom = onServer;
-  }
+  // params.bv identifies a fresh append request; persisted-row recovery holds before dispatch.
+  const appendFrom = p.bv ? 0 : 1;
   let appendErr: unknown;
   try {
     for (let i = appendFrom; i < files.length; i++) {
       sup.setStep("gate_wait");
       partAt(i);
       try {
-        await slotted(() => appendGroup({ ...meta, bv, files: [files[i]!], run: sup.run, ...(countParts ? { countParts: () => countParts(bv, cookies) } : {}) }));
+        await slotted(() => appendGroup({ ...meta, bv, files: [files[i]!], run, ...(countParts ? { countParts: () => countParts(bv, cookies) } : {}) }));
       } catch (e) {
         const msg = String((e as Error)?.message ?? e);
         if (msg.includes(APPEND_AMBIGUOUS_MARKER)) throw new Error(`${APPEND_AMBIGUOUS_MARKER} ${msg}`);
@@ -372,25 +370,11 @@ async function uploadAll(job: ProcessJob, ctx: ProcessContext, deps: BiliupDeps,
 export const countPartsOf = (deps: BiliupDeps) => deps.countParts ?? (deps.run ? undefined : countVideoParts);
 
 /**
- * After a stall kill: retry only with proof that resuming cannot duplicate anything (plan 038 §4.3).
- * Create: no archive with this title+duration. Append: a confirmed part count (the resume path continues
- * from it). Anything unconfirmed fails as ambiguous for manual handling.
+ * A stopped child, negative lookup or archive count cannot disprove a submission.
+ * Preserve the known archive and hold the existing job instead of authorizing another attempt.
  */
-export async function afterStall(job: ProcessJob, deps: BiliupDeps, sup: Supervisor, st: RunState, e: StallError): Promise<ProcessResult> {
-  const p = params(job);
-  const attempts = (job as { attempts?: number }).attempts ?? 1;
-  if (sup.wallHit()) throw new Error(`${e.message}; past maxWallMs, not retrying`);
-  if (!st.bv) {
-    const proof = await findRecentArchive(cookiesOf(p, deps), p.title, expectedDuration(job, deps), deps.lookup);
-    if (proof !== "no") throw new Error(`${APPEND_AMBIGUOUS_MARKER} ${e.message}; cannot prove no draft was created (${proof})`);
-  } else {
-    if (p.bv) throw new Error(`${APPEND_AMBIGUOUS_MARKER} ${e.message}; appends onto a pre-existing draft cannot be resumed safely`);
-    const countParts = countPartsOf(deps);
-    const n = countParts ? await countParts(st.bv, cookiesOf(p, deps)).catch(() => null) : null;
-    if (n == null || n < 1 || n > job.inputs.length) throw new Error(`${APPEND_AMBIGUOUS_MARKER} ${e.message}; part count unknown (${n ?? "unknown"})`);
-  }
-  const backoff = retryBackoffMs(attempts);
-  return { outputs: [], ...(st.bv ? { bv: st.bv } : {}), retry: { notBefore: (deps.now ?? Date.now)() + backoff, reason: "transfer-retry" } };
+export async function afterStall(st: RunState, e: StallError): Promise<never> {
+  throw new UncertainOutcome(`${APPEND_AMBIGUOUS_MARKER} ${e.message}; cannot prove no draft or append was submitted${st.bv ? `; known archive ${st.bv}` : ""}; needs manual verification, not retrying`);
 }
 
 export function makeBiliupProcessor(deps: BiliupDeps = {}): Processor {
@@ -421,21 +405,26 @@ export function makeBiliupProcessor(deps: BiliupDeps = {}): Processor {
       try {
         return await Promise.race([work, sup.abandoned]);
       } catch (e) {
-        // A busy slot is not an outcome: nothing was created. Wait, then let the runner try again.
-        if (isSlotBusy(e)) return { outputs: [], retry: { reason: "slot-busy", notBefore: Date.now() + RETRY_BACKOFF_MS } };
-        if (e instanceof StallError) return afterStall(job, deps, sup, st, e);
+        // Only a busy slot before any dispatch can safely yield the same job for another claim.
+        if (isSlotBusy(e) && !st.dispatched && !persistedBv(job)) {
+          return { outputs: [], retry: { reason: "slot-busy", notBefore: Date.now() + RETRY_BACKOFF_MS } };
+        }
+        if (e instanceof StallError) return afterStall(st, e);
+        if (st.dispatched) {
+          let checkpointFailure = "";
+          if (st.bv) {
+            try { ctx.assertLease(); ctx.setState?.({ bv: st.bv }); }
+            catch (failure) { checkpointFailure = `; archive checkpoint repair failed: ${String((failure as Error)?.message ?? failure).slice(0, 200)}`; }
+          }
+          throw new UncertainOutcome(`${APPEND_AMBIGUOUS_MARKER} ${String((e as Error)?.message ?? e)}${st.bv ? `; known archive ${st.bv}` : ""}${checkpointFailure}; submission outcome unknown, needs manual verification`);
+        }
         throw e;
       } finally {
         sup.stop();
       }
     },
-    async verifyStopped(job: ProcessJob): Promise<"safe" | "uncertain"> {
-      const p = params(job);
-      const expected = expectedDuration(job, deps);
-      // Child liveness is checked by the runner (pid + startedAt); this hook only proves no draft.
-      if (!p.title || expected <= 0) return "uncertain";
-      const proof = await findRecentArchive(cookiesOf(p, deps), p.title, expected, deps.lookup);
-      return proof === "no" ? "safe" : "uncertain";
+    async verifyStopped(): Promise<"uncertain"> {
+      return "uncertain";
     },
     async recover(): Promise<"uncertain"> { return "uncertain"; },
   };
