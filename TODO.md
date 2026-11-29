@@ -15,7 +15,7 @@
 
 ## 进行中
 
-Latest T-251 queue-extension containment source/test 06c3d03d is pushed and
+Latest original-branch T-251 queue containment source/test 06c3d03d is pushed and
 exact-remote verified. Runtime is 0.0.437; tested bundle 0.0.437-b0fc3f.
 Unqualified upload-part holds before extension estimate/validate/run/recover;
 shutdown write failures retain uncertain/running history, not pending/cancelled.
@@ -23,11 +23,16 @@ All 90 prior queue scenarios remain with explicit safety strengthening; 31 new
 cases pass. Focused 121; final local full 6838 passed, zero failed, 42 existing
 skips across 423 files in 379.88 seconds. All 1123 frozen inputs stayed unchanged,
 with natural exit and no owned remnants. No nested or remote CI was launched.
-Known next coherent work needs the existing-journal joint candidate/base-owner
-decision. Real operational isolation, managed deployment caller/platform proof
-and approved observation/activation budget are separate blockers. No additional
-complete independent current-tree slice was demonstrated in the bounded review;
-this is not an exhaustive defect audit. Whole T-251 is BLOCKED, not deployable.
+The user resolved the existing-journal joint baseline and source-owner decision.
+The joint candidate uses PR #754 history directly, without copying its journal;
+its new runtime 0.0.438 does not yet contain all original T-251 protections.
+Joint receipt source/test fb160e61 is pushed and exact-remote verified. Its
+receipt-chain integration passes 480 focused cases and final local full 5941
+passed, zero failed, 42 existing skips across 392 files in 333.83 seconds. All
+1074 frozen inputs remained unchanged, with natural exit and no owned remnants.
+The earlier joint full failed 61 cases and remains failed history. Real operational
+isolation, deployment caller/platform proof and observation/activation budget
+remain separate blockers. Whole T-251 is unfinished and not deployable.
 Future master plus one-worker canary remains unapproved production activity.
 
 Previous T-251 node containment source/test 54f8abe0 is pushed and exact-remote
@@ -118,8 +123,9 @@ Preserve #752 retry policy. Owner budget/activation decisions remain separate
 from authorized development. No feature checkbox or issue is closed. No real
 upload, merge, release, deployment or activation.
 
-- [!] **T-251 提交证据与逐P清理安全闸（issue [#755](https://github.com/fuyucn/douyin-rec/issues/755)，plan [059](plans/059_upload_submission_proof.md)，2026-11-27）** — **做什么**:禁止 rolling/直播直传/恢复路径用数量、空查询或普通 ACK 推断未提交或本P已完成；持久区分 accepted 与 observed，只有同稿同P正向证据才能清理源文件。**为什么**:响应丢失、读回延迟或其他P先到达时，旧路径可能重复投稿或删除仍需恢复的源。**验收**:未知不重发、不清 intent、不假确认；accepted 跨重启保留且不重发；无稳定P身份的旧 target 保源待核验；所有 cleanup 入口检查同一 proof；新增四路故障回归并通过全量门禁。**不做**:不新增数据库/队列/跨机租约，不改 #752 已批准的明确限流回队，不做直播磁盘产品决策或强制停止协议。 **Blocked / unblock:** select the coordinated candidate and source owner on the existing journal/CAS branch, and establish actual isolation authority, managed deployment caller/platform evidence and explicit observation/activation budget; do not invent a parallel journal or treat repeated green tests as deployment readiness.
-  - Latest development checkpoint: queue extension admission 06c3d03d is pushed and exact-remote verified; runtime 0.0.437, tested bundle 0.0.437-b0fc3f. Focused 121 and final local full 6838 pass, zero failures, 42 existing skips, 423 files, 379.88 seconds; all 1123 frozen inputs unchanged, no owned remnants. Preserve 90 prior scenarios with explicit strengthening and add 31 cases. Review P1 fixed shutdown downgrade to pending/cancelled after hold failure. Known next joint receipt candidate and actual isolation/caller/budget decisions remain blocked; no deployment or activation, no reliable whole-feature ETA.
+- [!] **T-251 提交证据与逐P清理安全闸（issue [#755](https://github.com/fuyucn/douyin-rec/issues/755)，plan [059](plans/059_upload_submission_proof.md)，2026-11-27）** — **做什么**:禁止 rolling/直播直传/恢复路径用数量、空查询或普通 ACK 推断未提交或本P已完成；持久区分 accepted 与 observed，只有同稿同P正向证据才能清理源文件。**为什么**:响应丢失、读回延迟或其他P先到达时，旧路径可能重复投稿或删除仍需恢复的源。**验收**:未知不重发、不清 intent、不假确认；accepted 跨重启保留且不重发；无稳定P身份的旧 target 保源待核验；所有 cleanup 入口检查同一 proof；新增四路故障回归并通过全量门禁。**不做**:不新增数据库/队列/跨机租约，不改 #752 已批准的明确限流回队，不做直播磁盘产品决策或强制停止协议。 **Blocked / unblock:** the joint base and main source owner are resolved; finish its actual integration and establish real isolation authority, managed deployment caller/platform evidence and explicit observation/activation budget; do not invent a parallel journal or treat repeated green tests as deployment readiness.
+  - Joint receipt checkpoint: fb160e61 is pushed and exact-remote verified on the existing PR #754 journal branch; runtime 0.0.438, tested bundle 0.0.438-f4c1f3. Focused 480 and final local full 5941 pass, zero failures, 42 existing skips, 392 files, 333.83 seconds, all 1074 frozen inputs unchanged and no owned remnants. Preserve the failed first full gate and all 108 new receipt/model cases. Next: port original queue submission/recovery/cleanup containment and test the real queue-to-master polling seam. This joint baseline does not yet include all original T-251 protections and is not deployable.
+  - Previous original-branch checkpoint: queue extension admission 06c3d03d is pushed and exact-remote verified; runtime 0.0.437, tested bundle 0.0.437-b0fc3f. Focused 121 and final local full 6838 pass, zero failures, 42 existing skips, 423 files, 379.88 seconds; all 1123 frozen inputs unchanged, no owned remnants. Preserve 90 prior scenarios with explicit strengthening and add 31 cases. Review P1 fixed shutdown downgrade to pending/cancelled after hold failure. The joint baseline decision is now resolved and integration is under validation; actual isolation/caller/budget decisions remain blocked; no deployment or activation, no reliable whole-feature ETA.
   - Historical managed Docker checkpoint: library 363dbd13 pins original/seed/precreated-candidate identity and requires real external isolation across stop, fresh attached seed, post-seed scanning and exact candidate start; uncertain owned cleanup retains isolation. Fifty additive cases passed; local full 6754 passed, zero failures, 42 skips, 418 files, 409.07 seconds, all 1115 frozen inputs unchanged. It did not connect the deployment entry or prove real operational isolation. Preserve every previous failure and checkpoint in plan 059.
 
 - [~] **T-249 四库收口为「控制库 + 处理队列库」并把库放进 named volume（issue [#750](https://github.com/fuyucn/douyin-rec/issues/750)，2026-11-25）** — **做什么**: `db/drec-control.db` 一个文件装 tasks/settings/merge_jobs/hub_rules + hub 台账 `sync_*`(7 表) + `room_sessions` + `upload_limits`；`proc-queue.db` 保持独立（多进程 claim/租约独占 WAL）。`compose` 把 `db/` 改挂 named volume `drec-db`，新增一次性 `db-seed`（拷完跑 `integrity_check` 才落 `.seed-complete`）。**为什么**: #747 的 522 是 SQLite `-wal`/`-shm` 经宿主 bind mount 转发时视图分叉，只能重启容器恢复；顺带把「4 份 WAL/4 个连接/4 个备份点」收成一份。**验收**: 主控已部署 `0.0.406`，控制库 12 表 `integrity ok`、tasks 23 / sync_jobs 570 / room_sessions 192 / upload_limits 1 与迁移前一致；宿主侧对 bind 目录改名→改回，`/api/tasks`、`/api/hub/jobs`、`/api/stats` 仍 200（注入验证）。**剩余**: 两台节点当前都在录制（`recording:1`），按部署 guard 等收播后再升级，升级时旧库自动并入并保留原文件。

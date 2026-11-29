@@ -2009,6 +2009,87 @@ No real-room test, repeated green gate or generic compose-up bypass resolves
 those decisions. T-251 is marked blocked pending these explicit unblock steps,
 not complete. Continue only genuinely unblocked work or new approved decisions.
 
+### 2026-11-28: authorized joint journal baseline and actual receipt integration
+
+The user resolved the joint-base/source-owner decision above: continue on the
+existing PR #754 journal history, with the main implementation session owning
+source changes. No repeated approval request is needed for that engineering.
+The original T-251 branch remains separate and retains all its earlier tested
+increments. The new joint candidate starts from the existing journal branch;
+it does not yet include every original T-251 protection. Neither a merge nor
+cherry-pick nor copied/parallel journal is used.
+
+- The real shared append wrapper returns request-bound accepted/archive facts
+  for protected calls, independently of deferred verification. Protected errors
+  cannot become success from a count increase or fall through to another line.
+  The target and typed core retain those facts into the existing master journal
+  CAS. Accepted remains an unresolved intent with no completed parts, even when
+  deferred verification is false. Restart holds it without another submission.
+- Legal negative/unknown proofs and their actual references are retained, not
+  erased or upgraded. Known archive identity is checkpointed only atomically
+  with matching journal evidence. A committed checkpoint whose acknowledgment
+  is lost is recognized by exact readback; conflicting CAS history is not
+  overwritten. Explicit rejection retry policy and its budgets are unchanged.
+- Initial joint focused validation failed four stale expectations after the
+  target correctly retained unknown. The corrected six-file focused gate passed
+  170 cases. The first full gate then failed 61, with 5821 passing and 42 existing
+  skips across 391 collected files. It exited naturally, no timeout or owned
+  remnants, with all 1073 frozen inputs unchanged. This is retained failure
+  history, not a passing full gate.
+- Those failures exposed synthetic fixtures that erased actual append receipts
+  and inferred proof from the deferral flag. Unit void callbacks now explicitly
+  model synthetic observation regardless of that flag; explicit results remain
+  verbatim. The integration harness preserves the actual wrapper result and
+  separately observes synthetic server member identity after a normal accepted
+  invocation. It checks invocation token, archive object and identifier, full
+  ordered native-member IDs and multiplicity. Count, basename and deferral are
+  not observation proof. Lost responses do not enter the observer.
+- Independent review found an aliasing P2 in the first synthetic model: mutating
+  the wrapper's file array could shrink the expected membership set too. A
+  private expected snapshot and a separate wrapper copy fix it; both in-place
+  mutation and partial-copy regressions remain. Standards/Spec static review
+  passes with no remaining actionable finding. This model is test evidence,
+  not certification of real uploader/native-platform qualification.
+- All 37 prior upload-retry scenarios remain. Four unsafe old positive cases
+  are explicitly strengthened: two lost-response/count-success cases hold after
+  restart without reposting, and both accepted/drop variants block successors
+  and retain sources/sidecars. Cleanup/count-lag/final-readback negatives and
+  explicit rate-limit positives remain. Three new suites contain 108 cases.
+  Two pre-existing test-only type issues were narrowed without removing any
+  assertions or changing expected values.
+- Final expanded types, root types, architecture, bundle, source-aware working
+  privacy and whitespace pass. Runtime is 0.0.438, exact ignored bundle
+  0.0.438-f4c1f3. The expanded focused gate passes 480 cases across 15 files in
+  19.30 seconds; natural exit, no timeout or owned remnants, all 1074 frozen
+  inputs unchanged. Final full validation then passed 5941, zero failed, with
+  42 existing skips across 392 collected files (391 passed, one skipped) in
+  333.83 seconds. The runner exited naturally in 334.485 seconds, no timeout,
+  with no owned processes before or after cleanup. All 1074 frozen input hashes,
+  including the ignored bundle, stayed unchanged. Source/test fb160e61 is pushed
+  and exact-remote verified on the existing PR #754 branch; the joint worktree is
+  detached at that commit. The other worktree/local branch is not rewritten.
+- Committed added-line privacy passes. QA scores are 4/4/4/4/4. The new suites
+  have 341, 210 and 160 nonblank lines. The four receipt helpers are 16, 12, 19
+  and four AST-measured raw lines; universal function/nesting metrics remain
+  unmeasured. No remote CI, nested call, deployment, release, real upload or
+  activation ran. Do not rebuild the tested bundle merely to change its suffix.
+
+The next coherent integration is the original P0a part-queue containment across
+the runner, queue store, direct upload/cleanup processors and rolling queue.
+The current joint branch still lacks those protections. Retain the existing
+queue lease/attempt CAS and master journal, and test the actual SQLite runner
+through master polling: uncertainty must become manual hold with no fallback,
+repost or cleanup while preserving original identity, generation and sources.
+This development has no new external decision dependency; positive native
+qualification and deployment authority are not implied by the containment.
+
+Joint consolidation of the original T-251 protections, authoritative generation
+and handoff, positive native identity qualification, complete whole-order and
+extension coverage still remain. Real host-supervised isolation, the same-process
+deployment caller and Linux/systemd/Docker evidence are independent prerequisites.
+The observation/activation budget remains unapproved. A real-room canary cannot
+replace these fault gates and is not authorized by this engineering decision.
+
 ## Out of scope
 
 - No production spool=none enablement, disk-watermark product decision, or
