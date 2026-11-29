@@ -2238,6 +2238,35 @@ replace these fault gates and is not authorized by this engineering decision.
   nested Vitest, real upload, Docker, deployment, release or activation ran.
   Whole T-251 remains unfinished and not deployable.
 
+## Joint node containment checkpoint (2026-11-29)
+
+- Existing PR #754 journal branch source/test `9394f7ef` is pushed and exact-remote
+  verified. Runtime is 0.0.442; the exact tested ignored bundle remains
+  0.0.442-3633a0. The bundle suffix is intentionally not rewritten after commit.
+- A persisted archive identity now holds before archive counts, alias creation,
+  lookup, or dispatch; count equality and unavailable/negative evidence cannot
+  resume or settle the row. Dispatch is latched at the actual child call, and a
+  successful create ACK is latched before slot release or account-gate failures.
+  Lost leases block checkpoint repair. #752 retry policy and the joint typed,
+  request-bound receipt/journal remain unchanged.
+- Added 18 focused containment cases and strengthened 8 existing scenarios.
+  Focused gate: 189 passed in 7 files (5.293s runner). Full gate: 6814 passed,
+  zero failed, 42 existing skips across 423 collected files (345.94s Vitest;
+  346.767s runner), natural exit, no timeout, no owned remnants. All 1112 frozen
+  inputs, including the ignored bundle, remained unchanged. Root/new-case types,
+  architecture, bundle, added-line privacy, whitespace and bounded independent
+  Standards/Spec review pass. Universal helper-function/nesting metrics remain
+  unmeasured.
+- No remote CI, real upload, Docker operation, deployment, release, or activation
+  ran. This increment does not qualify legacy internal append count/line success,
+  native whole-order identity, or authoritative generation/handoff.
+- Next reconcile original nonqueue rolling and extension protections with the
+  same existing journal and request-bound receipt; do not change #752 retry
+  eligibility, attempts, budget, or backoff.
+- Crash-surviving operational isolation, the managed deployment entry, actual
+  Linux/systemd/Docker fault evidence, and a selected observation/activation
+  budget remain separate requirements. Whole T-251 is not deployable.
+
 ## Out of scope
 
 - No production spool=none enablement, disk-watermark product decision, or

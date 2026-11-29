@@ -15,23 +15,22 @@
 
 ## 进行中
 
-Latest joint T-251 standalone UPOS consolidation source/test 3fc19200 is pushed
-and exact-remote verified on the existing PR #754 journal branch. Runtime is
-0.0.441; exact tested bundle is 0.0.441-a0d113. Explicitly selected account-bound
-delivery now includes durable acceptance, bounded nonblocking observation,
-exact-source retention and recovery/CLI/handoff isolation; no queue executor or
-production activation is enabled. The reviewed cleanup removes ten redundant
-passing cases and one file across six paths, not ten behaviors or a proven
-speedup. Full-v1 retained one obsolete boolean-confirmation expectation failure;
-that expectation is strengthened and one native-observed positive added.
-Final full-v2: 6796 passed, zero failed, 42 existing skips, 422 collected files,
-342.95 seconds; natural exit, no timeout, owned remnants empty. All 1111 frozen
-inputs stayed unchanged. Root/new-case types pass; optional broader legacy scopes
-remain non-green with zero added diagnostics. Next consolidate node whole-order
-containment without changing request-bound joint receipts or #752 retry policy.
+Latest joint T-251 node upload containment source/test `9394f7ef` is pushed and
+exact-remote verified on the existing PR #754 journal branch. Runtime is
+0.0.442; exact tested bundle is 0.0.442-3633a0. Persisted archive rows now hold
+before remote count, aliasing, lookup or dispatch; post-dispatch ambiguity and
+watchdog outcomes remain uncertain, and a newly observed create ACK is latched
+before slot/account-gate cleanup can fail. Eighteen cases were added and eight
+existing scenarios strengthened. Focused: 189 passed across 7 files. Final full:
+6814 passed, zero failed, 42 existing skips, 423 collected files in 345.94s;
+natural runner exit in 346.767s, no timeout, owned remnants empty. All 1112
+frozen inputs stayed unchanged. Root and expanded-test types, architecture,
+bundle, added-line privacy, whitespace and bounded independent Standards/Spec
+review pass. Next reconcile original rolling/extension paths with the same
+existing journal and request-bound receipt, without changing #752 retry policy.
 Real operational isolation, managed deployment entry/platform fault evidence,
-generation/whole-order qualification and observation/activation budget remain.
-Whole T-251 is not deployable; no production operation or remote CI ran.
+generation/native whole-order qualification and observation/activation budget
+remain. Whole T-251 is not deployable; no production operation or remote CI ran.
 
 Latest original-branch T-251 queue containment source/test 06c3d03d is pushed and
 exact-remote verified. Runtime is 0.0.437; tested bundle 0.0.437-b0fc3f.
