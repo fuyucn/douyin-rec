@@ -28,8 +28,10 @@ This is a test-only change based on `d7d4820b9cbe81a466d9273004c5218167cb7426`. 
 | `packages/zero-upload/src/live-pump.test.ts`: `typeof vi.fn` assertion | 1 | Only checks the test framework, not product behavior. The adjacent real EOF/tail-piece regression and all other live-pump cases remain. |
 | `test/arch/architecture-docs.test.ts`: generator smoke | 1 | `test/arch/architecture-docs-check.test.ts` copies the actual structure inputs and runs the same checker. All six baseline/heat/timestamp/dependency/rank/missing-marker cases, including restore-green assertions, remain unchanged. |
 | `test/cli/record-upload-flag-baseline.test.ts`: literal `1` parser sanity | 1 | The same file's on-value matrix retains both parsers with `1`; the actual CLI mutual-exclusion case also retains both exact parser assertions and exit/error checks. |
+| `test/cli/cli-flags.test.ts`: repeated `none` upload/spool checks | 1 | Both strict parsers retain the exact `none` input and false result in `OFF_WORDS`; the spool rejection matrix retains `none` with the same true result. |
+| `test/cli/cli-flags.test.ts`: repeated lenient danmu checks | 1 | The provider-name matrix retains `flv` and `auto` with true results; the default-value case retains `undefined` with the same true result. These stateless calls have no differing hooks or fixtures. |
 
-Total: seven test cases, including one redundant test file. No failed test is selected for removal.
+Total: nine test cases across two bounded cleanups, including one redundant test file. The first cleanup removed seven cases; the second removed two. No failed test is selected for removal.
 
 ## Acceptance
 
@@ -40,6 +42,7 @@ Total: seven test cases, including one redundant test file. No failed test is se
 - [x] Complete final full-suite, types, architecture, frozen-input and diff checks.
 - [x] Complete independent final review and record the measured comparison.
 - [x] Commit the test-only increment separately from this plan/index and verify its pushed SHA exactly.
+- [x] Independently review the two additional same-file CLI duplicates, retain their exact matrix coverage, and complete the second cleanup's full gate and exact remote-SHA verification.
 
 ## Evidence
 
@@ -58,17 +61,34 @@ The clean baseline passes: 6,060 tests passed, 42 existing skips, 394 collected 
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Clean baseline | 6,060 | 0 | 42 | 394 | 362.84 s | 363.931 s |
 | Cleaned suite | 6,053 | 0 | 42 | 393 | 434.82 s | 435.668 s |
+| Second cleaned suite | 6,051 | 0 | 42 | 393 | 316.27 s | 316.873 s |
 
-Both runs use `pnpm test --maxWorkers=1 --minWorkers=1 --no-file-parallelism`, exit naturally with code 0, do not time out and have empty owned-process cleanup receipts. The reduction is exactly seven passing cases and one test file, not newly skipped or undiscovered tests.
+All three runs use `pnpm test --maxWorkers=1 --minWorkers=1 --no-file-parallelism`, exit naturally with code 0, do not time out and have empty owned-process cleanup receipts. The first reduction is seven passing cases and one test file; the second removes two more passing cases. The cumulative reduction is nine passing cases, not newly skipped or undiscovered tests.
 
-The cleaned run is **71.98 seconds slower** in this single comparison. No speedup is established and the cause of the timing difference has not been measured. The baseline's largest file is live-pump at 95.871 seconds; removing its one framework assertion does not remove its behavioral test cost. The deleted architecture smoke took 1.359 seconds in the baseline, which is not a guaranteed net saving.
+The first cleaned run is **71.98 seconds slower** in its single comparison with the baseline. No speedup is established and the cause of the timing difference has not been measured. The baseline's largest file is live-pump at 95.871 seconds; removing its one framework assertion does not remove its behavioral test cost. The deleted architecture smoke took 1.359 seconds in the baseline, which is not a guaranteed net saving.
 
 Independent final Standards/Spec review found no actionable P1/P2 issue, changed surviving assertion, changed hook, or lost distinct behavior in this bounded patch. Main self-review confirms the deletion map and the unused-import cleanup; no additional issue was found.
 
 Test-only commit `444ee49ff4add1c5affa9f73c011c5972072b99b` is pushed on `codex/issue-758-test-cleanup` and its exact remote SHA is verified. Both the unfinished feature's full binary diff and staged diff remain byte-identical to their preservation snapshots. No merge or deployment has occurred; integration into the feature candidate remains separate work.
 
+## Second Cleanup Evidence
+
+The second cleanup changes only `test/cli/cli-flags.test.ts`: twelve lines comprising the two mapped duplicate cases are removed. Every retained test call, assertion, hook and other text is byte-identical. The previous complete passing gate is reused as the starting baseline after verifying that only the separate plan/index changed afterward; it is not rerun merely for bookkeeping.
+
+- Starting boundary and frozen inputs: `/tmp/t254-second-start-boundary.json` and `/tmp/t254-second-before-inputs.sha256`.
+- Structural audit: `/tmp/t254-second-retained-test-audit.json`, 22 original static test calls, 20 retained unchanged, two removed, zero added or modified, and identical hooks/other text.
+- Focused gate: `/tmp/t254-second-focused.log` and `-receipt.json`, 55 passed across two files in 3.05 seconds; runner 3.691 seconds. Natural exit 0, no timeout, no owned residue.
+- Complete gate: `/tmp/t254-second-full.log` and `-receipt.json`, 6,051 passed, zero failed and 42 existing skips across 393 collected files (392 passed, one skipped), 316.27 seconds; runner 316.873 seconds. Natural exit 0, no timeout, owned processes empty before and after cleanup.
+- Final frozen inputs: `/tmp/t254-second-final-inputs.sha256` and `/tmp/t254-second-final-input-verification.json`, all 1,076 inputs including the unchanged `0.0.439-cb7426` bundle verified.
+- Types and official architecture: `/tmp/t254-second-final-types.log` and `/tmp/t254-second-final-arch.log`, both pass. Whitespace passes.
+- Boundary and comparison: `/tmp/t254-second-change-boundary.json` and `/tmp/t254-second-comparison.json`.
+
+Independent final Standards/Spec reviewers found no actionable P1/P2 issue or distinct behavior lost. Self-review confirms the exact retained-input mapping; no further issue was found. No production, configuration, dependency, skip, exclusion, timeout, discovery or bundle change is included. This is test-only and requires neither a version bump nor a rebuilt bundle. The separate unfinished feature's full and staged binary diffs still match their preservation snapshots.
+
+Second test-only commit `deb1619d4e6141249e943ddcfb048472a4691855` is pushed and its exact remote SHA is verified. The second run's shorter elapsed time does not establish a speedup or its cause; no repeated controlled performance measurement was performed. Slow process/integration regressions remain because no safe equivalent replacement was established in this bounded review.
+
 ## Limits
 
-The audit establishes these seven removals, not semantic non-redundancy of every remaining test. The static callback comparison is not instrumented code coverage. Runtime includes fixture, process-startup, collection and machine-load costs; one before/after pair cannot establish a durable speedup or quantify flakiness.
+The audit establishes these nine removals, not semantic non-redundancy of every remaining test. The static callback comparison is not instrumented code coverage. Runtime includes fixture, process-startup, collection and machine-load costs; these single runs cannot establish a durable speedup or quantify flakiness.
 
 The separate unfinished feature's previous 100 failures remain preserved and are not represented by this clean baseline. This cleanup neither repairs those failures nor makes T-251 deployable. Deployment, real uploads and activation remain outside scope.
