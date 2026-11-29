@@ -66,7 +66,7 @@ export function probeNamespace(docker, container, mounts) {
     '/usr/local/bin/node', '--input-type=module', '-'], source)), paths);
 }
 
-export function scanNamespace(docker, image, mounts, scanner, args, expected, seedDirectory) {
+export function scanNamespaceInventory(docker, image, mounts, scanner, args, expected, seedDirectory, comparison = 'exact') {
   const paths = mounts.map(mount => mount.destination);
   if (seedDirectory) paths.push(seedDirectory);
   const seed = seedDirectory ? JSON.stringify(seedDirectory) : 'undefined';
@@ -86,7 +86,14 @@ export function scanNamespace(docker, image, mounts, scanner, args, expected, se
     || envelope.schema !== 1) hold('unknown-scanner-envelope');
   const before = identities(envelope.identityBefore, paths);
   const after = identities(envelope.identityAfter, paths);
-  if (!isDeepStrictEqual(before, after)
-    || !isDeepStrictEqual(before.slice(0, mounts.length), expected)) hold('unknown-namespace-object-drift');
-  return scannerReport({ ...result, stdout: JSON.stringify(envelope.report) });
+  const comparable = values => comparison === 'objects'
+    ? values.map(({ path, dev, ino }) => ({ path, dev, ino })) : values;
+  if (!['exact', 'objects'].includes(comparison) || !Array.isArray(expected)
+    || ![mounts.length, paths.length].includes(expected.length) || !isDeepStrictEqual(before, after)
+    || !isDeepStrictEqual(comparable(before.slice(0, expected.length)), comparable(expected))) hold('unknown-namespace-object-drift');
+  return { report: scannerReport({ ...result, stdout: JSON.stringify(envelope.report) }), identities: before };
+}
+
+export function scanNamespace(...args) {
+  return scanNamespaceInventory(...args).report;
 }

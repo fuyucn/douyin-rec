@@ -98,7 +98,7 @@ function mountedInventory(docker, container, root) {
   return { mounts, volumes, base, database };
 }
 
-function inventory(docker, options) {
+export function dockerProofInventory(docker, options) {
   const engine = parsed(command(docker, ['info', '--format', '{{json .ID}}']));
   if (typeof engine !== 'string' || !engine) hold('unknown-docker-engine');
   const container = inspect(docker, 'container', options.container);
@@ -152,7 +152,7 @@ function containerState(container) {
       : !['exited', 'created'].includes(state.Status) || state.Pid !== 0)) hold('unknown-container-state');
 }
 
-function inspectImageFiles(docker, image, capability = false) {
+export function dockerProofImageFiles(docker, image, capability = false) {
   const source = "import { existsSync, readFileSync } from 'node:fs';\nconst result = { dotenv: existsSync('/app/.env') };\n"
     + (capability ? "result.candidate = JSON.parse(readFileSync('/app/proof-reader-capabilities.json', 'utf8'));\n" : '')
     + 'console.log(JSON.stringify(result));\n';
@@ -164,19 +164,24 @@ function inspectImageFiles(docker, image, capability = false) {
   return value.candidate;
 }
 
+export function trustedProofScanner() {
+  const scanner = readFileSync(SCANNER, 'utf8');
+  if (createHash('sha256').update(scanner).digest('base64') !== SCANNER_SHA256) hold('unknown-scanner-digest');
+  return scanner;
+}
+
 export function checkDockerProofCompatibility(options, docker = dockerCommand) {
   try {
     if (!object(options) || [options.container, options.seedContainer].some(value => typeof value !== 'string'
       || !/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(value))) hold('unknown-container-selector');
-    const scanner = readFileSync(SCANNER, 'utf8');
-    if (createHash('sha256').update(scanner).digest('base64') !== SCANNER_SHA256) hold('unknown-scanner-digest');
-    const before = inventory(docker, options);
+    const scanner = trustedProofScanner();
+    const before = dockerProofInventory(docker, options);
     const namespace = probeNamespace(docker, before.container, before.mounts);
     const candidateImage = before.images.find(image => image.Id === options.candidateImage);
     const readerImage = before.images.find(image => image.Id === options.readerImage);
-    const candidate = inspectImageFiles(docker, candidateImage, true);
+    const candidate = dockerProofImageFiles(docker, candidateImage, true);
     const runningImage = before.images.find(image => image.Id === before.container.Image);
-    inspectImageFiles(docker, runningImage);
+    dockerProofImageFiles(docker, runningImage);
     const args = [...before.selected.args, '--candidate-json', JSON.stringify(candidate)];
     for (const mount of before.mounts) args.push('--namespace-root', mount.destination);
     const actual = scanNamespace(docker, readerImage, before.mounts, scanner, args, namespace);
@@ -184,7 +189,7 @@ export function checkDockerProofCompatibility(options, docker = dockerCommand) {
     const seedIdentity = namespace.filter(entry => entry.path !== before.database.destination);
     const seed = scanNamespace(docker, readerImage, seedMounts, scanner, args, seedIdentity, before.selected.root + '/db');
     const finalNamespace = probeNamespace(docker, before.container, before.mounts);
-    const after = inventory(docker, options);
+    const after = dockerProofInventory(docker, options);
     if (!isDeepStrictEqual(before, after) || !isDeepStrictEqual(namespace, finalNamespace)
       || readFileSync(SCANNER, 'utf8') !== scanner) hold('unknown-docker-inventory-drift');
     if ([actual, seed].some(value => value.code === 2)) return report(2, 'unknown-proof-inventory');
