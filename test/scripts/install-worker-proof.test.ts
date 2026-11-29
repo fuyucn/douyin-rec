@@ -80,7 +80,7 @@ function fixture(control: Control = {}) {
   const scannerPin = literalHex(source, "PROOF_SCANNER_SHA256", 64);
   const helperPin = literalHex(source, "PROOF_HELPER_SHA256", 64);
   const scannerRef = literalHex(source, "PROOF_SCANNER_REF", 40);
-  expect(scannerRef).toBe("b0ac0d829dd8e26c1630" + "784507f8c1618670daa9");
+  expect(scannerRef).toBe("b4a61e78794b43a862a6" + "f7b53238fcae5970" + "122a");
   expect(hash(readFileSync(SCANNER))).toBe(scannerPin); expect(hash(readFileSync(HELPER))).toBe(helperPin);
   const common = `const fs = require("node:fs"); const child = require("node:child_process");
 const sandbox = ${JSON.stringify(sandbox)}, settings = ${JSON.stringify(settings)}, events = ${JSON.stringify(events)};
