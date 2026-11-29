@@ -1742,6 +1742,87 @@ runs no tests and changes no runtime files.
   No deployment, release, real upload or activation occurred; whole T-251 is
   unfinished and not deployable, with no reliable deployment ETA established.
 
+### Qualified tail cleanup ownership checkpoint
+
+- Source/test 3799e4b4 is committed, pushed and exact-remote verified. Runtime
+  is 0.0.435 and the tested ignored bundle is 0.0.435-b55fb0. This is source
+  safety for the existing explicitly qualified path, not activation approval.
+- An executed baseline probe reproduced a qualified spool being renamed away
+  and an unrelated file being created at its old path: seal had no matching
+  original-descriptor fingerprint, yet discard removed the replacement. The
+  original renamed file remained. Static review found a second raw unlink
+  in negligible final-tail delivery before source qualification.
+- Spool seal now closes its descriptor once, retains its first fingerprint
+  privately and returns independent copies. Qualified discard requires the
+  actual path to match that sealed original descriptor; missing identity,
+  substitution, symlinks, post-seal mutation or unlink failure hold. Legacy
+  and none-mode behavior remain unchanged. This adds no cleanup authority.
+- StreamCapture rejects held empty-tail cleanup after stopping/draining only
+  its own child, so it does not report successful discardedTail or reach the
+  capture index rollback. Ordered negligible-tail finalization reuses the
+  same guarded sink cleanup. Failure retains the WAL row and index reservation;
+  abort preservation checks identity without gaining a new unlink operation.
+  An earlier valid observed part remains valid rather than being rolled back.
+- Self-review and independent review found and fixed replacement unlink, the
+  second finalizer bypass and a logging callback that could throw before hold
+  was latched. Hold now latches failure first and makes logging best-effort.
+  The final bounded Standards/Spec review has no remaining actionable findings.
+- Thirty-five additive cases in three new files cover descriptor lifetime,
+  source/alias retention, both actual discard paths, ordered-session WAL/index
+  retention, abort and throwing logging. Existing test files, assertions, skips
+  and timeouts are unchanged. Focused validation passed 76 cases across six
+  files in 2.15 seconds. The final local full gate passed 6789, zero failed,
+  with 42 existing skips across 421 collected files in 410.09 seconds. The
+  runner exited naturally in 410.597 seconds without timeout or owned remnants.
+  All 1118 frozen input hashes, including the ignored bundle, remained unchanged.
+  Root types, architecture, bundle, source-aware privacy, whitespace and bounded
+  quality checks pass. QA scores are 4/4/5/4/4; JavaScript/TypeScript function
+  and nesting metrics are unmeasured. No nested or remote CI invocation ran.
+- New lifecycle cases use real local files and controlled fake children, not
+  real ffmpeg, upload, Docker or operational-isolation evidence. The existing
+  metadata fingerprint is not a content hash or an atomic check-and-unlink
+  primitive. Pre-seal same-inode/same-size mutation and external TOCTOU remain
+  outside this bounded proof under the existing single-writer/isolation premise.
+
+### Next complete node containment slice and test-contract conflict
+
+- Plan P0a explicitly includes node whole-order biliup recovery. The registered
+  processor still uses negative archive lookup/count as watchdog retry or
+  shutdown-safe authority, and remote count as a persisted-row append cursor.
+  The legacy master finalizer exception does not exempt this node processor.
+- The required source slice must retain actual ACK/archive facts and sources
+  while refusing uncertain restart/retry/count-derived completion. A truly
+  never-started slot-busy wait and unrelated safe retry/budget/watchdog behavior
+  must remain. Reuse existing uncertain outcomes and stores; no parallel journal
+  or change to #752 rejection eligibility, attempts, budget or backoff.
+- Five existing positive expectations in the processor and stall suites require
+  exactly the negative-query/count retry or count-derived resume/success that
+  this plan forbids. The same inputs cannot honestly satisfy both contracts.
+  They must be explicitly strengthened while keeping their scenarios, child
+  termination/alert checks, known facts, source/alias retention and no-second-
+  submission assertions. Do not hide behavior behind injected runners, a test
+  mode, a new legacy bypass, skips, weaker assertions or frozen production code.
+- This conflicts with the current additive-only QA constraint. No source/test
+  change for this next slice has been made. Resolve that constraint explicitly
+  before changing those existing expectations. This is a test-contract conflict,
+  not a claim that PR #754 blocks node containment or that P0a is complete.
+  Shared wrapper ACK/ref hardening remains inseparable from typed core/upload-
+  call/master persistence using PR #754's existing journal/CAS. The PR was
+  freshly checked open and unmerged at eeb2caf9; no merge/cherry-pick occurred.
+- Actual operational isolation remains an independent deployment prerequisite.
+  Decision: choose the real authority controlling every shared-root submitter,
+  cleanup consumer and container start/remove/prune operation. Without it, the
+  managed driver must hold before stop and remain isolated after uncertain
+  cleanup or driver crash. Suggested direction is a trusted host-supervised
+  maintenance control with actual platform evidence, not a local lock or a
+  true-returning callback. No such authority or production adapter is claimed.
+- Existing auto-deploy still has its generic stop/compose-up branch; the managed
+  library is not a usable deployment path yet. Caller integration, real Linux/
+  systemd/Docker evidence, selected observation/activation budget, whole-order/
+  extensions, authoritative master generation/handoff and the joint receipt
+  seam remain. No deployment, release, real upload or activation occurred.
+  Whole T-251 is still unfinished and not deployable, without a reliable ETA.
+
 ## Out of scope
 
 - No production spool=none enablement, disk-watermark product decision, or
