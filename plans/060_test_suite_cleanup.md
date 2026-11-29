@@ -30,8 +30,9 @@ This is a test-only change based on `d7d4820b9cbe81a466d9273004c5218167cb7426`. 
 | `test/cli/record-upload-flag-baseline.test.ts`: literal `1` parser sanity | 1 | The same file's on-value matrix retains both parsers with `1`; the actual CLI mutual-exclusion case also retains both exact parser assertions and exit/error checks. |
 | `test/cli/cli-flags.test.ts`: repeated `none` upload/spool checks | 1 | Both strict parsers retain the exact `none` input and false result in `OFF_WORDS`; the spool rejection matrix retains `none` with the same true result. |
 | `test/cli/cli-flags.test.ts`: repeated lenient danmu checks | 1 | The provider-name matrix retains `flv` and `auto` with true results; the default-value case retains `undefined` with the same true result. These stateless calls have no differing hooks or fixtures. |
+| `test/app/node-remux.test.ts`: repeated initial `mkv` result | 1 | The dynamic rule-binding case in the same describe block uses the same task factory and hooks, first asserts the identical `mkv` result before creating a rule, then checks the transition to `original`. Its initial assertion and transition remain unchanged. |
 
-Total: nine test cases across two bounded cleanups, including one redundant test file. The first cleanup removed seven cases; the second removed two. No failed test is selected for removal.
+Total: ten passing test cases across three bounded cleanups, including one redundant test file. The first cleanup removed seven cases, the second removed two, and the third removed one. These are not ten distinct behaviors. No failed test is selected for removal.
 
 ## Acceptance
 
@@ -43,6 +44,7 @@ Total: nine test cases across two bounded cleanups, including one redundant test
 - [x] Complete independent final review and record the measured comparison.
 - [x] Commit the test-only increment separately from this plan/index and verify its pushed SHA exactly.
 - [x] Independently review the two additional same-file CLI duplicates, retain their exact matrix coverage, and complete the second cleanup's full gate and exact remote-SHA verification.
+- [x] Independently review the same-describe initial remux duplicate, retain its full state-transition coverage, and complete the third cleanup's full gate and exact remote-SHA verification.
 
 ## Evidence
 
@@ -62,8 +64,9 @@ The clean baseline passes: 6,060 tests passed, 42 existing skips, 394 collected 
 | Clean baseline | 6,060 | 0 | 42 | 394 | 362.84 s | 363.931 s |
 | Cleaned suite | 6,053 | 0 | 42 | 393 | 434.82 s | 435.668 s |
 | Second cleaned suite | 6,051 | 0 | 42 | 393 | 316.27 s | 316.873 s |
+| Third cleaned suite | 6,050 | 0 | 42 | 393 | 326.46 s | 327.115 s |
 
-All three runs use `pnpm test --maxWorkers=1 --minWorkers=1 --no-file-parallelism`, exit naturally with code 0, do not time out and have empty owned-process cleanup receipts. The first reduction is seven passing cases and one test file; the second removes two more passing cases. The cumulative reduction is nine passing cases, not newly skipped or undiscovered tests.
+All four runs use `pnpm test --maxWorkers=1 --minWorkers=1 --no-file-parallelism`, exit naturally with code 0, do not time out and have empty owned-process cleanup receipts. The cumulative reduction is ten passing cases and one redundant test file, not newly skipped or undiscovered tests.
 
 The first cleaned run is **71.98 seconds slower** in its single comparison with the baseline. No speedup is established and the cause of the timing difference has not been measured. The baseline's largest file is live-pump at 95.871 seconds; removing its one framework assertion does not remove its behavioral test cost. The deleted architecture smoke took 1.359 seconds in the baseline, which is not a guaranteed net saving.
 
@@ -87,8 +90,21 @@ Independent final Standards/Spec reviewers found no actionable P1/P2 issue or di
 
 Second test-only commit `deb1619d4e6141249e943ddcfb048472a4691855` is pushed and its exact remote SHA is verified. The second run's shorter elapsed time does not establish a speedup or its cause; no repeated controlled performance measurement was performed. Slow process/integration regressions remain because no safe equivalent replacement was established in this bounded review.
 
+## Third Cleanup Evidence
+
+The third cleanup deletes one line from `test/app/node-remux.test.ts`. The same-describe dynamic-binding test retains the identical initial assertion before any rule is created, plus its later state transition. All surviving test text and hooks remain byte-identical. After verifying that only the separate plan/index changed following the previous complete passing gate, that gate was reused as the starting baseline rather than rerun for bookkeeping.
+
+- Starting boundary and frozen inputs: `/tmp/t254-third-start-boundary.json` and `/tmp/t254-third-before-inputs.sha256`.
+- Structural audit: `/tmp/t254-third-retained-test-audit.json`, 78 original static test calls, 77 retained unchanged, one removed, zero added or modified, and identical hooks/other text. Table expansion makes the focused execution count 88, not 77.
+- Focused gate: `/tmp/t254-third-focused.log` and `-receipt.json`, 88 passed in one file in 2.45 seconds; runner 3.137 seconds. Natural exit 0, no timeout, no owned residue.
+- Complete gate: `/tmp/t254-third-full.log` and `-receipt.json`, 6,050 passed, zero failed and 42 existing skips across 393 collected files (392 passed, one skipped), 326.46 seconds; runner 327.115 seconds. Natural exit 0, no timeout, owned processes empty before and after cleanup.
+- Final input verification: `/tmp/t254-third-final-input-verification.json` and `/tmp/t254-third-final-inputs.sha256`, all 1,076 frozen inputs including the unchanged bundle verified. Only the mapped test file differs from the pre-edit input set.
+- Root types and official architecture: `/tmp/t254-third-final-types.log` and `/tmp/t254-third-final-arch.log`, both pass. Working and committed added-line privacy and whitespace pass.
+
+Independent final Standards/Spec review found no actionable P1/P2 issue or lost distinct behavior in the actual one-line diff. Self-review confirms the retained initial state and transition; no further issue was found. Third test-only commit `f2b994cd1a4cc7b526f8d7ddf6ac386ad6a588eb` is pushed and its exact remote SHA is verified. No production, configuration, dependency, hook, timeout, skip, discovery or bundle change is included. The third run is 10.19 seconds longer than the second; these observations establish no durable speedup. Further deletion requires new retained-coverage evidence, not a deletion quota. Integration into the joint feature candidate remains separate work.
+
 ## Limits
 
-The audit establishes these nine removals, not semantic non-redundancy of every remaining test. The static callback comparison is not instrumented code coverage. Runtime includes fixture, process-startup, collection and machine-load costs; these single runs cannot establish a durable speedup or quantify flakiness.
+The audit establishes these ten removals, not semantic non-redundancy of every remaining test. The static callback comparison is not instrumented code coverage. Runtime includes fixture, process-startup, collection and machine-load costs; these single runs cannot establish a durable speedup or quantify flakiness.
 
 The separate unfinished feature's previous 100 failures remain preserved and are not represented by this clean baseline. This cleanup neither repairs those failures nor makes T-251 deployable. Deployment, real uploads and activation remain outside scope.
