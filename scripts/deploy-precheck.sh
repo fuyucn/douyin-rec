@@ -163,7 +163,7 @@ try:
     assert type(value["schema"]) is int and value["schema"] == 1
     assert type(code) is int and code in (0, 1, 2) and code == int(sys.argv[2])
     assert value["status"] == ("compatible", "blocked", "unknown")[code]
-    assert type(value["counts"]) is dict and all(type(n) is int and n >= 0 for n in value["counts"].values())
+    assert type(value["counts"]) is dict and all(type(count) is int and count >= 0 for count in value["counts"].values())
     assert type(value["reasons"]) is list and all(type(reason) is str for reason in value["reasons"])
     assert bool(value["reasons"]) == (code != 0)
     print("Docker proof inventory: " + value["status"])
