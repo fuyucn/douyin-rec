@@ -96,17 +96,20 @@ export async function lookupArchive(o: {
   for (const url of endpoints) {
     o.signal?.throwIfAborted();
     let res: Response;
+    let raw: Record<string, unknown>;
     try {
+      const signal = controlSignal(o.signal);
       res = await doFetch(url, {
         headers: { "User-Agent": UA, Cookie: cookie, Referer: "https://member.bilibili.com/" },
-        signal: controlSignal(o.signal),
+        signal,
       });
+      raw = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      signal.throwIfAborted();
     } catch {
       o.signal?.throwIfAborted();
       transportFailures++;
       continue;
     }
-    const raw = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     o.signal?.throwIfAborted();
     lastRaw = raw;
     if (res.ok && raw.code === 0) {
@@ -161,7 +164,9 @@ export async function findArchiveByTitle(o: {
   cookiesPath: string;
   title: string;
   fetchImpl?: typeof fetch;
+  signal?: AbortSignal;
 }): Promise<FindArchiveResult> {
+  o.signal?.throwIfAborted();
   const doFetch = o.fetchImpl ?? fetch;
   const cookie = cookieHeaderOrThrow(o.cookiesPath);
   const wanted = o.title.trim();
@@ -170,16 +175,22 @@ export async function findArchiveByTitle(o: {
   let lastRaw: Record<string, unknown> = {};
   let successfulLookups = 0;
   for (const status of ["is_only_self", "all"]) {
+    o.signal?.throwIfAborted();
     let res: Response;
+    let raw: Record<string, unknown>;
+    const signal = controlSignal(o.signal);
     try {
       res = await doFetch(`https://member.bilibili.com/x/web/archives?status=${status}&pn=1`, {
         headers: { "User-Agent": UA, Cookie: cookie, Referer: "https://member.bilibili.com/" },
-        signal: controlSignal(),
+        signal,
       });
+      raw = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      signal.throwIfAborted();
     } catch {
+      o.signal?.throwIfAborted();
       continue;
     }
-    const raw = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    o.signal?.throwIfAborted();
     lastRaw = raw;
     if (!res.ok || raw.code !== 0) continue;
     successfulLookups++;
@@ -203,6 +214,8 @@ export async function findArchiveByTitle(o: {
     cookiesPath: o.cookiesPath,
     aid: matches[0]!.aid,
     ...(o.fetchImpl ? { fetchImpl: o.fetchImpl } : {}),
+    signal: o.signal,
   });
+  o.signal?.throwIfAborted();
   return { ok: found.ok, ...(found.archive ? { archive: found.archive } : {}), matches: 1, searched: true, raw: found.raw };
 }

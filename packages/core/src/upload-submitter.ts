@@ -20,9 +20,16 @@ export interface SubmitArchiveMeta {
   policy?: UploadPolicy;
 }
 
+export interface SubmissionAccountIdentity {
+  targetId: string;
+  accountHash: string;
+}
+
 export interface PartSubmitter {
+  accountIdentity?(): SubmissionAccountIdentity;
   /** Create the archive, or reuse the one findRecent proves already exists. Bytes are not sent. */
   ensureStreamedArchive(req: {
+    account?: SubmissionAccountIdentity;
     archive: SubmitArchiveMeta;
     name: string;
     title?: string;
@@ -35,16 +42,20 @@ export interface PartSubmitter {
     skipFindRecent?: boolean;
     /** Hard-stop: once aborted, no new attempt is made and no further irreversible request fires. */
     signal?: AbortSignal;
-  }): Promise<{ ref: ArchiveRef; reused: boolean }>;
+  }): Promise<{ ref: ArchiveRef; reused: boolean; partProof?: "accepted" | "observed" }>;
   /** Publish one part whose bytes the runner already uploaded. Bytes are not sent. */
   appendStreamedPart(req: {
+    account?: SubmissionAccountIdentity;
     ref: ArchiveRef;
+    mustContain?: readonly string[];
     name: string;
     title?: string;
     size?: number;
     /** Hard-stop: once aborted, no new attempt is made and no further irreversible request fires. */
     signal?: AbortSignal;
-  }): Promise<{ confirmed: number[] }>;
-  verify(req: { ref: ArchiveRef; expectedParts: number | null }):
+  }): Promise<{ confirmed: number[]; accepted: number[] }>;
+  /** Persist positive observation for the same exact archive and frozen target-native part key. */
+  observeStreamedPart(req: { ref: ArchiveRef; name: string; account?: SubmissionAccountIdentity }): void;
+  verify(req: { ref: ArchiveRef; expectedParts: number | null; account?: SubmissionAccountIdentity }):
     Promise<{ ok: boolean; observedParts: number | null }>;
 }

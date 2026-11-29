@@ -79,7 +79,7 @@ export interface ArchiveInfo {
   visibility?: UploadVisibility;
   /** null = 查不到 / 无法确认，不是 0。 */
   partCount: number | null;
-  parts?: Array<{ index: number; title?: string }>;
+  parts?: Array<{ index: number; name?: string; title?: string }>;
 }
 
 export type UploadErrorClass =
@@ -171,6 +171,7 @@ export interface PublishStreamedInput {
   cred: CredentialRef;
   /** null = this is the first part: create the archive. */
   ref: ArchiveRef | null;
+  mustContain?: readonly string[];
   /** File name the transport already produced for these bytes. */
   name: string;
   /** Part title. */
@@ -179,7 +180,7 @@ export interface PublishStreamedInput {
   archive?: { title: string; tid?: number; tags?: string[]; desc?: string; policy?: UploadPolicy };
 }
 
-export type PublishStreamedProof = "created" | "confirmed" | "confirmed-not-submitted" | "unknown";
+export type PublishStreamedProof = "created" | "confirmed" | "accepted" | "confirmed-not-submitted" | "unknown";
 
 export interface PublishStreamedResult {
   /** "created" must carry a ref; "unknown" must not claim one. */

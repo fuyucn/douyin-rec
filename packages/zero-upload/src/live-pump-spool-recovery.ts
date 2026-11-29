@@ -4,7 +4,8 @@ import {
   preupload, uploadChunks, complete, UposRateLimited, RECOVERY_CHUNK_RETRY_DELAYS_MS,
   type PreuploadResult,
 } from "./upos-stream.js";
-import type { LivePumpState } from "./live-pump-state.js";
+import { matchesLivePumpSource, type LivePumpSourceFingerprint, type LivePumpState } from "./live-pump-state.js";
+import { bindCompletedLivePumpTransfer, type LivePumpTransferProof, type LivePumpTransferAuthority } from "./live-pump-transfer-proof.js";
 import { sleepUnlessAborted } from "./live-pump-wait.js";
 
 /** Forward DTS jumps above 30s are held; normal reconnects remain below this threshold. */
@@ -13,7 +14,7 @@ export const DTS_GAP_FORWARD_SEC = 30;
 export const heldGapPath = (spoolPath: string): string => spoolPath.replace(/(\.[^./]+)?$/, ".held-gap$1");
 export const defaultScanDtsGap = (path: string): Promise<DtsGap | null | undefined> => ffprobeDtsGap(path, DTS_GAP_FORWARD_SEC);
 export type RecoverySpool = Readonly<Pick<LivePumpState["parts"][number],
-  "index" | "spoolPath" | "filename" | "bytes" | "sealed" | "spoolIncomplete"
+  "index" | "spoolPath" | "filename" | "bytes" | "sealed" | "spoolIncomplete" | "sourceFp"
 >>;
 
 export type SpoolRecoveryDisposition =
@@ -23,6 +24,8 @@ export type SpoolRecoveryDisposition =
   | { kind: "failed"; error: string; retryable?: boolean; alert?: boolean };
 
 type RecoveryOptions = {
+  qualifiedDelivery?: boolean;
+  transferAuthority?: LivePumpTransferAuthority;
   target: RecoverySpool;
   cookiesPath: string;
   line?: string;
@@ -80,8 +83,10 @@ async function inspectRecoveryMedia(o: RecoveryOptions): Promise<ReadableSpool |
 
 /** Prepare bytes for publication; the session owns row changes, holds and all durable writes. */
 export async function prepareRecoveredSpool(o: RecoveryOptions): Promise<
-  (ReadableSpool & { stem: string }) | SpoolRecoveryDisposition
+  (ReadableSpool & { stem: string; transferProof?: LivePumpTransferProof }) | SpoolRecoveryDisposition
 > {
+  if (o.qualifiedDelivery && !matchesLivePumpSource(o.target.spoolPath, o.target.sourceFp))
+    return { kind: "failed", error: "sealed recovery source is unqualified; source retained" };
   const inspected = await inspectRecoveryMedia(o);
   if (inspected.kind !== "ready") return inspected;
   const { target } = o;
@@ -89,6 +94,7 @@ export async function prepareRecoveredSpool(o: RecoveryOptions): Promise<
   o.log(`[直播直传] 分 P ${target.index} 未确认,按整文件重传补齐(${target.spoolPath})`);
   let recoveredPct = 0;
   const uploaded = await reuploadSpoolFile({
+    ...(o.qualifiedDelivery ? { qualifiedDelivery: true, sourceFp: target.sourceFp, transferAuthority: o.transferAuthority } : {}),
     cookiesPath: o.cookiesPath, fileName: target.filename, spoolPath: target.spoolPath,
     line: o.line ?? "txa", fetchImpl: o.fetchImpl ?? fetch,
     onChunk: (count, chunks) => {
@@ -107,7 +113,8 @@ export async function prepareRecoveredSpool(o: RecoveryOptions): Promise<
   if (!uploaded.ok || !uploaded.stem) {
     return { kind: "failed", retryable: true, error: `resubmit upload failed: ${uploaded.error ?? "no stem"}` };
   }
-  return { kind: "ready", stem: uploaded.stem, bytes: uploaded.bytes, durationSec };
+  return { kind: "ready", stem: uploaded.stem, bytes: uploaded.bytes, durationSec,
+    ...(uploaded.transferProof ? { transferProof: uploaded.transferProof } : {}) };
 }
 
 /** preupload with the 601 rate-limit backoff (only a fresh session can hit it). */
@@ -141,6 +148,9 @@ export async function preuploadWithBackoff(o: {
 
 /** Retransmit the exact file size in complete chunks, without live-stream tail negotiation. */
 export async function reuploadSpoolFile(o: {
+  qualifiedDelivery?: boolean;
+  transferAuthority?: LivePumpTransferAuthority;
+  sourceFp?: LivePumpSourceFingerprint;
   cookiesPath: string;
   fileName: string;
   spoolPath: string;
@@ -156,19 +166,29 @@ export async function reuploadSpoolFile(o: {
   retries?: number;
   /** Chunk retry delays; defaults to the recovery policy (2/5/10/20/30/30s). */
   retryDelaysMs?: readonly number[];
-}): Promise<{ ok: boolean; stem?: string; chunks: number; bytes: number; error?: string }> {
-  const { openSync, closeSync, statSync } = await import("node:fs");
+}): Promise<{ ok: boolean; stem?: string; chunks: number; bytes: number; error?: string; transferProof?: LivePumpTransferProof }> {
+  const { openSync, closeSync, statSync, fstatSync, constants } = await import("node:fs");
   let totalSize: number;
   let fd: number;
   try {
+    if (o.qualifiedDelivery && !matchesLivePumpSource(o.spoolPath, o.sourceFp)) throw new Error("sealed fallback source changed; source retained");
     totalSize = statSync(o.spoolPath).size;
     if (totalSize <= 0) return { ok: false, chunks: 0, bytes: 0, error: "spool 为空" };
-    fd = openSync(o.spoolPath, "r");
+    fd = openSync(o.spoolPath, o.qualifiedDelivery ? constants.O_RDONLY | constants.O_NOFOLLOW : "r");
   } catch (e) {
     return { ok: false, chunks: 0, bytes: 0, error: String((e as Error)?.message ?? e).slice(0, 200) };
   }
   try {
-    return await reuploadOpenSpool(o, fd, totalSize);
+    if (o.qualifiedDelivery) {
+      const stat = fstatSync(fd);
+      if (stat.dev !== o.sourceFp?.dev || stat.ino !== o.sourceFp.ino || stat.size !== o.sourceFp.size || stat.mtimeMs !== o.sourceFp.mtimeMs)
+        return { ok: false, chunks: 0, bytes: 0, error: "opened fallback source changed; source retained" };
+    }
+    const result = await reuploadOpenSpool(o, fd, totalSize);
+    if (!o.qualifiedDelivery || !result.ok) return result;
+    const transferProof = bindCompletedLivePumpTransfer(o.spoolPath, result.bytes, result.stem!, o.sourceFp, o.transferAuthority, o.cookiesPath);
+    return transferProof ? { ...result, transferProof }
+      : { ok: false, chunks: result.chunks, bytes: result.bytes, error: "completed fallback source changed; source retained" };
   } finally {
     closeSync(fd);
   }

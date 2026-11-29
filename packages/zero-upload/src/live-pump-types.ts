@@ -2,6 +2,7 @@ import type { DtsGap } from "@drec/post-process";
 import type { PreuploadResult } from "./upos-stream.js";
 import type { PartTiming } from "./ts-cutter.js";
 import type { PartSink } from "./live-pump-part-sink.js";
+import type { LivePumpTransferProof } from "./live-pump-transfer-proof.js";
 export type SpawnFn = (cmd: string, args: readonly string[], opts: Record<string, unknown>) => ChildProcessLike;
 export interface ChildProcessLike {
   stdout: (NodeJS.ReadableStream & {
@@ -25,6 +26,7 @@ export interface SegmentExit {
   stderrTail: string;
 }
 export interface SegmentRunResult {
+  transferProof?: LivePumpTransferProof;
   exit: SegmentExit;
   tsDiscontinuities?: number;
   tsGap?: DtsGap;

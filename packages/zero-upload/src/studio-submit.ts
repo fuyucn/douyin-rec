@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
-import { UA, controlSignal, cookieHeaderOrThrow, csrfOf } from "./upos-http.js";
+import { UA, controlSignal, csrfOf } from "./upos-http.js";
 import { lookupArchive, type StudioArchive, type StudioVideo } from "./studio-archive.js";
+import { biliupCookieHeader } from "@drec/bilibili-api";
 
 export interface StudioInput {
   cookiesPath: string;
@@ -66,8 +67,10 @@ function studioPayload(o: StudioInput): Record<string, unknown> {
 /** Use Studio web endpoints for create/edit, preserving the complete upload policy payload. */
 export async function submitStudio(o: StudioInput): Promise<SubmitResult> {
   const doFetch = o.fetchImpl ?? fetch;
-  const cookie = cookieHeaderOrThrow(o.cookiesPath);
-  const csrf = csrfOf(JSON.parse(readFileSync(o.cookiesPath, "utf-8")));
+  const login = JSON.parse(readFileSync(o.cookiesPath, "utf-8")) as unknown;
+  const cookie = biliupCookieHeader(login);
+  if (!cookie) throw new Error("submission credential snapshot has no cookie header");
+  const csrf = csrfOf(login);
   const isEdit = typeof o.aid === "number" && o.aid > 0;
   const ts = Date.now();
   const path = isEdit ? "/x/vu/web/edit" : "/x/vu/web/add/v3";
@@ -93,6 +96,7 @@ export async function appendStudioPart(o: {
   bvid?: string;
   aid?: number;
   video: StudioVideo;
+  mustContain?: readonly string[];
   fetchImpl?: typeof fetch;
 }): Promise<SubmitResult & { archive?: StudioArchive }> {
   const found = await lookupArchive({
@@ -105,6 +109,15 @@ export async function appendStudioPart(o: {
     return { ok: false, raw: { error: "lookup archive failed", ...found.raw } };
   }
   const existing = found.archive;
+  if ((o.bvid && existing.bvid !== o.bvid) || (o.aid && existing.aid !== o.aid)) {
+    return { ok: false, raw: { error: "archive identity mismatch; refusing to append" } };
+  }
+  if (o.mustContain !== undefined && (!Array.isArray(o.mustContain)
+    || Array.from(o.mustContain).some((nativeKey) => typeof nativeKey !== "string"
+      || nativeKey.trim().length === 0
+      || !existing.videos.some((video) => video.filename === nativeKey)))) {
+    return { ok: false, raw: { error: "required native predecessor is missing or invalid; refusing to append" } };
+  }
   if (existing.videos.some((v) => v.filename === o.video.filename)) {
     return { ok: true, aid: existing.aid, ...(existing.bvid ? { bvid: existing.bvid } : {}), raw: { idempotent: true }, archive: existing };
   }

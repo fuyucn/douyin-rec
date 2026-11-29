@@ -1,4 +1,4 @@
-import type { PartSubmitter } from "@drec/core";
+import type { PartSubmitter, SubmissionAccountIdentity } from "@drec/core";
 
 interface ArchiveMetadata {
   bvid?: string;
@@ -18,11 +18,13 @@ interface CompletedPart {
 }
 
 interface PublicationOptions {
+  account?: SubmissionAccountIdentity;
   submitter: PartSubmitter;
   targetId?: string;
   kind: "create" | "append";
   archive: Readonly<ArchiveMetadata>;
   part: Readonly<CompletedPart>;
+  mustContain?: readonly string[];
   signal?: AbortSignal;
 }
 
@@ -33,7 +35,7 @@ type PublicationFailure = {
   retryable?: true;
 };
 
-type PublicationResult = { ok: true; bvid?: string; aid?: number } | PublicationFailure;
+type PublicationResult = { ok: true; proof: "accepted" | "observed"; bvid?: string; aid?: number } | PublicationFailure;
 
 function createRequest(
   archive: Readonly<ArchiveMetadata>,
@@ -75,17 +77,25 @@ export async function publishLivePumpPart(o: PublicationOptions): Promise<Public
   const { submitter, archive, part, signal } = o;
   try {
     if (o.kind === "append") {
-      await submitter.appendStreamedPart({
+      const out = await submitter.appendStreamedPart({
+        ...(o.account ? { account: o.account } : {}),
         ref: { targetId: o.targetId ?? "bilibili-upos", id: archive.bvid ?? String(archive.aid) },
         name: part.stem,
+        ...(o.mustContain ? { mustContain: o.mustContain } : {}),
         ...(part.title ? { title: part.title.slice(0, 80) } : {}),
         size: part.bytes,
         ...(signal ? { signal } : {}),
       });
-      return { ok: true, bvid: archive.bvid, aid: archive.aid };
+      const proof = out.confirmed.length > 0 ? "observed" : "accepted";
+      return { ok: true, proof, bvid: archive.bvid, aid: archive.aid };
     }
-    const out = await submitter.ensureStreamedArchive(createRequest(archive, part, signal));
-    return { ok: true, bvid: out.ref.id, aid: undefined };
+    const out = await submitter.ensureStreamedArchive({
+      ...createRequest(archive, part, signal),
+      ...(o.account ? { account: o.account } : {}),
+    });
+    if (o.account && out.ref.targetId !== o.account.targetId)
+      return { ok: false, needsManual: true, error: "publication target identity changed; source retained" };
+    return { ok: true, proof: out.partProof ?? "accepted", bvid: out.ref.id, aid: undefined };
   } catch (error) {
     return publicationFailure(error);
   }

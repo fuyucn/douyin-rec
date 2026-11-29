@@ -18,6 +18,7 @@ type LegacyArchive = Readonly<Pick<LivePumpState,
 type LegacyPublication = {
   kind: "create" | "append";
   video: StudioVideo;
+  mustContain?: readonly string[];
   /** Read at each attempt; concurrent reconciliation may replace the session checkpoint. */
   readArchive: () => LegacyArchive;
   cookiesPath: string;
@@ -31,7 +32,7 @@ type LegacyPublication = {
 };
 
 type LegacyPublicationResult =
-  | { ok: true; bvid?: string; aid?: number }
+  | { ok: true; proof: "accepted"; bvid?: string; aid?: number }
   | { ok: false; error: string; retryable?: boolean };
 
 /** Map one metadata request; intent and confirmation writes remain owned by the session. */
@@ -43,6 +44,7 @@ function publishOnce(o: LegacyPublication): Promise<SubmitResult> {
       cookiesPath,
       ...(archive.bvid ? { bvid: archive.bvid } : { aid: archive.aid }),
       video,
+      ...(o.mustContain ? { mustContain: o.mustContain } : {}),
       fetchImpl,
     });
   }
@@ -77,7 +79,7 @@ export async function publishLegacyLivePumpPart(o: LegacyPublication): Promise<L
       return { ok: false, error: String((e as Error)?.message ?? e).slice(0, 300) };
     }
     const { ok, raw, bvid, aid } = result;
-    if (ok) return { ok: true, ...(bvid ? { bvid } : {}), ...(aid ? { aid } : {}) };
+    if (ok) return { ok: true, proof: "accepted", ...(bvid ? { bvid } : {}), ...(aid ? { aid } : {}) };
     const detail = `${o.kind} failed: ${JSON.stringify(raw).slice(0, 300)}`;
     lastError = detail;
     if (!isUploadRateLimited(detail)) return { ok: false, error: detail };
