@@ -2,7 +2,7 @@
 
 > 本文件是本仓库 **agent 工作的唯一待办台账**。管理规则见 `AGENTS.md`「任务与 TODO 管理」。
 > 编号 `T-N` 稳定不变（引用/提交信息里用它指代条目）。
-> 最后更新：2026-11-29
+> 最后更新：2026-11-30
 
 ## 状态约定
 
@@ -14,6 +14,26 @@
 每条至少写清：**做什么 + 为什么 + 验收标准**；有计划的挂 `plans/NNN_*.md` 链接。
 
 ## 进行中
+
+Latest original-branch T-251 Kiri precheck source/test aa3e50f6 is pushed and
+exact-remote verified. Only the single C /etc plus A /etc/hosts engine metadata
+pair is allowed; other and duplicate critical-layer changes still hold.
+Final focused: 78 passed. Final full: 6842 passed, zero failed, 42 existing
+skips across 423 collected files, 410.01s Vitest / 410.628s runner; natural exit,
+no timeout and no owned remnants. Vitest used one worker with 500 MB V8
+old-space; that setting is not a 500 MB process-RSS limit. Earlier interrupted
+and superseded gates remain preserved. Tool/test-only: runtime 0.0.437 and the
+exact ignored bundle are unchanged. Durable local evidence is in ignored
+output/t251/kiri-host-diff-final/.
+Kiri context/daemon readback succeeds, but unauthenticated master tasks returns
+HTTP 401 and the prior Docker proof precheck remains unknown/HOLD. No stop,
+seed, start, build, deployment, release, real upload or activation ran. The
+existing-journal joint base/source-owner decision is already resolved, not a
+new permission question. Its 19-file uncommitted integration remains untouched;
+this original branch still does not contain that journal seam. Actual joint
+integration, crash-surviving operational isolation, the same-process managed
+deployment caller/platform evidence and the observation/activation policy
+remain required before deployment.
 
 Latest joint T-251 node upload containment source/test `9394f7ef` is pushed and
 exact-remote verified on the existing PR #754 journal branch. Runtime is

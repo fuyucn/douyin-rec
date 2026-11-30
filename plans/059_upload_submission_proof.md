@@ -2267,6 +2267,51 @@ replace these fault gates and is not authorized by this engineering decision.
   Linux/systemd/Docker fault evidence, and a selected observation/activation
   budget remain separate requirements. Whole T-251 is not deployable.
 
+## Kiri precheck checkpoint (2026-11-30)
+
+- Original-branch source/test aa3e50f6d0f8cdab331604c29dc8e97c9c3d14ba
+  is pushed and exact-remote verified. The inventory recognizes only one exact
+  C /etc plus A /etc/hosts Docker-generated metadata pair. Changed hosts,
+  extra critical files, duplicates and the existing protected-layer cases
+  remain blocked. Four cases were added without removing prior assertions.
+- Final focused gate: 78 passed in one file, 17.11s Vitest / 17.821s runner.
+  Final full: 6842 passed, zero failed, 42 existing skips, 423 collected files
+  (422 passed, one skipped), 410.01s Vitest / 410.628s runner. Both naturally
+  exited zero without timeout or owned remnants. They used one worker and
+  NODE_OPTIONS=--max-old-space-size=500; V8 old-space is not a process-RSS
+  cap. The final full also disables Git signing only for that process so Git
+  fixtures do not wait on an interactive signer. No global/repository signing
+  setting changed. The earlier interrupted full remains interrupted; the
+  6841-pass superseded full is not evidence for the final extra test.
+- Root types and architecture passed before handoff; the resumed final review
+  found no further defect in the bounded two-file change. JavaScript syntax
+  and whitespace checks pass. This tooling/test-only change neither bumps
+  runtime 0.0.437 nor rebuilds the exact ignored bundle. There was no complete
+  pre-gate frozen-input manifest for this increment; do not claim one. Final
+  source/test/bundle hashes and original gate logs/receipts are retained under
+  ignored output/t251/kiri-host-diff-final/, rather than only in OS temporary
+  storage. No new Vitest or remote CI invocation was launched on resume.
+- The actual Kiri context and daemon respond (kiri, Docker 27.5.1). The
+  unauthenticated master tasks request currently returns HTTP 401, not an idle
+  task list. The prior Docker inventory precheck remains unknown/HOLD, and the
+  current running image cannot substitute for a proof-qualified new candidate.
+  No production stop, seed, start, image build, deployment, release, real
+  upload or activation took place.
+- The joint base and main source-owner decision were resolved earlier. The
+  existing PR #754 journal branch is still open/unmerged at 9394f7ef; its
+  19-file uncommitted integration was inspected read-only and not copied,
+  committed or modified here. Its earlier full-gate receipt does not establish
+  final review or deployment readiness. The original branch has no master
+  journal seam, so this fix does not claim node-to-Hub integration is finished.
+- Remaining deployment blockers are actual joint integration, honest
+  crash-surviving operational isolation over all shared-root consumers, the
+  same-process managed deployment entry (not generic stop/Compose-up), real
+  platform/fault evidence and the selected observation/activation policy.
+  Node queues execute uploads locally; Hub only persists their factual receipts
+  into the existing journal through its existing compare-and-swap boundary.
+  No second queue, journal, distributed lease or retry-policy change is added.
+  Whole T-251 is unfinished and not deployable.
+
 ## Out of scope
 
 - No production spool=none enablement, disk-watermark product decision, or
