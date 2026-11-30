@@ -209,6 +209,17 @@ describe("Docker deployment proof inventory", () => {
     fixture.state.control.diff = "C " + path;
     verify(fixture, 2);
   });
+  it("accepts the exact Docker-generated hosts metadata pair", () => {
+    const fixture = proofDockerFixture();
+    fixture.state.control.diff = "C /etc\nA /etc/hosts";
+    verify(fixture, 0);
+  });
+  it.each(["C /etc\nC /etc/hosts", "C /etc\nA /etc/hosts\nC /etc/passwd",
+    "C /etc\nA /etc/hosts\nA /etc/hosts"])("rejects unsafe /etc changes beside Docker hosts metadata: %s", diff => {
+    const fixture = proofDockerFixture();
+    fixture.state.control.diff = diff;
+    verify(fixture, 2);
+  });
   it("rejects unpinned candidate images before starting readers", () => {
     const fixture = proofDockerFixture();
     fixture.state.options.candidateImage = "candidate:latest";

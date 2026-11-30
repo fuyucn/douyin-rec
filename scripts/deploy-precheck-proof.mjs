@@ -119,7 +119,11 @@ export function dockerProofInventory(docker, options) {
   const seed = seedInventory(docker, options, container, mounted);
   const images = [...new Set([container.Image, options.candidateImage, options.readerImage])].map(id => imageIdentity(docker, id));
   const diff = command(docker, ['container', 'diff', container.Id]);
-  for (const line of diff.trim().split('\n').filter(Boolean)) {
+  const changes = diff.trim().split('\n').filter(Boolean);
+  const dockerGeneratedHosts = changes.filter(line => line === 'C /etc').length === 1
+    && changes.filter(line => line === 'A /etc/hosts').length === 1;
+  for (const line of changes) {
+    if (dockerGeneratedHosts && (line === 'C /etc' || line === 'A /etc/hosts')) continue;
     if (!/^[ACD] \/[^\n]+$/.test(line) || ['/app', '/usr', '/bin', '/sbin', '/lib', '/lib64', '/etc']
       .some(path => within(line.slice(2), path))) hold('unknown-container-layer');
   }
