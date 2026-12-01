@@ -12,4 +12,8 @@ This hold is necessary because biliup append reads the current whole part list a
 
 The nonblocking independent queue path remains future work; this conservative legacy hold does not complete it. Node queues keep their existing verification behavior, and the generic upload driver does not confirm or clean a merely accepted part. Qualification of native-member proof remains a separate release blocker; this guard does not resolve it.
 
+The authenticated UPOS archive reader also rejects incomplete or malformed native-member lists before whole-list editing: the list must be an array, and every member must have a unique, nonempty string filename without surrounding whitespace. It never silently drops an invalid member and submits the remaining subset. A second authenticated endpoint may supply a complete valid replacement snapshot; if neither endpoint does, append stops without posting an edit. Structural validity is a safety prerequisite, not proof of freshness or source attribution, and cannot release the legacy hold above.
+
+The 2026-11-30 safety increment passed 77 focused tests and a single-worker full gate of 6969 passed tests with 42 existing skips. It does not constitute successful production source-binding acceptance or deployment approval. Temporary biliup upload checkpoints are not durable final-submission receipts and must not be used as such.
+
 This change does not automatically recover existing manual-review jobs, resubmit uncertain parts, change archive metadata, or authorize deployment. Existing manual jobs need a separate comparison of already-present parts before any recovery is attempted.
