@@ -161,13 +161,13 @@ dev 环境的处理:worker 的 sshd 默认 `SetEnv TZ=Asia/Shanghai`(与 serve �
 
 | 编号 | 场景 | 对应 | 状态 |
 | --- | --- | --- | --- |
-| **S1** | **归属隐藏**:规则只勾选 node-1 → node-2 上该任务被停用保留(`assigned=false`),worker 模式 UI/`/api/tasks` 默认隐藏「受管 ∧ 未分配 ∧ 未在录」;不是删除 | T-45 / #73;`isWorkerAssigned`(core `capabilities.ts`) | P2 PR |
+| **S1** | **撤销分配**:规则只勾选 node-1 → node-2 删除受管任务行并保留删除标记，源录像与边车不变；仍被选中的禁用任务保留且拒绝本地修改 | T-45 / #73；受管任务同步 | 隔离验收 |
 | **S2** | **失联三态**:节点清单分 ok / empty / unreachable;`docker stop`(连接被拒,快速失败=reject 路径)与 `docker pause`(挂起,超时路径)**双断言**;unreachable 的场本轮不选优、不收口、不删源,恢复后补收口 | T-42 / #27 | P2 PR |
-| **S3** | **收口清理**:收播后选优 → pull → merge → 假 biliup 上传 → 核验 → 按 cleanup 配置清 stage/源;`xml/ass` 保留规则(不得删最后一份) | `reconciler` / `pipeline` / `stage-clean` | P2 PR |
+| **S3** | **未确认上传保护**:选优 → pull → merge/burn → 假 biliup 接受追加，但缺少源绑定观察证据时 HOLD；两种源清理配置均保留节点源和 stage，不授权清理 | `reconciler` / `pipeline` / 上传回执台账 | 隔离验收，不代表上传清理成功 |
 | **S4** | **重启接管**:`docker restart` worker / controller,在途 job 续跑或转人工,不重复建稿 | **#72 / #57 解锁后**(P3b) | **阻塞**,不在本 PR |
 | 可选档 | **真实短录**:对真实直播间录一小段走完整链路 | — | 需要外网;internal 网络下不可用 → 作为可选开关,届时向用户索取直播间,且仍禁真投稿 |
 
-> 编号口径:S3 一律指「收口清理」;「边录边传清单」属 S4 之后的另一场景,不占 S3。
+> 编号口径:S3 当前验证未确认上传的安全保护，不证明远端分 P 已落地或成功清理；「边录边传清单」属 S4 之后的另一场景，不占 S3。
 
 ## 8. 场景手册(S1/S2/S3 播种与断言)
 
@@ -240,14 +240,14 @@ api -X POST $API/api/hub/apply            # 立刻同步任务到所选节点
 | **文件在位** | `docker exec <节点> ls -l /output-data/recordings/<anchor>`、`docker exec $CTRL ls -R /output-data/stage` | 源录像/`.xml`/`.session.json` 是否仍在;stage 是否有残留;`fake-archive.jsonl`(`/output-data/config/biliup/`)里的 `watermarkOff:true`、`onlySelf:true` <!-- issue-guard: allow --> |
 | **API / 界面字段** | `GET /api/hub/jobs`、`/api/hub/queue`、`/api/hub/workers/status`、各节点 `GET /api/tasks`(经 `docker exec <节点> curl …`) | job 状态/ETA/步骤时间线、worker 三态点、节点任务的 `assigned`/`recording` 字段 |
 
-### 8.3 S1 归属隐藏
+### 8.3 S1 撤销分配并保留源文件
 
 播种:8.1 的 node-1/node-2 都放录像;规则 `workers:["node-1"]`(只勾 node-1)后 `POST /api/hub/apply`。
 
 预期(样例):
 - 台账:`sync_candidates` 只有 node-1(node-2 未被选中,不参与选优)。
-- 文件:node-2 上的录像与任务**都还在**(「未派给」≠删除,T3;真删见 #75)。
-- API:`docker exec drec-dev-node-2 curl -s localhost:7860/api/tasks | jq '.[]|{id,managedBy,assigned,recording,enabled}'` → 该受管任务 `assigned:false, enabled:false`,且 worker 模式 Web 默认不列出;node-1 上同一任务 `assigned:true`。
+- 文件:node-2 上撤销分配前已有的录像、XML 和会话边车 SHA-256 不变；受管快照保留删除标记。
+- API:node-2 原受管任务 ID 从 `/api/tasks` 移除；node-1 上同一任务仍分配。另一个仍被选中的规则停用后，任务保留为禁用状态，本地启用、修改和删除均返回 403。
 
 ### 8.4 S2 失联三态(stop + pause 双断言)
 
@@ -262,15 +262,16 @@ api -X POST $API/api/hub/apply            # 立刻同步任务到所选节点
 
 三路:台账(job 不推进/不进 needs_manual)、文件(node-1/node-2 源都在)、API(`/api/hub/workers/status` 里 node-2 `ok:false` + error 文本)。
 
-### 8.5 S3 收口清理
+### 8.5 S3 未确认上传保护
 
-播种:8.1 的 node-1/node-2 都放 2 段录像,规则 `cleanup.sourceAfterDone/stageAfterDone=true`,`upload.mode=upload`。等一轮 reconcile。
+播种:node-1/node-2 各放 2 段录像及边车，分别验证 `cleanup.sourceAfterDone=false/true`，保持 `stageAfterDone=true` 与 `upload.mode=upload`。假 biliup 只提供接受回执和数量，不能伪造源绑定观察证据。
 
 预期(样例):
-- 台账:`sync_jobs`:`state=done`、`bv` 形如 `BV1…`(假 biliup 产出)、`sync_candidates` 里 winner 为完整录全的节点;`sync_job_steps` 有 pull→merge→upload→verify。
-- 文件:stage 已清空(`job.log` 与 `.drec-node-result.json` 是有意保留的小文件);节点源**视频**已删,但 `.xml` 按 `xmlKeepRule` **至少保留一份**(清空 stage 时保留节点源 .xml)。 <!-- issue-guard: allow -->
+- 台账:`sync_jobs.state=needs_manual`，merge/burn/初始上传完成；追加保留 accepted intent 与同一稿件引用，失败原因明确为 `append-ambiguous`。没有 observed 完成证明，也没有清理节点或清理历史。
+- 重复协调:以两节点时间戳 MAX 为基线，要求两节点 MIN 都严格越过前一基线，连续三次刷新后任务、回执和提交次数不变。此屏障不声称两轮协调均已完整返回。
+- 文件:两节点源视频、XML 和会话边车的 SHA-256 均不变；stage 源副本、合并/烧录产物与字幕均保留。HOLD 是保护通过，不是上传落地或清理成功。
 - 假 biliup 凭据:`/output-data/config/biliup/fake-archive.jsonl` 每行 `watermarkOff:true`、`onlySelf:true`,`upload` 一行含 plain 文件,`append` 行含其余分 P(顺序 P1=plain → P2=danmu → P3=livechat,按 pipeline 开关)。
-- API:`/api/hub/jobs` 该场 `done`,`/api/hub/queue` 无在途。
+- API:`/api/hub/jobs` 该场为 `needs_manual`；`/api/hub/queue` 保留 `waiting_manual` 条目，且没有运行资源占用。
 
 ### 8.6 S4 重启接管
 
