@@ -109,6 +109,11 @@ function fixture(count = 2, policy: UploadInput["observationPolicy"] = null) {
     return advancePartReceipt(reserved, { kind: "observed", ref: ARCHIVE, account: ACCOUNT,
       nativePartKey: reserved.nativePartKey, at: 1002, activeMs: 1 });
   };
+  const hold = (receipt: PartReceipt): PartReceipt => {
+    const reserved = advancePartReceipt(receipt, { kind: "reserve-observation-request", now: 1001 });
+    if (reserved.stage !== "submitted") throw new Error("Invalid fixture hold");
+    return advancePartReceipt(reserved, { kind: "observation-hold", reason: "Selected observation budget exhausted", now: 1002 });
+  };
   const chain = (acceptance: "accepted" | "unknown" | "intent" | "observed" = "accepted"): PartReceipt[] => {
     const result: PartReceipt[] = [];
     for (const jobId of current().uploadJobIds!) {
@@ -123,7 +128,7 @@ function fixture(count = 2, policy: UploadInput["observationPolicy"] = null) {
     const coverage = recordNodeUploadDispatchCoverage(ledger, KEY, current(), dispatch, () => 2000);
     return { dispatch, coverage, held: holdUnjournaledNodeDispatch(dispatch, coverage) };
   };
-  return { ledger, root, dbPath, files, input, plan, current, transport, receipts, jobs, requests, advance, wrap, prepared, submit, observe, chain, record,
+  return { ledger, root, dbPath, files, input, plan, current, transport, receipts, jobs, requests, advance, wrap, prepared, submit, observe, hold, chain, record,
     loseAck: () => { loseAck = true; } };
 }
 
@@ -523,6 +528,28 @@ describe("stopped orders keep their native receipts observed", () => {
     expect(env.ledger.get(KEY)).toMatchObject({ state: "needs_manual" });
     expect(JSON.parse(env.ledger.get(KEY)!.uploadJournal!).nodeReceipts
       .every((row: { partReceipt?: PartReceipt }) => row.partReceipt?.stage === "submitted" && row.partReceipt.observation.state === "observed")).toBe(true);
+    const procStatus = env.transport.procStatus!;
+    let settledPolls = 0;
+    env.transport.procStatus = async (ids) => { settledPolls += 1; return procStatus(ids); };
+    await poller.poll();
+    expect(settledPolls).toBe(0);
+  });
+
+  it("does not poll a stopped plan whose parts hold observation permanently", async () => {
+    const env = fixture(2, POLICY);
+    await env.advance();
+    env.ledger.setState(KEY, "needs_manual", { error: "用户停止" });
+    const held = env.chain("accepted").map(part => env.hold(part));
+    env.record(held, "reconciling");
+    expect(JSON.parse(env.ledger.get(KEY)!.uploadJournal!).nodeReceipts
+      .every((row: { partReceipt?: PartReceipt }) => row.partReceipt?.observation.state === "held")).toBe(true);
+    const procStatus = env.transport.procStatus!;
+    let settledPolls = 0;
+    env.transport.procStatus = async (ids) => { settledPolls += 1; return procStatus(ids); };
+    const poller = createUploadQueuePoller({ ledger: env.ledger, transports: () => new Map([[env.plan.nodeId, env.transport]]), unreachableAlertMs: 1000 });
+    await poller.poll();
+    expect(settledPolls).toBe(0);
+    expect(env.ledger.get(KEY)).toMatchObject({ state: "needs_manual" });
   });
 
   it("does not poll a stopped plan that has not enrolled its parts (it could still enqueue)", async () => {

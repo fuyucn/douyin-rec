@@ -143,6 +143,15 @@ export class ProcRunner {
   private readonly inflight = new Map<string, Inflight>();
   private readonly partObservers = new Map<string, { job: ProcJobRecord; ac: AbortController; active: boolean; startedAt: number; consumedAtStart: number }>();
   private readonly partHoldAlerted = new Set<string>();
+  /**
+   * Bounded, process-local retry delay for observation attempts that failed **before** a GET
+   * reservation existed (source digest / credential resolution / transport setup). Without it the
+   * same due row is selected every reconcile tick and can starve every other part. Lost on runner
+   * restart by design; the persisted receipt still carries attempts and active-time accounting.
+   */
+  private readonly observationBackoff = new Map<string, { notBefore: number; failures: number }>();
+  /** Retry state for an interrupted-observation repair whose first write failed after a restart. */
+  private observationRecovery: { notBefore: number; failures: number } | null = null;
   private readonly diskAlerted = new Set<string>();
   /**
    * Continuous-failure tracking for the generic retry policy. **In-memory only:** the
@@ -425,8 +434,11 @@ export class ProcRunner {
       if (!r.acquired) continue;
       this.held.add(p.kind);
       if (p.kind === PART_KINDS.upload) {
-        try { this.o.store.resumePartObservations(this.o.owner); }
-        catch (error) { this.log("Qualified observation recovery held: " + String(error)); }
+        try { this.o.store.resumePartObservations(this.o.owner); this.observationRecovery = null; }
+        catch (error) {
+          this.log(`upload: qualified observation recovery held: ${String(error)}`);
+          this.deferObservationRecovery();
+        }
       }
       this.log(`${p.kind}: 取得租约${r.takeover ? "(接管)" : ""}`);
       // recover 完成后立刻再跑一轮认领(rerun 的行才能马上被接走,不必等下一个 tickMs)。catch 必须在链尾。
@@ -447,6 +459,7 @@ export class ProcRunner {
   }
 
   private reconcileTick(): void {
+    this.maybeResumePartObservations();
     try { this.tickPartObservations(); }
     catch (error) { this.log("Qualified observation scan held: " + String(error)); }
     const shadowMode = this.o.reconcileShadowMode !== false;
@@ -522,7 +535,29 @@ export class ProcRunner {
     if (this.partHoldAlerted.has(key)) return;
     if (receipt.policy === null) this.log(jobId + ": " + receipt.observation.reason);
     else if (!this.alertSafely(row, receipt.observation.reason)) return;
+    // Held receipts are permanent and exempt from GC; keep the in-process alert dedupe bounded
+    // rather than growing one key per held part for the life of the process.
+    if (this.partHoldAlerted.size >= 4096) this.partHoldAlerted.clear();
     this.partHoldAlerted.add(key);
+  }
+
+  /** Persist a repair retry after a transient failure while this runner still owns the upload lease. */
+  private deferObservationRecovery(): void {
+    const failures = (this.observationRecovery?.failures ?? 0) + 1;
+    const delay = Math.min(10 * 60_000, 30_000 * 2 ** Math.min(failures - 1, 5));
+    this.observationRecovery = { notBefore: this.now() + delay, failures };
+  }
+
+  private maybeResumePartObservations(): void {
+    if (this.observationRecovery === null || this.now() < this.observationRecovery.notBefore) return;
+    if (!this.leaseOk(PART_KINDS.upload) || this.partObservers.size > 0) return;
+    try {
+      this.o.store.resumePartObservations(this.o.owner);
+      this.observationRecovery = null;
+    } catch (error) {
+      this.log(`upload: qualified observation recovery retry held: ${String(error)}`);
+      this.deferObservationRecovery();
+    }
   }
 
   private tickPartObservations(): void {
@@ -544,6 +579,8 @@ export class ProcRunner {
       if (receipt.policy === null) continue;
       const row = this.o.store.get(receipt.subject.jobId);
       if (!row || row.partReceipt.kind !== "qualified" || row.partReceipt.receipt.revision !== receipt.revision) continue;
+      const backoff = this.observationBackoff.get(row.jobId);
+      if (backoff && backoff.notBefore > this.now()) continue;
       const ac = new AbortController();
       const observer = { job: row, ac, active: true, startedAt: performance.now(), consumedAtStart: receipt.observation.accounting.consumedActiveMs };
       this.partObservers.set(row.jobId, observer);
@@ -560,10 +597,27 @@ export class ProcRunner {
         const current = this.o.store.get(row.jobId);
         if (!current || current.partReceipt.kind !== "qualified") return;
         const observed = qualifyObservedPart(current.partReceipt.receipt, current.partReceipt.receipt.subject);
-        if (observed) this.o.store.completeObservedAndChain(row.jobId,
-          { owner: this.o.owner, attempts: row.attempts, expectedRevision: observed.revision }, observed);
+        if (observed) {
+          this.observationBackoff.delete(row.jobId);
+          this.o.store.completeObservedAndChain(row.jobId,
+            { owner: this.o.owner, attempts: row.attempts, expectedRevision: observed.revision }, observed);
+        }
       }).catch((error: unknown) => {
-        if (active()) this.log(row.jobId + ": qualified observation held: " + String(error));
+        if (active()) {
+          this.log(row.jobId + ": qualified observation held: " + String(error));
+          // A failure before the GET reservation leaves the receipt due at the same nextAt. Back it off
+          // locally so one permanently failing digest/credential cannot monopolize the observer slot.
+          try {
+            const current = this.o.store.get(row.jobId);
+            const receipt = current?.partReceipt.kind === "qualified" ? current.partReceipt.receipt : null;
+            if (receipt?.stage === "submitted" && receipt.observation.state === "pending"
+              && receipt.observation.accounting.activeDeadlineAt === null) {
+              const failures = (this.observationBackoff.get(row.jobId)?.failures ?? 0) + 1;
+              const delay = Math.min(15 * 60_000, 30_000 * 2 ** Math.min(failures - 1, 5));
+              this.observationBackoff.set(row.jobId, { notBefore: this.now() + delay, failures });
+            }
+          } catch (checkpointError) { this.log(row.jobId + ": observation backoff not saved: " + String(checkpointError)); }
+        }
       }).finally(() => {
         clearTimeout(timer);
         if (this.partObservers.get(row.jobId) === observer) this.finishPartObserver(row.jobId);

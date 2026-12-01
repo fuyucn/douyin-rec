@@ -7,7 +7,7 @@ import {
 } from "@drec/core";
 import { ProcRunner, type ProcQueueStore } from "@drec/proc-queue";
 import { fakeProcessor, gate, makeEnv, type Env } from "./helpers.js";
-import { archive, enroll, receiptOf, submit } from "./part-receipt-fixture.js";
+import { archive, checkpoint, enroll, receiptOf, submit } from "./part-receipt-fixture.js";
 
 let env: Env;
 const runners: ProcRunner[] = [];
@@ -219,5 +219,67 @@ describe("qualified part runner ownership", () => {
     });
     expect(store.leaseValid(PART_KINDS.upload, "A")).toBe(true);
     expect(() => captured!.current()).toThrow(/lifecycle/);
+  });
+});
+
+describe("observation stability bounds", () => {
+  it("backs off a pre-reservation observation failure and does not starve the next part", async () => {
+    const store = env.open();
+    const policy = { maxAttempts: 5, maxActiveMs: 60_000, delaysMs: [0] };
+    const first = enroll(env, store, 1, { policy }), second = enroll(env, store, 2, { policy });
+    const observe = vi.fn(async () => { throw new Error("source digest failed before reservation"); });
+    registerProcessor(processor({ observePart: observe }));
+    const active = runner(store);
+    await vi.waitFor(() => {
+      active.tick();
+      expect(observe).toHaveBeenCalledTimes(1);
+    });
+    active.tick();
+    await vi.waitFor(() => { expect(observe).toHaveBeenCalledTimes(2); });
+    active.tick();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(observe).toHaveBeenCalledTimes(2);
+    env.clock.t += 31_000;
+    active.heartbeat();
+    active.tick();
+    await new Promise(resolve => setTimeout(resolve, 100));
+    await vi.waitFor(() => { expect(observe).toHaveBeenCalledTimes(3); });
+    expect(store.get(first.jobId)?.state).toBe("reconciling");
+    expect(store.get(second.jobId)?.state).toBe("reconciling");
+    expect(receiptOf(store, first.jobId)).toMatchObject({ observation: { state: "pending", accounting: { activeDeadlineAt: null } } });
+  });
+
+  it("retries an interrupted-observation repair after a transient write failure without another lease", async () => {
+    const store = env.open(), first = enroll(env, store, 1);
+    store.acquireLease(PART_KINDS.upload, "old", { pid: process.pid });
+    store.claim({ kinds: [PART_KINDS.upload], owner: "old" });
+    submit(store, first.jobId, "old", env.now());
+    expect(store.settleOrphan(first.jobId, "old", "rerun", { allowSelf: true })).toBe(true);
+    expect(store.get(first.jobId)?.state).toBe("reconciling");
+    const row = store.get(first.jobId)!;
+    const reserved = checkpoint(store, first.jobId, "old", { kind: "reserve-observation-request", now: env.now() });
+    expect(reserved.stage).toBe("submitted");
+    expect(receiptOf(store, first.jobId)).toMatchObject({ observation: { accounting: { activeDeadlineAt: expect.any(Number) } } });
+    expect(row.attempts).toBeGreaterThan(0);
+    store.releaseLease(PART_KINDS.upload, "old");
+
+    const real = store.resumePartObservations.bind(store);
+    let repairs = 0;
+    vi.spyOn(store, "resumePartObservations").mockImplementation((owner: string) => {
+      repairs += 1;
+      if (repairs === 1) throw new Error("temporary disk-full during recovery");
+      real(owner);
+    });
+    registerProcessor(processor({ observePart: vi.fn(async () => ({ outputs: [] })) }));
+    const active = runner(store, "new");
+    expect(repairs).toBe(1);
+    expect(receiptOf(store, first.jobId)).toMatchObject({ observation: { accounting: { activeDeadlineAt: expect.any(Number) } } });
+    active.tick();
+    expect(repairs).toBe(1);
+    env.clock.t += 31_000;
+    active.heartbeat();
+    active.tick();
+    expect(repairs).toBe(2);
+    expect(receiptOf(store, first.jobId)).toMatchObject({ observation: { accounting: { activeDeadlineAt: null } } });
   });
 });

@@ -26,6 +26,38 @@ export interface UploadPollerOpts {
 
 interface NodeHealth { since: number; alerted: boolean }
 
+const TERMINAL_RECEIPT_STATES = new Set(["done", "failed", "uncertain", "cancelled", "skipped"]);
+
+/** A held observation is permanent until a human intervenes: no automatic poll can advance it. */
+function receiptQuiescent(state: string, partReceipt: unknown): boolean {
+  if (TERMINAL_RECEIPT_STATES.has(state)) return true;
+  if (state !== "reconciling" || !partReceipt || typeof partReceipt !== "object" || Array.isArray(partReceipt)) return false;
+  const receipt = partReceipt as { stage?: unknown; policy?: unknown; observation?: unknown };
+  if (receipt.stage !== "submitted") return false;
+  if (receipt.policy === null) return true;
+  const observation = receipt.observation;
+  return !!observation && typeof observation === "object" && !Array.isArray(observation)
+    && (observation as { state?: unknown }).state === "held";
+}
+
+/** True once the journal already holds a terminal (or permanently held) fact for every planned part. */
+export function journalSettled(raw: string | null | undefined, ids: readonly string[]): boolean {
+  if (!raw || ids.length === 0) return false;
+  try {
+    const journal = JSON.parse(raw) as { nodeReceipts?: Array<{ jobId?: unknown; state?: unknown; partReceipt?: unknown }> };
+    if (!Array.isArray(journal.nodeReceipts) || journal.nodeReceipts.length !== ids.length) return false;
+    const receipts = new Map<string, { state: string; partReceipt: unknown }>();
+    for (const row of journal.nodeReceipts) {
+      if (typeof row.jobId !== "string" || typeof row.state !== "string") return false;
+      receipts.set(row.jobId, { state: row.state, partReceipt: row.partReceipt });
+    }
+    return ids.every((id) => {
+      const receipt = receipts.get(id);
+      return receipt !== undefined && receiptQuiescent(receipt.state, receipt.partReceipt);
+    });
+  } catch { return false; }
+}
+
 function parsePlan(json: string): UploadPlan | null {
   try {
     const p = JSON.parse(json) as UploadPlan;
@@ -83,10 +115,15 @@ export function createUploadQueuePoller(o: UploadPollerOpts): { poll(): Promise<
         // (it cannot enqueue anything new), so its receipts still reach the journal while the ledger
         // state stays needs_manual. `attempted` alone is set before enqueue; subjects may still be empty
         // when a stop lands between the acknowledgement and their persistence, so require complete subjects.
-        if (row.state === "needs_manual" && !(
-          plan.partProof !== undefined && plan.enrollment?.attempted === true
-          && (plan.uploadJobIds?.length ?? 0) > 0 && plan.enrollment.subjects.length === plan.uploadJobIds!.length
-        )) continue;
+        if (row.state === "needs_manual") {
+          if (!(
+            plan.partProof !== undefined && plan.enrollment?.attempted === true
+            && (plan.uploadJobIds?.length ?? 0) > 0 && plan.enrollment.subjects.length === plan.uploadJobIds!.length
+          )) continue;
+          // Once every planned part has a terminal journal fact there is nothing left to observe. Skipping
+          // here keeps a long-lived stopped order from polling the node forever.
+          if (journalSettled(o.ledger.get(row.streamKey)?.uploadJournal, plan.uploadJobIds!)) continue;
+        }
         try { await step(row.streamKey, plan); }
         catch (e) { o.log?.(`[upload-queue] ${row.streamKey}: ${(e as Error).message}`); }
       }

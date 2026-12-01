@@ -894,7 +894,10 @@ export class ProcQueueStore {
 
   listDuePartObservations(now: number): readonly SubmittedPartReceipt[] {
     if (!this.hasPartReceipt) return [];
-    return (this.db.prepare("SELECT * FROM proc_jobs WHERE kind=? AND state='reconciling' AND partReceipt IS NOT NULL ORDER BY updatedAt, jobId")
+    // Permanently held receipts are retained authority but never due again; excluding them in SQL keeps
+    // long-lived nodes from decoding every historical hold on each reconcile tick.
+    return (this.db.prepare("SELECT * FROM proc_jobs WHERE kind=? AND state='reconciling' AND partReceipt IS NOT NULL"
+      + " AND (json_valid(partReceipt)=0 OR json_extract(partReceipt,'$.receipt.observation.state') IS NOT 'held') ORDER BY updatedAt, jobId")
       .all(PART_KINDS.upload) as Row[]).map(toRecord).flatMap(row => {
       if (row.partReceipt.kind !== "qualified" || row.partReceipt.receipt.stage !== "submitted") return [];
       const receipt = row.partReceipt.receipt;
@@ -905,7 +908,8 @@ export class ProcQueueStore {
 
   listObservedPartSettlements(): readonly ObservedPartReceipt[] {
     if (!this.hasPartReceipt) return [];
-    return (this.db.prepare("SELECT * FROM proc_jobs WHERE kind=? AND state='reconciling' AND partReceipt IS NOT NULL ORDER BY updatedAt, jobId")
+    return (this.db.prepare("SELECT * FROM proc_jobs WHERE kind=? AND state='reconciling' AND partReceipt IS NOT NULL"
+      + " AND (json_valid(partReceipt)=0 OR json_extract(partReceipt,'$.receipt.observation.state') IS NOT 'held') ORDER BY updatedAt, jobId")
       .all(PART_KINDS.upload) as Row[]).map(toRecord).flatMap(row => {
       if (row.partReceipt.kind !== "qualified") return [];
       const proof = qualifyObservedPart(row.partReceipt.receipt, row.partReceipt.receipt.subject);
