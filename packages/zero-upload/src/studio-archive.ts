@@ -42,15 +42,19 @@ function archiveFromViewData(data: unknown): StudioArchive | null {
     videos?: Array<Record<string, unknown>>;
   } | null;
   const a = root?.archive;
-  if (!a) return null;
+  if (!a || !Array.isArray(root?.videos)) return null;
   const aid = Number(a.aid);
   const title = String(a.title ?? "").trim();
   const tid = Number(a.tid);
   if (!(aid > 0) || !title || !(tid > 0)) return null;
   const videos: StudioVideo[] = [];
-  for (const v of root.videos ?? []) {
-    const filename = String(v.filename ?? "").trim();
-    if (!filename) continue;
+  const nativeKeys = new Set<string>();
+  for (const v of root.videos) {
+    if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+    const filename = v.filename;
+    if (typeof filename !== "string" || !filename || filename !== filename.trim()
+      || nativeKeys.has(filename)) return null;
+    nativeKeys.add(filename);
     const cid = Number(v.cid);
     videos.push({
       ...(cid > 0 ? { cid } : {}),
