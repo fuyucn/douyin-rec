@@ -1,71 +1,131 @@
-# S3 收口清理(#60/#61)。真 ffmpeg 分段 + session.json + xml,走收播对账 → 烧录 → 假 biliup 上传 → 清理。
-# Contract #327: cleanup requires both CLI confirmation and a matching observed part count.
-# Internal mode reads the fake archive through the dev-only view; unknown/mismatch keeps sources.
-# 口径(xmlKeepRule,orchestrator/src/pipeline.ts):stageAfterDone=true → stage 视频类清零、stage 的 .xml/.ass 可删、
-# 节点源 .xml 必须保留;sourceAfterDone=true 时节点源视频(.ts)删。.xml 永不两处同时删光。
+# S3 verifies the unresolved-observation safety path, not successful upload cleanup.
+# The fake CLI confirms acceptance/counts, never qualified source-bound observation.
+s3_source_manifest() {
+  nx "$1" sh -c 'cd "/output-data/recordings/$1" && find . -type f -exec sha256sum {} + | sort' _ "$2"
+}
 
-# s3_case <label> <roomSlug> <anchor> <sourceAfterDone true|false>
+s3_inventory_stamp() {
+  ledger "SELECT CASE WHEN COUNT(*)=2 THEN MAX(lastSeenAt) ELSE 0 END stamp FROM room_sessions WHERE platform='douyin' AND roomSlug='$1' AND sessionBase='$2' AND workerId IN ('node-1','node-2')" | jq -er '.[0].stamp'
+}
+
+s3_inventory_advanced() {
+  local stamp
+  stamp=$(ledger "SELECT CASE WHEN COUNT(*)=2 THEN MIN(lastSeenAt) ELSE 0 END stamp FROM room_sessions WHERE platform='douyin' AND roomSlug='$1' AND sessionBase='$2' AND workerId IN ('node-1','node-2')" | jq -er '.[0].stamp')
+  [[ $stamp =~ ^[0-9]+$ && $stamp -gt $3 ]]
+}
+
 s3_case() {
   local label=$1 room=$2 anchor=$3 srcdone=$4
   local END; END=$(( $(date +%s) - 3600 ))
-  sc_info "[$label] cleanup: sourceAfterDone=$srcdone stageAfterDone=true;burnDanmu=true(产出真 .ass)"
-  # 档案在 dev 数据根里累积(重跑同一 anchor 不清),以本次开始前的行数为基线只数增量。
-  local arch="/output-data/config/biliup/fake-archive.jsonl"
-  local base_up base_ap
-  base_up=$(cx sh -c "grep '$anchor' $arch 2>/dev/null | grep -c '\"op\":\"upload\"'" | tr -d ' '); base_ap=$(cx sh -c "grep '$anchor' $arch 2>/dev/null | grep -c '\"op\":\"append\"'" | tr -d ' ')
-  seed 1 "$anchor" "$room" "$END" 2 10; seed 2 "$anchor" "$room" "$END" 2 10
-  local t; t=$(mk_task "$room" "$anchor")
-  mk_rule "$t" '["node-1","node-2"]' \
+  local arch=/output-data/config/biliup/fake-archive.jsonl
+  local base_up base_ap source1 source2
+  base_up=$(cx sh -c "grep '$anchor' $arch 2>/dev/null | grep -c '\"op\":\"upload\"'" | tr -d ' ')
+  base_ap=$(cx sh -c "grep '$anchor' $arch 2>/dev/null | grep -c '\"op\":\"append\"'" | tr -d ' ')
+  seed 1 "$anchor" "$room" "$END" 2 10
+  seed 2 "$anchor" "$room" "$END" 2 10
+  source1=$(s3_source_manifest 1 "$anchor"); source2=$(s3_source_manifest 2 "$anchor")
+  expect_eq "$label/files" "node-1 baseline includes both sources and sidecars" "$(printf '%s\n' "$source1" | wc -l | tr -d ' ')" 4
+  expect_eq "$label/files" "node-2 baseline includes both sources and sidecars" "$(printf '%s\n' "$source2" | wc -l | tr -d ' ')" 4
+  local task; task=$(mk_task "$room" "$anchor")
+  mk_rule "$task" '["node-1","node-2"]' \
     "{\"upload\":{\"mode\":\"upload\",\"private\":true},\"steps\":{\"burnDanmu\":true,\"burnLivechat\":false},\"cleanup\":{\"sourceAfterDone\":$srcdone,\"stageAfterDone\":true}}" >/dev/null
   api POST /api/hub/apply >/dev/null
-  fin() { [[ $(job_state "$room") == done ]]; }
-  wait_for 360 fin && sc_pass "$label/台账: job done" || { sc_fail "$label/台账: 360s 内未 done(state='$(job_state "$room")')"; ledger "SELECT node,state,error FROM sync_node_states WHERE streamKey LIKE 'douyin:$room:%'" | sed 's/^/       » /'; return; }
-  ledger "SELECT streamKey,state,winnerWorker,bv FROM sync_jobs WHERE streamKey LIKE 'douyin:$room:%'" | jq -c '.[]' | sed 's/^/       » 台账 /'
-  expect_eq "$label/台账" "该场仅 1 个 job" "$(job_count "$room")" 1
-  local bv; bv=$(ledger "SELECT bv FROM sync_jobs WHERE streamKey LIKE 'douyin:$room:%'" | jq -r '.[0].bv // empty')
-  if [[ $bv =~ ^BV[0-9A-Za-z]{10}$ ]]; then sc_pass "$label/台账: bv 形如 BV 号(假 biliup)"; else sc_fail "$label/台账: bv 非 BV 号('$bv')"; fi
-  expect_eq "$label/台账" "node_states 无 failed" "$(ledger "SELECT COUNT(*) n FROM sync_node_states WHERE streamKey LIKE 'douyin:$room:%' AND state='failed'" | jq -r '.[0].n')" 0
-  sleep 40   # 再过 2 轮对账,验证不会重复建稿
-  expect_eq "$label/台账" "再过 2 轮对账仍仅 1 个 job" "$(job_count "$room")" 1
-  # 文件路
-  local sd="/output-data/stage/douyin_${room}_*"
-  local run_log="/output-data/logs/hub/douyin_${room}/douyin_${room}_*.log"
-  # The blocking readback gate must complete before these cleanup assertions can pass.
-  expect_eq "$label/files" "stage videos removed after matching readback" "$(cx sh -c "ls $sd/*.ts $sd/*.mp4 $sd/*.flv 2>/dev/null | wc -l" | tr -d ' ')" 0
-  expect_eq "$label/ledger" "readback gate completed without an error" "$(ledger "SELECT COUNT(*) n FROM sync_node_states WHERE streamKey LIKE 'douyin:$room:%' AND node='clean_verify' AND state='done' AND error IS NULL" | jq -r '.[0].n')" 1
-  expect_true "$label/files" "run log records matching readback before cleanup" cx sh -c "grep -q '删源前回读通过' $run_log"
-  expect_eq "$label/文件" "stage 的 .xml/.ass 已删(stageAfterDone=true,节点源保留 xml)" "$(cx sh -c "ls $sd/*.xml $sd/*.ass 2>/dev/null | wc -l" | tr -d ' ')" 0
-  expect_true "$label/files" "run log survives outside the cleaned stage" cx sh -c "ls $run_log"
-  local n
-  for n in 1 2; do
-    expect_eq "$label/文件" "node-$n 源 .xml 保留(不得删最后一份)" "$(nx $n sh -c "ls /output-data/recordings/$anchor/*.xml | wc -l" | tr -d ' ')" 1
-    expect_eq "$label/文件" "node-$n 会话 session.json 保留" "$(nx $n sh -c "ls /output-data/recordings/$anchor/*.session.json | wc -l" | tr -d ' ')" 1
-  done
-  # 两个节点都断言(此前只断言 node-1,node-2 漏检)。
-  for n in 1 2; do
-    if [[ $srcdone == true ]]; then
-      expect_eq "$label/文件" "node-$n 源视频 .ts 已按 sourceAfterDone 清理(上传已确认)" "$(nx $n sh -c "ls /output-data/recordings/$anchor/*.ts 2>/dev/null | wc -l" | tr -d ' ')" 0
+  expect_eq "$label/API" "apply accepted" "$API_CODE" 202
+  fin() { [[ $(job_state "$room") == needs_manual ]]; }
+  # Retained fixture state must still obey the real persisted rate window.
+  local rate_window hold_timeout
+  rate_window=$(cx node -e 'console.log(require("/output-data/config/hub.config.json").resources?.uploadRateWindowMs ?? 600000)')
+  hold_timeout=$(( (rate_window + 999) / 1000 + 360 ))
+  if ! wait_for "$hold_timeout" fin; then
+    sc_fail "$label: expected observation hold, got '$(job_state "$room")'"
+    ledger "SELECT node,state,error FROM sync_node_states WHERE streamKey LIKE 'douyin:$room:%'"
+    return
+  fi
+  expect_eq "$label/ledger" "one job held for observation" "$(job_count "$room")" 1
+  local job journal
+  job=$(ledger "SELECT state,error,uploadJournal FROM sync_jobs WHERE streamKey LIKE 'douyin:$room:%'" | jq '.[0]')
+  journal=$(printf '%s' "$job" | jq '.uploadJournal|fromjson')
+  expect_eq "$label/ledger" "only the create and append intents exist" "$(printf '%s' "$journal" | jq '.entries|length')" 2
+  expect_eq "$label/ledger" "both receipts identify the same target archive" \
+    "$(printf '%s' "$journal" | jq '.entries[0].ref == .entries[1].ref and .entries[0].ref.targetId == .identity.targetId')" true
+  expect_eq "$label/ledger" "precise ambiguous append reason" \
+    "$(printf '%s' "$journal" | jq -r '.failure.message')" \
+    '[append-ambiguous] accepted submission: qualified observation is still required; evidence remains unresolved'
+  expect_eq "$label/ledger" "failure remains ambiguous" "$(printf '%s' "$journal" | jq -r '.failure.ambiguous')" true
+  expect_eq "$label/ledger" "merge, burn and initial upload completed" \
+    "$(ledger "SELECT node FROM sync_node_states WHERE streamKey LIKE 'douyin:$room:%' AND node IN ('merge','burn_danmu','upload_plain') AND state='done' ORDER BY node" | jq -r 'map(.node)|join(",")')" burn_danmu,merge,upload_plain
+  expect_eq "$label/ledger" "append is held rather than confirmed" \
+    "$(ledger "SELECT state FROM sync_node_states WHERE streamKey LIKE 'douyin:$room:%' AND node='append_danmu'" | jq -r '.[0].state')" failed
+  expect_eq "$label/ledger" "no cleanup authority completed" \
+    "$(ledger "SELECT COUNT(*) n FROM sync_node_states WHERE streamKey LIKE 'douyin:$room:%' AND node LIKE 'clean_%' AND state='done'" | jq -r '.[0].n')" 0
+  expect_eq "$label/ledger" "accepted append intent retains the created reference" \
+    "$(printf '%s' "$journal" | jq '[.entries[]|select(.kind=="append" and .group=="append_danmu" and .state=="intent" and .proof=="accepted" and .ref.id!=null)]|length')" 1
+  expect_eq "$label/ledger" "initial submission remains recorded without fabricated observation" \
+    "$(printf '%s' "$journal" | jq '[.entries[]|select(.kind=="create" and .state=="submitted" and .proof=="created")]|length')" 1
+  expect_eq "$label/ledger" "no journal entry claims observed completion" \
+    "$(printf '%s' "$journal" | jq '[.entries[]|select(.proof=="observed" or (.state!="intent" and .state!="submitted"))]|length')" 0
+
+  # Each reconcile call collects twice. Three later refreshes span at least two calls.
+  local session stamp refresh refresh_timeout
+  session=$(printf '%s\n' "$source1" | awk '$2 ~ /\.session\.json$/ { sub(/^\.\//,"",$2); sub(/\.session\.json$/,"",$2); print $2 }')
+  stamp=$(s3_inventory_stamp "$room" "$session")
+  expect_true "$label/ledger" "inventory baseline exists for both selected nodes" test "${stamp:-0}" -gt 0
+  refresh_timeout=$(( ( $(recon_ms) * 3 + 999 ) / 1000 + 60 ))
+  for refresh in 1 2 3; do
+    if wait_for "$refresh_timeout" s3_inventory_advanced "$room" "$session" "${stamp:-0}"; then
+      stamp=$(s3_inventory_stamp "$room" "$session")
+      sc_pass "$label/ledger: selected-node inventory refresh $refresh observed"
     else
-      expect_eq "$label/文件" "node-$n 源视频 .ts 保留(sourceAfterDone=false)" "$(nx $n sh -c "ls /output-data/recordings/$anchor/*.ts | wc -l" | tr -d ' ')" 2
+      sc_fail "$label/ledger: selected-node inventory refresh $refresh missing"
+      break
     fi
   done
-  # 假 biliup 档案:1 次 upload(P1=plain)+ 1 次 append(P2=danmu),全部关水印 + 仅自己可见
-  expect_eq "$label/文件" "档案 upload 次数(无重复建稿)" "$(( $(cx sh -c "grep '$anchor' $arch | grep -c '\"op\":\"upload\"'" | tr -d ' ') - ${base_up:-0} ))" 1
-  expect_eq "$label/文件" "档案 append 次数(danmu 分P)" "$(( $(cx sh -c "grep '$anchor' $arch | grep -c '\"op\":\"append\"'" | tr -d ' ') - ${base_ap:-0} ))" 1
-  expect_eq "$label/文件" "档案每行 watermarkOff 且 onlySelf" "$(cx sh -c "grep '$anchor' $arch | grep -vc '\"watermarkOff\":true,\"onlySelf\":true'" | tr -d ' ')" 0
-  # API 路
+  expect_eq "$label/ledger" "reconciliation does not create another job" "$(job_count "$room")" 1
+  expect_eq "$label/ledger" "reconciliation preserves manual state" "$(job_state "$room")" needs_manual
+  expect_eq "$label/ledger" "receipt journal is unchanged across reconciliation" \
+    "$(ledger "SELECT uploadJournal FROM sync_jobs WHERE streamKey LIKE 'douyin:$room:%'" | jq -c '.[0].uploadJournal|fromjson')" "$(printf '%s' "$journal" | jq -c .)"
+  expect_eq "$label/ledger" "no destructive cleanup step executed" \
+    "$(ledger "SELECT COUNT(*) n FROM sync_job_steps WHERE streamKey LIKE 'douyin:$room:%' AND step IN ('clean_source','clean_stage_src','clean_stage') AND phase IN ('start','done')" | jq -er '.[0].n')" 0
+  expect_eq "$label/ledger" "no destructive cleanup node was dispatched" \
+    "$(ledger "SELECT COUNT(*) n FROM sync_node_states WHERE streamKey LIKE 'douyin:$room:%' AND node IN ('clean_source','clean_stage_src','clean_stage')" | jq -er '.[0].n')" 0
+  expect_eq "$label/files" "node-1 sources unchanged regardless cleanup flag" "$(s3_source_manifest 1 "$anchor")" "$source1"
+  expect_eq "$label/files" "node-2 sources unchanged regardless cleanup flag" "$(s3_source_manifest 2 "$anchor")" "$source2"
+  local expected_ts
+  expected_ts=$(printf '%s\n' "$source1" | awk '$2 ~ /\.ts$/')
+  expect_eq "$label/files" "staged source baseline has two TS files" "$(printf '%s\n' "$expected_ts" | awk 'NF { count++ } END { print count+0 }')" 2
+  expect_true "$label/files" "staged sources retain original bytes" cx sh -c '
+    set -eu
+    room=$1; expected=$2
+    set -- /output-data/stage/douyin_"${room}"_*
+    [ "$#" -eq 1 ] && [ -d "$1" ]
+    cd "$1"
+    printf "%s\n" "$expected" | sha256sum -c -
+  ' _ "$room" "$expected_ts"
+  local stage="/output-data/stage/douyin_${room}_*"
+  expect_true "$label/files" "merged and burned outputs retained" cx sh -c "test \$(find $stage -name '*.mp4' | wc -l) -ge 2"
+  expect_true "$label/files" "generated subtitles retained" cx sh -c "test \$(find $stage -name '*.ass' | wc -l) -ge 1"
+  expect_true "$label/files" "source XML retained in stage" cx sh -c "test \$(find $stage -name '*.xml' | wc -l) -ge 1"
+  expect_eq "$label/files" "one initial upload, no replay" "$(( $(cx sh -c "grep '$anchor' $arch | grep -c '\"op\":\"upload\"'" | tr -d ' ') - ${base_up:-0} ))" 1
+  expect_eq "$label/files" "one accepted append, no replay" "$(( $(cx sh -c "grep '$anchor' $arch | grep -c '\"op\":\"append\"'" | tr -d ' ') - ${base_ap:-0} ))" 1
+  expect_eq "$label/files" "all fake submissions remain private without watermark" "$(cx sh -c "grep '$anchor' $arch | grep -vc '\"watermarkOff\":true,\"onlySelf\":true'" | tr -d ' ')" 0
   api GET "/api/hub/jobs?room=douyin.$room"
-  expect_eq "$label/API" "/api/hub/jobs 该场 state" "$(printf '%s' "$API_BODY" | jq -r '.jobs[0].state')" done
+  expect_eq "$label/API" "jobs endpoint HTTP" "$API_CODE" 200
+  expect_eq "$label/API" "job accurately reports manual state" "$(printf '%s' "$API_BODY" | jq -r '.jobs[0].state')" needs_manual
   api GET /api/hub/queue
-  expect_eq "$label/API" "/api/hub/queue 无在途该场" "$(printf '%s' "$API_BODY" | jq --arg r ":$room:" '[.active[]|select(.streamKey|contains($r))]|length')" 0
+  expect_eq "$label/API" "queue endpoint HTTP" "$API_CODE" 200
+  expect_eq "$label/API" "held queue entry explicitly supplies all state fields" \
+    "$(printf '%s' "$API_BODY" | jq --arg r ":$room:" '[.active[]|select(.streamKey|contains($r))] | length==1 and all(.[]; has("state") and has("phase") and has("resource") and has("currentNode") and has("queuePosition"))')" true
+  expect_eq "$label/API" "held incident remains visible without a running resource claim" \
+    "$(printf '%s' "$API_BODY" | jq --arg r ":$room:" '[.active[]|select(.streamKey|contains($r))]|map({state,phase,resource,currentNode,queuePosition})')" \
+    "$(printf '%s' '[{"state":"needs_manual","phase":"waiting_manual","resource":null,"currentNode":null,"queuePosition":null}]' | jq .)"
 }
 
 scenario_s3() {
-  sc_begin S3 "收口清理:stageAfterDone=true;sourceAfterDone=false / true 两种"
+  sc_begin S3 "Ambiguous append: retain sources and receipts, never replay or clean"
   sc_require_fast_reconcile
-  local R1=900010021 A1=sc-s3-keep R2=900010022 A2=sc-s3-del  # issue-guard: allow(dev 测试夹具:本机回环地址/假房间号)
+  local R1=900010021 A1=sc-s3-keep R2=900010022 A2=sc-s3-del
   sc_cleanup_room $R1 $A1; sc_cleanup_room $R2 $A2
   s3_case keep $R1 $A1 false
-  s3_case del  $R2 $A2 true
-  [[ ${SC_KEEP:-0} == 1 ]] || { sc_cleanup_room $R1 $A1; sc_cleanup_room $R2 $A2; }
+  s3_case del $R2 $A2 true
+  # Keep held evidence for inspection; the next run clears only these synthetic rooms.
 }
