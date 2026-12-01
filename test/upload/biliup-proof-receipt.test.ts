@@ -162,7 +162,9 @@ describe("synthetic target factory receipt boundaries", () => {
   it.each([false, true])("models only a void synthetic callback as observed: deferred=%s", async (deferred) => {
     const append = vi.fn(async () => {});
     await expect(appendArchiveReceipt(fakeUploadTarget({ appendGroup: append }),
-      { ...OPTIONS, public: false, deferVerificationUntilCleanup: deferred })).resolves.toEqual({ proof: "observed" });
+      { ...OPTIONS, public: false, deferVerificationUntilCleanup: deferred })).resolves.toEqual({
+      proof: "observed", observation: { nativePartKey: `fake-append:${ARCHIVE}:fixture.mp4`, filePath: "fixture.mp4" },
+    });
     expect(append).toHaveBeenCalledTimes(1);
   });
 

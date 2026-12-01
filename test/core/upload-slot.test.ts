@@ -1,12 +1,12 @@
 // plan 038 PR4: node-wide upload slot shared by rolling and queue uploads.
 import { describe, it, expect } from "vitest";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openUploadSlot } from "@drec/core";
 import { openUploadSlotStore } from "../../packages/core/src/upload-slot.js";
 
-const dbPath = (): string => join(mkdtempSync(join(tmpdir(), "slot-")), "proc-queue.db");
+const dbPath = (): string => join(mkdtempSync(join(tmpdir(), "slot-")), "drec.db");
 const alive = (startedAt: string) => () => ({ pid: process.pid, startedAt, cmdline: "x" });
 
 describe("upload slot", () => {
@@ -94,12 +94,16 @@ describe("upload slot", () => {
     store.close(); slot.close();
   });
 
-  it("no store means no coordination: acquire always succeeds and release is a no-op", async () => {
-    const slot = openUploadSlot("/nonexistent-dir/x/y/proc-queue.db", { log: () => {} });
-    expect(await slot.acquire("queue", 10)).toBe(true);
-    expect(slot.index).toBeNull();
-    slot.release();
-    slot.close();
+  it("does not silently bypass a failed legacy-path database migration", () => {
+    const parent = dbPath();
+    writeFileSync(parent, "not a directory");
+    expect(() => openUploadSlot(join(parent, "proc-queue.db"), { log: () => {} })).toThrow();
+  });
+
+  it("does not silently bypass a failed canonical database migration", () => {
+    const parent = dbPath();
+    writeFileSync(parent, "not a directory");
+    expect(() => openUploadSlot(join(parent, "drec.db"), { log: () => {} })).toThrow();
   });
 
   it("serialises concurrent attempts inside one process to at most `concurrency`", async () => {

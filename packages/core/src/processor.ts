@@ -539,6 +539,8 @@ export interface EnqueueResponse {
 export interface ProcessReceipt {
   jobId: string;
   state: JobState;
+  /** Node-local durable state timestamp; lets masters discard out-of-order status snapshots. */
+  stateUpdatedAt?: number;
   error?: string;
   /** Persisted BV once known (biliup create/append). */
   bv?: string;
@@ -556,6 +558,8 @@ export interface ProcessReceipt {
   heartbeatAt?: number | null;
   /** Latest byte progress reported by the processor. */
   progress?: UploadProgress | null;
+  /** Opaque target checkpoint written by the node-side processor. */
+  targetState?: UploadTargetState | null;
 }
 
 const isRecord = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);

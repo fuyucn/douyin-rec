@@ -9,6 +9,7 @@ import { tryQueueUpload, queueUploadInput } from "../../packages/orchestrator/sr
 import { tryNodeSideUpload, type NodeSideUploadArgs } from "../../packages/orchestrator/src/node-side-upload.js";
 import { DEFAULT_NODE_UPLOAD, type NodeUploadConfig } from "../../packages/orchestrator/src/node-upload-config.js";
 import type { PipelineCfg } from "../../packages/orchestrator/src/pipeline.js";
+import type { Transport } from "../../packages/orchestrator/src/transport.js";
 import { UPLOAD_FINALIZATION_HOLD } from "../../packages/orchestrator/src/upload-finalization.js";
 
 const KEY = "douyin:1:2026-10-17";
@@ -32,7 +33,7 @@ function node(caps: string[] = ["upload-prep", "biliup", "biliup-queue"], rollin
         jobs.push(...req.jobs);
         return { v: 1, results: req.jobs.map((j) => ({ jobId: j.jobId, state: "pending" as const })) };
       }),
-      procStatus: async () => [],
+      procStatus: vi.fn<NonNullable<Transport["procStatus"]>>(async () => []),
     },
   };
 }
@@ -79,6 +80,22 @@ describe("tryQueueUpload", () => {
     expect(plan).toMatchObject({ v: 1, nodeId: "n1", orderKey: KEY });
     expect(n.jobs.map((j) => j.kind)).toEqual(["upload-prep"]);
     expect(n.jobs[0]!.inputs).toEqual(["/n/rec/a.ts", "/n/rec/b.ts"]);
+  });
+
+  it("records an already-existing node receipt during the initial advance", async () => {
+    const n = node();
+    n.t.procStatus = vi.fn(async (jobIds: string[]) => [{
+      jobId: jobIds[1]!, state: "done" as const, bv: "BV1INITIAL", leaseAlive: true,
+      targetState: { targetId: "bilibili-biliup", archiveId: "BV1INITIAL" },
+    }]);
+    const a = args(n.t, QUEUE);
+
+    await expect(tryQueueUpload(a, ["biliup-queue"])).resolves.toEqual({ state: "needs_manual" });
+    expect(JSON.parse(a.ledger.get(KEY)!.uploadJournal!)).toMatchObject({
+      nodeReceipts: [{ nodeId: "n1", jobId: expect.any(String), planGeneration: 1, targetId: "bilibili-biliup", archiveId: "BV1INITIAL", proof: "accepted", state: "done" }],
+    });
+    expect(n.t.procStatus).toHaveBeenCalledTimes(1);
+    expect(n.t.enqueue).not.toHaveBeenCalled();
   });
 
   it("the v1 queue log keeps its original byte-for-byte shape", async () => {

@@ -58,7 +58,9 @@ export function mapUploadOutcome(d: UploadDispatch): UploadOutcome {
 function mapReceipt(r: { state: string; bv?: string; error?: string; step?: string }): UploadOutcome {
   switch (r.state) {
     case "done":
-      return r.bv ? { action: "done", bv: r.bv } : manual("biliup finished without reporting a BV; verify on the creator center");
+      return manual(r.bv
+        ? "Node upload was accepted, but no qualified per-part observation exists; preserve source and history for manual review"
+        : "biliup finished without reporting a BV; verify on the creator center");
     case "pending":
     case "running":
       return r.bv ? { action: "checkpoint", bv: r.bv } : { action: "none" };

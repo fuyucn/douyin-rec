@@ -496,12 +496,12 @@ describe("biliup processor upload slot", () => {
   it("waits for a busy slot instead of failing, and never spawns a second biliup", { timeout: 15_000 }, async () => {
     // A real slot: another holder owns it, we poll until it lets go.
     const dir = mkdtempSync(join(tmpdir(), "slot-"));
-    const other = openUploadSlot(join(dir, "proc-queue.db"), { concurrency: 1, probe: () => null });
+    const other = openUploadSlot(join(dir, "drec.db"), { concurrency: 1, probe: () => null });
     expect(await other.acquire("rolling", 10)).toBe(true);
     let created = 0;
     const run = vi.fn(async (argv: string[]) => { created++; return argv.includes("upload") ? "BV1aaaaaaaaa" : "ok"; }); // issue-guard: allow (fake BV fixture)
     // Real time (1s poll): the other holder lets go shortly after we start waiting.
-    const ours = openUploadSlot(join(dir, "proc-queue.db"), { concurrency: 1, probe: () => null });
+    const ours = openUploadSlot(join(dir, "drec.db"), { concurrency: 1, probe: () => null });
     const release = setTimeout(() => other.release(), 20);
     try {
         const p = makeBiliupProcessor(base({ run, slot: ours, lookup: { run: async () => "[]", trustNo: true } }));

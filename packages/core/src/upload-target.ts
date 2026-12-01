@@ -137,6 +137,8 @@ export interface CreateArchiveResult {
   proof: CreateArchiveProof;
   /** proof 为 unknown 时为 null。 */
   ref: ArchiveRef | null;
+  /** Native target member identity tied to the exact submitted source file. */
+  observation?: UploadPartObservation;
 }
 
 export interface AppendPartsInput {
@@ -157,6 +159,17 @@ export type AppendProof = "observed" | "accepted" | "confirmed-not-submitted" | 
 export interface AppendPartsResult {
   proof: AppendProof;
   ref?: ArchiveRef;
+  /** Native target member identity tied to the exact submitted source file. */
+  observation?: UploadPartObservation;
+}
+
+/**
+ * A target-native member key is the only positive evidence that permits source cleanup.
+ * Counts, archive ids, titles and request acceptance are not member identity.
+ */
+export interface UploadPartObservation {
+  nativePartKey: string;
+  filePath: string;
 }
 
 /**

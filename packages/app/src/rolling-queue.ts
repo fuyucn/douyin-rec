@@ -66,7 +66,7 @@ export function rollingQueueModeEnabled(dbPath: string = resolveDbPath()): boole
 }
 
 function openQueue(log?: (m: string) => void): ProcQueueStore | null {
-  try { return new ProcQueueStore(procQueueDbPath(drecRoot())); }
+  try { return new ProcQueueStore(resolveDbPath()); }
   catch (e) { log?.("[rolling-queue] 任务表不可用: " + String((e as Error)?.message ?? e)); return null; }
 }
 

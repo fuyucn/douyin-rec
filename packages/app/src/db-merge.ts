@@ -56,7 +56,7 @@ export function legacyCandidates(controlPath: string): Legacy {
   const base = basename(controlPath).replace(/\.db$/, "");
   return {
     main: join(dir, "douyin-rec.db"),
-    sync: base === "drec-control" ? join(dir, "douyin-rec-sync.db") : join(dir, `${base}-sync.db`),
+    sync: base === "drec-control" || base === "drec" ? join(dir, "douyin-rec-sync.db") : join(dir, `${base}-sync.db`),
     stats: join(dir, "room-stats.db"),
   };
 }

@@ -179,9 +179,9 @@ export function createHubStarter(deps: HubStarterDeps): HubStarter {
         listTasks: () => listNodeTasks(opts.store),
         // 处理任务表通道(T9a):local worker 与远端 `_enqueue` / `_proc-status` 同一执行体(无派发方,仅可被调用)。
         procChannel: {
-          enqueue: (dataRoot, req) => handleEnqueue(dataRoot, req, { capabilities: listProcessors().map((p) => p.kind) }),
-          procStatus: (dataRoot, ids) => handleProcStatus(dataRoot, ids),
-          procCancel: (dataRoot, ids) => handleProcCancel(dataRoot, ids),
+          enqueue: (dataRoot, req) => handleEnqueue(dataRoot, req, { dbPath: opts.dbPath, capabilities: listProcessors().map((p) => p.kind) }),
+          procStatus: (dataRoot, ids) => handleProcStatus(dataRoot, ids, opts.dbPath),
+          procCancel: (dataRoot, ids) => handleProcCancel(dataRoot, ids, opts.dbPath),
         },
         // adopt=false:本机源任务保持用户可编辑(managedBy 不置 hub),只有远端节点的同步任务才锁编辑。
         applyTasks: (input) => applyRemoteTasks(opts.store, input.desired, opts.log, {
@@ -310,7 +310,7 @@ export function createHubStarter(deps: HubStarterDeps): HubStarter {
         new Map(loadWorkers().map((w) => [w.id, getTransport(w)]));
       const transports = buildTransports();     // 初始 Map(pipelineDeps 也用它)
       // 台账与控制库同文件(issue #750):未显式给路径就用同一控制库,不再拼 -sync 后缀。
-      const dbPath = opts.dbPath ?? "drec-control.db";
+      const dbPath = opts.dbPath ?? "drec.db";
       const ledger = new SyncLedger(dbPath);
       // Zero-disk orchestration (issue #331): capability gate, receipt poll and console view live in
       // zero-disk-sync.ts; the starter only assembles the instance and hands its delivery book to the
@@ -428,8 +428,8 @@ export function createHubStarter(deps: HubStarterDeps): HubStarter {
         // 收尾后留存转格式(plans/036 T9b):stage 源段副本派到本机处理任务表(master 数据根,与 `_enqueue` 同一执行体)。
         finalizeFormat: {
           stageProc: {
-            enqueue: (req: EnqueueRequest) => handleEnqueue(drecRoot(), req),
-            procStatus: (ids: string[]) => handleProcStatus(drecRoot(), ids),
+            enqueue: (req: EnqueueRequest) => handleEnqueue(drecRoot(), req, { dbPath: opts.dbPath }),
+            procStatus: (ids: string[]) => handleProcStatus(drecRoot(), ids, opts.dbPath),
           },
         },
         // Run logs are written by the composition root: observability FileLogger, path from core resolveJobLogPath

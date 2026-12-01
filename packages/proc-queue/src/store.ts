@@ -1,7 +1,7 @@
 /**
  * proc-queue/store.ts — 每节点持久任务表 `ProcQueueStore`(plans/036 §2.3)。
  *
- * `<root>/db/proc-queue.db`(`node:sqlite`,WAL + busy_timeout)。**任何进程首开都执行幂等迁移**
+ * `<root>/db/drec.db`(`node:sqlite`,WAL + busy_timeout)。**任何进程首开都执行幂等迁移**
  * (`PRAGMA user_version` + `CREATE TABLE IF NOT EXISTS`,包在 `BEGIN IMMEDIATE` 内)。
  * 多进程同时首开:首次切 WAL 需排他锁,busy_timeout 对它不生效(直接报 `database is locked`),
  * 故 `PRAGMA journal_mode=WAL` 单独带退避重试(`initWal`);test/proc-queue/store-multiproc.test.ts 用真进程钉住。
@@ -12,7 +12,7 @@
  */
 import { DatabaseSync } from "node:sqlite";
 import { existsSync, mkdirSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import {
   assertJobInvariants, canTransition, cancelOutcome, jobIdOf,
   PART_KINDS, type PartCtx,
@@ -21,6 +21,7 @@ import {
 } from "@drec/core";
 import { migrateSchema } from "./schema.js";
 import { ProcLeaseStore } from "./lease.js";
+import { migrateNodeDatabase, nodeDbPath } from "@drec/core";
 
 const WAL_RETRIES = 200;
 
@@ -31,9 +32,9 @@ function sleepSync(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-/** `<dataRoot>/db/proc-queue.db`。路径单点(app/orchestrator/cli 都经它,不各拼一份)。 */
+/** `<dataRoot>/db/drec.db`。路径单点(app/orchestrator/cli 都经它,不各拼一份)。 */
 export function procQueueDbPath(dataRoot: string): string {
-  return join(dataRoot, "db", "proc-queue.db");
+  return nodeDbPath(dataRoot);
 }
 
 /** logicalKey 以此结尾 = 派发方不知道文件标识,由执行节点 enqueue 时对 `inputs[0]` stat 回填 `${ino}-${size}`。 */
@@ -277,6 +278,7 @@ export class ProcQueueStore {
       return;
     }
     mkdirSync(dirname(dbPath), { recursive: true });
+    migrateNodeDatabase(dbPath);
     this.db = new DatabaseSync(dbPath);
     this.db.exec(`PRAGMA busy_timeout=${opts.busyTimeoutMs ?? 5000}`);
     this.initWal();

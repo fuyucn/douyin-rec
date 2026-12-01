@@ -167,6 +167,7 @@ describe("rolling queue mode (方案 A)", () => {
       enqueueQueuePart: enqueue, enqueueQueueSkip: skip, notify,
     });
     paths.forEach((p) => u.noteSegment(p));
+    expect((readSidecar()?.segments as unknown[]).length).toBe(3);
     for (const recordingActive of [true, false, false]) {
       expect(await u.flush({ recordingActive })).toEqual({ uploaded: [], deleted: [], ambiguous: [] });
     }
@@ -329,15 +330,15 @@ describe("rolling-queue store adapters", () => {
   });
 
   it("the settings switch defaults to off and honours off/on values", () => {
-    const s = new TaskStore(path.join(root, "db", "drec-control.db"));
+    const s = new TaskStore(path.join(root, "db", "drec.db"));
     try {
-      expect(rollingQueueModeEnabled(path.join(root, "db", "drec-control.db"))).toBe(false);
+      expect(rollingQueueModeEnabled(path.join(root, "db", "drec.db"))).toBe(false);
       s.setSetting("rollingQueueMode", "off");
-      expect(rollingQueueModeEnabled(path.join(root, "db", "drec-control.db"))).toBe(false);
+      expect(rollingQueueModeEnabled(path.join(root, "db", "drec.db"))).toBe(false);
       s.setSetting("rollingQueueMode", "on");
-      expect(rollingQueueModeEnabled(path.join(root, "db", "drec-control.db"))).toBe(true);
+      expect(rollingQueueModeEnabled(path.join(root, "db", "drec.db"))).toBe(true);
       s.setSetting("rollingQueueMode", "0");
-      expect(rollingQueueModeEnabled(path.join(root, "db", "drec-control.db"))).toBe(false);
+      expect(rollingQueueModeEnabled(path.join(root, "db", "drec.db"))).toBe(false);
     } finally { s.close(); }
   });
 });
@@ -398,12 +399,12 @@ describe("rework findings (PR6 round 1)", () => {
   });
 
   it("HIGH 6: a misspelled switch value is OFF (explicit on-list)", () => {
-    const s = new TaskStore(path.join(root, "db", "drec-control.db"));
+    const s = new TaskStore(path.join(root, "db", "drec.db"));
     try {
       s.setSetting("rollingQueueMode", "ofl");
-      expect(rollingQueueModeEnabled(path.join(root, "db", "drec-control.db"))).toBe(false);
+      expect(rollingQueueModeEnabled(path.join(root, "db", "drec.db"))).toBe(false);
       s.setSetting("rollingQueueMode", "true");
-      expect(rollingQueueModeEnabled(path.join(root, "db", "drec-control.db"))).toBe(true);
+      expect(rollingQueueModeEnabled(path.join(root, "db", "drec.db"))).toBe(true);
     } finally { s.close(); }
   });
 

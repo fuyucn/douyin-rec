@@ -3,15 +3,18 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   appendArchiveReceipt, createArchiveReceipt, classifyRetryableFailure, classifyUploadOutcome,
   isAppendAmbiguous, isPlainNoBv, isJobAbort, isUncertainOutcome, isUploadRateLimited, throwIfAborted,
-  type AppendPartsResult, type ArchiveRef, type CreateArchiveResult, type UploadFailurePlan, type UploadOpts,
+  PROC_TRANSITIONS, type AppendPartsResult, type ArchiveRef, type CreateArchiveResult, type UploadFailurePlan, type UploadOpts,
 } from "@drec/core";
 import type { SyncLedger } from "./ledger.js";
 import type { PipelineDeps } from "./pipeline.js";
+import type { UploadDispatch, UploadPlan } from "./node-upload-queue.js";
 import { PART_GROUP_CANONICAL, type CanonicalPartGroup } from "./verify.js";
+import type { ProcessReceipt, UploadTargetState } from "@drec/core";
 
 export const MASTER_UPLOAD_STEPS = new Set(["upload_plain", "append_danmu", "append_livechat"]);
 const UPLOAD_GROUPS: readonly CanonicalPartGroup[] = Object.values(PART_GROUP_CANONICAL);
 const SUBMISSION_PROOFS = ["created", "found-existing", "accepted", "observed", "confirmed-not-submitted", "unknown"] as const;
+const NODE_RECEIPT_STATES = ["pending", "running", "done", "failed", "uncertain", "cancelled", "skipped", "reconciling"] as const;
 type Submission = {
   kind: "create" | "append"; group: CanonicalPartGroup; indices: number[]; fingerprint: string;
   state: "intent" | "submitted" | "not-submitted";
@@ -24,8 +27,51 @@ type UploadIdentity = { targetId: string; accountKey: string; credentialFingerpr
 type FileFingerprint = { size: number; sha256: string };
 type Journal = {
   version: 1; legacy: boolean; entries: Submission[]; failure?: Failure; plans?: Record<string, string>;
-  generation?: string; identity?: UploadIdentity; runId?: string;
+  generation?: string; identity?: UploadIdentity; runId?: string; nodeReceipts?: NodeUploadReceipt[];
 };
+
+export type NodeUploadReceipt = {
+  nodeId: string;
+  jobId: string;
+  planGeneration: number;
+  targetId: string;
+  archiveId: string;
+  proof: "accepted";
+  state: ProcessReceipt["state"];
+  nodeStateUpdatedAt?: number;
+  receivedAt: number;
+};
+
+function validNodeReceipt(value: unknown): value is NodeUploadReceipt {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const r = value as Record<string, unknown>;
+  return typeof r.nodeId === "string" && r.nodeId !== ""
+    && typeof r.jobId === "string" && r.jobId !== ""
+    && Number.isSafeInteger(r.planGeneration) && (r.planGeneration as number) >= 1
+    && typeof r.targetId === "string" && r.targetId !== ""
+    && typeof r.archiveId === "string" && r.archiveId !== ""
+    && r.proof === "accepted"
+    && NODE_RECEIPT_STATES.includes(r.state as typeof NODE_RECEIPT_STATES[number])
+    && (r.nodeStateUpdatedAt === undefined || (typeof r.nodeStateUpdatedAt === "number" && Number.isFinite(r.nodeStateUpdatedAt) && r.nodeStateUpdatedAt >= 0))
+    && Number.isFinite(r.receivedAt);
+}
+
+function nodeReceiptCanAdvance(previous: NodeUploadReceipt, next: NodeUploadReceipt): boolean {
+  if (previous.state === next.state) {
+    return previous.nodeStateUpdatedAt === undefined || next.nodeStateUpdatedAt === undefined
+      || next.nodeStateUpdatedAt >= previous.nodeStateUpdatedAt;
+  }
+  if (!PROC_TRANSITIONS[previous.state].includes(next.state)) return false;
+  const hasNewerNodeTimestamp = previous.nodeStateUpdatedAt !== undefined
+    && next.nodeStateUpdatedAt !== undefined
+    && next.nodeStateUpdatedAt > previous.nodeStateUpdatedAt;
+  if (previous.nodeStateUpdatedAt !== undefined && !hasNewerNodeTimestamp) return false;
+  const requiresFreshNodeTimestamp = (previous.state === "running" && next.state === "pending")
+    || (previous.state === "reconciling" && next.state === "pending")
+    || (previous.state === "failed" && next.state === "pending")
+    || (previous.state === "uncertain" && next.state === "failed");
+  return !requiresFreshNodeTimestamp || hasNewerNodeTimestamp;
+}
 
 function parseJournal(raw: string | null | undefined): Journal | null {
   if (!raw) return null;
@@ -49,6 +95,7 @@ function parseJournal(raw: string | null | undefined): Journal | null {
       || !Object.values(j.plans).every((value) => typeof value === "string"))) return null;
     if (j.generation != null && (typeof j.generation !== "string" || !j.generation)) return null;
     if (j.runId != null && (typeof j.runId !== "string" || !j.runId)) return null;
+    if (j.nodeReceipts !== undefined && (!Array.isArray(j.nodeReceipts) || !j.nodeReceipts.every(validNodeReceipt))) return null;
     if (j.identity != null && (typeof j.identity.targetId !== "string" || !j.identity.targetId
       || typeof j.identity.accountKey !== "string" || !j.identity.accountKey
       || typeof j.identity.credentialFingerprint !== "string" || !j.identity.credentialFingerprint
@@ -60,6 +107,106 @@ function parseJournal(raw: string | null | undefined): Journal | null {
         || j.failure.rateLimitAttempt < 1)))) return null;
     return j;
   } catch { return null; }
+}
+
+/**
+ * Persist a node queue's factual archive reference in the existing master journal.
+ * This is deliberately an accepted receipt only: it does not create part checkpoints, settle the order,
+ * authorize cleanup, or make a future retry safe. A missing or conflicting identity is ignored/held.
+ */
+export function recordNodeUploadReceipt(
+  ledger: Pick<SyncLedger, "get" | "getUploadPlan" | "saveUploadJournal">,
+  streamKey: string,
+  nodeId: string,
+  planGeneration: number,
+  jobId: string,
+  receipt: ProcessReceipt,
+  now = Date.now(),
+): boolean {
+  const target: UploadTargetState | null | undefined = receipt.targetState;
+  if (!target || typeof target !== "object" || typeof target.targetId !== "string" || !target.targetId
+    || typeof target.archiveId !== "string" || !target.archiveId
+    || !NODE_RECEIPT_STATES.includes(receipt.state as typeof NODE_RECEIPT_STATES[number])
+    || (receipt.stateUpdatedAt !== undefined && (!Number.isFinite(receipt.stateUpdatedAt) || receipt.stateUpdatedAt < 0))
+    || !Number.isSafeInteger(planGeneration) || planGeneration < 1) return false;
+  if (!nodeId || !jobId || receipt.jobId !== jobId || !Number.isFinite(now)) return false;
+  if (receipt.bv !== undefined && receipt.bv !== target.archiveId) return false;
+  const persistedPlan = ledger.getUploadPlan(streamKey);
+  if (!persistedPlan) return false;
+  try {
+    const plan = JSON.parse(persistedPlan) as { nodeId?: unknown; generation?: unknown; biliupJobId?: unknown; uploadJobIds?: unknown };
+    const jobIds = [plan.biliupJobId, ...(Array.isArray(plan.uploadJobIds) ? plan.uploadJobIds : [])];
+    if (plan.nodeId !== nodeId || plan.generation !== planGeneration || !jobIds.includes(jobId)) return false;
+  } catch { return false; }
+  const row = ledger.get(streamKey);
+  const raw = row?.uploadJournal ?? null;
+  const journal = parseJournal(raw);
+  if (!journal || journal.legacy) return false;
+  if (row?.bv && row.bv !== target.archiveId) return false;
+  const nextReceipt: NodeUploadReceipt = {
+    nodeId, jobId, planGeneration, targetId: target.targetId, archiveId: target.archiveId,
+    proof: "accepted", state: receipt.state,
+    ...(Number.isFinite(receipt.stateUpdatedAt) ? { nodeStateUpdatedAt: receipt.stateUpdatedAt } : {}), receivedAt: now,
+  };
+  const receipts = [...(journal.nodeReceipts ?? [])];
+  const index = receipts.findIndex((item) => item.jobId === jobId);
+  if (index >= 0) {
+    const existing = receipts[index]!;
+    const sameIdentity = existing.nodeId === nextReceipt.nodeId
+      && existing.planGeneration === nextReceipt.planGeneration
+      && existing.targetId === nextReceipt.targetId
+      && existing.archiveId === nextReceipt.archiveId;
+    if (!sameIdentity) return false;
+    if (!nodeReceiptCanAdvance(existing, nextReceipt)) return false;
+    const unchanged = existing.state === nextReceipt.state
+      && (nextReceipt.nodeStateUpdatedAt === undefined || existing.nodeStateUpdatedAt === nextReceipt.nodeStateUpdatedAt);
+    if (!unchanged) receipts[index] = nextReceipt;
+  } else receipts.push(nextReceipt);
+  const next = JSON.stringify({ ...journal, nodeReceipts: receipts });
+  try {
+    ledger.saveUploadJournal(streamKey, raw, next, {
+      bv: target.archiveId, group: "node_upload", indices: [],
+    }, persistedPlan);
+    return true;
+  } catch {
+    const currentRow = ledger.get(streamKey);
+    const current = parseJournal(currentRow?.uploadJournal);
+    const replayed = current?.nodeReceipts?.find((item) => item.jobId === jobId);
+    return currentRow?.bv === target.archiveId && ledger.getUploadPlan(streamKey) === persistedPlan
+      && !!replayed && replayed.nodeId === nextReceipt.nodeId && replayed.planGeneration === nextReceipt.planGeneration
+      && replayed.targetId === nextReceipt.targetId && replayed.archiveId === nextReceipt.archiveId
+      && replayed.state === nextReceipt.state
+      && (nextReceipt.nodeStateUpdatedAt === undefined || replayed.nodeStateUpdatedAt === nextReceipt.nodeStateUpdatedAt);
+  }
+}
+
+/** Persist every target checkpoint exposed by one node-queue observation. */
+export function recordNodeUploadDispatch(
+  ledger: Pick<SyncLedger, "get" | "getUploadPlan" | "saveUploadJournal">,
+  streamKey: string,
+  plan: UploadPlan,
+  dispatch: UploadDispatch,
+  now = Date.now,
+): boolean {
+  if (dispatch.phase === "biliup") {
+    return recordNodeUploadReceipt(ledger, streamKey, plan.nodeId, plan.generation, plan.biliupJobId, dispatch.receipt, now());
+  }
+  if (dispatch.phase !== "part-chain" && dispatch.phase !== "part-chain-waiting") return false;
+  const ids = plan.uploadJobIds ?? [];
+  let recorded = false;
+  dispatch.receipts.forEach((receipt, index) => {
+    const jobId = ids[index];
+    if (jobId) recorded = recordNodeUploadReceipt(ledger, streamKey, plan.nodeId, plan.generation, jobId, receipt, now()) || recorded;
+  });
+  return recorded;
+}
+
+/** Prevent an unjournaled node checkpoint from becoming a master BV checkpoint. */
+export function holdUnjournaledNodeDispatch(dispatch: UploadDispatch, recorded: boolean): UploadDispatch {
+  if (dispatch.phase !== "biliup") return dispatch;
+  if (recorded && dispatch.receipt.state !== "pending" && dispatch.receipt.state !== "running") return dispatch;
+  const { bv: _bv, ...receipt } = dispatch.receipt;
+  return { phase: "biliup", receipt };
 }
 
 type MasterHistoryLedger = Pick<SyncLedger, "get" | "getSteps" | "doneParts" | "getNodeStates">;
@@ -89,7 +236,8 @@ export function masterUploadMayOwnArchive(ledger: MasterHistoryLedger, key: stri
   if (!journal || journal.legacy) return true;
   return !!job.bv || hasNodeUploadActivity(ledger, key)
     || UPLOAD_GROUPS.some((group) => ledger.doneParts(key, group).size > 0)
-    || journal.entries.some((entry) => entry.state !== "not-submitted");
+    || journal.entries.some((entry) => entry.state !== "not-submitted")
+    || (journal.nodeReceipts?.length ?? 0) > 0;
 }
 
 export function masterUploadHasUnresolvedSubmission(ledger: MasterHistoryLedger, key: string): boolean {
@@ -100,6 +248,7 @@ export function masterUploadHasUnresolvedSubmission(ledger: MasterHistoryLedger,
   const journal = parseJournal(raw);
   return !journal || journal.legacy
     || (!job.bv && hasNodeUploadActivity(ledger, key))
+    || (journal.nodeReceipts?.length ?? 0) > 0
     || journal.entries.some((entry) => entry.state === "intent" || entry.proof === "accepted");
 }
 

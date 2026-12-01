@@ -5,7 +5,7 @@
  * 房间会永远停在台账里没有结果。这里直接把「上传结果」写成终态。
  */
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { zeroDiskStreamKey } from "@drec/core";
@@ -43,7 +43,8 @@ describe("recordStreamUpload", () => {
     l.close();
   });
 
-  it("库路径不存在/不可写 → 返回失败而不抛(上传已成功,不能因台账失败而失败)", () => {
+  it("returns failure without throwing when the database parent is a regular file", () => {
+    writeFileSync(join(dir, "nope"), "not a directory");
     const r = recordStreamUpload({ syncDbPath: join(dir, "nope", "x-sync.db"), streamKey: KEY, bvid: "BILIfake1", parts: 1 });
     expect(r.ok).toBe(false);
     expect(r.error).toBeTruthy();

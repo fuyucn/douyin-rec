@@ -18,8 +18,8 @@ const lease = (s: ProcQueueStore, owner = "A", kind = "fake"): void => {
 };
 
 describe("procQueueDbPath", () => {
-  it("= <dataRoot>/db/proc-queue.db(纯函数)", () => {
-    expect(procQueueDbPath("/data")).toBe("/data/db/proc-queue.db");
+  it("= <dataRoot>/db/drec.db(纯函数)", () => {
+    expect(procQueueDbPath("/data")).toBe("/data/db/drec.db");
   });
 });
 

@@ -17,7 +17,7 @@ import {
 } from "@drec/core";
 import { BatchRejected, ProcQueueStore, procQueueDbPath } from "@drec/proc-queue";
 import { effectiveHubConfig } from "./disk-gate.js";
-import { CONTROL_DB_NAME, readOutputLayout, rootStageDir } from "./paths.js";
+import { readOutputLayout, rootStageDir } from "./paths.js";
 import { TaskStore } from "./store.js";
 
 /** 第一期远端只受理的处理器 kind。 */
@@ -49,15 +49,20 @@ export function realpathDeep(p: string): string {
 }
 
 export interface NodeRootsOpts {
+  dbPath?: string;
   /** 测试注入:各任务输出目录(缺省读节点 db)。 */
   taskOutDirs?: string[];
   /** 测试注入:hub stageDir(缺省读 effectiveHubConfig)。 */
   stageDir?: string | null;
 }
 
-function readTaskOutDirs(dataRoot: string): string[] {
+function nodeQueueDbPath(dataRoot: string, dbPath?: string): string {
+  return dbPath ?? process.env.DOUYIN_REC_DB ?? procQueueDbPath(dataRoot);
+}
+
+function readTaskOutDirs(dataRoot: string, dbPath?: string): string[] {
   // 控制库(issue #750);旧库名不再产生新数据,读了会拿到过时的 outDir。
-  const dbFile = join(dataRoot, "db", CONTROL_DB_NAME);
+  const dbFile = nodeQueueDbPath(dataRoot, dbPath);
   if (!existsSync(dbFile)) return [];
   try {
     const store = new TaskStore(dbFile);
@@ -88,7 +93,7 @@ function readHubStageDir(): string | null {
 export function nodeAllowedRoots(dataRoot: string, opts: NodeRootsOpts = {}): string[] {
   const root = resolve(dataRoot);
   const stage = opts.stageDir !== undefined ? opts.stageDir : readHubStageDir();
-  const cand = [join(root, "recordings"), join(root, "stage"), ...(opts.taskOutDirs ?? readTaskOutDirs(root)), ...(stage ? [stage] : [])];
+  const cand = [join(root, "recordings"), join(root, "stage"), ...(opts.taskOutDirs ?? readTaskOutDirs(root, opts.dbPath)), ...(stage ? [stage] : [])];
   const out = new Set<string>();
   for (const c of cand) {
     if (!isAbsolute(c)) continue;
@@ -156,7 +161,7 @@ export function localizeUploadPart(job: ProcessJob): ProcessJob {
 export function handleEnqueue(dataRoot: string, req: EnqueueRequest, opts: HandleEnqueueOpts = {}): EnqueueResponse {
   const roots = nodeAllowedRoots(dataRoot, opts);
   const lookup = opts.getProcessor ?? getProcessor;
-  const store = new ProcQueueStore(procQueueDbPath(dataRoot), { log: opts.log });
+  const store = new ProcQueueStore(nodeQueueDbPath(dataRoot, opts.dbPath), { log: opts.log });
   try {
     if (opts.batch || req.batch === true) {
       try {
@@ -213,8 +218,8 @@ function shortError(e: unknown): string {
  *
  * Unknown job ids stay absent from the receipts (readers take absence as "not queued").
  */
-export function handleProcStatus(dataRoot: string, jobIds: string[]): ProcessReceipt[] {
-  const path = procQueueDbPath(dataRoot);
+export function handleProcStatus(dataRoot: string, jobIds: string[], dbPath?: string): ProcessReceipt[] {
+  const path = nodeQueueDbPath(dataRoot, dbPath);
   if (!existsSync(path)) return [];
 
   let store: ProcQueueStore;
@@ -229,8 +234,9 @@ export function handleProcStatus(dataRoot: string, jobIds: string[]): ProcessRec
       const row = store.get(id);
       if (!row) continue;
       out.push({
-        jobId: id, state: row.state, ...(row.error ? { error: row.error } : {}), ...(row.bv ? { bv: row.bv } : {}), ...(row.step ? { step: row.step } : {}),
+        jobId: id, state: row.state, stateUpdatedAt: row.updatedAt, ...(row.error ? { error: row.error } : {}), ...(row.bv ? { bv: row.bv } : {}), ...(row.step ? { step: row.step } : {}),
         ...(row.state === "done" && row.resultOutputs ? { outputs: row.resultOutputs } : {}), leaseAlive: store.leaseAlive(row.kind),
+        ...(row.targetState ? { targetState: row.targetState } : {}),
         // Display-only fields for the master queue page (plan 038 PR5).
         attempts: row.attempts, notBefore: row.notBefore, heartbeatAt: store.getLease(row.kind)?.heartbeatAt ?? null,
         ...(row.state === "running" && row.progress ? { progress: row.progress } : {}),
@@ -259,8 +265,8 @@ export function encodeJobIds(ids: string[]): string {
 }
 
 /** `_proc-cancel`: request cancel; pending rows are cancelled, running rows are left to the runner. */
-export function handleProcCancel(dataRoot: string, jobIds: string[]): ProcessReceipt[] {
-  const path = procQueueDbPath(dataRoot);
+export function handleProcCancel(dataRoot: string, jobIds: string[], dbPath?: string): ProcessReceipt[] {
+  const path = nodeQueueDbPath(dataRoot, dbPath);
   if (!existsSync(path)) return [];
   const store = new ProcQueueStore(path);
   try {

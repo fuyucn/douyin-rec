@@ -1,4 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
+import { migrateNodeDatabase } from "@drec/core";
 import type { HubJobState, HubNodeStateName, HubStepName } from "@drec/core";
 
 /**
@@ -160,6 +161,7 @@ export interface NodeStateRow {
 export class SyncLedger {
   private db: DatabaseSync;
   constructor(dbPath: string) {
+    migrateNodeDatabase(dbPath);
     this.db = new DatabaseSync(dbPath);
     try {
       this.initSchema();
@@ -416,9 +418,12 @@ export class SyncLedger {
   /** Compare-and-set evidence, optionally committing submission checkpoints in the same transaction. */
   saveUploadJournal(streamKey: string, previous: string | null, next: string, success?: {
     bv: string; group: string; indices: number[]; seasonPending?: boolean;
-  }): void {
+  }, expectedUploadPlan?: string): void {
     this.db.exec("BEGIN IMMEDIATE");
     try {
+      if (expectedUploadPlan !== undefined && this.getUploadPlan(streamKey) !== expectedUploadPlan) {
+        throw new Error("node upload plan changed concurrently");
+      }
       const changed = this.db.prepare(
         "UPDATE sync_jobs SET uploadJournal=?, updatedAt=? WHERE streamKey=? AND uploadJournal IS ?",
       ).run(next, this.now(), streamKey, previous);

@@ -12,7 +12,7 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "skip-hub-"));
   mkdirSync(join(root, "recordings"), { recursive: true });
   clock = 1000;
-  store = new ProcQueueStore(join(root, "db", "proc-queue.db"), { now: () => clock });
+  store = new ProcQueueStore(join(root, "db", "drec.db"), { now: () => clock });
 });
 afterEach(() => { store.close(); rmSync(root, { recursive: true, force: true }); });
 
