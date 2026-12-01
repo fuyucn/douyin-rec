@@ -64,9 +64,9 @@ _curl() { # _curl <ctrl|node-N> METHOD PATH [JSON] → API_CODE/API_BODY
 api()  { _curl ctrl "$@"; }
 napi() { local n=$1; shift; _curl "node-$n" "$@"; }
 
-# 台账(controller 的 sync 库,只读)→ JSON 数组
+# Read the controller ledger from its unified database as a JSON array.
 ledger() {
-  cx node -e 'const {DatabaseSync}=require("node:sqlite");const d=new DatabaseSync("/output-data/db/douyin-rec-sync.db",{readOnly:true});console.log(JSON.stringify(d.prepare(process.argv[1]).all()))' "$1"
+  cx node -e 'const {DatabaseSync}=require("node:sqlite");const d=new DatabaseSync("/output-data/db/drec.db",{readOnly:true});console.log(JSON.stringify(d.prepare(process.argv[1]).all()))' "$1"
 }
 
 # wait_for <超时秒> <命令…>:每 5s 轮询到命令返回 0;超时返回 1
