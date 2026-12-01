@@ -1,9 +1,9 @@
 // plans/036 T3:ProcQueueStore —— 迁移 / 幂等入队 / 租约 / 认领 / 迁移合法性 / gc。
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, linkSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { dirname, join } from "node:path";
-import { jobIdOf, parseJobId } from "@drec/core";
+import { jobIdOf, parseJobId, type ProcessJob } from "@drec/core";
 import { ProcQueueStore, BatchRejected, procQueueDbPath, fileTagOf, GC_RETAIN_MS, LEASE_MS } from "@drec/proc-queue";
 import { SCHEMA_VERSION } from "../../packages/proc-queue/src/schema.js";
 import { makeEnv, type Env } from "./helpers.js";
@@ -18,8 +18,8 @@ const lease = (s: ProcQueueStore, owner = "A", kind = "fake"): void => {
 };
 
 describe("procQueueDbPath", () => {
-  it("= <dataRoot>/db/proc-queue.db(纯函数)", () => {
-    expect(procQueueDbPath("/data")).toBe("/data/db/proc-queue.db");
+  it("= <dataRoot>/db/drec.db(纯函数)", () => {
+    expect(procQueueDbPath("/data")).toBe("/data/db/drec.db");
   });
 });
 
@@ -956,22 +956,59 @@ describe("A3 store helpers", () => {
     s.close();
   });
 
-  it("importConfirmedPart on an existing done row still enqueues the cleanup successor", () => {
-    const s = env.open();
-    const p = env.file("a.ts");
+  it("importConfirmedPart cannot repair or create cleanup for a historical done row, even after restart", () => {
+    let store = env.open();
+    const source = env.file("a.ts", "retained historical source");
+    const alias = source + ".upload";
+    linkSync(source, alias);
+    const sourceStat = statSync(source);
     const base = {
-      logicalKey: "same-broadcast:part:1", generation: 1, inputs: [p],
-      params: { ctx: { v: 1, orderKey: "same-broadcast", index: 1, file: p, fp: { size: 1, mtimeMs: 1 } } },
+      logicalKey: "same-broadcast:part:1", generation: 1, inputs: [source],
+      params: { ctx: { v: 1, orderKey: "same-broadcast", index: 1, file: source,
+        fp: { size: sourceStat.size, mtimeMs: sourceStat.mtimeMs } } },
       replaceInputs: false, owner: {}, createdAt: 1, orderKey: "same-broadcast", seq: 1,
     };
-    const upload = { ...base, jobId: jobIdOf("upload-part", base.logicalKey, 1), kind: "upload-part" };
-    const cleanup = {
+    const upload: ProcessJob = { ...base, jobId: jobIdOf("upload-part", base.logicalKey, 1), kind: "upload-part" };
+    const cleanup: ProcessJob = {
       ...base, jobId: jobIdOf("cleanup-part", base.logicalKey, 1), kind: "cleanup-part", orderKey: undefined, seq: undefined,
-      params: { ctx: { ...(base.params.ctx as object), bv: "X" } },
+      params: { ctx: { ...base.params.ctx, bv: "X" } },
     };
-    expect(s.importConfirmedPart(upload as never, { allowedRoots: [env.root], bv: "X" }).state).toBe("done");
-    expect(s.importConfirmedPart(upload as never, { allowedRoots: [env.root], bv: "X", cleanupJob: cleanup as never }).state).toBe("done");
-    expect(s.list({ kind: "cleanup-part" })).toHaveLength(1);
-    s.close();
+    expect(store.enqueue(upload, roots())).toEqual({ jobId: upload.jobId, state: "pending" });
+    const targetState = { targetId: "bilibili-upos", archiveId: "X", parts: 1, season: "pending" as const };
+    expect(store.setTargetState(upload.jobId, targetState)).toBe(true);
+    const raw = new DatabaseSync(env.dbPath);
+    try {
+      expect(raw.prepare("UPDATE proc_jobs SET state='done', attempts=2, everClaimed=1, startedAt=?, finishedAt=?, note=? WHERE jobId=?")
+        .run(env.now() - 1000, env.now(), "historical completion without qualified observation", upload.jobId).changes).toBe(1);
+      const beforeRows = raw.prepare("SELECT * FROM proc_jobs ORDER BY jobId").all();
+      const beforeRecord = store.get(upload.jobId);
+      expect(beforeRecord).toMatchObject({ state: "done", generation: 1, attempts: 2, bv: "X", targetState });
+      const inventory = () => [source, alias].map((file) => {
+        const stat = lstatSync(file);
+        return { file, bytes: readFileSync(file), dev: stat.dev, ino: stat.ino, links: stat.nlink,
+          size: stat.size, mtime: stat.mtimeMs, ctime: stat.ctimeMs };
+      });
+      const beforeSources = inventory();
+      for (const request of [{ bv: "X" }, { bv: "X", cleanupJob: cleanup },
+        { bv: "OTHER-ARCHIVE", cleanupJob: cleanup }, { bv: "X", cleanupJob: cleanup }]) {
+        store.close();
+        store = env.open();
+        env.clock.t += 1000;
+        expect(store.importConfirmedPart(upload, { ...roots(), ...request })).toEqual({
+          jobId: upload.jobId, state: "rejected", error: expect.stringMatching(/qualified per-part observation.*manual review/),
+        });
+        expect(raw.prepare("SELECT * FROM proc_jobs ORDER BY jobId").all()).toEqual(beforeRows);
+        expect(store.get(upload.jobId)).toEqual(beforeRecord);
+        expect(store.targetState(upload.jobId)).toEqual(targetState);
+        expect(store.currentOrderGeneration(base.orderKey)).toBe(base.generation);
+        expect(store.nextGeneration(upload.kind, base.logicalKey)).toBe(base.generation + 1);
+        expect(store.list({ kind: "upload-part" })).toHaveLength(1);
+        expect(store.list({ kind: "cleanup-part" })).toEqual([]);
+        expect(inventory()).toEqual(beforeSources);
+      }
+    } finally {
+      raw.close();
+      store.close();
+    }
   });
 });

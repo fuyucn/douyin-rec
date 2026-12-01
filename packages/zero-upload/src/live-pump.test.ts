@@ -6,7 +6,7 @@
 import { build } from "esbuild";
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, afterAll, onTestFinished, vi } from "vitest";
 import { mkdtempSync, chmodSync, rmSync, readFileSync, statSync, writeFileSync, existsSync, writeSync, mkdirSync, readdirSync, utimesSync, truncateSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -50,13 +50,51 @@ import {
   type ChildProcessLike,
   type SealedPart,
   type SpawnFn,
+  type LivePumpState,
 } from "./live-pump.js";
 import type { PreuploadResult } from "./upos-stream.js";
+import { LivePumpCheckpoint } from "./live-pump-checkpoint.js";
 import { initRecorderState, parseRecorderState, recorderActivity, recorderStatePath, resetRecorderStateForTest, setRecorderPhase } from "@drec/core";
 import { stream as tsStream, pat, pmt, VIDEO, AUDIO } from "./ts-fixture.js";
 import { TS_PACKET as TS_PACKET_BYTES, TsCutter } from "./ts-cutter.js";
 
 const CHUNK = 1024;
+
+function withSubmittedArchive(fetchImpl: typeof fetch): typeof fetch {
+  const archives = new Map<string, {
+    archive: Record<string, unknown>;
+    videos: Array<{ cid: number; filename: string; title: string }>;
+  }>();
+  return (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
+    const method = (init?.method ?? "GET").toUpperCase();
+    const response = await fetchImpl(input, init);
+    if (method === "POST" && ["/x/vu/web/add/v3", "/x/vu/web/edit"].includes(url.pathname) && response.ok) {
+      const result = await response.clone().json() as { code?: number; data?: { aid?: number; bvid?: string } };
+      if (result.code === 0) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown> & {
+          videos: Array<{ filename: string; title?: string }>;
+        };
+        const archive = { ...body, ...result.data };
+        const key = String(archive.bvid ?? archive.aid);
+        archives.set(key, {
+          archive,
+          videos: body.videos.map((video, index) => ({ cid: index + 1, filename: video.filename, title: video.title ?? "" })),
+        });
+      }
+    }
+    if (method === "GET" && url.pathname === "/x/vupre/web/archive/view") {
+      const bvid = url.searchParams.get("bvid");
+      const aid = url.searchParams.get("aid");
+      const submitted = [...archives.values()].find(({ archive }) =>
+        (bvid !== null || aid !== null)
+        && (bvid === null || archive.bvid === bvid)
+        && (aid === null || String(archive.aid) === aid));
+      if (submitted) return new Response(JSON.stringify({ code: 0, data: submitted }), { status: 200 });
+    }
+    return response;
+  }) as typeof fetch;
+}
 
 /** argv 是否含相邻的 [k, v](Rust 的 `windows(2)` 在 JS 无对应物)。 */
 function hasPair(args: readonly string[], k: string, v: string): boolean {
@@ -568,7 +606,7 @@ describe("runLivePump 的 fetchImpl 必须贯通到稿件提交", () => {
       cookie_info: { cookies: [{ name: "SESSDATA", value: "x" }, { name: "bili_jct", value: "csrf" }] },
     }));
     const seen: string[] = [];
-    const fake = ((input: string | URL | Request) => {
+    const fake = withSubmittedArchive(((input: string | URL | Request) => {
       const u = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
       seen.push(u.pathname);
       const json = (o: unknown): Response => new Response(JSON.stringify(o), { status: 200 });
@@ -580,7 +618,7 @@ describe("runLivePump 的 fetchImpl 必须贯通到稿件提交", () => {
       if (u.pathname === "/x/vupre/web/archive/view") return Promise.resolve(json({ code: 0, data: { archive: { aid: 7, bvid: "BILIfake1", title: "t", tid: 21 }, videos: [] } }));
       if (u.pathname === "/x/web/archives") return Promise.resolve(json({ code: 0, data: { arc_audits: [] } }));
       return Promise.resolve(json({ code: 0, data: {} }));
-    }) as unknown as typeof fetch;
+    }) as unknown as typeof fetch);
 
     installFakeFfmpeg(Buffer.alloc(CHUNK * 2, 0x5a));
     const r = await runLivePump({
@@ -592,6 +630,7 @@ describe("runLivePump 的 fetchImpl 必须贯通到稿件提交", () => {
     });
     expect(r.ok, r.error ?? "").toBe(true);
     expect(seen).toContain("/x/vu/web/add/v3");
+    expect(seen).toContain("/x/vupre/web/archive/view");
     expect(r.bvid).toBe("BILIfake1");
   }, 20_000);
 });
@@ -608,15 +647,20 @@ describe("runLivePump must actually use the injected submitter (issue #688)", ()
       cookie_info: { cookies: [{ name: "SESSDATA", value: "x" }, { name: "bili_jct", value: "csrf" }] },
     }));
     const calls: string[] = [];
+    const submittedNames: string[] = [];
+    const observedNames: string[] = [];
     const submitter = {
       ensureStreamedArchive: async (req: { name: string; skipFindRecent?: boolean }) => {
         calls.push("ensure:" + req.name + (req.skipFindRecent ? ":skip" : ":search"));
+        submittedNames.push(req.name);
         return { ref: { targetId: "bilibili-upos", id: "BILIfake1" }, reused: false };
       },
       appendStreamedPart: async (req: { name: string }) => {
         calls.push("append:" + req.name);
-        return { confirmed: [1] };
+        submittedNames.push(req.name);
+        return { confirmed: [1], accepted: [] };
       },
+      observeStreamedPart: (req: { name: string }) => { observedNames.push(req.name); },
       verify: async () => ({ ok: true, observedParts: null }),
     };
     // The bytes still travel over UPOS; only the submit endpoints prove the legacy path was used.
@@ -631,7 +675,7 @@ describe("runLivePump must actually use the injected submitter (issue #688)", ()
         submitHits.push(u.pathname);
         return Promise.resolve(json({ code: 0, data: { aid: 7, bvid: "BILIfake1" } }));
       }
-      if (u.pathname === "/x/vupre/web/archive/view") return Promise.resolve(json({ code: 0, data: { archive: { aid: 7, bvid: "BILIfake1", title: "t", tid: 21 }, videos: [] } }));
+      if (u.pathname === "/x/vupre/web/archive/view") return Promise.resolve(json({ code: 0, data: { archive: { aid: 7, bvid: "BILIfake1", title: "t", tid: 21 }, videos: submittedNames.map((filename, index) => ({ cid: index + 1, filename })) } }));
       if (u.pathname === "/x/web/archives") return Promise.resolve(json({ code: 0, data: { arc_audits: [] } }));
       return Promise.resolve(json({ code: 0, data: {} }));
     }) as unknown as typeof fetch;
@@ -649,6 +693,7 @@ describe("runLivePump must actually use the injected submitter (issue #688)", ()
     expect(calls[0]).toContain(":skip");
     // The submitter owned every submission: no studio create/edit reached the wire.
     expect(submitHits).toEqual([]);
+    expect(observedNames).toEqual(submittedNames);
   }, 20_000);
 });
 
@@ -657,7 +702,7 @@ describe("T-220 queue-managed recovery", () => {
   beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "live-pump-queue-managed-")); });
   afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
 
-  it("does not whole-file resubmit sealed parts the node queue already owns", async () => {
+  it("holds legacy queue markers without assuming ownership or whole-file resubmission", async () => {
     const spool = join(dir, "a_000.live.ts");
     writeFileSync(spool, "aaa");
     writeFileSync(join(dir, "cookies.json"), JSON.stringify({
@@ -677,10 +722,9 @@ describe("T-220 queue-managed recovery", () => {
       sleep: async () => {},
     });
     expect(r.ok).toBe(false);
-    expect(r.uploadPending).toBe(true);
-    expect(r.error).toBe("queued uploads pending");
+    expect(r.uploadPending).toBeUndefined();
+    expect(r.error).toContain("manual review");
     expect(r.segments).toEqual([]);
-    // No stream request and no submit: the queue owns the remaining part.
     expect(fetches.length).toBe(0);
     expect(readLivePumpState(statePath)?.parts[0]?.confirmed).toBe(false);
   });
@@ -694,7 +738,7 @@ describe("archive description survives state and reaches the create request", ()
         cookie_info: { cookies: [{ name: "SESSDATA", value: "x" }, { name: "bili_jct", value: "csrf" }] },
       }));
       let createBody: Record<string, unknown> | undefined;
-      const fake = ((input: string | URL | Request, init?: RequestInit) => {
+      const fake = withSubmittedArchive(((input: string | URL | Request, init?: RequestInit) => {
         const u = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
         const json = (o: unknown): Response => new Response(JSON.stringify(o), { status: 200 });
         if (u.pathname === "/preupload") return Promise.resolve(json({ OK: 1, chunk_size: CHUNK, auth: "a", biz_id: "1", endpoint: "//upos.test", upos_uri: "upos://b/p.ts" }));
@@ -705,7 +749,7 @@ describe("archive description survives state and reaches the create request", ()
           return Promise.resolve(json({ code: 0, data: { aid: 7, bvid: "BILIfake1" } }));
         }
         return Promise.resolve(json({ code: 0, data: {} }));
-      }) as unknown as typeof fetch;
+      }) as unknown as typeof fetch);
 
       installFakeFfmpeg(Buffer.alloc(CHUNK * 2, 0x5a));
       const r = await runLivePump({
@@ -761,7 +805,7 @@ describe("titleForLive / partTitle reach the archive identity and part submissio
       writeFileSync(join(dir, "cookies.json"), JSON.stringify({
         cookie_info: { cookies: [{ name: "SESSDATA", value: "x" }, { name: "bili_jct", value: "csrf" }] },
       }));
-      const fake = ((input: string | URL | Request) => {
+      const fake = withSubmittedArchive(((input: string | URL | Request) => {
         const u = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
         const json = (o: unknown): Response => new Response(JSON.stringify(o), { status: 200 });
         if (u.pathname === "/preupload") return Promise.resolve(json({ OK: 1, chunk_size: CHUNK, auth: "a", biz_id: "1", endpoint: "//upos.test", upos_uri: "upos://b/p.ts" }));
@@ -769,7 +813,7 @@ describe("titleForLive / partTitle reach the archive identity and part submissio
         if (u.searchParams.has("uploadId") && u.searchParams.has("profile")) return Promise.resolve(json({ OK: 1, key: "b/p.ts" }));
         if (u.pathname === "/x/vu/web/add/v3") return Promise.resolve(json({ code: 0, data: { aid: 7, bvid: "BILIfake1" } }));
         return Promise.resolve(json({ code: 0, data: {} }));
-      }) as unknown as typeof fetch;
+      }) as unknown as typeof fetch);
 
       installFakeFfmpeg(Buffer.alloc(CHUNK * 2, 0x5a));
       const r = await runLivePump({
@@ -797,16 +841,18 @@ describe("titleForLive / partTitle reach the archive identity and part submissio
         cookie_info: { cookies: [{ name: "SESSDATA", value: "x" }, { name: "bili_jct", value: "csrf" }] },
       }));
       let createBody: Record<string, unknown> | undefined;
-      const fake = ((input: string | URL | Request, init?: RequestInit) => {
+      let preuploads = 0;
+      const fake = withSubmittedArchive(((input: string | URL | Request, init?: RequestInit) => {
         const u = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
         const json = (o: unknown): Response => new Response(JSON.stringify(o), { status: 200 });
-        if (u.pathname === "/preupload") return Promise.resolve(json({ OK: 1, chunk_size: CHUNK, auth: "a", biz_id: "1", endpoint: "//upos.test", upos_uri: "upos://b/p.ts" }));
+        if (u.pathname === "/preupload") return Promise.resolve(json({ OK: 1, chunk_size: CHUNK, auth: "a", biz_id: "1", endpoint: "//upos.test", upos_uri: `upos://b/p${++preuploads}.ts` }));
         if (u.searchParams.has("uploads")) return Promise.resolve(json({ upload_id: "uid" }));
-        if (u.searchParams.has("uploadId") && u.searchParams.has("profile")) return Promise.resolve(json({ OK: 1, key: "b/p.ts" }));
+        if (u.searchParams.has("uploadId") && u.searchParams.has("profile")) return Promise.resolve(json({ OK: 1, key: u.pathname.replace(/^\//, "") }));
         if (u.pathname === "/x/vu/web/add/v3") {
           createBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
           return Promise.resolve(json({ code: 0, data: { aid: 7, bvid: "BILIfake1" } }));
         }
+        if (u.pathname === "/x/vu/web/edit") return Promise.resolve(json({ code: 0, data: { aid: 7, bvid: "BILIfake1" } }));
         if (u.pathname === "/x/vupre/web/archive/view") {
           return Promise.resolve(json({
             code: 0,
@@ -817,7 +863,7 @@ describe("titleForLive / partTitle reach the archive identity and part submissio
           }));
         }
         return Promise.resolve(json({ code: 0, data: {} }));
-      }) as unknown as typeof fetch;
+      }) as unknown as typeof fetch);
 
       installFakeFfmpeg(Buffer.alloc(CHUNK * 2, 0x5a), { chunkEvery: 1024, delayMs: 1 });
       const r = await runLivePump({
@@ -1000,14 +1046,15 @@ describe("多房间并发:各自独立稿件与状态,互不串稿", () => {
     }));
     const bvByTitle = new Map<string, string>();
     let n = 0;
-    const fake = ((input: string | URL | Request, init?: RequestInit) => {
+    let preuploads = 0;
+    const fake = withSubmittedArchive(((input: string | URL | Request, init?: RequestInit) => {
       const u = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
       const m = (init?.method ?? "GET").toUpperCase();
       const p = u.pathname;
       const json = (o: unknown): Response => new Response(JSON.stringify(o), { status: 200 });
-      if (p === "/preupload") return Promise.resolve(json({ OK: 1, chunk_size: CHUNK, auth: "a", biz_id: "1", endpoint: "//upos.test", upos_uri: "upos://b/p.ts" }));
+      if (p === "/preupload") return Promise.resolve(json({ OK: 1, chunk_size: CHUNK, auth: "a", biz_id: "1", endpoint: "//upos.test", upos_uri: `upos://b/p${++preuploads}.ts` }));
       if (u.searchParams.has("uploads")) return Promise.resolve(json({ upload_id: "uid" }));
-      if (u.searchParams.has("uploadId") && u.searchParams.has("profile")) return Promise.resolve(json({ OK: 1, key: "b/p.ts" }));
+      if (u.searchParams.has("uploadId") && u.searchParams.has("profile")) return Promise.resolve(json({ OK: 1, key: u.pathname.replace(/^\//, "") }));
       if (p === "/x/vu/web/add/v3") {
         const body = JSON.parse(String(init?.body ?? "{}")) as { title: string };
         const bv = `BV1conc${String(++n).padStart(4, "0")}`;
@@ -1025,7 +1072,7 @@ describe("多房间并发:各自独立稿件与状态,互不串稿", () => {
       }
       if (p === "/x/web/archives") return Promise.resolve(json({ code: 0, data: { arc_audits: [] } }));
       return Promise.resolve(json({ code: 0, data: {} }));
-    }) as unknown as typeof fetch;
+    }) as unknown as typeof fetch);
 
     const rooms = ["111111", "222222"];
     installFakeFfmpeg(Buffer.alloc(CHUNK * 2, 0x5a));
@@ -1087,17 +1134,18 @@ describe("窗口结束排空(SIGUSR2):不腰斩当前段", () => {
   /** 完整可跑的假 UPOS(建稿/追加都通);参数沿用既有成功组合。 */
   function upos(chunkSize: number, opts: { seasonCalls?: string[]; failSeasonState?: () => void } = {}): typeof fetch {
     let created = false;
+    let preuploads = 0;
     writeFileSync(join(dir, "cookies.json"), JSON.stringify({
       cookie_info: { cookies: [{ name: "SESSDATA", value: "x" }, { name: "bili_jct", value: "csrf" }] },
     }));
     const json = (o: unknown): Response => new Response(JSON.stringify(o), { status: 200 });
-    return ((input: string | URL | Request, init?: RequestInit) => {
+    return withSubmittedArchive(((input: string | URL | Request, init?: RequestInit) => {
       const u = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
       const m = (init?.method ?? "GET").toUpperCase();
-      if (u.pathname === "/preupload") return Promise.resolve(json({ OK: 1, chunk_size: chunkSize, auth: "a", biz_id: "1", endpoint: "//upos.test", upos_uri: "upos://b/p.ts" }));
+      if (u.pathname === "/preupload") return Promise.resolve(json({ OK: 1, chunk_size: chunkSize, auth: "a", biz_id: "1", endpoint: "//upos.test", upos_uri: `upos://b/p${++preuploads}.ts` }));
       if (m === "POST" && u.searchParams.has("uploads")) return Promise.resolve(json({ upload_id: "uid" }));
       if (m === "PUT") return Promise.resolve(new Response("", { status: 200 }));
-      if (u.searchParams.has("uploadId") && u.searchParams.has("profile")) return Promise.resolve(json({ OK: 1, key: "b/p.ts" }));
+      if (u.searchParams.has("uploadId") && u.searchParams.has("profile")) return Promise.resolve(json({ OK: 1, key: u.pathname.replace(/^\//, "") }));
       if (u.pathname === "/x/vu/web/add/v3") {
         created = true;
         return Promise.resolve(json({ code: 0, data: { aid: 7, bvid: "BILIfake1" } }));
@@ -1114,7 +1162,7 @@ describe("窗口结束排空(SIGUSR2):不腰斩当前段", () => {
       // lookupArchive 读 `data.archive`(扁平形状会被当成空,append 因此失败)。
       if (u.pathname === "/x/vupre/web/archive/view") return Promise.resolve(json({ code: 0, data: { archive: { aid: 7, bvid: "BILIfake1", title: "t", tid: 21 }, videos: [{ cid: 9, filename: "existing" }] } }));
       return Promise.resolve(json({ code: 0, data: {} }));
-    }) as unknown as typeof fetch;
+    }) as unknown as typeof fetch);
   }
 
   /** 字节兜底先到期(maxMs 给得足够长),与排空无关地每段 12 MiB。 */
@@ -1202,7 +1250,7 @@ describe("窗口结束排空(SIGUSR2):不腰斩当前段", () => {
     let preuploads = 0;
     let completes = 0;
     const logs: string[] = [];
-    const fake = (async (input: string | URL | Request, init?: RequestInit) => {
+    const fake = withSubmittedArchive((async (input: string | URL | Request, init?: RequestInit) => {
       const u = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
       const method = (init?.method ?? "GET").toUpperCase();
       const json = (o: unknown): Response => new Response(JSON.stringify(o), { status: 200 });
@@ -1221,7 +1269,7 @@ describe("窗口结束排空(SIGUSR2):不腰斩当前段", () => {
       }
       if (u.pathname === "/x/vu/web/add/v3") return json({ code: 0, data: { aid: 7, bvid: "BILIretry" } });
       return new Response(JSON.stringify({ code: 1, message: "unexpected" }), { status: 500 });
-    }) as unknown as typeof fetch;
+    }) as unknown as typeof fetch);
     installFakeFfmpeg(Buffer.alloc(1100, 0x5a), { holdOpen: true });
     const r = await runLivePump({
       ...base({ maxSegments: 1 }),
@@ -1324,11 +1372,12 @@ describe("窗口结束排空(SIGUSR2):不腰斩当前段", () => {
 
   it("seasonSectionId: 首次建稿加入合集;重启只在 pending 时补一次", async () => {
     const calls: string[] = [];
+    const fetchImpl = upos(64 * 1024, { seasonCalls: calls });
     seg();
     const first = await runLivePump({
       ...base({ maxSegments: 1 }),
       cookiesPath: join(dir, "cookies.json"),
-      fetchImpl: upos(64 * 1024, { seasonCalls: calls }),
+      fetchImpl,
       seasonSectionId: 123,
     });
     expect(first.ok, first.error ?? "").toBe(true);
@@ -1344,7 +1393,7 @@ describe("窗口结束排空(SIGUSR2):不腰斩当前段", () => {
     const resumed = await runLivePump({
       ...base({ maxSegments: 1 }),
       cookiesPath: join(dir, "cookies.json"),
-      fetchImpl: upos(64 * 1024, { seasonCalls: calls }),
+      fetchImpl,
       seasonSectionId: 123,
     });
     expect(resumed.ok, resumed.error ?? "").toBe(true);
@@ -1355,7 +1404,7 @@ describe("窗口结束排空(SIGUSR2):不腰斩当前段", () => {
     const again = await runLivePump({
       ...base({ maxSegments: 1 }),
       cookiesPath: join(dir, "cookies.json"),
-      fetchImpl: upos(64 * 1024, { seasonCalls: calls }),
+      fetchImpl,
       seasonSectionId: 123,
     });
     expect(again.ok, again.error ?? "").toBe(true);
@@ -1579,7 +1628,7 @@ describe("outcome:区分「一场都没录到」与「分 P 都已进稿」", ()
   it("有分 P 进稿 → outcome=uploaded", async () => {
     const dir = mkdtempSync(join(tmpdir(), "oc-up-"));
     const json = (o: unknown): Response => new Response(JSON.stringify(o), { status: 200 });
-    const fetchImpl = ((input: string | URL | Request) => {
+    const fetchImpl = withSubmittedArchive(((input: string | URL | Request) => {
       const u = new URL(typeof input === "string" ? input : input.toString());
       if (u.pathname === "/preupload") return Promise.resolve(json({ OK: 1, chunk_size: CHUNK, auth: "a", biz_id: "1", endpoint: "//upos.test", upos_uri: "upos://b/p.ts" }));
       if (u.searchParams.has("uploads")) return Promise.resolve(json({ upload_id: "uid" }));
@@ -1588,7 +1637,7 @@ describe("outcome:区分「一场都没录到」与「分 P 都已进稿」", ()
       if (u.pathname === "/x/vu/web/edit") return Promise.resolve(json({ code: 0, data: { aid: 7, bvid: "BILIfake1" } }));
       if (u.pathname === "/x/vupre/web/archive/view") return Promise.resolve(json({ code: 0, data: { archive: { aid: 7, bvid: "BILIfake1", title: "t", tid: 21 }, videos: [] } }));
       return Promise.resolve(json({ code: 0, data: {} }));
-    }) as unknown as typeof fetch;
+    }) as unknown as typeof fetch);
     installFakeFfmpeg(Buffer.alloc(CHUNK * 2, 0x5a));
     const r = await runLivePump({
       room: "oc2", spoolDir: dir, title: "t", tid: 21, tag: "x", private: true,
@@ -1628,15 +1677,23 @@ describe("真子进程:不注册 SIGUSR2 handler 会当场死亡(P1 回归)", ()
       banner: { js: "import{createRequire as __cr}from'module';const require=__cr(import.meta.url);" },
       external: ["node:*"],
     });
+    let signalled = false;
     const res = await new Promise<{ code: number; stdout: string }>((resolve, reject) => {
       const child = execFile(process.execPath, [out], { timeout: 3000 }, (e, so) => {
         resolve({ code: e ? Number((e as { code?: number }).code ?? 1) : 0, stdout: so });
       });
-      // 窗口结束信号在循环跑着的时候到达(生产中 daemon 就是这么发的)。
-      child.on("spawn", () => setTimeout(() => child.kill("SIGUSR2"), 300));
+      let stderr = "";
+      child.stderr?.on("data", (chunk: Buffer | string) => {
+        stderr += chunk.toString();
+        if (!signalled && stderr.includes("READY\n")) {
+          signalled = true;
+          child.kill("SIGUSR2");
+        }
+      });
       child.on("error", reject);
     });
     rmSync(dir, { recursive: true, force: true });
+    expect(signalled, "child never reported signal readiness").toBe(true);
     return res;
   }
 
@@ -1993,10 +2050,6 @@ describe("封口信号来自进程退出而非后继段(设计约束回归)", ()
     expect(puts.map((p) => p.bytes)).toEqual([CHUNK, CHUNK, 512]);
     expect(r.chunksUploaded).toBe(3);
     expect(r.streamedBytes).toBe(total);
-  });
-
-  it("vi 未被误用(mock 已被替身接缝取代)", () => {
-    expect(typeof vi.fn).toBe("function");
   });
 });
 
@@ -2801,6 +2854,86 @@ describe("LivePumpSession: one durable archive, append as parts finish", () => {
   beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "live-pump-session-")); });
   afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true }); });
 
+  it.each(["confirmed", "journal-only", "stale unconfirmed", "empty queue marker", "empty deferred marker", "archive-only"] as const)(
+    "quarantines legacy %s before rollover without journal merge or marker clearing", (history) => {
+      const file = join(dir, "old.ts");
+      writeFileSync(file, "old");
+      utimesSync(file, new Date(1_000), new Date(1_000));
+      const statePath = livePumpStatePath(dir, "r");
+      const empty = history === "empty queue marker" || history === "empty deferred marker" || history === "archive-only";
+      const state: LivePumpState = {
+        schemaVersion: 1, room: "r", createdAt: 1, updatedAt: 1, title: "t", tid: 21, tag: "x", private: true,
+        ...(history === "archive-only" ? { bvid: "BV-old", aid: 7 } : {}),
+        ...(history === "empty queue marker" ? { queueManaged: true } : {}),
+        ...(history === "empty deferred marker" ? { deliveryDeferred: true } : {}),
+        parts: empty ? [] : [{ index: 0, spoolPath: file, filename: "old.ts", stem: "old-key", title: "P1",
+          bytes: 3, durationSec: 2, confirmed: history === "confirmed" }],
+      };
+      writeFileSync(statePath, JSON.stringify(state));
+      appendConfirmedJournal(statePath, { index: 0, bv: "BV-old", at: 2, createdAt: 1 });
+      const before = readFileSync(statePath, "utf-8");
+      const journal = readFileSync(statePath + ".confirmed", "utf-8");
+
+      const checkpoint = new LivePumpCheckpoint({ cookiesPath: COOKIES, room: "r", spoolDir: dir,
+        title: "new", tid: 21, tag: "x", private: true, log: () => {} });
+
+      expect(checkpoint.hasUnconfirmed).toBe(true);
+      expect(livePumpHasUnconfirmed(statePath)).toBe(true);
+      expect(checkpoint.lowestUnconfirmed()?.index).toBe(empty ? undefined : 0);
+      expect(checkpoint.reconcileConfirmedJournal()).toEqual({ changed: false, unconfirmedRemain: true });
+      expect(checkpoint.snapshot()).toEqual(JSON.parse(before));
+      expect(readFileSync(statePath, "utf-8")).toBe(before);
+      expect(readFileSync(statePath + ".confirmed", "utf-8")).toBe(journal);
+      expect(readFileSync(file, "utf-8")).toBe("old");
+      expect(readdirSync(dir).filter(name => name.includes(".archived-"))).toEqual([]);
+    },
+  );
+
+  it("refuses a wrong-room legacy state before rollover and preserves its source and journal", () => {
+    const file = join(dir, "wrong-room.ts");
+    writeFileSync(file, "old");
+    const statePath = livePumpStatePath(dir, "r");
+    const state: LivePumpState = { schemaVersion: 1, room: "other", createdAt: 1, updatedAt: 1,
+      title: "old", tid: 21, tag: "x", private: true, parts: [], queueManaged: true };
+    writeFileSync(statePath, JSON.stringify(state));
+    appendConfirmedJournal(statePath, { index: 0, bv: "BV-old", at: 2, createdAt: 1 });
+    const before = readFileSync(statePath, "utf-8");
+    const journal = readFileSync(statePath + ".confirmed", "utf-8");
+    expect(() => new LivePumpSession({ cookiesPath: COOKIES, room: "r", spoolDir: dir,
+      title: "new", tid: 21, tag: "x", private: true, log: () => {} })).toThrow(/room mismatch/);
+    expect(readFileSync(statePath, "utf-8")).toBe(before);
+    expect(readFileSync(statePath + ".confirmed", "utf-8")).toBe(journal);
+    expect(readFileSync(file, "utf-8")).toBe("old");
+    expect(readdirSync(dir).filter(name => name.includes(".archived-"))).toEqual([]);
+  });
+
+  it("does not advance past a legacy confirmed prefix to submit a successor", async () => {
+    const file = join(dir, "first.ts");
+    const later = join(dir, "later.ts");
+    writeFileSync(file, "old");
+    writeFileSync(later, "new");
+    const statePath = livePumpStatePath(dir, "r");
+    writeLivePumpState(statePath, { schemaVersion: 1, room: "r", createdAt: 1, updatedAt: 1,
+      title: "t", tid: 21, tag: "x", private: true, bvid: "BV-old", aid: 7,
+      parts: [{ index: 0, spoolPath: file, filename: "first.ts", stem: "first", title: "P1",
+        bytes: 3, durationSec: 2, confirmed: true }] });
+    appendConfirmedJournal(statePath, { index: 0, bv: "BV-old", at: 2, createdAt: 1 });
+    const before = readFileSync(statePath, "utf-8");
+    const fetchImpl = vi.fn(async () => new Response("unexpected request"));
+    const session = new LivePumpSession({ cookiesPath: COOKIES, room: "r", spoolDir: dir,
+      title: "t", tid: 21, tag: "x", private: true, fetchImpl, log: () => {} });
+
+    const result = await session.submitPart({ index: 1, spoolPath: later, stem: "later", title: "P2", bytes: 3, durationSec: 2 });
+
+    expect(result).toMatchObject({ ok: false, error: "part 0 is not confirmed; refusing to submit part 1" });
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(session.hasUnconfirmed).toBe(true);
+    expect(session.parts.map(part => part.index)).toEqual([0]);
+    expect(readFileSync(statePath, "utf-8")).toBe(before);
+    expect(readFileSync(file, "utf-8")).toBe("old");
+    expect(readFileSync(later, "utf-8")).toBe("new");
+  });
+
   it("T-221 (sol P1-3): adoptQueueManaged survives the pump's next state write", () => {
     const statePath = livePumpStatePath(dir, "r2");
     const spool = join(dir, "p0.ts");
@@ -2878,7 +3011,7 @@ describe("LivePumpSession: one durable archive, append as parts finish", () => {
   };
 
   it("P1 creates immediately, P2/P3 append to the same archive with the full list", async () => {
-    const { impl, posts } = makeSessionFetch();
+    const { impl, posts, videos } = makeSessionFetch();
     const session = new LivePumpSession({
       cookiesPath: COOKIES, room: "r", spoolDir: dir, title: "测试-1",
       tid: 21, tag: "x", private: true, fetchImpl: impl, cleanupConfirmedSpool: false,
@@ -2890,7 +3023,7 @@ describe("LivePumpSession: one durable archive, append as parts finish", () => {
         index: i, spoolPath: spool, stem: `stem${i}`, title: `P${i + 1}`,
         bytes: 6, durationSec: 10,
       });
-      expect(r.ok).toBe(true);
+      expect(r.ok, JSON.stringify({ error: r.error, posts, videos: videos(), state: session.snapshot() })).toBe(true);
       expect(session.bvid).toBe("BILIfake1");
     }
     expect(posts.map((p) => p.path.includes("/add/v3") ? "create" : "edit")).toEqual(["create", "edit", "edit"]);
@@ -3008,8 +3141,10 @@ describe("LivePumpSession: one durable archive, append as parts finish", () => {
     }
   });
 
-  it("recovery clears create intent only when the list was readable and found no match", async () => {
+  it("keeps create intent when a readable title search returns no match", async () => {
     const statePath = join(dir, "live-pump-r.state.json");
+    const spool = join(dir, "p0.ts");
+    writeFileSync(spool, "0");
     writeLivePumpState(statePath, {
       schemaVersion: 1, room: "r", createdAt: 1, title: "测试-1", tid: 21, tag: "x", private: true,
       parts: [], pending: {
@@ -3025,9 +3160,39 @@ describe("LivePumpSession: one durable archive, append as parts finish", () => {
       tid: 21, tag: "x", private: true, fetchImpl: impl, cleanupConfirmedSpool: false,
     });
     const r = await session.recover();
-    expect(r.ok).toBe(true);
-    expect(readLivePumpState(statePath)?.pending).toBeUndefined();
+    expect(r).toMatchObject({ ok: false, needsManual: true });
+    expect(readLivePumpState(statePath)?.pending).toMatchObject({ kind: "create", stem: "stem0" });
     expect(session.bvid).toBeUndefined();
+    expect(existsSync(spool)).toBe(true);
+    await expect(session.submitPart({
+      index: 1, spoolPath: join(dir, "p1.ts"), stem: "stem1", title: "P2", bytes: 1, durationSec: 1,
+    })).resolves.toMatchObject({ ok: false, error: expect.stringContaining("pending") });
+  });
+
+  it("keeps append intent when the archive view omits its pending stem", async () => {
+    const statePath = join(dir, "live-pump-r.state.json");
+    const spool = join(dir, "p1.ts");
+    writeFileSync(spool, "1");
+    const { impl, posts } = makeSessionFetch();
+    writeLivePumpState(statePath, {
+      schemaVersion: 1, room: "r", createdAt: 1, title: "测试-1", tid: 21, tag: "x", private: true,
+      bvid: "BILIfake1", aid: 7, parts: [], pending: {
+        kind: "append", partIndex: 1, stem: "stem1", title: "P2",
+        bytes: 1, durationSec: 1, spoolPath: spool,
+      }, updatedAt: 1,
+    });
+    const session = new LivePumpSession({
+      cookiesPath: COOKIES, room: "r", spoolDir: dir, title: "测试-1",
+      tid: 21, tag: "x", private: true, fetchImpl: impl,
+    });
+    const r = await session.recover();
+    expect(r).toMatchObject({ ok: false, needsManual: true });
+    expect(readLivePumpState(statePath)?.pending).toMatchObject({ kind: "append", stem: "stem1" });
+    expect(existsSync(spool)).toBe(true);
+    await expect(session.submitPart({
+      index: 2, spoolPath: join(dir, "p2.ts"), stem: "stem2", title: "P3", bytes: 1, durationSec: 1,
+    })).resolves.toMatchObject({ ok: false, error: expect.stringContaining("pending") });
+    expect(posts).toHaveLength(0);
   });
 
   it("resumed runs must not reuse an already-confirmed part index", async () => {
@@ -3186,7 +3351,7 @@ describe("LivePumpSession: one durable archive, append as parts finish", () => {
     // Real run 2026-10-18: a part hit 21540 after `complete()`, so the stem exists on the server
     // but not on the archive. Recovery stopped the whole broadcast; the spool can finish the job.
     let completes = 0;
-    const impl = (async (input: string | URL | Request, init?: RequestInit) => {
+    const impl = withSubmittedArchive((async (input: string | URL | Request, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       const method = (init?.method ?? "GET").toUpperCase();
       const u = new URL(url);
@@ -3212,7 +3377,7 @@ describe("LivePumpSession: one durable archive, append as parts finish", () => {
           videos: [{ cid: 10, filename: "stem0", title: "P1" }],
         },
       }), { status: 200 });
-    }) as unknown as typeof fetch;
+    }) as unknown as typeof fetch);
     const statePath = join(dir, "live-pump-r.state.json");
     const spool = join(dir, "p1.ts");
     writeFileSync(spool, "recovered-part-bytes");
@@ -3220,7 +3385,7 @@ describe("LivePumpSession: one durable archive, append as parts finish", () => {
       schemaVersion: 1, room: "r", createdAt: 1, title: "t", tid: 21, tag: "x", private: true,
       bvid: "BILIfake1", aid: 7,
       parts: [
-        { index: 0, spoolPath: join(dir, "gone.ts"), filename: "gone.ts", stem: "stem0", title: "P1", bytes: 1, durationSec: 1, confirmed: true },
+        { index: 0, spoolPath: join(dir, "gone.ts"), filename: "gone.ts", stem: "stem0", title: "P1", bytes: 1, durationSec: 1, confirmed: true, proof: "observed", nativeKey: "stem0", observedAt: Date.now() },
         { index: 1, spoolPath: spool, filename: "p1.ts", stem: "stem1", title: "P2", bytes: 19, durationSec: 10, confirmed: false },
       ],
       updatedAt: 1,
@@ -3293,7 +3458,7 @@ describe("LivePumpSession: one durable archive, append as parts finish", () => {
   });
 
   it("can recover the first unconfirmed part without an archive identity by creating it", async () => {
-    const impl = (async (input: string | URL | Request, init?: RequestInit) => {
+    const impl = withSubmittedArchive((async (input: string | URL | Request, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       const u = new URL(url);
       const method = (init?.method ?? "GET").toUpperCase();
@@ -3314,7 +3479,7 @@ describe("LivePumpSession: one durable archive, append as parts finish", () => {
         return new Response(JSON.stringify({ code: 0, data: { aid: 7, bvid: "BILIcreated" } }), { status: 200 });
       }
       return new Response(JSON.stringify({ code: 1, message: "unexpected request" }), { status: 500 });
-    }) as unknown as typeof fetch;
+    }) as unknown as typeof fetch);
     const statePath = join(dir, "live-pump-first.state.json");
     const spool = join(dir, "first.ts");
     writeFileSync(spool, "first-part-bytes");
@@ -3341,7 +3506,7 @@ describe("LivePumpSession: one durable archive, append as parts finish", () => {
     // Last part's submit failed as the show ended; the restart finds the room offline. Recovery
     // must not be deferred to the next broadcast, where the gap rule would archive it for a human.
     let completes = 0;
-    const impl = (async (input: string | URL | Request, init?: RequestInit) => {
+    const impl = withSubmittedArchive((async (input: string | URL | Request, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       const method = (init?.method ?? "GET").toUpperCase();
       const u = new URL(url);
@@ -3367,7 +3532,7 @@ describe("LivePumpSession: one durable archive, append as parts finish", () => {
           videos: [{ cid: 10, filename: "stem0", title: "P1" }],
         },
       }), { status: 200 });
-    }) as unknown as typeof fetch;
+    }) as unknown as typeof fetch);
     const statePath = join(dir, "live-pump-r.state.json");
     const spool = join(dir, "p1.ts");
     writeFileSync(spool, "recovered-part-bytes");
@@ -3375,7 +3540,7 @@ describe("LivePumpSession: one durable archive, append as parts finish", () => {
       schemaVersion: 1, room: "r", createdAt: 1, title: "t", tid: 21, tag: "x", private: true,
       bvid: "BILIfake1", aid: 7,
       parts: [
-        { index: 0, spoolPath: join(dir, "gone.ts"), filename: "gone.ts", stem: "stem0", title: "P1", bytes: 1, durationSec: 1, confirmed: true },
+        { index: 0, spoolPath: join(dir, "gone.ts"), filename: "gone.ts", stem: "stem0", title: "P1", bytes: 1, durationSec: 1, confirmed: true, proof: "observed", nativeKey: "stem0", observedAt: Date.now() },
         { index: 1, spoolPath: spool, filename: "p1.ts", stem: "stem1", title: "P2", bytes: 19, durationSec: 10, confirmed: false },
       ],
       updatedAt: Date.now(),
@@ -3397,7 +3562,7 @@ describe("LivePumpSession: one durable archive, append as parts finish", () => {
     let cur = "none";
     const phases: string[] = [];
     const netPhases: string[] = [];
-    const impl = (async (input: string | URL | Request, init?: RequestInit) => {
+    const impl = withSubmittedArchive((async (input: string | URL | Request, init?: RequestInit) => {
       netPhases.push(cur);
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       const method = (init?.method ?? "GET").toUpperCase();
@@ -3419,7 +3584,7 @@ describe("LivePumpSession: one durable archive, append as parts finish", () => {
           videos: [{ cid: 10, filename: "stem0", title: "P1" }],
         },
       }), { status: 200 });
-    }) as unknown as typeof fetch;
+    }) as unknown as typeof fetch);
     const statePath = join(dir, "live-pump-r.state.json");
     const spool = join(dir, "p1.ts");
     writeFileSync(spool, "recovered-part-bytes");
@@ -3427,7 +3592,7 @@ describe("LivePumpSession: one durable archive, append as parts finish", () => {
       schemaVersion: 1, room: "r", createdAt: 1, title: "t", tid: 21, tag: "x", private: true,
       bvid: "BILIfake1", aid: 7,
       parts: [
-        { index: 0, spoolPath: join(dir, "gone.ts"), filename: "gone.ts", stem: "stem0", title: "P1", bytes: 1, durationSec: 1, confirmed: true },
+        { index: 0, spoolPath: join(dir, "gone.ts"), filename: "gone.ts", stem: "stem0", title: "P1", bytes: 1, durationSec: 1, confirmed: true, proof: "observed", nativeKey: "stem0", observedAt: Date.now() },
         { index: 1, spoolPath: spool, filename: "p1.ts", stem: "stem1", title: "P2", bytes: 19, durationSec: 10, confirmed: false },
       ],
       updatedAt: Date.now(),
@@ -3476,12 +3641,14 @@ describe("LivePumpSession: one durable archive, append as parts finish", () => {
     const laterSpool = join(dir, "p1.ts");
     writeFileSync(spool, "0");
     writeFileSync(laterSpool, "later");
+    const source = statSync(spool);
+    const sourceFp = { size: source.size, mtimeMs: source.mtimeMs, dev: source.dev, ino: source.ino };
     const statePath = join(dir, "live-pump-r.state.json");
     writeLivePumpState(statePath, {
       schemaVersion: 1, room: "r", createdAt: 1, title: "测试-1", tid: 21, tag: "x", private: true,
       parts: [], pending: {
         kind: "create", partIndex: 0, stem: "stem0", title: "P1",
-        bytes: 1, durationSec: 1, spoolPath: join(dir, "p0.ts"),
+        bytes: 1, durationSec: 1, spoolPath: join(dir, "p0.ts"), sourceFp,
       }, updatedAt: 1,
     });
     let readingView = false;
@@ -3524,7 +3691,7 @@ describe("LivePumpSession: one durable archive, append as parts finish", () => {
       expect(checkpoint.pending).toBeUndefined();
       expect(checkpoint.deliveryDeferred).toBe(true);
       expect(checkpoint.parts.find((part) => part.index === 0)).toMatchObject({
-        confirmed: true, stem: "stem0", spoolPath: spool, title: "P1", bytes: 1, durationSec: 1,
+        confirmed: true, stem: "stem0", spoolPath: spool, title: "P1", bytes: 1, durationSec: 1, sourceFp,
       });
       expect(checkpoint.parts.filter((part) => part.index !== 0)).toEqual([laterRow]);
       expect(session.parts).toEqual(checkpoint.parts);
@@ -3590,10 +3757,14 @@ describe("same-broadcast rule on the room-keyed state (issue #293)", () => {
     };
     writeFileSync(statePath(), JSON.stringify(base));
   }
+  function seedObserved(agoMin: number, extra: Record<string, unknown> = {}): void {
+    seed(agoMin, { submissionProofVersion: 1, aid: 7,
+      parts: [{ ...part(true), proof: "observed", nativeKey: "s", observedAt: 1 }], ...extra });
+  }
   const archives = () => readdirSync(dir).filter((f) => f.includes(".archived-"));
 
   it("31 min gap: starts a new submission and archives the old state", () => {
-    seed(31);
+    seedObserved(31);
     const logs: string[] = [];
     const s = open((m) => logs.push(m));
     expect(s.hasArchiveIdentity).toBe(false);
@@ -3607,7 +3778,7 @@ describe("same-broadcast rule on the room-keyed state (issue #293)", () => {
 
   it("29 and 30 min gaps continue the same submission", () => {
     for (const ago of [29, 30]) {
-      seed(ago - 0.01);
+      seedObserved(ago - 0.01);
       const s = open();
       expect(s.bvid).toBe(FAKE_BV);
       expect(archives().length).toBe(0);
@@ -3619,29 +3790,45 @@ describe("same-broadcast rule on the room-keyed state (issue #293)", () => {
     log: () => {}, onAlert: (m) => alerts.push(m),
   });
 
-  it("stale state with pending WAL: archived intact, ONE alert, new submission starts (never throws)", () => {
+  it("stale state with pending WAL retains its original owner and cannot start a new submission", () => {
     const pending = { kind: "append", partIndex: 1, stem: "s1", title: "P2", bytes: 1, durationSec: 1, spoolPath: join(dir, "p1.ts") };
+    writeFileSync(pending.spoolPath, "pending-part");
     seed(120, { pending });
     const alerts: string[] = [];
     const s = openWithAlerts(alerts);
-    expect(s.hasArchiveIdentity).toBe(false);
-    expect(alerts.length).toBe(1);
-    const a = archives();
-    expect(a.length).toBe(1);
-    expect(readLivePumpState(join(dir, a[0]!))?.pending?.stem).toBe("s1");
-    expect(archivedSpoolPathsToKeep(dir, "gap")).toContain(pending.spoolPath);
+    expect(s.hasArchiveIdentity).toBe(true);
+    expect(s.bvid).toBe(FAKE_BV);
+    expect(s.hasUnconfirmed).toBe(true);
+    expect(alerts).toEqual([]);
+    expect(archives()).toEqual([]);
+    const state = readLivePumpState(statePath());
+    expect(state?.pending).toEqual(pending);
+    expect(state?.queueManaged).toBeUndefined();
+    expect(spoolPathsToKeep(state)).toContain(pending.spoolPath);
+    expect(readFileSync(pending.spoolPath, "utf8")).toBe("pending-part");
   });
 
-  it("stale state with an unconfirmed part: archived + one alert + fresh submission", () => {
+  it("stale legacy state with an unconfirmed part is held without rollover or source mutation", () => {
     seed(120, { parts: [part(false)] });
+    const spool = join(dir, "p0.ts");
+    writeFileSync(spool, "x");
+    const old = new Date(Date.now() - 120 * MIN);
+    utimesSync(spool, old, old);
+    const before = readFileSync(statePath(), "utf-8");
     const alerts: string[] = [];
-    expect(openWithAlerts(alerts).hasArchiveIdentity).toBe(false);
-    expect(alerts.length).toBe(1);
-    expect(archives().length).toBe(1);
+    const session = openWithAlerts(alerts);
+    expect(session.hasArchiveIdentity).toBe(true);
+    expect(session.hasUnconfirmed).toBe(true);
+    expect(session.bvid).toBe(FAKE_BV);
+    expect(alerts).toEqual([]);
+    expect(archives()).toEqual([]);
+    expect(readFileSync(statePath(), "utf-8")).toBe(before);
+    expect(readFileSync(spool, "utf-8")).toBe("x");
+    expect(spoolPathsToKeep(session.snapshot())).toContain(spool);
   });
 
-  it("stale but fully confirmed state: archived without an alert", () => {
-    seed(120);
+  it("stale native-observed state is archived without an alert", () => {
+    seedObserved(120);
     const alerts: string[] = [];
     expect(openWithAlerts(alerts).hasArchiveIdentity).toBe(false);
     expect(alerts.length).toBe(0);
@@ -3666,21 +3853,30 @@ describe("same-broadcast rule on the room-keyed state (issue #293)", () => {
     expect(archives().length).toBe(0);
   });
 
-  it("issue #642: recovery progress marker keeps a slow resubmit in the same broadcast", () => {
-    seed(54);
-    writeFileSync(`${statePath()}.activity`, "x");   // chunk progress 20 min into the retry
+  it("issue #642: a recent progress marker keeps a native-observed archive in the same broadcast", () => {
+    seedObserved(54);
+    writeFileSync(`${statePath()}.activity`, "x");
     expect(open().bvid).toBe(FAKE_BV);
     expect(archives().length).toBe(0);
   });
 
-  it("issue #642: a stuck recovery with no chunk progress still ages out", () => {
+  it("issue #642: a stale activity marker cannot age out unobserved legacy work", () => {
     seed(54);
+    const spool = join(dir, "p0.ts");
+    writeFileSync(spool, "x");
     const marker = `${statePath()}.activity`;
     writeFileSync(marker, "x");
     const old = new Date(Date.now() - 40 * MIN);
     utimesSync(marker, old, old);
-    expect(open().bvid).toBeUndefined();
-    expect(archives().length).toBe(1);
+    utimesSync(spool, old, old);
+    const before = readFileSync(statePath(), "utf-8");
+    const session = open();
+    expect(session.bvid).toBe(FAKE_BV);
+    expect(session.hasUnconfirmed).toBe(true);
+    expect(archives()).toEqual([]);
+    expect(readFileSync(statePath(), "utf-8")).toBe(before);
+    expect(readFileSync(spool, "utf-8")).toBe("x");
+    expect(readFileSync(marker, "utf-8")).toBe("x");
   });
 
   it("issue #642: an aborted startup recovery performs no submit and keeps the part unconfirmed", async () => {
@@ -3715,36 +3911,43 @@ describe("same-broadcast rule on the room-keyed state (issue #293)", () => {
     expect(existsSync(`${livePumpStatePath(dir, "rec")}.activity`)).toBe(true);
   });
 
-  it("corrupt state: archived byte-for-byte, one alert, new submission, never throws", () => {
+  it("corrupt state is preserved byte-for-byte and refuses a new session", () => {
     writeFileSync(statePath(), "{not json");
+    const spool = join(dir, "corrupt-owned.ts");
+    writeFileSync(spool, "original source");
     const alerts: string[] = [];
-    const s = openWithAlerts(alerts);
-    expect(s.hasArchiveIdentity).toBe(false);
-    expect(alerts.length).toBe(1);
-    const a = archives();
-    expect(a.length).toBe(1);
-    expect(readFileSync(join(dir, a[0]!), "utf-8")).toBe("{not json");
-    expect(existsSync(statePath())).toBe(false);
+    expect(() => openWithAlerts(alerts)).toThrow(/unreadable|incompatible/);
+    expect(readFileSync(statePath(), "utf-8")).toBe("{not json");
+    expect(readFileSync(spool, "utf-8")).toBe("original source");
+    expect(archives()).toHaveLength(0);
+    expect(alerts).toHaveLength(0);
   });
 
-  it("old state without a timestamp and with unconfirmed parts: archived + one alert, not appended to", () => {
+  it("legacy unconfirmed state without a timestamp retains its archive identity and source for manual review", () => {
     seed(0, { updatedAt: undefined, parts: [part(false)] });
+    const spool = join(dir, "p0.ts");
+    writeFileSync(spool, "x");
+    const before = readFileSync(statePath(), "utf-8");
     const alerts: string[] = [];
     const s = openWithAlerts(alerts);
-    expect(s.bvid).toBeUndefined();
-    expect(alerts.length).toBe(1);
-    expect(archives().length).toBe(1);
+    expect(s.bvid).toBe(FAKE_BV);
+    expect(s.hasUnconfirmed).toBe(true);
+    expect(alerts).toEqual([]);
+    expect(archives()).toEqual([]);
+    expect(readFileSync(statePath(), "utf-8")).toBe(before);
+    expect(readFileSync(spool, "utf-8")).toBe("x");
   });
 
   it("two archives in the same millisecond never overwrite each other", () => {
     const now = vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
     try {
-      writeFileSync(statePath(), "{bad1");
+      seedObserved(31, { title: "first" });
       open();
-      writeFileSync(statePath(), "{bad2");
+      seedObserved(31, { title: "second" });
       open();
     } finally { now.mockRestore(); }
     expect(archives().length).toBe(2);
+    expect(archives().map((name) => readLivePumpState(join(dir, name))?.title).sort()).toEqual(["first", "second"]);
   });
 
   it("spoolSweepSafe is false while any live or archived state is unreadable", () => {
@@ -3758,50 +3961,42 @@ describe("same-broadcast rule on the room-keyed state (issue #293)", () => {
     expect(spoolSweepSafe(dir, "gap")).toBe(false);
   });
 
-  it("runLivePump with a corrupt old state: alerts once, archives, and still records into a new submission", async () => {
+  it("runLivePump refuses corrupt state without archiving it or starting a new submission", async () => {
     writeFileSync(join(dir, "cookies.json"), JSON.stringify({
       cookie_info: { cookies: [{ name: "SESSDATA", value: "x" }, { name: "bili_jct", value: "csrf" }] },
     }));
-    writeFileSync(statePath(), "{not json");
-    const json = (o: unknown): Response => new Response(JSON.stringify(o), { status: 200 });
-    const fake = ((input: string | URL | Request) => {
-      const u = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
-      if (u.pathname === "/preupload") return Promise.resolve(json({ OK: 1, chunk_size: CHUNK, auth: "a", biz_id: "1", endpoint: "//upos.test", upos_uri: "upos://b/p.ts" }));
-      if (u.searchParams.has("uploads")) return Promise.resolve(json({ upload_id: "uid" }));
-      if (u.searchParams.has("uploadId") && u.searchParams.has("profile")) return Promise.resolve(json({ OK: 1, key: "b/p.ts" }));
-      if (u.pathname === "/x/vu/web/add/v3") return Promise.resolve(json({ code: 0, data: { aid: 7, bvid: "BILInew1" } }));
-      if (u.pathname === "/x/vu/web/edit") return Promise.resolve(json({ code: 0, data: { aid: 7, bvid: "BILInew1" } }));
-      if (u.pathname === "/x/vupre/web/archive/view") return Promise.resolve(json({ code: 0, data: { archive: { aid: 7, bvid: "BILInew1", title: "t", tid: 21 }, videos: [] } }));
-      if (u.pathname === "/x/web/archives") return Promise.resolve(json({ code: 0, data: { arc_audits: [] } }));
-      return Promise.resolve(json({ code: 0, data: {} }));
-    }) as unknown as typeof fetch;
-    installFakeFfmpeg(Buffer.alloc(CHUNK * 2, 0x5a));
+    const original = "{not json";
+    writeFileSync(statePath(), original);
+    const spool = join(dir, "p0.ts");
+    writeFileSync(spool, "original source");
+    const fake = vi.fn(async () => { throw new Error("corrupt state must prevent upload requests"); });
     const alerts: string[] = [];
-    const r = await runLivePump({
+    await expect(runLivePump({
       cookiesPath: join(dir, "cookies.json"), room: "gap", spoolDir: dir, title: "t",
       tid: 21, tag: "x", private: true, sizeCap: CHUNK, maxMs: 300, maxSegments: 1,
       quality: "origin", submit: true, spoolMode: "none", fetchImpl: fake,
       fetch: async () => ({ living: true, url: "http://x/y.ts" }),
       sleep: async () => {}, log: () => {}, onAlert: (m) => alerts.push(m),
-    });
-    expect(r.ok, r.error ?? "").toBe(true);
-    expect(r.bvid).toBe("BILInew1");
-    expect(alerts.length).toBe(1);
-    expect(archives().length).toBe(1);
+    })).rejects.toThrow(/unreadable|incompatible/);
+    expect(fake).not.toHaveBeenCalled();
+    expect(readFileSync(statePath(), "utf8")).toBe(original);
+    expect(readFileSync(spool, "utf8")).toBe("original source");
+    expect(alerts).toEqual([]);
+    expect(archives()).toEqual([]);
   }, 20_000);
 
-  it("old fully confirmed state without a timestamp falls back to file mtime", () => {
-    seed(0, { updatedAt: undefined });
+  it("native-observed state without a timestamp falls back to file mtime", () => {
+    seedObserved(0, { updatedAt: undefined });
     const old = new Date(Date.now() - 90 * MIN);
     utimesSync(statePath(), old, old);
     expect(open().hasArchiveIdentity).toBe(false);
     expect(archives().length).toBe(1);
-    seed(0, { updatedAt: undefined });
+    seedObserved(0, { updatedAt: undefined });
     expect(open().bvid).toBe(FAKE_BV);
   });
 
   it("waitForBroadcast: same-broadcast is decided when the room goes live, not at process start (#308)", async () => {
-    seed(30); // fresh when the process starts
+    seedObserved(30);
     let calls = 0;
     const logs: string[] = [];
     const r = await runLivePump({
@@ -3815,7 +4010,7 @@ describe("same-broadcast rule on the room-keyed state (issue #293)", () => {
         // Still waiting: the old state must not even be opened yet.
         expect(logs.some((m) => m.includes("resumed state"))).toBe(false);
         if (calls < 3) return { living: false };
-        seed(120); // hours passed while waiting in-process
+        seedObserved(120);
         return { living: true, url: "http://x/y.ts" };
       },
       log: (m) => logs.push(m),
@@ -3826,7 +4021,8 @@ describe("same-broadcast rule on the room-keyed state (issue #293)", () => {
   });
 
   it("waitForBroadcast: stopped while still waiting -> old state untouched", async () => {
-    seed(120);
+    seedObserved(120);
+    const before = readFileSync(statePath(), "utf-8");
     const drain = new AbortController();
     const r = await runLivePump({
       cookiesPath: COOKIES, room: "gap", spoolDir: dir, title: "t", tid: 21, tag: "x", private: true,
@@ -3839,10 +4035,11 @@ describe("same-broadcast rule on the room-keyed state (issue #293)", () => {
     expect(r.bvid).toBeUndefined(); // no ledger writeback for a run that never went live
     expect(archives().length).toBe(0);
     expect(existsSync(statePath())).toBe(true);
+    expect(readFileSync(statePath(), "utf-8")).toBe(before);
   });
 
   it("every state write refreshes last activity so the rule works after a restart", () => {
-    seed(500);
+    seedObserved(500);
     const st = readLivePumpState(statePath())!;
     writeLivePumpState(statePath(), st);
     expect(open().bvid).toBe(FAKE_BV);
@@ -3857,7 +4054,7 @@ describe("part progress hook (issue #331)", () => {
       writeFileSync(join(dir, "cookies.json"), JSON.stringify({
         cookie_info: { cookies: [{ name: "SESSDATA", value: "x" }, { name: "bili_jct", value: "csrf" }] },
       }));
-      const fake = ((input: string | URL | Request) => {
+      const fake = withSubmittedArchive(((input: string | URL | Request) => {
         const u = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
         const json = (o: unknown): Response => new Response(JSON.stringify(o), { status: 200 });
         if (u.pathname === "/preupload") return Promise.resolve(json({ OK: 1, chunk_size: CHUNK, auth: "a", biz_id: "1", endpoint: "//upos.test", upos_uri: "upos://b/p.ts" }));
@@ -3865,7 +4062,7 @@ describe("part progress hook (issue #331)", () => {
         if (u.searchParams.has("uploadId") && u.searchParams.has("profile")) return Promise.resolve(json({ OK: 1, key: "b/p.ts" }));
         if (u.pathname === "/x/vu/web/add/v3") return Promise.resolve(json({ code: 0, data: { aid: 7, bvid: "BILIfake1" } }));
         return Promise.resolve(json({ code: 0, data: {} }));
-      }) as unknown as typeof fetch;
+      }) as unknown as typeof fetch);
       installFakeFfmpeg(Buffer.alloc(CHUNK * 2, 0x5a));
       const seen: Array<{ count: number; bvid?: string }> = [];
       const r = await runLivePump({
@@ -4414,7 +4611,7 @@ describe("seamless parts: one ffmpeg per connection (plans/043)", () => {
     const paths = names.map((n) => join(dir, n));
     paths.forEach((p) => writeFileSync(p, tsStream({ gops: 6 })));
     writeLivePumpState(livePumpStatePath(dir, "sm"), {
-      schemaVersion: 1, room: "sm", createdAt: Date.now(), title: "t", tid: 21, tag: "x", private: true,
+      schemaVersion: 1, submissionProofVersion: 1, room: "sm", createdAt: Date.now(), title: "t", tid: 21, tag: "x", private: true,
       bvid: "BILIfake1", aid: 7,
       parts: paths.map((p, i) => ({ index: i, spoolPath: p, filename: basename(p), stem: "", title: `P${i + 1}`, bytes: statSync(p).size, durationSec: 1, confirmed: false })),
       updatedAt: Date.now(),
@@ -4460,12 +4657,12 @@ describe("seamless parts: one ffmpeg per connection (plans/043)", () => {
   it("a resumed run that delivered nothing itself and loses its only part is not ok (inherited confirmed rows do not count as delivered)", async () => {
     writeLivePumpState(livePumpStatePath(dir, "sm"), {
       schemaVersion: 1, room: "sm", createdAt: Date.now(), title: "t", tid: 21, tag: "x", private: true, bvid: "BILIfake1", aid: 7,
-      parts: [{ index: 0, spoolPath: join(dir, "old.live.ts"), filename: "old.live.ts", stem: "old", title: "P1", bytes: 1, durationSec: 1, confirmed: true }],
+      parts: [{ index: 0, spoolPath: join(dir, "old.live.ts"), filename: "old.live.ts", stem: "old", title: "P1", bytes: 1, durationSec: 1, confirmed: true, proof: "observed", nativeKey: "old", observedAt: Date.now() }],
       updatedAt: Date.now(),
     });
     installFakeFfmpeg(tsStream({ gops: 40 }), { chunkEvery: 752, delayMs: 3 });
     const ac = new AbortController();
-    const u = fakeUpos({ completeDelayMs: (n) => (n === 1 ? 2_500 : 0), completeIgnoresAbort: (n) => n === 1 });
+    const u = fakeUpos({ initialArchive: ["old"], completeDelayMs: (n) => (n === 1 ? 2_500 : 0), completeIgnoresAbort: (n) => n === 1 });
     const t = setInterval(() => { if (u.events.includes("complete-start 1")) { ac.abort(); clearInterval(t); } }, 5);
     let r;
     try {
@@ -4803,7 +5000,7 @@ describe("seamless parts: one ffmpeg per connection (plans/043)", () => {
     expect(readdirSync(dir).filter((f) => f.endsWith(".live.ts"))).toEqual([]);
   }, 30_000);
 
-  it("a state file from before the ordered list (one unconfirmed part) still loads and recovers", async () => {
+  it("a legacy state from before the ordered list loads but cannot authorize recovery", async () => {
     // Legacy shape: a single unconfirmed part with an empty stem, as the old WAL wrote it.
     const spool = join(dir, "old_001.live.ts");
     writeFileSync(spool, tsStream({ gops: 6 }));
@@ -4815,8 +5012,12 @@ describe("seamless parts: one ffmpeg per connection (plans/043)", () => {
     });
     const u = fakeUpos();
     const r = await runLivePump(baseOpts(u, { spoolMode: "full", fetch: async () => ({ living: false }) }));
-    expect(r.ok, r.error ?? "").toBe(true);
-    expect(readLivePumpState(livePumpStatePath(dir, "sm"))!.parts.every((p) => p.confirmed)).toBe(true);
+    expect(r.ok).toBe(false);
+    expect(r.uploadPending).toBe(true);
+    expect(r.error).toBe("queued uploads pending");
+    expect(readLivePumpState(livePumpStatePath(dir, "sm"))!.parts[0]?.confirmed).toBe(false);
+    expect(existsSync(spool)).toBe(true);
+    expect(u.events).toEqual([]);
   }, 30_000);
 
   it.each([
@@ -4905,6 +5106,7 @@ describe("seamless parts: one ffmpeg per connection (plans/043)", () => {
     expect(r2.ok, r2.error ?? "").toBe(true);
     const st2 = readLivePumpState(statePath)!;
     expect(st2.parts.every((p) => p.confirmed)).toBe(true);
+    expect(st2.parts[0]!.sealed).toBe(true);
     expect(u.archive).toContain(st2.parts[0]!.stem);
     expect(existsSync(spool)).toBe(false); // confirmed spool cleaned up
   }, 30_000);
@@ -4913,7 +5115,7 @@ describe("seamless parts: one ffmpeg per connection (plans/043)", () => {
     const spool = join(dir, "zero_000.live.ts");
     writeFileSync(spool, Buffer.alloc(0));
     writeLivePumpState(livePumpStatePath(dir, "sm"), {
-      schemaVersion: 1, room: "sm", createdAt: Date.now(), title: "t", tid: 21, tag: "x", private: true,
+      schemaVersion: 1, submissionProofVersion: 1, room: "sm", createdAt: Date.now(), title: "t", tid: 21, tag: "x", private: true,
       bvid: "BILIfake1", aid: 7,
       parts: [{ index: 0, spoolPath: spool, filename: "zero_000.live.ts", stem: "", title: "P1", bytes: 0, durationSec: 0, confirmed: false, sealed: false }],
       updatedAt: Date.now(),
@@ -4932,7 +5134,7 @@ describe("seamless parts: one ffmpeg per connection (plans/043)", () => {
     // after openPart. Must not become an unreadable "real gap" that needs a human.
     writeFileSync(spool, Buffer.concat([pat(), pmt([[0x1b, VIDEO], [0x0f, AUDIO]])]));
     writeLivePumpState(livePumpStatePath(dir, "sm"), {
-      schemaVersion: 1, room: "sm", createdAt: Date.now(), title: "t", tid: 21, tag: "x", private: true,
+      schemaVersion: 1, submissionProofVersion: 1, room: "sm", createdAt: Date.now(), title: "t", tid: 21, tag: "x", private: true,
       bvid: "BILIfake1", aid: 7,
       parts: [{ index: 0, spoolPath: spool, filename: "head_000.live.ts", stem: "", title: "P1", bytes: statSync(spool).size, durationSec: 0, confirmed: false, sealed: false }],
       updatedAt: Date.now(),
@@ -5000,7 +5202,7 @@ describe("seamless parts: one ffmpeg per connection (plans/043)", () => {
     expect(st.parts.every((p) => p.sealed !== false)).toBe(true);
   }, 30_000);
 
-  it("issue #581: adopting an open-time orphan keeps the confirmed parts' index order (F5)", async () => {
+  it("issue #581: legacy confirmations hold an open-time orphan without changing part ownership or order", async () => {
     const spool = join(dir, "orphan_002.live.ts");
     writeFileSync(spool, tsStream({ gops: 4 }));
     writeLivePumpState(livePumpStatePath(dir, "sm"), {
@@ -5015,14 +5217,21 @@ describe("seamless parts: one ffmpeg per connection (plans/043)", () => {
     });
     const u = fakeUpos({ initialArchive: ["stem0", "stem1"] });
     const r = await runLivePump(baseOpts(u, { spoolMode: "full", fetch: async () => ({ living: false }) }));
-    expect(r.ok, r.error ?? "").toBe(true);
+    expect(r.ok).toBe(false);
+    expect(r.uploadPending).toBe(true);
+    expect(r.error).toBe("queued uploads pending");
     const st = readLivePumpState(livePumpStatePath(dir, "sm"))!;
-    expect(st.parts.map((p) => p.index)).toEqual([0, 1, 2]); // orphan adopted in place, no reorder/dup
-    expect(st.parts.every((p) => p.confirmed)).toBe(true);
-    expect(u.archive).toEqual(["stem0", "stem1", st.parts[2]!.stem]); // appended as P3, after the confirmed parts
+    expect(st.parts.map((p) => p.index)).toEqual([0, 1, 2]);
+    expect(st.parts.map((p) => p.confirmed)).toEqual([true, true, false]);
+    expect(st.parts.every((p) => p.proof === undefined)).toBe(true);
+    expect(st.parts[2]).toMatchObject({ spoolPath: spool, stem: "", sealed: false });
+    expect(st.queueManaged).toBeUndefined();
+    expect(readFileSync(spool)).toEqual(tsStream({ gops: 4 }));
+    expect(u.events).toEqual([]);
+    expect(u.archive).toEqual(["stem0", "stem1"]);
   }, 30_000);
 
-  it("issue #581: old state without `sealed` is treated as sealed (backward compatible)", async () => {
+  it("issue #581: legacy state without sealed remains readable but quarantined", async () => {
     const spool = join(dir, "old_000.live.ts");
     writeFileSync(spool, tsStream({ gops: 4 }));
     writeLivePumpState(livePumpStatePath(dir, "sm"), {
@@ -5033,8 +5242,12 @@ describe("seamless parts: one ffmpeg per connection (plans/043)", () => {
     }); // no `sealed` field
     const u = fakeUpos();
     const r = await runLivePump(baseOpts(u, { spoolMode: "full", fetch: async () => ({ living: false }) }));
-    expect(r.ok, r.error ?? "").toBe(true);
-    expect(readLivePumpState(livePumpStatePath(dir, "sm"))!.parts.every((p) => p.confirmed)).toBe(true);
+    expect(r.ok).toBe(false);
+    expect(r.uploadPending).toBe(true);
+    expect(r.error).toBe("queued uploads pending");
+    expect(readLivePumpState(livePumpStatePath(dir, "sm"))!.parts[0]?.confirmed).toBe(false);
+    expect(existsSync(spool)).toBe(true);
+    expect(u.events).toEqual([]);
   }, 30_000);
 
   it("issue #581: old state without `sealed` + a missing spool still blocks (never silently dropped)", async () => {
@@ -5249,6 +5462,11 @@ describe("plans/044: bounded upload waits are progress for the finalizing judge"
 });
 
 describe("issue #464: stall watchdog (user-decided 120s default) and per-part media accounting", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    setSpawnForTest(undefined);
+  });
+
   it("defaults the no-write watchdog to 120s (user decision, issue #464)", () => {
     expect(DEFAULT_STALL_TIMEOUT_MS).toBe(120_000);
   });
@@ -5369,7 +5587,7 @@ describe("issue #464: stall watchdog (user-decided 120s default) and per-part me
       writeFileSync(join(dir, "cookies.json"), JSON.stringify({
         cookie_info: { cookies: [{ name: "SESSDATA", value: "x" }, { name: "bili_jct", value: "csrf" }] },
       }));
-      const fake = ((input: string | URL | Request) => {
+      const fake = withSubmittedArchive(((input: string | URL | Request) => {
         const u = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
         const json = (o: unknown): Response => new Response(JSON.stringify(o), { status: 200 });
         if (u.pathname === "/preupload") return Promise.resolve(json({ OK: 1, chunk_size: CHUNK, auth: "a", biz_id: "1", endpoint: "//upos.test", upos_uri: "upos://b/p.ts" }));
@@ -5378,7 +5596,7 @@ describe("issue #464: stall watchdog (user-decided 120s default) and per-part me
         if (u.pathname === "/x/vu/web/add/v3") return Promise.resolve(json({ code: 0, data: { aid: 7, bvid: "BVLratio1" } }));
         if (u.pathname === "/x/vu/web/edit") return Promise.resolve(json({ code: 0, data: { aid: 7, bvid: "BVLratio1" } }));
         return Promise.resolve(json({ code: 0, data: {} }));
-      }) as unknown as typeof fetch;
+      }) as unknown as typeof fetch);
       const alerts: string[] = [];
       const logs: string[] = [];
       let confirmed = 0;
@@ -5426,7 +5644,7 @@ describe("issue #464: stall watchdog (user-decided 120s default) and per-part me
       writeFileSync(join(dir, "cookies.json"), JSON.stringify({
         cookie_info: { cookies: [{ name: "SESSDATA", value: "x" }, { name: "bili_jct", value: "csrf" }] },
       }));
-      const fake = ((input: string | URL | Request) => {
+      const fake = withSubmittedArchive(((input: string | URL | Request) => {
         const u = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
         const json = (o: unknown): Response => new Response(JSON.stringify(o), { status: 200 });
         if (u.pathname === "/preupload") return Promise.resolve(json({ OK: 1, chunk_size: CHUNK, auth: "a", biz_id: "1", endpoint: "//upos.test", upos_uri: "upos://b/p.ts" }));
@@ -5437,7 +5655,7 @@ describe("issue #464: stall watchdog (user-decided 120s default) and per-part me
         if (u.pathname === "/x/vupre/web/archive/view") return Promise.resolve(json({ code: 0, data: { archive: { aid: 7, bvid: "BVLratio3", title: "t", tid: 21 }, videos: [] } }));
         if (u.pathname === "/x/web/archives") return Promise.resolve(json({ code: 0, data: { arc_audits: [] } }));
         return Promise.resolve(json({ code: 0, data: {} }));
-      }) as unknown as typeof fetch;
+      }) as unknown as typeof fetch);
       const alerts: string[] = [];
       const logs: string[] = [];
       let confirmed = 0;
@@ -5487,7 +5705,7 @@ describe("issue #464: stall watchdog (user-decided 120s default) and per-part me
       writeFileSync(join(dir, "cookies.json"), JSON.stringify({
         cookie_info: { cookies: [{ name: "SESSDATA", value: "x" }, { name: "bili_jct", value: "csrf" }] },
       }));
-      const fake = ((input: string | URL | Request) => {
+      const fake = withSubmittedArchive(((input: string | URL | Request) => {
         const u = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
         const json = (o: unknown): Response => new Response(JSON.stringify(o), { status: 200 });
         if (u.pathname === "/preupload") return Promise.resolve(json({ OK: 1, chunk_size: CHUNK, auth: "a", biz_id: "1", endpoint: "//upos.test", upos_uri: "upos://b/p.ts" }));
@@ -5497,7 +5715,7 @@ describe("issue #464: stall watchdog (user-decided 120s default) and per-part me
         if (u.pathname === "/x/vupre/web/archive/view") return Promise.resolve(json({ code: 0, data: { archive: { aid: 7, bvid: "BVLratio2", title: "t", tid: 21 }, videos: [] } }));
         if (u.pathname === "/x/web/archives") return Promise.resolve(json({ code: 0, data: { arc_audits: [] } }));
         return Promise.resolve(json({ code: 0, data: {} }));
-      }) as unknown as typeof fetch;
+      }) as unknown as typeof fetch);
       const alerts: string[] = [];
       let acquisitions = 0;
       // Healthy connection: the stream ends on its own (EOF), so wall time tracks media time
@@ -5526,17 +5744,18 @@ describe("issue #464: stall watchdog (user-decided 120s default) and per-part me
       writeFileSync(join(dir, "cookies.json"), JSON.stringify({
         cookie_info: { cookies: [{ name: "SESSDATA", value: "x" }, { name: "bili_jct", value: "csrf" }] },
       }));
-      const fake = ((input: string | URL | Request) => {
+      let preuploads = 0;
+      const fake = withSubmittedArchive(((input: string | URL | Request) => {
         const u = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
         const json = (o: unknown): Response => new Response(JSON.stringify(o), { status: 200 });
-        if (u.pathname === "/preupload") return Promise.resolve(json({ OK: 1, chunk_size: CHUNK, auth: "a", biz_id: "1", endpoint: "//upos.test", upos_uri: "upos://b/p.ts" }));
+        if (u.pathname === "/preupload") return Promise.resolve(json({ OK: 1, chunk_size: CHUNK, auth: "a", biz_id: "1", endpoint: "//upos.test", upos_uri: `upos://b/p${++preuploads}.ts` }));
         if (u.searchParams.has("uploads")) return Promise.resolve(json({ upload_id: "uid" }));
-        if (u.searchParams.has("uploadId") && u.searchParams.has("profile")) return Promise.resolve(json({ OK: 1, key: "b/p.ts" }));
-        if (u.pathname === "/x/vu/web/add/v3") return Promise.resolve(json({ code: 0, data: { aid: 7, bvid: "BVLcool1" } }));
+        if (u.searchParams.has("uploadId") && u.searchParams.has("profile")) return Promise.resolve(json({ OK: 1, key: u.pathname.replace(/^\//, "") }));
+        if (u.pathname === "/x/vu/web/add/v3" || u.pathname === "/x/vu/web/edit") return Promise.resolve(json({ code: 0, data: { aid: 7, bvid: "BVLcool1" } }));
         if (u.pathname === "/x/vupre/web/archive/view") return Promise.resolve(json({ code: 0, data: { archive: { aid: 7, bvid: "BVLcool1", title: "t", tid: 21 }, videos: [] } }));
         if (u.pathname === "/x/web/archives") return Promise.resolve(json({ code: 0, data: { arc_audits: [] } }));
         return Promise.resolve(json({ code: 0, data: {} }));
-      }) as unknown as typeof fetch;
+      }) as unknown as typeof fetch);
       const alerts: string[] = [];
       const logs: string[] = [];
       let confirmed = 0;
@@ -5584,17 +5803,23 @@ describe("issue #464: stall watchdog (user-decided 120s default) and per-part me
       writeFileSync(join(dir, "cookies.json"), JSON.stringify({
         cookie_info: { cookies: [{ name: "SESSDATA", value: "x" }, { name: "bili_jct", value: "csrf" }] },
       }));
-      const fake = ((input: string | URL | Request) => {
+      let preuploads = 0;
+      let edits = 0;
+      const fake = withSubmittedArchive(((input: string | URL | Request) => {
         const u = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
         const json = (o: unknown): Response => new Response(JSON.stringify(o), { status: 200 });
-        if (u.pathname === "/preupload") return Promise.resolve(json({ OK: 1, chunk_size: CHUNK, auth: "a", biz_id: "1", endpoint: "//upos.test", upos_uri: "upos://b/p.ts" }));
+        if (u.pathname === "/preupload") return Promise.resolve(json({ OK: 1, chunk_size: CHUNK, auth: "a", biz_id: "1", endpoint: "//upos.test", upos_uri: "upos://b/p" + (++preuploads) + ".ts" }));
         if (u.searchParams.has("uploads")) return Promise.resolve(json({ upload_id: "uid" }));
-        if (u.searchParams.has("uploadId") && u.searchParams.has("profile")) return Promise.resolve(json({ OK: 1, key: "b/p.ts" }));
+        if (u.searchParams.has("uploadId") && u.searchParams.has("profile")) return Promise.resolve(json({ OK: 1, key: u.pathname.replace(/^\//, "") }));
         if (u.pathname === "/x/vu/web/add/v3") return Promise.resolve(json({ code: 0, data: { aid: 7, bvid: "BVLcap01" } }));
-        if (u.pathname === "/x/vupre/web/archive/view") return Promise.resolve(json({ code: 0, data: { archive: { aid: 7, bvid: "BVLcap01", title: "t", tid: 21 }, videos: [] } }));
+        if (u.pathname === "/x/vu/web/edit") {
+          edits++;
+          return Promise.resolve(json({ code: 0, data: { aid: 7, bvid: "BVLcap01" } }));
+        }
+        if (u.pathname === "/x/vupre/web/archive/view") return Promise.resolve(json({ code: 0, data: { archive: { aid: 7, bvid: "BVLcap01", title: "t", tid: 21 }, videos: parts.map((part, index) => ({ cid: index + 1, filename: part.stem, title: part.title })) } }));
         if (u.pathname === "/x/web/archives") return Promise.resolve(json({ code: 0, data: { arc_audits: [] } }));
         return Promise.resolve(json({ code: 0, data: {} }));
-      }) as unknown as typeof fetch;
+      }) as unknown as typeof fetch);
       const alerts: string[] = [];
       let acquisitions = 0;
       // Resume an archive that already holds the warning line minus one confirmed part; the
@@ -5603,6 +5828,7 @@ describe("issue #464: stall watchdog (user-decided 120s default) and per-part me
         index: i, spoolPath: join(dir, `gone_${i}.ts`), filename: `gone_${i}.ts`,
         stem: `n260000cap${String(i).padStart(4, "0")}`, title: `P${i + 1}`,
         bytes: CHUNK, durationSec: 1, confirmed: true,
+        proof: "observed", nativeKey: "n260000cap" + String(i).padStart(4, "0"), observedAt: Date.now(),
       }));
       writeFileSync(livePumpStatePath(dir, "cap"), JSON.stringify({
         schemaVersion: 1, room: "cap", createdAt: Date.now(), title: "cap", tid: 21, tag: "x",
@@ -5619,6 +5845,8 @@ describe("issue #464: stall watchdog (user-decided 120s default) and per-part me
         log: () => {},
       });
       expect(r.ok, r.error ?? "").toBe(true);
+      expect(edits).toBe(1);
+      expect(readLivePumpState(livePumpStatePath(dir, "cap"))?.parts.every((part) => part.proof === "observed" && part.nativeKey === part.stem)).toBe(true);
       expect(alerts).toHaveLength(1);
       expect(alerts[0]).toContain(`已达 ${ARCHIVE_PARTS_WARN_AT} 个`);
       expect(alerts[0]).toContain("据信");
@@ -5634,17 +5862,23 @@ describe("issue #464: stall watchdog (user-decided 120s default) and per-part me
       writeFileSync(join(dir, "cookies.json"), JSON.stringify({
         cookie_info: { cookies: [{ name: "SESSDATA", value: "x" }, { name: "bili_jct", value: "csrf" }] },
       }));
-      const fake = ((input: string | URL | Request) => {
+      let preuploads = 0;
+      let edits = 0;
+      const fake = withSubmittedArchive(((input: string | URL | Request) => {
         const u = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
         const json = (o: unknown): Response => new Response(JSON.stringify(o), { status: 200 });
-        if (u.pathname === "/preupload") return Promise.resolve(json({ OK: 1, chunk_size: CHUNK, auth: "a", biz_id: "1", endpoint: "//upos.test", upos_uri: "upos://b/p.ts" }));
+        if (u.pathname === "/preupload") return Promise.resolve(json({ OK: 1, chunk_size: CHUNK, auth: "a", biz_id: "1", endpoint: "//upos.test", upos_uri: "upos://b/p" + (++preuploads) + ".ts" }));
         if (u.searchParams.has("uploads")) return Promise.resolve(json({ upload_id: "uid" }));
-        if (u.searchParams.has("uploadId") && u.searchParams.has("profile")) return Promise.resolve(json({ OK: 1, key: "b/p.ts" }));
+        if (u.searchParams.has("uploadId") && u.searchParams.has("profile")) return Promise.resolve(json({ OK: 1, key: u.pathname.replace(/^\//, "") }));
         if (u.pathname === "/x/vu/web/add/v3") return Promise.resolve(json({ code: 0, data: { aid: 7, bvid: "BVLcap02" } }));
-        if (u.pathname === "/x/vupre/web/archive/view") return Promise.resolve(json({ code: 0, data: { archive: { aid: 7, bvid: "BVLcap02", title: "t", tid: 21 }, videos: [] } }));
+        if (u.pathname === "/x/vu/web/edit") {
+          edits++;
+          return Promise.resolve(json({ code: 0, data: { aid: 7, bvid: "BVLcap02" } }));
+        }
+        if (u.pathname === "/x/vupre/web/archive/view") return Promise.resolve(json({ code: 0, data: { archive: { aid: 7, bvid: "BVLcap02", title: "t", tid: 21 }, videos: parts.map((part, index) => ({ cid: index + 1, filename: part.stem, title: part.title })) } }));
         if (u.pathname === "/x/web/archives") return Promise.resolve(json({ code: 0, data: { arc_audits: [] } }));
         return Promise.resolve(json({ code: 0, data: {} }));
-      }) as unknown as typeof fetch;
+      }) as unknown as typeof fetch);
       const alerts: string[] = [];
       let acquisitions = 0;
       // One part crosses the line (80 confirmed), the next one confirms at 81: still exactly
@@ -5653,6 +5887,7 @@ describe("issue #464: stall watchdog (user-decided 120s default) and per-part me
         index: i, spoolPath: join(dir, `gone_${i}.ts`), filename: `gone_${i}.ts`,
         stem: `n260000cb2${String(i).padStart(4, "0")}`, title: `P${i + 1}`,
         bytes: CHUNK, durationSec: 1, confirmed: true,
+        proof: "observed", nativeKey: "n260000cb2" + String(i).padStart(4, "0"), observedAt: Date.now(),
       }));
       writeFileSync(livePumpStatePath(dir, "cap2"), JSON.stringify({
         schemaVersion: 1, room: "cap2", createdAt: Date.now(), title: "cap2", tid: 21, tag: "x",
@@ -5669,7 +5904,9 @@ describe("issue #464: stall watchdog (user-decided 120s default) and per-part me
         log: () => {},
       });
       expect(r.ok, r.error ?? "").toBe(true);
+      expect(edits).toBe(2);
       expect(readLivePumpState(livePumpStatePath(dir, "cap2"))!.parts.length).toBe(ARCHIVE_PARTS_WARN_AT + 1);
+      expect(readLivePumpState(livePumpStatePath(dir, "cap2"))?.parts.every((part) => part.proof === "observed" && part.nativeKey === part.stem)).toBe(true);
       expect(alerts.filter((m) => m.includes(`已达 ${ARCHIVE_PARTS_WARN_AT} 个`))).toHaveLength(1);
       expect(alerts).toHaveLength(1);
     } finally {
@@ -5684,17 +5921,18 @@ describe("issue #464: stall watchdog (user-decided 120s default) and per-part me
       writeFileSync(join(dir, "cookies.json"), JSON.stringify({
         cookie_info: { cookies: [{ name: "SESSDATA", value: "x" }, { name: "bili_jct", value: "csrf" }] },
       }));
-      const fake = ((input: string | URL | Request) => {
+      let preuploads = 0;
+      const fake = withSubmittedArchive(((input: string | URL | Request) => {
         const u = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
         const json = (o: unknown): Response => new Response(JSON.stringify(o), { status: 200 });
-        if (u.pathname === "/preupload") return Promise.resolve(json({ OK: 1, chunk_size: CHUNK, auth: "a", biz_id: "1", endpoint: "//upos.test", upos_uri: "upos://b/p.ts" }));
+        if (u.pathname === "/preupload") return Promise.resolve(json({ OK: 1, chunk_size: CHUNK, auth: "a", biz_id: "1", endpoint: "//upos.test", upos_uri: `upos://b/p${++preuploads}.ts` }));
         if (u.searchParams.has("uploads")) return Promise.resolve(json({ upload_id: "uid" }));
-        if (u.searchParams.has("uploadId") && u.searchParams.has("profile")) return Promise.resolve(json({ OK: 1, key: "b/p.ts" }));
-        if (u.pathname === "/x/vu/web/add/v3") return Promise.resolve(json({ code: 0, data: { aid: 7, bvid: "BVLcool2" } }));
+        if (u.searchParams.has("uploadId") && u.searchParams.has("profile")) return Promise.resolve(json({ OK: 1, key: u.pathname.replace(/^\//, "") }));
+        if (u.pathname === "/x/vu/web/add/v3" || u.pathname === "/x/vu/web/edit") return Promise.resolve(json({ code: 0, data: { aid: 7, bvid: "BVLcool2" } }));
         if (u.pathname === "/x/vupre/web/archive/view") return Promise.resolve(json({ code: 0, data: { archive: { aid: 7, bvid: "BVLcool2", title: "t", tid: 21 }, videos: [] } }));
         if (u.pathname === "/x/web/archives") return Promise.resolve(json({ code: 0, data: { arc_audits: [] } }));
         return Promise.resolve(json({ code: 0, data: {} }));
-      }) as unknown as typeof fetch;
+      }) as unknown as typeof fetch);
       const alerts: string[] = [];
       let confirmed = 0;
       // Each part dribbles ~53s of media over ~146s of data time (real gap) and then stalls for
@@ -5735,23 +5973,34 @@ describe("issue #464: stall watchdog (user-decided 120s default) and per-part me
 
   it("logs the suppressed count on the fatal early-exit path, exactly once", async () => {
     const dir = mkdtempSync(join(tmpdir(), "live-pump-fatalf-"));
+    const stop = new AbortController();
+    onTestFinished(() => {
+      vi.useRealTimers();
+      stop.abort();
+      setSpawnForTest(undefined);
+    });
     try {
       writeFileSync(join(dir, "cookies.json"), JSON.stringify({
         cookie_info: { cookies: [{ name: "SESSDATA", value: "x" }, { name: "bili_jct", value: "csrf" }] },
       }));
       let failEdit = false;
-      const fake = ((input: string | URL | Request) => {
+      let preuploads = 0;
+      let failedEdits = 0;
+      const fake = withSubmittedArchive(((input: string | URL | Request) => {
         const u = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
         const json = (o: unknown): Response => new Response(JSON.stringify(o), { status: 200 });
-        if (u.pathname === "/preupload") return Promise.resolve(json({ OK: 1, chunk_size: CHUNK, auth: "a", biz_id: "1", endpoint: "//upos.test", upos_uri: "upos://b/p.ts" }));
+        if (u.pathname === "/preupload") return Promise.resolve(json({ OK: 1, chunk_size: CHUNK, auth: "a", biz_id: "1", endpoint: "//upos.test", upos_uri: "upos://b/p" + (++preuploads) + ".ts" }));
         if (u.searchParams.has("uploads")) return Promise.resolve(json({ upload_id: "uid" }));
-        if (u.searchParams.has("uploadId") && u.searchParams.has("profile")) return Promise.resolve(json({ OK: 1, key: "b/p.ts" }));
+        if (u.searchParams.has("uploadId") && u.searchParams.has("profile")) return Promise.resolve(json({ OK: 1, key: u.pathname.replace(/^\//, "") }));
         if (u.pathname === "/x/vu/web/add/v3") return Promise.resolve(json({ code: 0, data: { aid: 7, bvid: "BVLfatal1" } }));
-        if (u.pathname === "/x/vu/web/edit") return Promise.resolve(json(failEdit ? { code: 1, message: "edit boom" } : { code: 0, data: { aid: 7, bvid: "BVLfatal1" } }));
+        if (u.pathname === "/x/vu/web/edit") {
+          if (failEdit) failedEdits++;
+          return Promise.resolve(json(failEdit ? { code: 1, message: "edit boom" } : { code: 0, data: { aid: 7, bvid: "BVLfatal1" } }));
+        }
         if (u.pathname === "/x/vupre/web/archive/view") return Promise.resolve(json({ code: 0, data: { archive: { aid: 7, bvid: "BVLfatal1", title: "t", tid: 21 }, videos: [] } }));
         if (u.pathname === "/x/web/archives") return Promise.resolve(json({ code: 0, data: { arc_audits: [] } }));
         return Promise.resolve(json({ OK: 1, key: "bucket/fb.ts" }));
-      }) as unknown as typeof fetch;
+      }) as unknown as typeof fetch);
       const alerts: string[] = [];
       const logs: string[] = [];
       let confirmed = 0;
@@ -5766,6 +6015,7 @@ describe("issue #464: stall watchdog (user-decided 120s default) and per-part me
           tid: 21, tag: "x", private: true, sizeCap: 8 * 1024 * 1024,
           queueCapacity: 4096, stallTimeoutMs: 100_000,
           quality: "origin", submit: true, spoolMode: "none", fetchImpl: fake,
+          signal: stop.signal,
           fetch: async () => ({ living: true, url: "http://x/y.ts" }),
           sleep: async () => {},
           onPartConfirmed: (info: { count: number }) => {
@@ -5778,12 +6028,18 @@ describe("issue #464: stall watchdog (user-decided 120s default) and per-part me
         await vi.advanceTimersByTimeAsync(800_000);
         const r = await p;
         expect(r.ok, r.error ?? "").toBe(false);
+        expect(confirmed).toBe(2);
+        expect(failedEdits).toBe(1);
+        expect(readLivePumpState(livePumpStatePath(dir, "fatalf"))?.pending).toMatchObject({
+          kind: "append", partIndex: 2, submissionState: "intent",
+        });
         expect(alerts).toHaveLength(1);
         const lines = logs.filter((m) => m.includes("抑制"));
         expect(lines).toHaveLength(1);
         expect(lines[0]).toContain("共抑制 1 条");
       } finally {
         vi.useRealTimers();
+        stop.abort();
         setSpawnForTest(undefined);
       }
     } finally {
@@ -5802,13 +6058,15 @@ describe("T-221 spool-mode continuation", () => {
     failComplete?: (n: number) => boolean;
     /** The studio create/edit answers code 406 (the production rate-limit failure, T-219). */
     rateLimitedSubmit?: boolean;
+    initialArchive?: string[];
   }
   /** Minimal UPOS + studio fake (session numbers come from the upos path). */
   function makeFake(opts: FakeOpts = {}) {
     let preuploadCalls = 0;
     const events: string[] = [];
+    const submitAttempts: string[][] = [];
     const sessions = new Map<number, Array<{ partNumber: number; body: Buffer }>>();
-    let archive: string[] = [];
+    let archive: string[] = [...(opts.initialArchive ?? [])];
     const json = (o: unknown): Response => new Response(JSON.stringify(o), { status: 200 });
     const sessionOf = (u: URL): number => Number(/p(\d+)\.ts/.exec(u.pathname)?.[1] ?? 0);
     const fake = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -5835,6 +6093,7 @@ describe("T-221 spool-mode continuation", () => {
       }
       if (u.pathname === "/x/vu/web/add/v3" || u.pathname === "/x/vu/web/edit") {
         const body = JSON.parse(String(init!.body)) as { videos: Array<{ filename: string }> };
+        submitAttempts.push(body.videos.map((v) => v.filename));
         if (opts.rateLimitedSubmit) { events.push("submit-406"); return json({ code: 406, message: "too fast" }); }
         archive = body.videos.map((v) => v.filename);
         events.push(`submit ${archive.join(",")}`);
@@ -5846,7 +6105,7 @@ describe("T-221 spool-mode continuation", () => {
       if (u.pathname === "/x/web/archives") return json({ code: 0, data: { arc_audits: [] } });
       return json({ code: 0, data: {} });
     }) as unknown as typeof fetch;
-    return { fake, events, get preuploadCalls() { return preuploadCalls; }, archive };
+    return { fake, events, submitAttempts, get preuploadCalls() { return preuploadCalls; }, archive };
   }
 
   const seedState = (parts: Array<{ index: number; spoolPath: string; confirmed?: boolean; sealed?: boolean; validated?: boolean }>, extra: Partial<Record<string, unknown>> = {}): string => {
@@ -5868,10 +6127,10 @@ describe("T-221 spool-mode continuation", () => {
 
   const spoolPathOf = (index: number): string => join(dir, `${String.fromCharCode(97 + index)}_000.live.ts`);
 
-  it("submit failure mid-run hands the rest of the show to the queue and keeps recording", async () => {
+  it("submit failure mid-run retains protected intent and keeps later parts spooled without queue ownership", async () => {
     // Session 1's studio submit hits the real production failure (406 rate limit): the run must
-    // NOT end, must not contact Bilibili for later parts, must keep both spools, and must end
-    // with the queue-handoff shape.
+    // keep recording without submitting successors. The pending owner and both spools survive;
+    // an upload-pending result is not permission for a different queue to repost them.
     const f = makeFake({ rateLimitedSubmit: true });
     installFakeFfmpeg(Buffer.alloc(CHUNK * 2, 0x5a));
     const alerts: string[] = [];
@@ -5886,7 +6145,7 @@ describe("T-221 spool-mode continuation", () => {
     expect(r.ok).toBe(false);
     expect(r.uploadPending).toBe(true);
     expect(r.error).toBe("queued uploads pending");
-    // Bilibili contact stops at the handoff: part 1's session plus its (already fired) prefetch
+    // Bilibili contact stops after failure: part 1's session plus its already-fired prefetch
     // for part 2 — no further preuploads, and no successful studio submit afterwards.
     expect(f.preuploadCalls).toBe(2);
     expect(f.events.filter((e) => e.startsWith("submit-406")).length).toBeGreaterThan(0);
@@ -5897,12 +6156,21 @@ describe("T-221 spool-mode continuation", () => {
     expect(st?.parts[0]?.confirmed).toBe(false);
     expect(st?.parts[0]?.sealed).not.toBe(false);
     expect(st?.parts[1]?.sealed).not.toBe(false);
-    expect(st?.pending).toBeUndefined();
+    expect(st?.submissionProofVersion).toBe(1);
+    expect(st?.pending).toMatchObject({
+      kind: "create", partIndex: 0, submissionState: "intent",
+      stem: "p1", spoolPath: st?.parts[0]?.spoolPath,
+    });
+    expect(f.submitAttempts.length).toBeGreaterThan(0);
+    for (const videos of f.submitAttempts) expect(videos).toEqual([st?.pending?.stem]);
+    expect(st?.queueManaged).toBeUndefined();
     expect(st?.parts.every((p) => !p.confirmed)).toBe(true);
+    expect(st?.parts.every((p) => p.proof === undefined)).toBe(true);
     expect(r.segments[0]?.uploadError).toBeTruthy();
     expect(readConfirmedJournal(statePath).size).toBe(0);
-    // Both spools are on disk: the queue can deliver them after the run ends.
+    // Both spools remain with the original owner until the pending native identity is observed.
     expect(st?.parts.every((p) => existsSync(p.spoolPath))).toBe(true);
+    expect(spoolPathsToKeep(st)).toContain(st?.pending?.spoolPath);
     expect(alerts.some((m) => m.includes("改为落盘"))).toBe(true);
   }, 30_000);
 
@@ -5963,7 +6231,7 @@ describe("T-221 spool-mode continuation", () => {
     expect(alerts.some((m) => m.includes("低于水位"))).toBe(true);
   }, 30_000);
 
-  it("queue confirmations in the journal are folded in at open; recording continues at the right index", async () => {
+  it("historical journal ACKs remain unmerged while capture continues at the next reserved index", async () => {
     writeFileSync(spoolPathOf(0), "aaa");
     writeFileSync(spoolPathOf(1), "bbb");
     const statePath = seedState([{ index: 0, spoolPath: spoolPathOf(0) }, { index: 1, spoolPath: spoolPathOf(1) }], { queueManaged: true });
@@ -5977,16 +6245,14 @@ describe("T-221 spool-mode continuation", () => {
       log: () => {},
     });
     expect(r.uploadPending, JSON.stringify(r)).toBe(true);
-    // No Bilibili contact: part 1 is still the queue's, and the new part spools only.
     expect(f.preuploadCalls).toBe(0);
     const st = readLivePumpState(statePath);
-    expect(st?.parts[0]?.confirmed).toBe(true);
+    expect(st?.parts[0]?.confirmed).toBe(false);
     expect(st?.parts[1]?.confirmed).toBe(false);
-    // The new part continues at index 2 (no re-indexing over the queue-owned part).
     expect(st?.parts).toHaveLength(3);
     expect(st?.parts[2]?.index).toBe(2);
     expect(st?.parts[2] ? existsSync(st.parts[2].spoolPath) : false).toBe(true);
-    expect(st?.bvid).toBe("BV1");
+    expect(st?.bvid).toBeUndefined();
     expect(st?.queueManaged).toBe(true);
     expect(readConfirmedJournal(statePath).size).toBe(1);
   }, 30_000);
@@ -6093,17 +6359,13 @@ describe("T-221 spool-mode continuation", () => {
     })).rejects.toThrow(/spoolMode/);
   });
 
-  it("a SIGKILL-mid-part unsealed row is validated at startup and promoted, not stuck forever", async () => {
-    // Non-empty spool, sealed:false, no pending: recover() cannot settle it and the enqueue skips
-    // it — without the startup promotion the row would keep queueManaged on forever (review P1).
+  it("a legacy SIGKILL-mid-part row is held without startup promotion while new capture continues", async () => {
     writeFileSync(spoolPathOf(0), "aaa");
     writeFileSync(spoolPathOf(1), "bbb");
     const statePath = seedState([
       { index: 0, spoolPath: spoolPathOf(0), sealed: false },
       { index: 1, spoolPath: spoolPathOf(1) },
     ], { queueManaged: true });
-    // sol P1-2: a stop-timeout row persisted WITHOUT the local gates has no POSITIVE marker and
-    // must be re-validated (default-deny rather than a negative flag that a write path can forget).
     {
       const st0 = readLivePumpState(statePath)!;
       writeLivePumpState(statePath, { ...st0, parts: st0.parts.map((p) => p.index === 1 ? { ...p, validated: undefined } : p) });
@@ -6118,15 +6380,17 @@ describe("T-221 spool-mode continuation", () => {
     });
     expect(r.uploadPending).toBe(true);
     const st = readLivePumpState(statePath);
-    // Part 0 was promoted to a deliverable sealed row with its REAL bytes; part 1 stayed the
-    // queue's; the new part continued at index 2.
-    expect(st?.parts[0]?.sealed).not.toBe(false);
+    expect(st?.parts[0]?.sealed).toBe(false);
     expect(st?.parts[0]?.bytes).toBe(3);
-    expect(st?.parts[0]?.durationSec).toBe(60);
-    expect(st?.parts[1]?.validated).toBe(true);
+    expect(st?.parts[0]?.durationSec).toBe(2);
+    expect(st?.parts[0]?.validated).toBeUndefined();
+    expect(st?.parts[1]?.validated).toBeUndefined();
     expect(st?.parts[1]?.sealed).not.toBe(false);
     expect(st?.parts).toHaveLength(3);
     expect(st?.parts[2]?.index).toBe(2);
+    expect(f.preuploadCalls).toBe(0);
+    expect(readFileSync(spoolPathOf(0), "utf-8")).toBe("aaa");
+    expect(readFileSync(spoolPathOf(1), "utf-8")).toBe("bbb");
   }, 30_000);
 
   it("sol P1-1: local gate verdict is explicit, independent of a simultaneous transport error", async () => {
@@ -6273,7 +6537,7 @@ describe("T-221 spool-mode continuation", () => {
     expect(clean.uploadError).toBeUndefined();
   }, 30_000);
 
-  it("sol P1-1: startup revalidation also rejects an unjudgeable DTS scan", async () => {
+  it("legacy quarantine does not invent a validation verdict from an unjudgeable DTS scan", async () => {
     writeFileSync(spoolPathOf(0), "sealed-but-never-probed");
     const statePath = seedState([{ index: 0, spoolPath: spoolPathOf(0), validated: false }], { queueManaged: true, bvid: "BV1" });
     const f = makeFake();
@@ -6286,7 +6550,7 @@ describe("T-221 spool-mode continuation", () => {
     });
     const st = readLivePumpState(statePath);
     expect(st?.parts[0]?.validated).toBeUndefined();
-    expect(st?.parts[0]?.spoolIncomplete).toBe(true);
+    expect(st?.parts[0]?.spoolIncomplete).toBeUndefined();
     expect(st?.parts[0]?.confirmed).toBe(false);
     expect(existsSync(spoolPathOf(0))).toBe(true);
   }, 30_000);
@@ -6357,11 +6621,11 @@ describe("T-221 spool-mode continuation", () => {
     expect(existsSync(spoolPathOf(0))).toBe(true);
   }, 30_000);
 
-  it("a fully journal-settled session returns to direct mode", async () => {
+  it("a fully journal-settled legacy session cannot authorize a new native append", async () => {
     writeFileSync(spoolPathOf(0), "aaa");
     const statePath = seedState([{ index: 0, spoolPath: spoolPathOf(0) }], { queueManaged: true });
-    appendConfirmedJournal(statePath, { index: 0, bv: "BV1", at: 1, createdAt: 1 });
-    const f = makeFake();
+    appendConfirmedJournal(statePath, { index: 0, bv: "BILIfake1", at: 1, createdAt: 1 });
+    const f = makeFake({ initialArchive: ["stem0"] });
     installFakeFfmpeg(Buffer.alloc(CHUNK, 0x5a));
     const r = await runLivePump({
       cookiesPath: COOKIES, room: "t221", spoolDir: dir, title: "t", tid: 21, tag: "x", private: true,
@@ -6369,12 +6633,23 @@ describe("T-221 spool-mode continuation", () => {
       fetchImpl: f.fake, fetch: async () => ({ living: true, url: "http://x/y.ts" }), sleep: async () => {},
       probeDuration: async () => 60, scanDtsGap: async () => null, log: () => {},
     });
-    expect(r.ok, r.error ?? "").toBe(true);
-    expect(f.preuploadCalls).toBe(1);
+    expect(r.ok).toBe(false);
+    expect(r.error).toBe("queued uploads pending");
+    expect(r.uploadPending).toBe(true);
+    expect(f.preuploadCalls).toBe(0);
+    expect(f.submitAttempts).toEqual([]);
     const st = readLivePumpState(statePath);
-    expect(st?.parts.map((p) => p.confirmed)).toEqual([true, true]);
-    expect(st?.queueManaged).toBeUndefined();
-    expect(existsSync(spoolPathOf(0))).toBe(false); // confirmed and cleaned up
+    expect(st?.bvid).toBeUndefined();
+    expect(st?.parts.map((p) => p.confirmed)).toEqual([false, false]);
+    expect(st?.queueManaged).toBe(true);
+    expect(existsSync(spoolPathOf(0))).toBe(true);
+    expect(st?.parts[0]?.proof).toBeUndefined();
+    expect(st?.parts[1]?.proof).toBeUndefined();
+    expect(st?.parts[1]?.observedAt).toBeUndefined();
+    expect(st?.pending).toBeUndefined();
+    expect(readConfirmedJournal(statePath).size).toBe(1);
+    expect(st?.parts).toHaveLength(2);
+    expect(st?.parts.every((part) => existsSync(part.spoolPath))).toBe(true);
   }, 30_000);
 
   it("crash after sealing and timed-out validation preserve the recovery boundary", async () => {
@@ -6443,11 +6718,6 @@ describe("T-221 spool-mode continuation", () => {
         await new Promise<void>((resolve) => setImmediate(resolve));
       }
     }
-    // noteSealed writes real bytes + an estimated duration the moment a part is sealed. The
-    // background finalize (probe + DTS) has NOT run. Simulate that crash window with exactly that
-    // WAL row and a file the probe cannot read: startup must mark it needs-manual and it must keep
-    // NO positive `validated` marker, so `enqueueLivePumpPending` default-denies it (see the
-    // matching queue-level test). The spool is kept for a human.
     writeFileSync(spoolPathOf(0), "sealed-but-never-probed");
     const statePath = seedState([{ index: 0, spoolPath: spoolPathOf(0), validated: false }], { queueManaged: true, bvid: "BV1" });
     const f = makeFake();
@@ -6460,16 +6730,12 @@ describe("T-221 spool-mode continuation", () => {
     });
     const st = readLivePumpState(statePath);
     expect(st?.parts[0]?.validated).toBeUndefined();
-    expect(st?.parts[0]?.spoolIncomplete).toBe(true);
+    expect(st?.parts[0]?.spoolIncomplete).toBeUndefined();
     expect(st?.parts[0]?.confirmed).toBe(false);
     expect(existsSync(spoolPathOf(0))).toBe(true);
   }, 30_000);
 
-  it("sol P1-3: an offline room hands off crash-time parts BEFORE waiting; stop returns pending", async () => {
-    // A queue-managed session that recorded new spool parts and was SIGKILLed before the show
-    // ended restarts into spool mode. If the room never goes live again, enqueueing only at run
-    // end would strand those parts forever. The early handoff and the idle-exit pending shape
-    // close both halves of that window.
+  it("an offline legacy backlog stays manual without revalidation or invoking a stale owned callback", async () => {
     writeFileSync(spoolPathOf(0), "aaa");
     writeFileSync(spoolPathOf(1), "bbb");
     const statePath = seedState([
@@ -6487,16 +6753,15 @@ describe("T-221 spool-mode continuation", () => {
       onHandoff: (p) => { handoffs.push(p); return { status: "owned" as const }; },
       probeDuration: async () => 60, scanDtsGap: async () => null, log: () => {},
     });
-    expect(handoffs).toEqual([statePath]);
-    // Startup revalidation adopted the crash-time part with the positive marker.
-    expect(readLivePumpState(statePath)?.parts[1]?.validated).toBe(true);
+    expect(handoffs).toEqual([]);
+    expect(readLivePumpState(statePath)?.parts[1]?.validated).toBeUndefined();
     expect(r.ok).toBe(false);
-    expect(r.uploadPending).toBe(true);
+    expect(r.uploadPending).toBeUndefined();
     expect(r.outcome).not.toBe("idle");
-    expect(r.error).toBe("queued uploads pending");
+    expect(r.error).toContain("manual review");
   }, 30_000);
 
-  it("sol P1-3: a SIGUSR2 drain while waiting offline returns uploadPending, not bare idle", async () => {
+  it("a SIGUSR2 drain preserves a manual legacy hold without waiting for a prohibited callback", async () => {
     writeFileSync(spoolPathOf(0), "aaa");
     const statePath = seedState([{ index: 0, spoolPath: spoolPathOf(0) }], { queueManaged: true, bvid: "BV1" });
     const drain = new AbortController();
@@ -6506,25 +6771,19 @@ describe("T-221 spool-mode continuation", () => {
       sizeCap: CHUNK, maxSegments: 1, submit: true, spoolMode: "full", quality: "origin",
       waitForBroadcast: true, idlePollMs: 1, drainSignal: drain.signal,
       fetchImpl: makeFake().fake, fetch: async () => ({ living: false }),
-      // Abort the drain only once the wait has begun (after the early handoff), never during
-      // openSession's own recovery sleeps.
-      sleep: async () => { if (handoffs.length) drain.abort(); },
+      sleep: async () => { drain.abort(); },
       onHandoff: (p) => { handoffs.push(p); return { status: "owned" as const }; },
       probeDuration: async () => 60, scanDtsGap: async () => null, log: () => {},
     });
-    expect(handoffs).toEqual([statePath]);
+    expect(handoffs).toEqual([]);
     expect(r.ok).toBe(false);
-    expect(r.uploadPending).toBe(true);
+    expect(r.uploadPending).toBeUndefined();
     expect(r.outcome).not.toBe("idle");
-    expect(r.error).toBe("queued uploads pending");
-    // The queue marker must survive the pump's in-memory session (adoptQueueManaged).
+    expect(r.error).toContain("manual review");
     expect(readLivePumpState(statePath)?.queueManaged).toBe(true);
   }, 30_000);
 
-  it("sol P1-4: a retryable handoff failure returns uploadPending instead of waiting forever", async () => {
-    // A transient SQLite / cookie failure on the FIRST early enqueue must not be logged and
-    // forgotten while the pump waits (potentially forever) for a broadcast that never comes.
-    // The receipt goes back through the structured uploadPending / exit-75 / TaskManager path.
+  it("a legacy hold never invokes a retryable adapter or disguises the hold as queue ownership", async () => {
     writeFileSync(spoolPathOf(0), "aaa");
     const statePath = seedState([{ index: 0, spoolPath: spoolPathOf(0) }], { queueManaged: true, bvid: "BV1" });
     const alerts: string[] = [];
@@ -6540,20 +6799,22 @@ describe("T-221 spool-mode continuation", () => {
       onAlert: (m) => alerts.push(m),
       probeDuration: async () => 60, scanDtsGap: async () => null, log: () => {},
     });
-    expect(handoffs).toBe(1);
-    expect(polls).toBe(0); // never entered the offline wait
+    expect(handoffs).toBe(0);
+    expect(polls).toBeGreaterThan(0);
     expect(r.ok).toBe(false);
-    expect(r.uploadPending).toBe(true);
+    expect(r.uploadPending).toBeUndefined();
     expect(r.outcome).not.toBe("idle");
-    expect(r.error).toBe("queued uploads pending");
+    expect(r.error).toContain("manual review");
     expect(r.statePath).toBe(statePath);
     expect(existsSync(spoolPathOf(0))).toBe(true); // spool + intent preserved
-    expect(alerts.some((m) => m.includes("sqlite is locked"))).toBe(true);
+    expect(alerts.some((m) => m.includes("sqlite is locked"))).toBe(false);
+    expect(alerts.some((m) => m.includes("Live delivery handoff blocked; manual review required"))).toBe(true);
   }, 30_000);
 
-  it("sol P1-4: a throwing handoff is a retryable receipt, not a swallowed success", async () => {
+  it("a legacy hold never calls a throwing adapter or reports its error as retryable", async () => {
     writeFileSync(spoolPathOf(0), "aaa");
     seedState([{ index: 0, spoolPath: spoolPathOf(0) }], { queueManaged: true, bvid: "BV1" });
+    const onHandoff = vi.fn(async () => { throw new Error("cookies unreadable"); });
     let polls = 0;
     const r = await runLivePump({
       cookiesPath: COOKIES, room: "t221", spoolDir: dir, title: "t", tid: 21, tag: "x", private: true,
@@ -6561,12 +6822,13 @@ describe("T-221 spool-mode continuation", () => {
       waitForBroadcast: true, idlePollMs: 1,
       fetchImpl: makeFake().fake, fetch: async () => ({ living: false }),
       sleep: async () => { polls++; }, shouldStop: () => polls >= 3,
-      onHandoff: async () => { throw new Error("cookies unreadable"); },
+      onHandoff,
       probeDuration: async () => 60, scanDtsGap: async () => null, log: () => {},
     });
-    expect(polls).toBe(0);
-    expect(r.uploadPending).toBe(true);
-    expect(r.error).toBe("queued uploads pending");
+    expect(onHandoff).not.toHaveBeenCalled();
+    expect(polls).toBeGreaterThan(0);
+    expect(r.uploadPending).toBeUndefined();
+    expect(r.error).toContain("manual review");
   }, 30_000);
 
   it("sol P1-4: a human-blocked handoff keeps recording wait but never claims delivery", async () => {
@@ -6585,12 +6847,13 @@ describe("T-221 spool-mode continuation", () => {
       onAlert: (m) => alerts.push(m),
       probeDuration: async () => 60, scanDtsGap: async () => null, log: () => {},
     });
-    expect(handoffs).toBe(1);
+    expect(handoffs).toBe(0);
     expect(polls).toBeGreaterThan(0); // the T-221 recording wait still runs
-    expect(r.uploadPending).toBe(true); // an idle exit still hands the backlog back
+    expect(r.uploadPending).toBeUndefined();
+    expect(r.error).toContain("manual review");
     expect(r.outcome).not.toBe("idle");
     expect(existsSync(spoolPathOf(0))).toBe(true);
-    expect(alerts.some((m) => m.includes("需人工"))).toBe(true);
+    expect(alerts.some((m) => m.includes("Live delivery handoff blocked; manual review required"))).toBe(true);
     expect(readLivePumpState(statePath)?.parts[0]?.confirmed).toBe(false);
   }, 30_000);
 });

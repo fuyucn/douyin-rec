@@ -79,7 +79,7 @@ export interface ArchiveInfo {
   visibility?: UploadVisibility;
   /** null = 查不到 / 无法确认，不是 0。 */
   partCount: number | null;
-  parts?: Array<{ index: number; title?: string }>;
+  parts?: Array<{ index: number; name?: string; title?: string }>;
 }
 
 export type UploadErrorClass =
@@ -118,6 +118,8 @@ export interface UploadChildHooks {
 }
 
 export interface CreateArchiveInput {
+  /** Unknown submissions must not be resent, even when visibility has not caught up. */
+  proofOnly?: boolean;
   cred: CredentialRef;
   hooks?: UploadChildHooks;
   title: string;
@@ -135,9 +137,12 @@ export interface CreateArchiveResult {
   proof: CreateArchiveProof;
   /** proof 为 unknown 时为 null。 */
   ref: ArchiveRef | null;
+  /** Native target member identity tied to the exact submitted source file. */
+  observation?: UploadPartObservation;
 }
 
 export interface AppendPartsInput {
+  proofOnly?: boolean;
   cred: CredentialRef;
   hooks?: UploadChildHooks;
   /** 幂等核对用的分 P 数回读;缺省由目标自己实现。编排层有更严的读法时要显式传。 */
@@ -148,11 +153,23 @@ export interface AppendPartsInput {
   policy: UploadPolicy;
 }
 
-/** Accepted submission is not observed persistence; only callers with final cleanup verification may defer it. */
+/** Acceptance is a request fact, never an observation or permission to clean up source files. */
 export type AppendProof = "observed" | "accepted" | "confirmed-not-submitted" | "unknown";
 
 export interface AppendPartsResult {
   proof: AppendProof;
+  ref?: ArchiveRef;
+  /** Native target member identity tied to the exact submitted source file. */
+  observation?: UploadPartObservation;
+}
+
+/**
+ * A target-native member key is the only positive evidence that permits source cleanup.
+ * Counts, archive ids, titles and request acceptance are not member identity.
+ */
+export interface UploadPartObservation {
+  nativePartKey: string;
+  filePath: string;
 }
 
 /**
@@ -167,6 +184,7 @@ export interface PublishStreamedInput {
   cred: CredentialRef;
   /** null = this is the first part: create the archive. */
   ref: ArchiveRef | null;
+  mustContain?: readonly string[];
   /** File name the transport already produced for these bytes. */
   name: string;
   /** Part title. */
@@ -175,7 +193,7 @@ export interface PublishStreamedInput {
   archive?: { title: string; tid?: number; tags?: string[]; desc?: string; policy?: UploadPolicy };
 }
 
-export type PublishStreamedProof = "created" | "confirmed" | "confirmed-not-submitted" | "unknown";
+export type PublishStreamedProof = "created" | "confirmed" | "accepted" | "confirmed-not-submitted" | "unknown";
 
 export interface PublishStreamedResult {
   /** "created" must carry a ref; "unknown" must not claim one. */

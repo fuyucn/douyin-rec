@@ -30,13 +30,14 @@ function fakeSubmitter(mode: "ok" | "needs-manual" | "retry-exhausted" = "ok"): 
       ensureStreamedArchive: async (req) => {
         calls.ensure.push(req);
         if (mode !== "ok") fail();
-        return { ref: REF, reused: false };
+        return { ref: REF, reused: false, partProof: "observed" };
       },
       appendStreamedPart: async (req) => {
         calls.append.push(req);
         if (mode !== "ok") fail();
-        return { confirmed: [1] };
+        return { confirmed: [1], accepted: [] };
       },
+      observeStreamedPart: () => {},
       verify: async () => ({ ok: true, observedParts: null }),
     },
   };
@@ -145,6 +146,7 @@ describe("live-pump -> PartSubmitter seam", () => {
     expect(calls.append).toHaveLength(1);
     expect(calls.append[0]).toEqual({
       ref: { targetId: "custom-target", id: REF.id }, name: "stem1", title: title.slice(0, 80), size: 6, signal,
+      mustContain: ["stem0"],
     });
     expect(calls.append[0]!.signal).toBe(signal);
     expect(s.parts.map((p) => p.confirmed)).toEqual([true, true]);

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -33,7 +33,10 @@ function uploader(logs: string[], over: Partial<RollingUploaderOpts> = {}): Roll
     cookies: join(s.root, "cookies.json"),
     gate: gate(),
     log: (m) => logs.push(m),
-    upload: fakeUploadTarget({ uploadPlain: (o) => s.fake.uploadPlain(o), appendGroup: (o) => s.fake.appendGroup(o) }),
+    upload: fakeUploadTarget({
+      uploadPlain: (o) => s.fake.uploadPlain(o),
+      appendGroup: (o) => s.fake.appendGroup(o),
+    }),
     countPartsRaw: (bv) => s.fake.countVideoParts(bv),
     ...over,
   });
@@ -45,7 +48,7 @@ function writeSidecars(startMs: number): { xmlPath: string; sessionJson: string;
   s.sessions.push(w!);
   return w!;
 }
-const readRolling = (base: string): { bv?: string; confirmed: number[]; ambiguous?: number[]; uploading?: { index: number; kind: string } } =>
+const readRolling = (base: string): { bv?: string; confirmed: number[]; accepted?: Array<{ index: number }>; observed?: Array<{ index: number }>; ambiguous?: number[]; segments?: unknown[]; uploading?: { index: number; kind: string } } =>
   JSON.parse(readFileSync(join(dir(), `${base}.rolling.json`), "utf-8"));
 
 /** 把一场录完:边录边上报分段 + flush,最后收尾。 */
@@ -75,7 +78,20 @@ describe("e2e: rolling(边录边传)", () => {
     const start = pastStartMs(0, 10, 0);
     const side = writeSidecars(start);
     const logs: string[] = [];
-    const files = await recordSession(uploader(logs), start, 4);
+    const upload = fakeUploadTarget({
+      uploadPlain: (o) => s.fake.uploadPlain(o),
+      appendGroup: async (o) => {
+        const receipt = await s.fake.appendWithObservation(o);
+        const filePath = o.files[0];
+        if (receipt.proof !== "observed" || !receipt.ref || o.files.length !== 1 || !filePath) return receipt;
+        return {
+          proof: "observed",
+          ref: receipt.ref,
+          observation: { nativePartKey: "fake-member:" + receipt.ref.id + ":" + filePath, filePath },
+        };
+      },
+    });
+    const files = await recordSession(uploader(logs, { upload }), start, 4);
 
     // 录制端:一份稿、4 个分 P、确认段的源已删。
     expect(s.fake.draftCount).toBe(1);
@@ -97,21 +113,44 @@ describe("e2e: rolling(边录边传)", () => {
     void logs;
   });
 
-  it("append 结果不确定且分P数不可查 → 转人工:保留未确认源、不重传、不重复建稿", async () => {
+  it("an uncertain append with unavailable counts holds its intent and sources across restart without replay", async () => {
     s = await Scenario.create();
     const start = pastStartMs(0, 10, 0);
-    writeSidecars(start);
+    const side = writeSidecars(start);
     s.fake.inject({ op: "append", mode: "ambiguous" });
     s.fake.countAvailable = false;
-    const files = await recordSession(uploader([]), start, 4);
+    const countParts = vi.fn((bv: string) => s.fake.countVideoParts(bv));
+    const files = await recordSession(uploader([], { countPartsRaw: countParts }), start, 4);
 
-    const st = readRolling(sessionBaseOf(ANCHOR, start));
+    const base = sessionBaseOf(ANCHOR, start);
+    const st = readRolling(base);
     expect(st.ambiguous).toEqual([1]);
+    expect(st.uploading).toMatchObject({ index: 1, kind: "append", attemptId: expect.any(String) });
+    expect(st.confirmed).toEqual([0]);
     expect(s.fake.draftCount).toBe(1);
     // 头阻塞:P1 已确认被删;第 1 段起(含不确定段与其后)全部保留,绝不越过空洞继续追加。
     expect(existsSync(files[0]!)).toBe(false);
     for (const f of files.slice(1)) expect(existsSync(f), `未确认段应保留 ${f}`).toBe(true);
     expect(s.fake.calls.filter((c) => c.op === "append")).toHaveLength(1);
+    expect(s.fake.calls.map(({ op, outcome }) => ({ op, outcome }))).toEqual([
+      { op: "upload", outcome: "ok" }, { op: "append", outcome: "lost" },
+    ]);
+    expect(s.fake.onlyArchive.parts).toHaveLength(2);
+
+    simulateOwnerExit(base);
+    const pendingPath = join(dir(), `${base}.rolling.json`);
+    const pendingRaw = readFileSync(pendingPath, "utf-8");
+    const pending = readRolling(base);
+    const pendingEvidence = {
+      bv: pending.bv,
+      confirmed: pending.confirmed,
+      segments: JSON.parse(pendingRaw).segments,
+      uploading: pending.uploading,
+    };
+    const retained = [...files.slice(1), side.xmlPath, side.sessionJson];
+    const sourceBytes = retained.map((file) => readFileSync(file));
+    const requests = structuredClone(s.fake.calls);
+    const countReads = countParts.mock.calls.length;
 
     await s.reconcile();
     const key = s.onlyKey();
@@ -119,35 +158,109 @@ describe("e2e: rolling(边录边传)", () => {
     expect(s.ledger.get(key)?.error).toContain("不确定");
     expect(s.fake.draftCount, "master 不得补建稿").toBe(1);
     expect(s.ledgerRejections()).toEqual([]);
-    // 再对账一轮:needs_manual 不被自动推进,也不触发任何新上传。
+    // A retained intent also forbids closing or replaying the session after owner exit.
     const calls = s.fake.calls.length;
-    await s.reconcile();
-    expect(s.fake.calls).toHaveLength(calls);
+    for (let restart = 0; restart < 2; restart++) {
+      await s.restart();
+      const recovered = uploader([], { countPartsRaw: countParts });
+      files.forEach((file) => recovered.noteSegment(file));
+      for (let flush = 0; flush < 2; flush++) {
+        expect(await recovered.flush({ recordingActive: false })).toEqual({ uploaded: [], deleted: [], ambiguous: [1] });
+        await recovered.markClosed();
+        await s.reconcile();
+        expect(s.jobState(key)).toBe("needs_manual");
+        const current = readRolling(base);
+        expect({ bv: current.bv, confirmed: current.confirmed, segments: current.segments, uploading: current.uploading })
+          .toEqual(pendingEvidence);
+        expect(current.ambiguous).toContain(1);
+        expect(retained.map((file) => readFileSync(file))).toEqual(sourceBytes);
+        expect(existsSync(files[0]!)).toBe(false);
+        expect(s.fake.calls).toHaveLength(calls);
+        expect(s.fake.calls).toEqual(requests);
+        expect(countParts).toHaveBeenCalledTimes(countReads);
+      }
+    }
+    expect(s.fake.draftCount).toBe(1);
+    expect(s.fake.onlyArchive.parts).toHaveLength(2);
+    expect(s.notifications.some((event) => event.kind === "uploadDone")).toBe(false);
   });
 
-  it("append 已提交但响应丢失、分P数可查 → 识别为成功,不重复追加", async () => {
+  it("append 已提交但响应丢失、仅能查到分P数 → 保留源并停止重试", async () => {
     s = await Scenario.create();
     const start = pastStartMs(0, 10, 0);
-    writeSidecars(start);
+    const side = writeSidecars(start);
     s.fake.inject({ op: "append", mode: "ambiguous" });
-    await recordSession(uploader([]), start, 3);
-    expect(s.fake.onlyArchive.parts).toHaveLength(3);
-    expect(readRolling(sessionBaseOf(ANCHOR, start)).ambiguous ?? []).toEqual([]);
+    const countParts = vi.fn((bv: string) => s.fake.countVideoParts(bv));
+    const upload = fakeUploadTarget({
+      uploadPlain: (o) => s.fake.uploadPlain(o),
+      appendGroup: (o) => s.fake.appendGroup(o),
+    });
+    const files = await recordSession(uploader([], { upload, countPartsRaw: countParts }), start, 3);
+    const base = sessionBaseOf(ANCHOR, start);
+    const state = readRolling(base);
+    expect(s.fake.onlyArchive.parts).toHaveLength(2);
+    expect(state.confirmed).toEqual([0]);
+    expect(state.accepted ?? []).toEqual([]);
+    expect(state.observed?.map((entry) => entry.index) ?? []).toEqual([0]);
+    expect(state.ambiguous).toEqual([1]);
+    expect(state.uploading).toMatchObject({ index: 1, kind: "append", attemptId: expect.any(String) });
+    expect(countParts).not.toHaveBeenCalled();
+    expect(existsSync(files[0]!)).toBe(false);
+    expect(existsSync(files[1]!)).toBe(true);
+    expect(existsSync(files[2]!)).toBe(true);
+    expect(s.fake.calls.map(({ op, outcome }) => ({ op, outcome }))).toEqual([
+      { op: "upload", outcome: "ok" }, { op: "append", outcome: "lost" },
+    ]);
+    simulateOwnerExit(base);
+    const pending = readRolling(base);
+    const pendingRaw = readFileSync(join(dir(), base + ".rolling.json"), "utf-8");
+    const pendingEvidence = {
+      bv: pending.bv,
+      confirmed: pending.confirmed,
+      segments: JSON.parse(pendingRaw).segments,
+      uploading: pending.uploading,
+    };
+    const retained = [...files.slice(1), side.xmlPath, side.sessionJson];
+    const sourceBytes = retained.map((file) => readFileSync(file));
     await s.reconcile();
-    expect(s.jobState(s.onlyKey())).toBe("done");
+    const key = s.onlyKey();
+    expect(s.jobState(key)).toBe("needs_manual");
+    expect(s.fake.calls.map(({ op }) => op)).toEqual(["upload", "append"]);
+    const calls = structuredClone(s.fake.calls);
+    const countReads = countParts.mock.calls.length;
+
+    for (let restart = 0; restart < 2; restart++) {
+      await s.restart();
+      const recovered = uploader([], { countPartsRaw: countParts });
+      files.forEach((file) => recovered.noteSegment(file));
+      for (let flush = 0; flush < 2; flush++) {
+        expect(await recovered.flush({ recordingActive: false })).toEqual({ uploaded: [], deleted: [], ambiguous: [1] });
+        await recovered.markClosed();
+        await s.reconcile();
+        expect(s.jobState(key)).toBe("needs_manual");
+        const current = readRolling(base);
+        expect({ bv: current.bv, confirmed: current.confirmed, segments: current.segments, uploading: current.uploading })
+          .toEqual(pendingEvidence);
+        expect(current.accepted ?? []).toEqual([]);
+        expect(current.ambiguous).toContain(1);
+        expect(retained.map((file) => readFileSync(file))).toEqual(sourceBytes);
+        expect(existsSync(files[0]!)).toBe(false);
+        expect(s.fake.calls).toEqual(calls);
+        expect(countParts).toHaveBeenCalledTimes(countReads);
+      }
+    }
+    expect(s.notifications.some((event) => event.kind === "uploadDone")).toBe(false);
   });
 
-  // ── 已知缺陷 #46:重启后旧会话未确认分段被孤立 ──────────────────────────────────
-  // 现状:旧会话 append 进行中进程被杀,rolling.json 留着 `uploading` 标记;重启后只会为**新会话**
-  // 创建上传器,旧会话的标记永远没人结算,其后分段既不续传也不转人工、无日志。
-  // #46 已修:后继会话在首次上传前先接管前序会话(owner 进程已退出)的残段,再传自己的段。
+  // Issue #46: an interrupted predecessor must retain its evidence and block successor uploads.
   describe("重启后孤立分段(https://github.com/fuyucn/douyin-rec/issues/46)", () => {
-    async function crashMidAppend(): Promise<{ oldStart: number; oldFiles: string[]; oldBase: string }> {
+    async function crashMidAppend(over: Partial<RollingUploaderOpts> = {}): Promise<{ oldStart: number; oldFiles: string[]; oldBase: string }> {
       const oldStart = pastStartMs(0, 10, 0);
       const oldBase = sessionBaseOf(ANCHOR, oldStart);
       writeSidecars(oldStart);
-      // append 永不返回 = 进程在「上传中」被杀;随后整个进程内存态丢弃(不再 flush 旧上传器)。
-      const u = uploader([], { upload: fakeUploadTarget({ uploadPlain: (o) => s.fake.uploadPlain(o), appendGroup: () => new Promise<void>(() => {}) }) });
+      // The real wrapper dispatches once; the fake server records the hung request without applying it.
+      s.fake.inject({ op: "append", mode: "hang" });
+      const u = uploader([], over);
       const files: string[] = [];
       for (let i = 0; i < 3; i++) { const p = writeSegment(oldStart, i); files.push(p); u.noteSegment(p); }
       void u.flush({ recordingActive: true }); // 段0建稿;段1 append 挂起
@@ -165,22 +278,50 @@ describe("e2e: rolling(边录边传)", () => {
       expect(existsSync(oldFiles[2]!)).toBe(true);
     });
 
-    it("重启开新会话后,旧会话的未确认分段被接管:uploading 标记已结算、每段要么已确认要么转人工", async () => {
+    it("a restarted successor preserves the predecessor intent and ownership without replay or source cleanup", async () => {
       s = await Scenario.create();
-      const { oldBase } = await crashMidAppend();
+      const countParts = vi.fn((bv: string) => s.fake.countVideoParts(bv));
+      const { oldBase, oldFiles } = await crashMidAppend({ countPartsRaw: countParts });
+      simulateOwnerExit(oldBase);
+      const pendingPath = join(dir(), `${oldBase}.rolling.json`);
+      const pendingRaw = readFileSync(pendingPath, "utf-8");
+      const pending = readRolling(oldBase);
+      expect(pending.uploading).toMatchObject({ index: 1, kind: "append", attemptId: expect.any(String) });
+      expect(pending.confirmed).toEqual([0]);
+      expect(s.fake.calls.map(({ op, outcome }) => ({ op, outcome }))).toEqual([
+        { op: "upload", outcome: "ok" }, { op: "append", outcome: "hung" },
+      ]);
+      const requests = structuredClone(s.fake.calls);
+      const countReads = countParts.mock.calls.length;
+      const retained = [...oldFiles.slice(1), join(dir(), `${oldBase}.xml`), join(dir(), `${oldBase}.session.json`)];
+      const sourceBytes = retained.map((file) => readFileSync(file));
       await s.restart();
-      // 重启后:录制端只为「新会话」创建上传器并正常录完。
       const newStart = pastStartMs(0, 11, 0);
-      writeSidecars(newStart);
-      await recordSession(uploader([], { stableCheckMs: 0 }), newStart, 2);
-
-      const old = readRolling(oldBase);
-      const settled = new Set([...(old.confirmed ?? []), ...(old.ambiguous ?? [])]);
-      expect(old.uploading, "旧会话的 uploading 标记应被结算").toBeUndefined();
-      for (const i of [0, 1, 2]) expect(settled.has(i), `旧会话段 ${i} 既未确认也未转人工(被孤立)`).toBe(true);
-      // 同一份稿件:旧会话 3 段在前、新会话 2 段在后,不重复建稿。
-      expect(s.fake.draftCount).toBe(1);
-      expect(s.fake.onlyArchive.parts).toHaveLength(5);
+      const newSide = writeSidecars(newStart);
+      const successor = uploader([], { stableCheckMs: 0, countPartsRaw: countParts });
+      const newFiles = await recordSession(successor, newStart, 2);
+      const successorSources = [...newFiles, newSide.xmlPath, newSide.sessionJson];
+      const successorBytes = successorSources.map((file) => readFileSync(file));
+      for (let restart = 0; restart < 2; restart++) {
+        if (restart > 0) await s.restart();
+        const current = restart === 0 ? successor : uploader([], { stableCheckMs: 0, countPartsRaw: countParts });
+        newFiles.forEach((file) => current.noteSegment(file));
+        for (let flush = 0; flush < 2; flush++) {
+          expect(await current.flush({ recordingActive: false })).toEqual({ uploaded: [], deleted: [], ambiguous: [] });
+          await current.markClosed();
+          expect(readFileSync(pendingPath, "utf-8")).toBe(pendingRaw);
+          expect(readRolling(oldBase)).toEqual(pending);
+          expect(retained.map((file) => readFileSync(file))).toEqual(sourceBytes);
+          expect(successorSources.map((file) => readFileSync(file))).toEqual(successorBytes);
+          expect(existsSync(oldFiles[0]!)).toBe(false);
+          expect(readRolling(newSide.base).confirmed).toEqual([]);
+          expect(readRolling(newSide.base).bv).toBeUndefined();
+          expect(s.fake.calls).toEqual(requests);
+          expect(countParts).toHaveBeenCalledTimes(countReads);
+          expect(s.fake.draftCount).toBe(1);
+          expect(s.fake.onlyArchive.parts).toHaveLength(1);
+        }
+      }
     });
   });
 

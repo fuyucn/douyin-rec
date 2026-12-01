@@ -1,5 +1,7 @@
 // plan 046 PR1: atomic upload done -> cleanup pending; rollback, idempotency, lease and CAS.
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { linkSync, readFileSync, statSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { PART_KINDS, jobIdOf, type PartCtx, type ProcessJob } from "@drec/core";
 import { ProcQueueStore, type CompleteAndChainResult } from "@drec/proc-queue";
 import { makeEnv, type Env } from "./helpers.js";
@@ -34,6 +36,36 @@ const runningUpload = (): { store: ProcQueueStore; jobId: string; file: string }
   expect(store.setBv(jobId, "DRAFT")).toBe(true);
   return { store, jobId, file: job.inputs[0] };
 };
+const legacyDoneWithSuccessor = () => {
+  const fixture = runningUpload();
+  const { store, jobId, file } = fixture;
+  expect(store.finish(jobId, "A", { state: "done", outputs: [file], note: "historical upload completion" })).toBe(true);
+  const next = chain(file);
+  const successor: ProcessJob = {
+    jobId: jobIdOf(PART_KINDS.cleanup, next.logicalKey, next.generation),
+    kind: PART_KINDS.cleanup, logicalKey: next.logicalKey, generation: next.generation,
+    inputs: [file], params: { ctx: next.ctx }, replaceInputs: false,
+    owner: next.owner, createdAt: env.clock.t,
+  };
+  expect(store.enqueue(successor, roots())).toMatchObject({ state: "pending", jobId: successor.jobId });
+  const alias = file + ".upload";
+  linkSync(file, alias);
+  return { ...fixture, alias, nextJobId: successor.jobId };
+};
+const historySnapshot = (file: string, alias: string) => {
+  const raw = new DatabaseSync(env.dbPath, { readOnly: true });
+  try {
+    return {
+      jobs: raw.prepare("SELECT * FROM proc_jobs ORDER BY jobId").all(),
+      cursors: raw.prepare("SELECT * FROM proc_order_cursor ORDER BY orderKey, generation").all(),
+      leases: raw.prepare("SELECT * FROM proc_runner_lease ORDER BY kind").all(),
+      files: [file, alias].map(path => {
+        const stat = statSync(path);
+        return { path, bytes: readFileSync(path), ino: stat.ino, dev: stat.dev, nlink: stat.nlink, mtimeMs: stat.mtimeMs };
+      }),
+    };
+  } finally { raw.close(); }
+};
 /** toMatchObject 对 regex 值不做子串校验(实测),错误片段必须显式 toContain 钉死。 */
 const expectChainError = (r: CompleteAndChainResult, fragment: string): void => {
   if (r.ok) throw new Error("expected failure, got ok: " + r.nextJobId);
@@ -41,22 +73,37 @@ const expectChainError = (r: CompleteAndChainResult, fragment: string): void => 
 };
 
 describe("completeAndChain", () => {
-  it("finishes the upload and inserts exactly one cleanup row", () => {
+  it("a running ACK cannot finish or chain without qualified observation, including after reopen", () => {
     const { store, jobId, file } = runningUpload();
-    const r = store.completeAndChain(jobId, "A", { state: "done", outputs: [] }, chain(file), roots());
-    expect(r).toMatchObject({ ok: true, chained: true });
-    expect(store.get(jobId)?.state).toBe("done");
-    expect(store.get((r as { nextJobId: string }).nextJobId)).toMatchObject({ kind: PART_KINDS.cleanup, state: "pending" });
-    expect(store.get((r as { nextJobId: string }).nextJobId)?.params.ctx).toMatchObject({ bv: "DRAFT" });
-    expect(store.list({ kind: PART_KINDS.cleanup })).toHaveLength(1);
+    const alias = file + ".upload";
+    linkSync(file, alias);
+    const before = historySnapshot(file, alias);
+    const beforeInsert = vi.fn();
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      expectChainError(store.completeAndChain(jobId, "A", { state: "done", outputs: [] }, {
+        ...chain(file), beforeInsert,
+      }, roots()), "qualified per-part observation");
+      expect(historySnapshot(file, alias)).toEqual(before);
+    }
+    store.close();
+    const reopened = env.open();
+    expectChainError(reopened.completeAndChain(jobId, "A", { state: "done", outputs: [] }, {
+      ...chain(file), beforeInsert,
+    }, roots()), "qualified per-part observation");
+    expect(historySnapshot(file, alias)).toEqual(before);
+    expect(beforeInsert).not.toHaveBeenCalled();
+    expect(reopened.get(jobId)?.state).toBe("running");
+    expect(reopened.list({ kind: PART_KINDS.cleanup })).toHaveLength(0);
   });
 
-  it("a throw after done but before insert rolls both writes back; the row stays running", () => {
+  it("refuses before the insert hook and preserves the running row across reopen", () => {
     const { store, jobId, file } = runningUpload();
     const injected = new Error("crash between done and insert");
-    expect(() => store.completeAndChain(jobId, "A", { state: "done", outputs: [] }, {
-      ...chain(file), beforeInsert: () => { throw injected; },
-    }, roots())).toThrow(injected);
+    const beforeInsert = vi.fn(() => { throw injected; });
+    expectChainError(store.completeAndChain(jobId, "A", { state: "done", outputs: [] }, {
+      ...chain(file), beforeInsert,
+    }, roots()), "qualified per-part observation");
+    expect(beforeInsert).not.toHaveBeenCalled();
     expect(store.get(jobId)?.state).toBe("running");
     expect(store.list({ kind: PART_KINDS.cleanup })).toHaveLength(0);
     store.close();
@@ -65,23 +112,59 @@ describe("completeAndChain", () => {
     expect(reopened.list({ kind: PART_KINDS.cleanup })).toHaveLength(0);
   });
 
-  it("duplicate calls are idempotent and never create a second successor", () => {
-    const { store, jobId, file } = runningUpload();
-    const first = store.completeAndChain(jobId, "A", { state: "done", outputs: [] }, chain(file), roots());
-    const second = store.completeAndChain(jobId, "A", { state: "done", outputs: [] }, chain(file), roots());
-    expect(second).toMatchObject({ ok: true, chained: false, nextJobId: (first as { nextJobId: string }).nextJobId });
-    expect(store.list({ kind: PART_KINDS.cleanup })).toHaveLength(1);
+  it("repeated old done receipts refuse without observation and preserve both rows, source and alias", () => {
+    const { store, jobId, file, alias } = legacyDoneWithSuccessor();
+    const before = historySnapshot(file, alias);
+    const beforeInsert = vi.fn();
+    for (const request of [{ owner: "A" }, { owner: "B" }, { owner: "A", attempts: 99 }, { owner: "A" }]) {
+      env.clock.t += 1_000;
+      expectChainError(store.completeAndChain(jobId, request.owner, { state: "done", outputs: [] }, {
+        ...chain(file), beforeInsert,
+      }, { ...roots(), attempts: request.attempts }), "qualified per-part observation");
+      expect(historySnapshot(file, alias)).toEqual(before);
+      expect(beforeInsert).not.toHaveBeenCalled();
+    }
   });
 
-  it("crash re-entry after lease expiry accepts done+successor without a valid lease and without a duplicate row", () => {
-    const { store, jobId, file } = runningUpload();
-    const first = store.completeAndChain(jobId, "A", { state: "done", outputs: [] }, chain(file), roots());
-    expect(first).toMatchObject({ ok: true, chained: true });
-    env.clock.t += 31_000; // LEASE_MS 已过:崩溃重入的常态
-    const again = store.completeAndChain(jobId, "A", { state: "done", outputs: [] }, chain(file), roots());
-    expect(again).toMatchObject({ ok: true, chained: false, nextJobId: (first as { nextJobId: string }).nextJobId });
-    expect(store.list({ kind: PART_KINDS.cleanup })).toHaveLength(1);
+  it("reopening old done history with an expired lease never grants a completion receipt or changes history", () => {
+    const { store, jobId, file, alias } = legacyDoneWithSuccessor();
+    const before = historySnapshot(file, alias);
+    const beforeInsert = vi.fn();
+    store.close();
+    env.clock.t += 31_000;
+    const reopened = env.open();
+    expect(historySnapshot(file, alias)).toEqual(before);
+    for (const owner of ["A", "B", "A"]) {
+      expectChainError(reopened.completeAndChain(jobId, owner, { state: "done", outputs: [] }, {
+        ...chain(file), beforeInsert,
+      }, { ...roots(), attempts: 99 }), "qualified per-part observation");
+      expect(historySnapshot(file, alias)).toEqual(before);
+      expect(beforeInsert).not.toHaveBeenCalled();
+    }
   });
+
+  it.each(["missing context", "different part", "different archive"])(
+    "an old done row with a successor containing %s cannot authorize completion or repair", (mismatch) => {
+      const { store, jobId, file, alias, nextJobId } = legacyDoneWithSuccessor();
+      const params = mismatch === "missing context" ? {} : {
+        ctx: { ...chain(file).ctx, ...(mismatch === "different part" ? { index: 2 } : { bv: "OTHER-DRAFT" }) },
+      };
+      const raw = new DatabaseSync(env.dbPath);
+      try {
+        raw.prepare("UPDATE proc_jobs SET params=?, note='preserve historical successor' WHERE jobId=?")
+          .run(JSON.stringify(params), nextJobId);
+      } finally { raw.close(); }
+      const before = historySnapshot(file, alias);
+      const beforeInsert = vi.fn();
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        expectChainError(store.completeAndChain(jobId, "A", { state: "done", outputs: [] }, {
+          ...chain(file), beforeInsert,
+        }, roots()), "qualified per-part observation");
+        expect(historySnapshot(file, alias)).toEqual(before);
+        expect(beforeInsert).not.toHaveBeenCalled();
+      }
+    },
+  );
 
   it("rejects re-entry when the row is done but no successor exists (a chain step must not be lost silently)", () => {
     const { store, jobId, file } = runningUpload();
@@ -102,20 +185,23 @@ describe("completeAndChain", () => {
     expect(store.list({ kind: PART_KINDS.cleanup })).toHaveLength(0);
   });
 
-  it("overwrites the caller-supplied successor bv with the confirmed upload row's bv", () => {
+  it("a caller-supplied successor archive cannot authorize a chain or replace the original", () => {
     const { store, jobId, file } = runningUpload();
     const r = store.completeAndChain(jobId, "A", { state: "done", outputs: [] }, chain(file, { bv: "DIFFERENT" }), roots());
-    expect(r).toMatchObject({ ok: true });
-    expect(store.get((r as { nextJobId: string }).nextJobId)?.params.ctx).toMatchObject({ bv: "DRAFT" });
+    expectChainError(r, "qualified per-part observation");
+    expect(store.get(jobId)).toMatchObject({ state: "running", bv: "DRAFT" });
+    expect(store.list({ kind: PART_KINDS.cleanup })).toHaveLength(0);
   });
 
-  it("stamps the successor row with the store clock; a smuggled caller createdAt never lands", () => {
+  it("a smuggled caller timestamp cannot authorize insertion or change the running row", () => {
     const { store, jobId, file } = runningUpload();
+    const before = store.get(jobId);
     env.clock.t += 7_000;
     const smuggled = { ...chain(file), createdAt: 123_456 } as Parameters<ProcQueueStore["completeAndChain"]>[3];
     const r = store.completeAndChain(jobId, "A", { state: "done", outputs: [] }, smuggled, roots());
-    expect(r).toMatchObject({ ok: true });
-    expect(store.get((r as { nextJobId: string }).nextJobId)?.createdAt).toBe(env.clock.t);
+    expectChainError(r, "qualified per-part observation");
+    expect(store.get(jobId)).toEqual(before);
+    expect(store.list({ kind: PART_KINDS.cleanup })).toHaveLength(0);
   });
 
   it("rejects a stale attempts CAS, a lost owner and an expired lease without changing either row", () => {

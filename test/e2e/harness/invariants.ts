@@ -3,9 +3,11 @@
  * 场景特有的期望(分 P 数、BV 来源等)由调用方传入。
  */
 import { existsSync } from "node:fs";
+import { basename, join } from "node:path";
 import { expect } from "vitest";
 import { ALLOWED_TRANSITIONS, type JobState } from "../../../packages/orchestrator/src/ledger.js";
 import { ANCHOR, type Scenario } from "./scenario.js";
+import { UPLOAD_FINALIZATION_HOLD } from "../../../packages/orchestrator/src/upload-finalization.js";
 
 /** 状态流转序列里每一步都必须是台账允许的转换(不依赖 console.warn 是否被吞)。 */
 export function expectLegalTrail(s: Scenario, key: string): void {
@@ -56,6 +58,39 @@ export function expectHealthyDone(s: Scenario, key: string, e: DoneExpect): void
   }
   expectSourceSidecarsKept(s);
   if (e.stageClean !== false) expect(s.stageResidue(), "stage 残留").toEqual([]);
+}
+
+export function expectSubmittedHeld(s: Scenario, key: string, e: Pick<DoneExpect, "parts">): void {
+  expect(s.ledger.get(key)).toMatchObject({ state: "needs_manual", error: UPLOAD_FINALIZATION_HOLD,
+    failureClass: null, nextAttemptAt: null, retryDeferredAt: null });
+  expect(s.stateTrail(key)[0]).toBe("pending");
+  expect(s.stateTrail(key).at(-1)).toBe("needs_manual");
+  expectLegalTrail(s, key);
+  expect(s.ledgerRejections()).toEqual([]);
+  expect(s.fake.draftCount).toBe(1);
+  const archive = s.fake.onlyArchive;
+  expect(s.ledger.get(key)?.bv).toBe(archive.bv);
+  if (typeof e.parts === "number") expect(archive.parts).toHaveLength(e.parts);
+  else expect(archive.parts).toEqual(e.parts);
+  expect(archive.watermarkOff).toBe(true);
+  expect(archive.onlySelf).toBe(true);
+  for (const call of s.fake.calls.filter((item) => item.op === "append")) {
+    expect(call.argv).toContain('{"watermark":{"state":0}}');
+    const visibility = call.argv.indexOf("--is-only-self");
+    expect(visibility).toBeGreaterThanOrEqual(0);
+    expect(call.argv[visibility + 1]).toBe("1");
+  }
+  expectSourceSidecarsKept(s);
+  for (const session of s.sessions) for (const source of session.tsFiles) expect(existsSync(source), source).toBe(true);
+  const retained = s.stageResidue();
+  for (const part of archive.parts) expect(retained.map((file) => basename(file))).toContain(part);
+  for (const call of s.fake.calls) for (const file of (call.argv ?? []).filter((arg): arg is string => typeof arg === "string" && arg.endsWith(".mp4"))) {
+    expect(existsSync(file), file).toBe(true);
+  }
+  expect(retained.some((file) => existsSync(join(s.stageDir, file)))).toBe(true);
+  expect(s.notifications.filter((event) => event.kind === "uploadDone")).toEqual([]);
+  expect(s.notifications.filter((event) => event.kind === "error" && event.stage === "finalization" && event.ctx?.streamKey === key))
+    .toHaveLength(1);
 }
 
 export { ANCHOR };

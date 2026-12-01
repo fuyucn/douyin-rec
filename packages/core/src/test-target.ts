@@ -6,15 +6,17 @@
  * 旧写法保留下来,断言对象仍是原来那两个 `vi.fn`,不必为了换契约把用例全重写一遍。
  *
  * 生产代码**不得**使用它:真实装配在 `cli`(注入 `createBiliupFileTarget()`)。
+ * Void callbacks model synthetic observation; explicit receipts are preserved, never inferred
+ * from a deferral option. Neither case certifies a real uploader or platform.
  */
-import type { AppendPartsInput, CreateArchiveInput, UploadChildHooks, UploadTarget } from "./upload-target.js";
+import type { AppendPartsInput, AppendPartsResult, CreateArchiveInput, UploadChildHooks, UploadTarget } from "./upload-target.js";
 
 export function fakeUploadTarget(o: {
   uploadPlain?: (plain: {
     video?: string; videos?: string[]; cookies: string; title: string; tid: number; tag: string;
-    public: boolean; desc?: string; hooks?: UploadChildHooks;
+    public: boolean; desc?: string; hooks?: UploadChildHooks; proofOnly?: boolean;
   }) => Promise<string>;
-  appendGroup?: (o: { bv: string; files: string[]; cookies: string; public: boolean; countParts?: () => Promise<number | null>; deferVerificationUntilCleanup?: boolean }) => Promise<void>;
+  appendGroup?: (o: { bv: string; files: string[]; cookies: string; public: boolean; countParts?: () => Promise<number | null>; deferVerificationUntilCleanup?: boolean; proofOnly?: boolean }) => Promise<void | AppendPartsResult>;
 } = {}): UploadTarget & { uploadPlain: unknown; appendGroup: unknown } {
   const t: UploadTarget = {
     id: "fake",
@@ -31,6 +33,7 @@ export function fakeUploadTarget(o: {
       const bv = await (o.uploadPlain ?? (async () => "BV1FAKE"))({
         ...payload,
         ...hookArg,
+        ...(input.proofOnly ? { proofOnly: true } : {}),
         cookies: input.cred.locator,
         title: input.title,
         tid: input.tid ?? 21,
@@ -38,19 +41,31 @@ export function fakeUploadTarget(o: {
         public: input.policy.visibility === "public",
         desc: input.desc,
       });
-      return { proof: "created" as const, ref: { targetId: "fake", id: bv } };
+      return {
+        proof: "created" as const,
+        ref: { targetId: "fake", id: bv },
+        observation: { nativePartKey: "fake-create:" + bv + ":" + (videos[0] ?? ""), filePath: videos[0] ?? "" },
+      };
     },
     async append(input: AppendPartsInput) {
-      await (o.appendGroup ?? (async () => {}))({
+      const receipt = await (o.appendGroup ?? (async () => {}))({
         ...(input.hooks ? { hooks: input.hooks } : {}),
         ...(input.countParts ? { countParts: input.countParts } : {}),
         ...(input.deferVerificationUntilCleanup ? { deferVerificationUntilCleanup: true } : {}),
+        ...(input.proofOnly ? { proofOnly: true } : {}),
         bv: input.ref.id,
         files: input.files.map((f) => f.path),
         cookies: input.cred.locator,
         public: input.policy.visibility === "public",
       });
-      return { proof: input.deferVerificationUntilCleanup ? "accepted" as const : "observed" as const };
+      if (receipt === null) return receipt as unknown as AppendPartsResult;
+      if (receipt === undefined) {
+        return {
+          proof: "observed" as const,
+          observation: { nativePartKey: "fake-append:" + input.ref.id + ":" + (input.files[0]?.path ?? ""), filePath: input.files[0]?.path ?? "" },
+        };
+      }
+      return receipt;
     },
     inspect: async () => null,
     findRecent: async () => "none",

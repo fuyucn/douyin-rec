@@ -1,11 +1,13 @@
 /** issue #158:applyTimezoneFromDb 无库时保留继承 TZ;dbPathForDataRoot 指向 <dataRoot>/db。 */
-import { afterEach, describe, expect, it } from "vitest";
-import { mkdtempSync } from "node:fs";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { applyTimezoneFromDb, dbPathForDataRoot } from "../../packages/app/src/timezone.js";
 
 const orig = process.env.TZ;
+afterEach(() => vi.unstubAllEnvs());
 afterEach(() => { if (orig === undefined) delete process.env.TZ; else process.env.TZ = orig; });
 
 describe("applyTimezoneFromDb 无库(issue #158)", () => {
@@ -18,7 +20,29 @@ describe("applyTimezoneFromDb 无库(issue #158)", () => {
     delete process.env.TZ;
     expect(applyTimezoneFromDb(join(mkdtempSync(join(tmpdir(), "tzdb-")), "none.db"))).toBe("Asia/Shanghai");
   });
-  it("dbPathForDataRoot = <dataRoot>/db/drec-control.db", () => {
-    expect(dbPathForDataRoot("/r")).toBe(join("/r", "db", "drec-control.db"));
+  it("dbPathForDataRoot = <dataRoot>/db/drec.db", () => {
+    vi.stubEnv("DOUYIN_REC_DB", undefined);
+    expect(dbPathForDataRoot("/r")).toBe(join("/r", "db", "drec.db"));
+  });
+  it("uses the custom node database for hidden-command timezone reads", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tz-custom-"));
+    const path = join(dir, "custom.db");
+    try {
+      const db = new DatabaseSync(path);
+      try { db.exec("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT); INSERT INTO settings VALUES ('timezone','UTC');"); } finally { db.close(); }
+      vi.stubEnv("DOUYIN_REC_DB", path);
+      expect(dbPathForDataRoot(dir)).toBe(path);
+      expect(applyTimezoneFromDb(dbPathForDataRoot(dir))).toBe("UTC");
+      expect(existsSync(join(dir, "db"))).toBe(false);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+  it("does not migrate a missing destination while reading timezone", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tz-no-migrate-"));
+    try {
+      const db = new DatabaseSync(join(dir, "drec-control.db"));
+      try { db.exec("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT)"); } finally { db.close(); }
+      applyTimezoneFromDb(join(dir, "drec.db"));
+      expect(existsSync(join(dir, "drec.db"))).toBe(false);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });

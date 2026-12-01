@@ -210,7 +210,7 @@ export async function runServe(o: ServeOpts, deps: ServeDeps): Promise<void> {
     let notifyOutbox: NotifyOutbox | null = null;
     if (relayMode) {
       try {
-        notifyOutbox = new NotifyOutbox(join(drecRoot(), "db", "notify-outbox.db"));
+        notifyOutbox = new NotifyOutbox(dbPath);
       } catch (e) {
         serveLog.error("[notify] 发件箱打不开,本次仍按本地发送:", e);
       }
@@ -296,7 +296,7 @@ export async function runServe(o: ServeOpts, deps: ServeDeps): Promise<void> {
     let procStore: ProcQueueStore | null = null;
     let procRunner: ProcRunner | null = null;
     try {
-      procStore = new ProcQueueStore(procQueueDbPath(), { log: (m) => serveLog.warn(m) });
+      procStore = new ProcQueueStore(dbPath, { log: (m) => serveLog.warn(m) });
       const numSetting = (key: string): number | undefined => {
         const n = Number(store.getSetting(key));
         return Number.isFinite(n) && n > 0 ? n : undefined;

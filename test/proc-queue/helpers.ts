@@ -23,7 +23,7 @@ export function makeEnv(): Env {
   mkdirSync(rec, { recursive: true });
   const clock = { t: Date.now() };
   const now = (): number => clock.t;
-  const dbPath = join(root, "db", "proc-queue.db");
+  const dbPath = join(root, "db", "drec.db");
   const stores: ProcQueueStore[] = [];
   return {
     root, dbPath, rec, clock, now,

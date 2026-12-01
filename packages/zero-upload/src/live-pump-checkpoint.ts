@@ -1,31 +1,63 @@
 import { mkdirSync, statSync } from "node:fs";
 import { basename } from "node:path";
-import { livePumpStatePath, readLivePumpState, writeLivePumpState, type LivePumpState } from "./live-pump-state.js";
-import { readConfirmedJournal } from "./live-pump-confirmations.js";
+import { isDeepStrictEqual } from "node:util";
+import { hasUnobservedLivePumpWork, isLivePumpPartObserved, livePumpStatePath, readLivePumpState, writeLivePumpState, type LivePumpState } from "./live-pump-state.js";
 import { markActivity, rolloverStaleState } from "./live-pump-spool-policy.js";
 import type { LivePumpSessionOpts } from "./live-pump-session-options.js";
+import { LivePumpObservation } from "./live-pump-observation.js";
+import { LivePumpAccountBinding } from "./live-pump-account.js";
+import { assertQualifiedLivePumpSession, qualifiedLivePumpStateFields } from "./live-pump-qualification.js";
+
+type PendingRecoveryOwner = Pick<LivePumpState,
+  "schemaVersion" | "submissionProofVersion" | "submissionAccount" | "deliveryQualification" | "room" | "createdAt" | "bvid" | "aid" | "pending" | "queueManaged"
+> & { title?: string; partRows: LivePumpState["parts"] };
+
+function pendingRecoveryOwner(state: LivePumpState): PendingRecoveryOwner {
+  return JSON.parse(JSON.stringify({
+    schemaVersion: state.schemaVersion, submissionProofVersion: state.submissionProofVersion,
+    submissionAccount: state.submissionAccount,
+    deliveryQualification: state.deliveryQualification,
+    room: state.room, createdAt: state.createdAt, bvid: state.bvid, aid: state.aid,
+    pending: state.pending, queueManaged: state.queueManaged,
+    title: !state.bvid && !state.aid ? state.title : undefined,
+    partRows: state.parts.filter(part => part.index === state.pending?.partIndex),
+  })) as PendingRecoveryOwner;
+}
+
 /** Sole local writer: staged publication changes persist before any irreversible request. */
 export class LivePumpCheckpoint {
   readonly statePath: string;
+  readonly observation: LivePumpObservation;
+  readonly account: LivePumpAccountBinding;
   state: LivePumpState;
   private readonly log: (msg: string) => void;
   stateUntrusted = false;
+  private recoveryWriteHeld = false;
+  private retired = false;
   private readonly resumed: boolean;
   private lastActivityMarkMs = 0;
   constructor(private readonly o: LivePumpSessionOpts) {
+    assertQualifiedLivePumpSession(o);
     mkdirSync(o.spoolDir, { recursive: true });
     this.log = o.log ?? (m => process.stderr.write(`${m}\n`));
     this.statePath = livePumpStatePath(o.spoolDir, o.room);
-    const rolloverAlert = rolloverStaleState(this.statePath, o.room, Date.now(), this.log);
+    const previous = readLivePumpState(this.statePath);
+    if (previous && previous.room !== o.room)
+      throw new Error("live-pump state room mismatch; source and queue history require manual review");
+    const held = previous && (hasUnobservedLivePumpWork(previous)
+      || !new LivePumpAccountBinding(o, previous, false).current(previous));
+    const rolloverAlert = held || o.qualifiedDelivery ? undefined : rolloverStaleState(this.statePath, o.room, Date.now(), this.log);
     if (rolloverAlert)
       o.onAlert?.(rolloverAlert);
-    const loaded = readLivePumpState(this.statePath);
+    const loaded = held ? previous : readLivePumpState(this.statePath);
     this.resumed = !!loaded;
     if (loaded && loaded.room !== o.room) {
       throw new Error(`live-pump state room mismatch: ${loaded.room} != ${o.room}`);
     }
     this.state = loaded ?? {
       schemaVersion: 1,
+      submissionProofVersion: 1,
+      ...qualifiedLivePumpStateFields(o),
       room: o.room,
       createdAt: Date.now(),
       title: o.title,
@@ -38,11 +70,9 @@ export class LivePumpCheckpoint {
     };
     if (loaded) {
       this.log(`[直播直传] resumed state ${this.statePath} (${loaded.parts.length} parts, title=${loaded.title})`);
-      const rec = this.reconcileConfirmedJournal();
-      if (rec.changed) {
-        this.log(rec.unconfirmedRemain ? "[直播直传] 已收编队列确认日志(仍有未确认分 P 待队列补传)" : "[直播直传] 已收编队列确认日志(全部分 P 已确认)");
-      }
     }
+    this.account = new LivePumpAccountBinding(o, this.state, !loaded);
+    this.observation = new LivePumpObservation(this, o.observationPolicy, o.observationNow);
   }
   get bvid(): string | undefined {
     return this.state.bvid;
@@ -61,7 +91,7 @@ export class LivePumpCheckpoint {
     return [...this.state.parts];
   }
   get hasUnconfirmed(): boolean {
-    return !!this.state.pending || this.state.parts.some(p => !p.confirmed);
+    return hasUnobservedLivePumpWork(this.state) || !this.accountCurrent();
   }
   get roomKey(): string {
     return this.state.room;
@@ -70,7 +100,10 @@ export class LivePumpCheckpoint {
     return this.state.title;
   }
   get nextPartIndex(): number {
-    return this.state.parts.reduce((m, p) => Math.max(m, p.index + 1), 0);
+    const reserved = this.state.pending ? this.state.pending.partIndex + 1 : 0;
+    const observing = this.state.observation?.partIndex;
+    const first = Number.isSafeInteger(observing) && observing! >= 0 ? Math.max(reserved, observing! + 1) : reserved;
+    return this.state.parts.reduce((highest, part) => Math.max(highest, part.index + 1), first);
   }
   get hasArchiveIdentity(): boolean {
     return !!this.state.bvid || !!this.state.aid || this.state.parts.length > 0 || !!this.state.pending;
@@ -84,12 +117,47 @@ export class LivePumpCheckpoint {
   snapshot(): LivePumpState {
     return JSON.parse(JSON.stringify(this.state)) as LivePumpState;
   }
+  capturePendingOwner(): PendingRecoveryOwner {
+    return pendingRecoveryOwner(this.state);
+  }
+  isDurableStateCurrent(durable = readLivePumpState(this.statePath)): boolean {
+    if (this.retired) return false;
+    if (this.stateUntrusted)
+      return false;
+    const current = !!durable
+      && isDeepStrictEqual(
+        { ...durable, updatedAt: 0, seasonState: undefined },
+        { ...this.snapshot(), updatedAt: 0, seasonState: undefined },
+      );
+    if (!current) {
+      this.stateUntrusted = true;
+      this.recoveryWriteHeld = true;
+    }
+    return current;
+  }
+  canCommitPendingRecovery(expected: PendingRecoveryOwner): boolean {
+    try {
+      const durable = readLivePumpState(this.statePath);
+      if (!this.isDurableStateCurrent(durable) || !expected.pending)
+        return false;
+      if (!this.account.current(this.state)) return false;
+      return isDeepStrictEqual(pendingRecoveryOwner(this.state), expected)
+        && isDeepStrictEqual(pendingRecoveryOwner(durable!), expected);
+    } catch {
+      return false;
+    }
+  }
   lowestUnconfirmed(): LivePumpState["parts"][number] | undefined {
     let best: LivePumpState["parts"][number] | undefined;
     for (const p of this.state.parts)
-      if (!p.confirmed && (!best || p.index < best.index))
+      if (!isLivePumpPartObserved(p) && (!best || p.index < best.index))
         best = p;
     return best;
+  }
+  accountCurrent(): boolean {
+    const current = this.account.current(this.state);
+    if (!current) this.isDurableStateCurrent();
+    return current;
   }
   dropPart(index: number): void {
     if (!this.state.parts.some(p => p.index === index))
@@ -122,9 +190,12 @@ export class LivePumpCheckpoint {
     if (this.state.pending && this.state.pending.partIndex === input.index)
       return { ok: false, error: "another submit is pending" };
     const existing = this.state.parts.find(p => p.index === input.index);
+    if (existing?.proof === "accepted")
+      return { ok: false, error: "accepted part must be observed by its original owner" };
     if (existing?.confirmed)
       return { ok: true };
     const part = {
+      ...this.account.fields(),
       index: input.index,
       spoolPath: input.spoolPath,
       filename: basename(input.spoolPath),
@@ -136,7 +207,7 @@ export class LivePumpCheckpoint {
       ...(input.spoolIncomplete ? { spoolIncomplete: true } : {}),
       ...(input.validated ? { validated: true } : {}),
       ...(input.needsValidation ? { needsValidation: true } : {}),
-      ...(input.sealed === false ? { sealed: false } : {}),
+      ...(input.sealed !== undefined ? { sealed: input.sealed } : {}),
     };
     this.state = {
       ...this.state,
@@ -211,11 +282,21 @@ export class LivePumpCheckpoint {
     }
     return doomed;
   }
+  retire(): void {
+    this.retired = true;
+  }
   persist(opts?: {
     seasonOnly?: boolean;
   }): void {
+    if (this.retired)
+      throw new Error("session checkpoint retired after rollover; refusing stale writes");
+    if (!this.account.canWrite(this.state))
+      throw new Error("submission account binding is missing or changed; source retained");
+    if (this.recoveryWriteHeld)
+      throw new Error("recovery lost durable state ownership; restart required before checkpoint writes");
     try {
       writeLivePumpState(this.statePath, this.state);
+      this.account.persisted();
     }
     catch (e) {
       if (!opts?.seasonOnly)
@@ -252,39 +333,6 @@ export class LivePumpCheckpoint {
     changed: boolean;
     unconfirmedRemain: boolean;
   } {
-    const journal = readConfirmedJournal(this.statePath, this.state.createdAt);
-    let changed = false;
-    let bvid = this.state.bvid;
-    const parts = this.state.parts.map(p => {
-      if (p.confirmed)
-        return p;
-      const j = journal.get(p.index);
-      if (!j)
-        return p;
-      changed = true;
-      if (!bvid && j.bv)
-        bvid = j.bv;
-      return { ...p, confirmed: true };
-    });
-    const pending = this.state.pending && journal.has(this.state.pending.partIndex) ? undefined : this.state.pending;
-    const unconfirmedRemain = parts.some(p => !p.confirmed) || !!pending;
-    const settled = !unconfirmedRemain;
-    const markerChanged = settled && (!!this.state.queueManaged || !!this.state.deliveryDeferred);
-    if (!changed && !markerChanged && pending === this.state.pending)
-      return { changed: false, unconfirmedRemain };
-    this.state = {
-      ...this.state,
-      ...(bvid ? { bvid } : {}),
-      parts,
-      ...(pending ? { pending } : { pending: undefined }),
-      ...(markerChanged ? { queueManaged: undefined, deliveryDeferred: undefined } : {}),
-    };
-    try {
-      this.persist();
-    }
-    catch (e) {
-      this.log(`[直播直传] ⚠️ 无法持久化确认日志收编结果(下次启动重试): ${String((e as Error)?.message ?? e)}`);
-    }
-    return { changed: true, unconfirmedRemain };
+    return { changed: false, unconfirmedRemain: this.hasUnconfirmed };
   }
 }

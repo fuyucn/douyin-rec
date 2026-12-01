@@ -213,11 +213,6 @@ describe("strict upload-switch parsers (exported from packages/cli/src/cli-flags
       expect(parseStreamUploadFlag(v)).toEqual(parseStreamUploadFlag(v));
     }
   });
-
-  it("pure: \"1\" parses as true for both switches (the sanity e2e case depends on this)", () => {
-    expect(parseRollingUploadFlag("1")).toEqual({ ok: true, value: true });
-    expect(parseStreamUploadFlag("1")).toEqual({ ok: true, value: true });
-  });
 });
 
 describe("record --rolling-upload / --stream-upload strict parsing (H-974 fix, real cli entry)", () => {

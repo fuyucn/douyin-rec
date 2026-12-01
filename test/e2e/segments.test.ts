@@ -3,10 +3,11 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { dirname, join } from "node:path";
 import { FULL_CLEANUP, ROOM, Scenario } from "./harness/scenario.js";
 import { pastStartMs } from "./harness/fake-recordings.js";
-import { expectHealthyDone } from "./harness/invariants.js";
+import { expectSubmittedHeld, expectSourceSidecarsKept } from "./harness/invariants.js";
 import { segWorkPath } from "../../packages/orchestrator/src/session-plan.js";
 import { addArchiveToSeasonIfConfigured } from "@drec/bilibili-api";
 import { fakeUploadTarget } from "@drec/core";
+import { ResourcePool } from "../../packages/orchestrator/src/workflow.js";
 
 vi.mock("@drec/bilibili-api", async (orig) => {
   const b = await orig<typeof import("@drec/bilibili-api")>();
@@ -30,21 +31,26 @@ const names = (n: number, suffix = ""): string[] =>
   Array.from({ length: n }, (_, i) => `主播甲_2026-06-27_${String(i).padStart(3, "0")}${suffix}.mp4`);
 
 describe("e2e: 分段(mergeSegments=false)", () => {
-  it("seasonSectionId: 分段 P1 建稿后关联一次;续跑不会重复关联已 done 的场次", async () => {
+  it("season intent stays pending after P1 without native finalization proof, including restart", async () => {
     vi.mocked(addArchiveToSeasonIfConfigured).mockClear();
     s = await Scenario.create({ cfg: { uploadMeta: { tag: "t", tid: 21, seasonSectionId: 456 }, steps: { mergeSegments: false, burnDanmu: false, burnLivechat: false }, cleanup: FULL_CLEANUP } });
     fiveSegments(s);
     await s.reconcile();
     const key = s.onlyKey();
-    expectHealthyDone(s, key, { parts: names(5) });
-    expect(vi.mocked(addArchiveToSeasonIfConfigured)).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(addArchiveToSeasonIfConfigured)).toHaveBeenCalledWith(expect.objectContaining({ sectionId: 456, bvid: expect.any(String) }));
-    expect(s.ledger.get(key)?.seasonState).toBe("done");
+    expectSubmittedHeld(s, key, { parts: names(1) });
+    expect(vi.mocked(addArchiveToSeasonIfConfigured)).not.toHaveBeenCalled();
+    expect(s.ledger.get(key)?.seasonState).toBe("pending");
+    const journal = s.ledger.get(key)?.uploadJournal;
+    const uploadCalls = s.fake.calls.length;
 
     const calls = vi.mocked(addArchiveToSeasonIfConfigured).mock.calls.length;
     await s.restart();
     await s.reconcile();
     expect(vi.mocked(addArchiveToSeasonIfConfigured).mock.calls.length).toBe(calls);
+    expect(s.fake.calls).toHaveLength(uploadCalls);
+    expect(s.ledger.get(key)?.seasonState).toBe("pending");
+    expect(s.ledger.get(key)?.uploadJournal).toBe(journal);
+    expectSubmittedHeld(s, key, { parts: names(1) });
   });
 
   it("不烧录:BV 分P数 = 录制分段数(5),顺序与段序一致", async () => {
@@ -52,8 +58,8 @@ describe("e2e: 分段(mergeSegments=false)", () => {
     fiveSegments(s);
     await s.reconcile();
     const key = s.onlyKey();
-    expect(s.stateTrail(key)).toEqual(["pending", "syncing", "merging", "uploading", "done"]);
-    expectHealthyDone(s, key, { parts: names(5) });
+    expect(s.stateTrail(key)).toEqual(["pending", "syncing", "merging", "uploading", "needs_manual"]);
+    expectSubmittedHeld(s, key, { parts: names(5) });
     expect(s.fake.calls.filter((c) => c.op === "upload")).toHaveLength(1);
   });
 
@@ -61,7 +67,7 @@ describe("e2e: 分段(mergeSegments=false)", () => {
     s = await Scenario.create({ cfg: { steps: { mergeSegments: false }, cleanup: FULL_CLEANUP } });
     fiveSegments(s);
     await s.reconcile();
-    expectHealthyDone(s, s.onlyKey(), { parts: [...names(5), ...names(5, "_danmu"), ...names(5, "_livechat")] });
+    expectSubmittedHeld(s, s.onlyKey(), { parts: [...names(5), ...names(5, "_danmu"), ...names(5, "_livechat")] });
   });
 
   it("重复对账/重启 → 不重复追加分P", async () => {
@@ -72,7 +78,7 @@ describe("e2e: 分段(mergeSegments=false)", () => {
     await s.restart();
     await s.reconcile();
     expect(s.fake.calls).toHaveLength(calls);
-    expectHealthyDone(s, s.onlyKey(), { parts: 5 });
+    expectSubmittedHeld(s, s.onlyKey(), { parts: 5 });
   });
 });
 
@@ -108,8 +114,8 @@ describe("e2e: 半成品产物(issue #140)", () => {
     await s.reconcile();
 
     expect(remuxed).toEqual([work]);              // 没有被当成成品跳过
-    expect(s.stateTrail(KEY)).toContain("done");
-    expectHealthyDone(s, KEY, { parts: names(1) });
+    expect(s.stateTrail(KEY)).toContain("needs_manual");
+    expectSubmittedHeld(s, KEY, { parts: names(1) });
   });
 
   it("产物读不出时长 → 提交前拒投:无 upload 调用、job 记失败", async () => {
@@ -125,7 +131,7 @@ describe("e2e: 半成品产物(issue #140)", () => {
     await s.reconcile();
 
     expect(s.fake.calls.filter((c) => c.op === "upload")).toHaveLength(0);
-    expect(s.jobState(KEY)).toBe("failed");
+    expect(s.jobState(KEY)).toBe("needs_manual");
     // 拒投 + 不删源:源段必须还在(坏产物待人工,不能连源一起丢)。
     expect(existsSync(join(s.recordingsDir, "主播甲"))).toBe(true);
   });
@@ -165,7 +171,7 @@ describe("e2e: 半成品产物(issue #140)", () => {
 
     await s.reconcile();
 
-    expect(s.jobState(KEY)).toBe("done");
+    expectSubmittedHeld(s, KEY, { parts: names(1) });
     expect(uploaded).toHaveLength(1);
     // 传的是**重做后**的产物(替身 remux 给内容加了 NEW: 前缀),不是那份 STALE。
     expect(uploaded[0]?.body.startsWith("NEW:")).toBe(true);
@@ -197,7 +203,7 @@ describe("e2e: 半成品产物(issue #140)", () => {
     await s.reconcile();
 
     expect(merges).toEqual([out0]);          // 重做了(旧实现会跳过 → merges 为空)
-    expect(s.jobState(KEY)).toBe("done");
+    expectSubmittedHeld(s, KEY, { parts: names(1) });
   });
 
   it("续跑补 append 前自检:产物读不出时长 → 不追加分 P、转人工(不重复投稿)", async () => {
@@ -212,7 +218,7 @@ describe("e2e: 半成品产物(issue #140)", () => {
     s.record({ sessions: [{ startMs: pastStartMs(0, 10, 0), segments: 2, segSec: 600 }] });
     await s.reconcile();
     const key = s.onlyKey();
-    expect(s.jobState(key)).toBe("done");
+    expectSubmittedHeld(s, key, { parts: names(2) });
 
     // 模拟「进程重启中断」后磁盘上是坏产物(旧版本留下的半成品)→ 下一轮走 resumeSegmentAppends。
     s.ledger.setState(key, "failed", { error: "进程重启中断" }, { force: true });
@@ -239,7 +245,7 @@ describe("e2e: 半成品产物(issue #140)", () => {
     await s.reconcile();
 
     expect(s.fake.calls.filter((c) => c.op === "upload")).toHaveLength(0);
-    expect(s.jobState(KEY)).toBe("failed");
+    expect(s.jobState(KEY)).toBe("needs_manual");
   });
 
   it("残留 _danmu 读不出时长 → 重烧而不是复用", async () => {
@@ -267,7 +273,7 @@ describe("e2e: 半成品产物(issue #140)", () => {
     // 重烧了(复用判定若还是 existsSync,这里会是空数组)。
     expect(burnAttempts.map((b) => b.out)).toEqual([half]);
     expect(burnAttempts[0]?.before).toBe("HALF-BURNED"); // 烧之前看到的就是那个半成品
-    expect(s.jobState(KEY)).toBe("done");
+    expectSubmittedHeld(s, KEY, { parts: [...names(1), ...names(1, "_danmu")] });
   });
 
 });
@@ -282,35 +288,36 @@ describe("e2e: 分段续跑补齐烧录轨(issue #142)", () => {
   const KEY = `douyin:${ROOM}:2026-06-27`;
   const onlyDanmu = (files: string[]): boolean => files.some((f) => f.includes("_danmu"));
 
-  /** 首轮:P1 建稿成功,append danmu 被「进程被杀」打断(未提交)→ job failed、稿件号已落库。 */
+  /** Explicit rejection is retryable; an unknown killed request must not be used as recovery proof. */
   async function interruptedBeforeDanmu(): Promise<string> {
     s = await Scenario.create({
       cfg: { steps: { mergeSegments: false, burnDanmu: true, burnLivechat: false }, cleanup: FULL_CLEANUP },
+      deps: { pool: new ResourcePool({ minBurnFreeMemMB: 0, uploadRateLimit: 0, uploadCooldownMs: 0 }) },
     });
     s.record({ sessions: [{ startMs: pastStartMs(0, 10, 0), segments: 1, segSec: 600 }] });
-    s.fake.inject({ op: "append", mode: "killed", applied: false, times: 100, match: onlyDanmu });
+    s.fake.inject({ op: "append", mode: "rate-limit", match: onlyDanmu });
     await s.reconcile();
     expect(s.jobState(KEY)).toBe("failed");
+    expect(s.ledger.get(KEY)).toMatchObject({ failureClass: "resume-append", fails: 0 });
     expect(s.ledger.get(KEY)?.bv).toBeTruthy();
-    s.fake.clearFaults();
+    s.ledger.setFailurePlan(KEY, { failureClass: "resume-append", nextAttemptAt: 0 });
     return KEY;
   }
 
   it("烧录产物还在盘上 → 续跑追加 danmu 分 P,稿件分 P 齐全", async () => {
     const key = await interruptedBeforeDanmu();
     await s.reconcile(); // 续跑(resumeSegmentAppends)
-    expect(s.jobState(key)).toBe("done");
-    expectHealthyDone(s, key, { parts: [...names(1), ...names(1, "_danmu")] });
+    expectSubmittedHeld(s, key, { parts: [...names(1), ...names(1, "_danmu")] });
   });
 
   const probeJson142 = (f: string): number => {
     try { return (JSON.parse(readFileSync(f, "utf-8")) as { durationSec: number }).durationSec; } catch { return 0; }
   };
 
-  it("已 done 的历史场次(烧录轨被旧逻辑标 skipped)收尾补跑 → 绝不自动追加分 P", async () => {
-    // 伪造旧逻辑终态:P1 已建稿、job done、append_danmu 只有 skipped(无 done 记录),且有收尾失败触发补跑。
+  it("已 done 的历史分段场次不会因源清理失败而重新追加分 P", async () => {
+    // Segment mode intentionally does not backfill source cleanup through the upload pipeline.
     s = await Scenario.create({
-      cfg: { steps: { mergeSegments: false, burnDanmu: true, burnLivechat: false }, cleanup: { ...FULL_CLEANUP, sourceAfterDone: false, stageAfterDone: false } },
+      cfg: { steps: { mergeSegments: false, burnDanmu: true, burnLivechat: false }, cleanup: { ...FULL_CLEANUP, sourceAfterDone: true, stageAfterDone: false } },
       cleanupBackfillThrottleMs: 0,
     });
     s.record({ sessions: [{ startMs: pastStartMs(0, 10, 0), segments: 1, segSec: 600 }] });
@@ -319,14 +326,21 @@ describe("e2e: 分段续跑补齐烧录轨(issue #142)", () => {
     s.fake.clearFaults();
     const key = s.onlyKey();
     s.ledger.syncNodeState(key, "append_danmu", "skipped");
-    s.ledger.markDone(key, s.ledger.get(key)!.bv!);
+    s.ledger.setState(key, "done", {}, { force: true });
+    expect(s.jobState(key)).toBe("done");
     s.ledger.syncNodeState(key, "clean_source", "failed", { error: "模拟收尾失败,触发补跑" });
     const before = s.fake.calls.filter((c) => c.op === "append").length;
+    const journal = s.ledger.get(key)?.uploadJournal;
+    const parts = [...s.fake.onlyArchive.parts];
 
     await s.reconcile();
 
-    expect(s.jobState(key)).toBe("done");
+    expect(s.ledger.get(key)?.state).toBe("done");
     expect(s.fake.calls.filter((c) => c.op === "append").length, "已发布稿件不得被自动追加分 P").toBe(before);
+    expect(s.ledger.get(key)?.uploadJournal).toBe(journal);
+    expect(s.fake.onlyArchive.parts).toEqual(parts);
+    expectSourceSidecarsKept(s);
+    for (const session of s.sessions) for (const source of session.tsFiles) expect(existsSync(source)).toBe(true);
   });
 
   it("盘上烧录产物是半成品(读不出时长)→ 续跑重烧后再追加", async () => {
@@ -343,8 +357,7 @@ describe("e2e: 分段续跑补齐烧录轨(issue #142)", () => {
     await s.restart();
     await s.reconcile();
     expect(burns).toEqual([danmu]);
-    expect(s.jobState(key)).toBe("done");
-    expectHealthyDone(s, key, { parts: [...names(1), ...names(1, "_danmu")] });
+    expectSubmittedHeld(s, key, { parts: [...names(1), ...names(1, "_danmu")] });
   });
 
   it("续跑补烧出的烧录产物读不出时长 → 提交前拒绝追加、转人工", async () => {
@@ -367,7 +380,6 @@ describe("e2e: 分段续跑补齐烧录轨(issue #142)", () => {
     expect(existsSync(danmu)).toBe(true);
     rmSync(danmu);
     await s.reconcile();
-    expect(s.jobState(key)).toBe("done");
-    expectHealthyDone(s, key, { parts: [...names(1), ...names(1, "_danmu")] });
+    expectSubmittedHeld(s, key, { parts: [...names(1), ...names(1, "_danmu")] });
   });
 });

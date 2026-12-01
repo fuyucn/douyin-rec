@@ -6,7 +6,8 @@
  */
 import { statSync } from "node:fs";
 import { jobIdOf, PART_KINDS, partLogicalKey, type PartCtx, type ProcessJob } from "@drec/core";
-import { ProcQueueStore, procQueueDbPath } from "@drec/proc-queue";
+import { ProcQueueStore } from "@drec/proc-queue";
+import { resolveDbPath } from "./db.js";
 import { drecRoot } from "./paths.js";
 import { nodeAllowedRoots } from "./node-enqueue.js";
 
@@ -39,7 +40,7 @@ export function enqueueHubOwnedSkip(input: HubOwnedSkipInput): boolean {
   const seq = input.seq ?? input.index + 1;
   // Same logical key as the upload-part producer: one segment can never have two job ids (PR6 rework).
   const logicalKey = partLogicalKey(orderKey, seq);
-  const store = new ProcQueueStore(procQueueDbPath(drecRoot()));
+  const store = new ProcQueueStore(resolveDbPath());
   try {
     const generation = store.currentOrderGeneration(orderKey);
     // PR7 wrote skip rows under an older logical-key spelling; dedupe by (orderKey, seq) so an

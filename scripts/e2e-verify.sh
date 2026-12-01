@@ -37,8 +37,8 @@ EGRESS_COOKIES=${DREC_EGRESS_COOKIES:-}
 # mirror 档:dev 当「真 dev server」用。数据根由 prd 只读复制(真抖音 cookies/任务/hub 规则),任务全关,上传一律 stage;biliup 仍是假的。
 MIRROR=${DREC_MIRROR:-0}
 MIRROR_SRC=${DREC_MIRROR_SRC:-}          # 默认线上数据根(~\/drec);显式给 DREC_MIRROR_SRC 可覆盖
-# 控制库文件名(issue #750):老部署是 db/douyin-rec.db,新部署是 db/drec-control.db —— 两套都认。
-DREC_DB_NAME=drec-control.db
+# Runtime databases use one canonical file; older names are migration inputs only.
+DREC_DB_NAME=drec.db
 MIRROR_ROOMS=${DREC_MIRROR_ROOMS:-}      # 逗号分隔 roomSlug;空 = 复制全部 hub 规则(任务本身一律 enabled=0)
 MIRROR_PORT=${DREC_MIRROR_PORT:-7871}    # controller UI 只绑 127.0.0.1:$MIRROR_PORT  # issue-guard: allow(dev 测试夹具:本机回环地址/假房间号)
 COMPOSE_MIRROR="$REPO/dev/multi-node/compose.mirror.yml"
@@ -50,6 +50,14 @@ PROD_CONTAINERS=(douyin-rec drec-tailscale)
 GATE_A=0   # 静态断言(纯宿主机)已过
 GATE_OK=0  # 含 docker 只读断言,允许 docker 变更操作
 FAILS=0
+
+db_for_root() {
+  local root=$1 name
+  for name in "$DREC_DB_NAME" drec-control.db douyin-rec.db; do
+    if [[ -f "$root/db/$name" ]]; then printf '%s\n' "$root/db/$name"; return 0; fi
+  done
+  return 1
+}
 
 # bash 3.2(macOS 自带)没有 mapfile:按行读进数组。用法 read_lines 数组名 < <(命令)
 read_lines() { local _l; eval "$1=()"; while IFS= read -r _l; do [[ -z $_l ]] || eval "$1+=(\"\$_l\")"; done; }
@@ -396,7 +404,7 @@ main_checkout() {
 chk_mirror_seed() {
   local root=$1 bad=0 d db f n
   for d in controller node-1 node-2; do
-    db="$root/$d/db/$DREC_DB_NAME"; [[ -f $db ]] || db="$root/$d/db/douyin-rec.db"
+    db=$(db_for_root "$root/$d" || true)
     [[ -f $db ]] || continue
     n=$(sqlite3 -readonly "$db" "SELECT count(*) FROM settings WHERE key IN ('discordWebhook','notifWebhookToggles')") || { refuse "读不到 $db"; bad=1; continue; }
     [[ $n == 0 ]] || { refuse "$d: 种子里仍有通知 webhook 设置"; bad=1; }
@@ -427,21 +435,20 @@ mirror_seed() {
   if [[ -f $marker ]]; then note "mirror 种子已就绪($(cat "$marker"));要重新从 prd 复制请先 down"; return 0; fi
   command -v sqlite3 >/dev/null 2>&1 || die "缺少依赖命令: sqlite3"
   local src=$MIRROR_SRC
-  local srcdb=$src/db/$DREC_DB_NAME
-  [[ -f $srcdb ]] || srcdb=$src/db/douyin-rec.db     # 老部署回落
+  local srcdb; srcdb=$(db_for_root "$src" || true)
   if overlaps "$(canon "$E2E_ROOT")" "$(canon "$src")"; then die "mirror 源 $src 与 dev 数据根重叠"; fi
   local tmp; tmp=$(mktemp -d)
   if [[ ! -f $srcdb ]]; then
     # issue #750:库目录已搬到 named volume,宿主数据根下的 db/ 只剩遮住的旧文件 → 从卷里导一份快照。
     if docker volume inspect drec-db >/dev/null 2>&1; then
       docker run --rm -v drec-db:/db -v "$tmp":/out node:24-bookworm-slim \
-        sh -c "cp -a /db/$DREC_DB_NAME /out/seed.db 2>/dev/null || cp -a /db/douyin-rec.db /out/seed.db" \
+        sh -c "for f in /db/$DREC_DB_NAME /db/drec-control.db /db/douyin-rec.db; do [ -f \"\$f\" ] && cp -a \"\$f\" /out/seed.db && exit 0; done; exit 1" \
         || { rm -rf "$tmp"; die "从卷 drec-db 导出 prd 数据库失败"; }
       srcdb="$tmp/seed.db"
     fi
   fi
   [[ -f $srcdb && -f $src/config/hub.config.json && -d $src/config/hub ]] \
-    || die "mirror 源数据根不完整: $src(需要 db/drec-control.db(或旧 db/douyin-rec.db)、config/hub.config.json、config/hub/;可设 DREC_MIRROR_SRC)"
+    || die "mirror 源数据根不完整: $src(需要 db/drec.db(或旧库)、config/hub.config.json、config/hub/;可设 DREC_MIRROR_SRC)"
   [[ -f $tmp/seed.db ]] || sqlite3 -readonly "$srcdb" ".backup '$tmp/seed.db'" || { rm -rf "$tmp"; die "读取 prd 数据库失败: $srcdb"; }
   sqlite3 "$tmp/seed.db" >/dev/null <<'SQL' || { rm -rf "$tmp"; die "改写种子数据库失败"; }
 PRAGMA journal_mode=DELETE;
@@ -559,7 +566,7 @@ negative_cases() {
   printf '{"services":{"controller":{"networks":{"drec-devnet":null,"drec-devnet-egress":null},"ports":[{"host_ip":"127.0.0.1","target":7860,"published":"7860"}],"volumes":[]}},%s}' "$nets" >"$t/m4.json"  # issue-guard: allow(dev 测试夹具:本机回环地址/假房间号)
   expect_refuse "mirror:controller 发布到 prd 的 7860" chk_compose_json <"$t/m4.json"
   MIRROR=$sv_mi; MIRROR_PORT=$sv_pt
-  local m="$t/mirror" mdb; mdb="$m/controller/db/douyin-rec.db"
+  local m="$t/mirror" mdb; mdb="$m/controller/db/$DREC_DB_NAME"
   mkdir -p "$m/controller/db" "$m/controller/config/hub"
   sqlite3 "$mdb" "CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT); CREATE TABLE tasks(id INTEGER PRIMARY KEY,enabled INTEGER,webhook TEXT,rollingUpload INTEGER); CREATE TABLE merge_jobs(id INTEGER); INSERT INTO settings VALUES('discordWebhook','x');"
   expect_refuse "mirror 种子含 discordWebhook"       chk_mirror_seed "$m"

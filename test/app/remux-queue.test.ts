@@ -21,7 +21,7 @@ let alerts: string[], logs: string[];
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "remux-queue-"));
   dir = join(root, "recordings"); mkdirSync(dir, { recursive: true });
-  dbPath = join(root, "db", "proc-queue.db");
+  dbPath = join(root, "db", "drec.db");
   alerts = []; logs = [];
   _resetProcessors();
 });

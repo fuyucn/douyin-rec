@@ -1,17 +1,10 @@
 /**
- * 假 biliup(E2E 脚手架):替换「biliup 外部进程 + B站」,**不改被测代码**。
- *
- * 做法:实现 `run(argv) => Promise<string>` —— 即 `packages/app/src/upload/biliup.ts` 里
- * `uploadPlain` / `appendGroup` 本就开放的注入接缝。真实包装(换线重试、`parseBV`、append 幂等
- * 核对 `countParts`、`APPEND_AMBIGUOUS_MARKER`、argv 构造)全部照跑;被替换的只有「spawn biliup」。
- * 因此对外暴露的 `uploadPlain` / `appendGroup` / `countVideoParts` 与真实包装**签名一致**,
- * 可直接注入 `PipelineDeps`、`RollingUploader` 的 `*Raw` 接缝,或用 `vi.mock` 顶替 biliup 模块。
- *
- * 可注入的故障(见 {@link Fault}):超时 / 网关错误 / 结果不确定 / 进程被杀。
- * 另可模拟分 P 列表刷新延迟(见 {@link FakeBiliup.countLagReads})。
+ * Local fake process/server behind the real biliup wrapper. appendGroup preserves its receipt
+ * and errors. appendWithObservation separately models exact synthetic server membership after
+ * a normal accepted invocation; it is not evidence of a production observation capability.
  */
 import { basename } from "node:path";
-import type { UploadOpts } from "@drec/core";
+import type { AppendPartsResult, UploadOpts } from "@drec/core";
 
 /** 真实 biliup 包装(由调用方 `vi.importActual` 取得,避免与 `vi.mock` 自指)。 */
 export interface RealBiliup {
@@ -21,10 +14,21 @@ export interface RealBiliup {
     run?: (argv: string[]) => Promise<string>;
     countParts?: () => Promise<number | null>;
     deferVerificationUntilCleanup?: boolean;
-  }): Promise<void>;
+    proofOnly?: boolean;
+    sleep?: (ms: number) => Promise<void>;
+  }): Promise<void | { proof: "accepted"; bv: string }>;
 }
 
+export interface SyntheticMember { id: string; token: symbol; ordinal: number; file: string }
+export interface SyntheticReadback { archive: FakeArchive; bv: string; members: SyntheticMember[] }
+type SyntheticInvocation = {
+  token: symbol; archive: FakeArchive | undefined;
+  commits: Array<{ archive: FakeArchive; members: SyntheticMember[] }>;
+};
+
 export type FaultMode =
+  /** Explicit submission rejection: the caller can persist proof that this request was not applied. */
+  | "rate-limit"
   /** 网关超时:**未提交**;文案命中真实包装的「可换线重试」判定。 */
   | "gateway-timeout"
   /** 请求超时:同上(文案不同,B站侧未提交)。 */
@@ -54,6 +58,7 @@ export interface FakeArchive {
   title: string;
   /** 分 P 文件名(basename),按提交顺序。 */
   parts: string[];
+  members: SyntheticMember[];
   /** 稿件元数据口径(取自 argv):关水印 / 仅自己可见。 */
   watermarkOff: boolean;
   onlySelf: boolean;
@@ -91,6 +96,7 @@ export class FakeBiliup {
   readonly calls: FakeCall[] = [];
   private faults: Array<Fault & { left: number }> = [];
   private seq = 0;
+  private memberSequence = 0;
   /** false → `countVideoParts` 返回 null(模拟接口风控/网络不可用)。 */
   countAvailable = true;
   /**
@@ -118,7 +124,9 @@ export class FakeBiliup {
   }
 
   /** 假 biliup 进程:被真实包装当作 `run` 调用。 */
-  readonly run = async (argv: string[]): Promise<string> => {
+  readonly run = (argv: string[]): Promise<string> => this.runInvocation(argv);
+
+  private async runInvocation(argv: string[], invocation?: SyntheticInvocation): Promise<string> {
     const { op, files: rawFiles, flags } = parseFlags(argv);
     const files = rawFiles.map((f) => basename(f));
     const line = flags.get("--line");
@@ -130,6 +138,8 @@ export class FakeBiliup {
           bv,
           title: flags.get("--title") ?? "",
           parts: [...files],
+          members: rawFiles.map((file, ordinal) => ({ id: "member-" + ++this.memberSequence,
+            token: Symbol("synthetic-create"), ordinal, file })),
           watermarkOff: /"state"\s*:\s*0/.test(flags.get("--extra-fields") ?? ""),
           onlySelf: flags.get("--is-only-self") === "1",
         };
@@ -140,6 +150,10 @@ export class FakeBiliup {
       const a = this.archives.get(bv);
       if (!a) throw new Error(`biliup 失败 (rc=1): 稿件不存在 ${bv}`);
       if (this.countLagReads > 0) this.stale.set(bv, { count: a.parts.length, left: this.countLagReads });
+      const members = rawFiles.map((file, offset) => ({ id: "member-" + ++this.memberSequence,
+        token: invocation?.token ?? Symbol("synthetic-legacy"), ordinal: a.members.length + offset, file }));
+      a.members.push(...members);
+      invocation?.commits.push({ archive: a, members: members.map((member) => ({ ...member })) });
       a.parts.push(...files);
       return a;
     };
@@ -150,6 +164,10 @@ export class FakeBiliup {
       if (fault.mode === "hang") {
         record("hung");
         return new Promise<string>(() => {});
+      }
+      if (fault.mode === "rate-limit") {
+        record("rejected");
+        throw new Error("code: 601 upload rate limit");
       }
       if (fault.mode === "gateway-timeout" || fault.mode === "timeout") {
         record("rejected");
@@ -173,7 +191,7 @@ export class FakeBiliup {
     const a = apply();
     record("ok", a.bv);
     return `投稿成功 ${a.bv}\n`;
-  };
+  }
 
   /** 与真实 `countVideoParts` 同签名(第二参 cookies 忽略)。 */
   readonly countVideoParts = async (bv: string, _cookies?: string): Promise<number | null> => {
@@ -190,16 +208,42 @@ export class FakeBiliup {
   /** 与真实 `uploadPlain` 同签名(`{ plain }` → 由调用方包成 `(plain) => ...` 注入)。 */
   readonly uploadPlain = (plain: UploadOpts): Promise<string> => this.real.uploadPlain({ plain, run: this.run });
 
-  /**
-   * 与真实 `appendGroup` 同形。`countParts` **原样透传**调用方传入的(不传就是不传):
-   * 各生产调用点装配不同(master 管线由 cli 注入、RollingUploader 自带、节点侧不传),
-   * 默认补上会让 E2E 比生产多一道幂等核对而假绿。
-   */
-  readonly appendGroup = (o: {
-    bv: string; files: string[]; cookies: string; public?: boolean;
-    countParts?: () => Promise<number | null>;
-    deferVerificationUntilCleanup?: boolean;
-  }): Promise<void> => this.real.appendGroup({ ...o, run: this.run, sleep: async () => {} });
+  readonly appendGroup = (options: Parameters<RealBiliup["appendGroup"]>[0]) =>
+    this.real.appendGroup({ ...options, run: options.run ?? this.run, sleep: async () => {} });
+
+  readonly readMembers = async (bv: string, token: symbol): Promise<SyntheticReadback | null> => {
+    const archive = this.archives.get(bv);
+    return archive ? { archive, bv: archive.bv,
+      members: archive.members.filter((member) => member.token === token).map((member) => ({ ...member })) } : null;
+  };
+
+  async appendWithObservation(options: Parameters<RealBiliup["appendGroup"]>[0]): Promise<AppendPartsResult> {
+    const archiveId = options.bv;
+    const files = [...options.files];
+    const invocation: SyntheticInvocation = { token: Symbol("synthetic-append"),
+      archive: this.archives.get(archiveId), commits: [] };
+    const receipt = await this.appendGroup({ ...options, bv: archiveId, files: [...files], run: (argv) => this.runInvocation(argv, invocation) });
+    if (!receipt || receipt.proof !== "accepted" || typeof receipt.bv !== "string" || !receipt.bv) {
+      return { proof: "unknown" };
+    }
+    const accepted: AppendPartsResult = { proof: "accepted", ref: { targetId: "fake", id: receipt.bv } };
+    const committed = invocation.commits[0];
+    if (receipt.bv !== archiveId || invocation.commits.length !== 1 || !committed
+      || !invocation.archive || committed.archive !== invocation.archive
+      || committed.members.length !== files.length) return accepted;
+    let readback: SyntheticReadback | null;
+    try { readback = await this.readMembers(archiveId, invocation.token); } catch { return accepted; }
+    if (!readback || readback.archive !== invocation.archive || readback.bv !== archiveId
+      || this.archives.get(archiveId) !== invocation.archive || readback.members.length !== committed.members.length
+      || new Set(readback.members.map((member) => member.id)).size !== committed.members.length) return accepted;
+    const observed = readback;
+    const exact = committed.members.every((member, index) => {
+      const actual = observed.members[index];
+      return actual?.id === member.id && actual.token === invocation.token && actual.ordinal === member.ordinal
+        && actual.file === member.file && member.file === files[index];
+    });
+    return exact ? { proof: "observed", ref: accepted.ref } : accepted;
+  }
 
   // ── 断言用视图 ──
   /** 建稿次数(= upload 且已提交的稿件数)。 */

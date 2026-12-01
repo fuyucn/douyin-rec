@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Transport } from "@drec/orchestrator";
 import { FULL_CLEANUP, Scenario } from "./harness/scenario.js";
 import { pastStartMs } from "./harness/fake-recordings.js";
-import { expectHealthyDone } from "./harness/invariants.js";
+import { expectSubmittedHeld } from "./harness/invariants.js";
 
 let s: Scenario;
 afterEach(() => { s?.dispose(); mode = "ok"; });
@@ -42,7 +42,7 @@ describe("e2e: 节点清单失联(#27)", () => {
 
       mode = "ok";
       await s.reconcile();
-      expectHealthyDone(s, s.onlyKey(), { parts: 3 });
+      expectSubmittedHeld(s, s.onlyKey(), { parts: 3 });
     });
   }
 });
@@ -79,14 +79,14 @@ describe("e2e: two nodes, one unreachable (#69)", () => {
       mode = "ok";
       await s.reconcile();
       const key = s.onlyKey();
-      expectHealthyDone(s, key, { parts: 3 });
+      expectSubmittedHeld(s, key, { parts: 3 });
       // n2 has the longer copy, so it wins once both inventories are in.
       expect(s.ledger.get(key)?.winnerWorker).toBe("n2");
       expect(s.ledger.getCandidates(key).map((c) => c.workerId).sort()).toEqual(["local", "n2"]);
     });
   }
 
-  it("runNow not forced: unreachable node and existing BV are listed in ONE 409; force bypasses both", async () => {
+  it("runNow reports unreachable node and existing BV; force cannot bypass a changed submitted source plan", async () => {
     mode = "ok";
     s = await Scenario.create({
       extraNodes: ["n2"],
@@ -108,8 +108,16 @@ describe("e2e: two nodes, one unreachable (#69)", () => {
     expect(r.error, "lists the unreachable node").toMatch(/n2.*清单失联/);
     expect(r.error, "lists the existing BV in the same 409").toContain(bv!);
 
+    const submissionsBefore = s.fake.calls.filter((call) => call.op === "append" || call.op === "upload").length;
+    const localBefore = s.recordingFiles(undefined, "local");
+    const n2Before = s.recordingFiles(undefined, "n2");
     const forced = await s.reconciler.runNow({ streamKey: key, force: true, wait: true });
-    expect(forced.ok).toBe(true);
+    expect(forced.ok).toBe(false);
+    expect(forced.error).toContain("source or part plan changed");
+    expect(s.jobState(key)).toBe("needs_manual");
+    expect(s.fake.calls.filter((call) => call.op === "append" || call.op === "upload")).toHaveLength(submissionsBefore);
+    expect(s.recordingFiles(undefined, "local")).toEqual(localBefore);
+    expect(s.recordingFiles(undefined, "n2")).toEqual(n2Before);
   });
 
   it("control: a reachable but empty n2 does not block local", async () => {
@@ -117,7 +125,7 @@ describe("e2e: two nodes, one unreachable (#69)", () => {
     s = await Scenario.create({ extraNodes: ["n2"], cfg: { cleanup: FULL_CLEANUP } });
     s.record({ node: "local", sessions: [{ startMs: pastStartMs(0, 10, 0), segments: 2, segSec: 600 }] });
     await s.reconcile();
-    expectHealthyDone(s, s.onlyKey(), { parts: 3 });
+    expectSubmittedHeld(s, s.onlyKey(), { parts: 3 });
     expect(s.ledger.get(s.onlyKey())?.winnerWorker).toBe("local");
   });
 });

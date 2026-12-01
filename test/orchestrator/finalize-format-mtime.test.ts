@@ -8,6 +8,7 @@ import { LocalTransport } from "@drec/orchestrator";
 import { convertSegmentInPlace } from "@drec/processors";
 import { Scenario } from "../e2e/harness/scenario.js";
 import { pastStartMs } from "../e2e/harness/fake-recordings.js";
+import { expectSourceSidecarsKept, expectSubmittedHeld } from "../e2e/harness/invariants.js";
 
 vi.mock("@drec/post-process", async (orig) => ({ ...(await orig<typeof import("@drec/post-process")>()), ffprobeDuration: async () => 60 }));
 
@@ -22,7 +23,7 @@ const mtimeProbe = async (file: string): Promise<{ durationSec: number; startMs:
 };
 
 describe("收尾转格式不得让已 done 的场次被当成新一场", () => {
-  it("done 后把源分段转成 mkv,再 reconcileAll:无新 job / 新 streamKey,不再上传", async () => {
+  it("retains one submitted held job after real source remux changes mtimes, without another upload", async () => {
     s = await Scenario.create({
       cfg: { cleanup: { sourceAfterDone: false, stageAfterDone: true, stageSourceAfterMerge: true } },
       wrapTransport: (_b: LocalTransport, sc: Scenario) => new LocalTransport({ id: "local", recordingsDir: sc.recordingsDir, taskRooms: {}, ffprobe: mtimeProbe }),
@@ -33,7 +34,9 @@ describe("收尾转格式不得让已 done 的场次被当成新一场", () => {
 
     await s.reconcile();
     const key = s.onlyKey();
-    expect(s.jobState(key)).toBe("done");
+    expectSubmittedHeld(s, key, { parts: 3 });
+    const stage = s.stageResidue();
+    const journal = s.ledger.get(key)?.uploadJournal;
     const uploads = s.fake.calls.filter((c) => c.op === "upload").length;
     expect(uploads).toBe(1);
 
@@ -52,5 +55,9 @@ describe("收尾转格式不得让已 done 的场次被当成新一场", () => {
     await s.reconcile();
     expect(s.keys(), "不得出现 `_HHMM` 新簇").toEqual([key]);
     expect(s.fake.calls.filter((c) => c.op === "upload"), "不得重复上传").toHaveLength(uploads);
+    expect(s.jobState(key)).toBe("needs_manual");
+    expect(s.ledger.get(key)?.uploadJournal).toBe(journal);
+    expect(s.stageResidue()).toEqual(stage);
+    expectSourceSidecarsKept(s);
   });
 });

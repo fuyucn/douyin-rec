@@ -7,11 +7,12 @@ import { SyncLedger } from "./ledger.js";
 import { ProcUnsupported, type Transport, type NodeRecording, type NodeInventory } from "./transport.js";
 import type { PipelineDeps } from "./pipeline.js";
 import { clusterBroadcasts, type Broadcast } from "./identity.js";
-import { zeroDiskStreamKey } from "@drec/core";
+import { MAX_BACKOFF_MS, zeroDiskStreamKey } from "@drec/core";
 import type { JobState } from "./ledger.js";
 import { processTimeZone, zonedStamp, JobAbortedError, USER_STOP, _resetJobAbort, beginJob, endJob, isJobLive } from "@drec/core";
 import type { NotifyEvent } from "@drec/core";
 import { fakeUploadTarget } from "@drec/core";
+import { UPLOAD_FINALIZATION_HOLD } from "./upload-finalization.js";
 
 function freshLedger(): SyncLedger {
   return new SyncLedger(join(mkdtempSync(join(tmpdir(), "rec-test-")), "test.db"));
@@ -1208,7 +1209,7 @@ describe("Reconciler.stopJob / runNow", () => {
 
   it("stopJob: done → 409", async () => {
     const { ledger, reconciler } = setup();
-    ledger.upsertPending(key, Date.now());
+    ledger.upsertPending(key, makeRec().startMs);
     ledger.markDone(key, "BV1");
     const r = await reconciler.stopJob(key);
     expect(r).toMatchObject({ ok: false, code: 409 });
@@ -1292,6 +1293,47 @@ describe("Reconciler.stopJob / runNow", () => {
     ledger.close();
   });
 
+  it("runNow requires force to bypass persisted upload backoff", async () => {
+    const { ledger, reconciler, spyRunPipeline } = setup();
+    ledger.upsertPending(key, Date.now());
+    ledger.setState(key, "failed", { error: "rate limited" });
+    const dueAt = Date.now() + 60_000;
+    ledger.setFailurePlan(key, { failureClass: "safe-retry", nextAttemptAt: dueAt });
+    const before = ledger.get(key)!;
+
+    const early = await reconciler.runNow({ streamKey: key, wait: true });
+    expect(early).toMatchObject({ ok: false, code: 429, streamKey: key });
+    expect(spyRunPipeline).not.toHaveBeenCalled();
+    expect(ledger.get(key)).toMatchObject({ state: before.state, fails: before.fails, nextAttemptAt: dueAt });
+
+    const forced = await reconciler.runNow({ streamKey: key, wait: true, force: true });
+    expect(forced).toMatchObject({ ok: true, code: 200, streamKey: key });
+    expect(spyRunPipeline).toHaveBeenCalledTimes(1);
+    expect(ledger.get(key)?.state).toBe("done");
+    ledger.close();
+  });
+
+  it("consumes a due upload retry plan before a retry that later fails outside upload", async () => {
+    const { ledger, reconciler, spyRunPipeline } = setup();
+    const retryKey = key;
+    ledger.upsertPending(retryKey, makeRec().startMs);
+    ledger.setState(retryKey, "failed", { error: "rate limited" });
+    ledger.syncNodeState(retryKey, "upload_plain", "failed", { error: "rate limited" });
+    ledger.setFailurePlan(retryKey, { failureClass: "safe-retry", nextAttemptAt: 0 });
+    spyRunPipeline.mockImplementation(async (broadcast) => {
+      ledger.syncNodeState(broadcast.streamKey, "upload_plain", "done", { error: null });
+      ledger.setState(broadcast.streamKey, "failed", { error: "post-upload cleanup failed" }, { force: true });
+      throw new Error("post-upload cleanup failed");
+    });
+
+    await reconciler.pollUploadRetries();
+
+    await vi.waitFor(() => expect(spyRunPipeline).toHaveBeenCalledTimes(1));
+    expect(spyRunPipeline).toHaveBeenCalledTimes(1);
+    expect(ledger.get(retryKey)).toMatchObject({ state: "failed", fails: 1, failureClass: null, nextAttemptAt: null });
+    ledger.close();
+  });
+
   it("runNow: a node's rolling uploader still owns the session → forceable 409 (issue #309)", async () => {
     const { ledger, reconciler, spyRunPipeline } = setup([makeRec({ rolling: { confirmed: [], active: true } })]);
     const r = await reconciler.runNow({ streamKey: key, wait: true });
@@ -1341,6 +1383,18 @@ describe("Reconciler.stopJob / runNow", () => {
     endJob(key);
     expect(r).toMatchObject({ ok: false, code: 409 });
     expect(r.forceable).toBeUndefined();
+    expect(spyRunPipeline).not.toHaveBeenCalled();
+    ledger.close();
+  });
+
+  it("runNow marks a non-forceable same-broadcast conflict as not forceable", async () => {
+    const { ledger, reconciler, spyRunPipeline } = setup();
+    ledger.upsertPending(key);
+    ledger.setState(key, "retrying");
+
+    const result = await reconciler.runNow({ streamKey: `${key}-1`, wait: true });
+
+    expect(result).toMatchObject({ ok: false, code: 409, forceable: false });
     expect(spyRunPipeline).not.toHaveBeenCalled();
     ledger.close();
   });
@@ -1568,12 +1622,20 @@ describe("磁盘看门狗(节点剩余空间告警)", () => {
   });
   // ── T12:上传后收尾补跑(清理失败 / 核验待重试的 done job)────────────────────
   describe("收尾补跑(T12:done job 的 clean_* failed / clean_verify pending)", () => {
+    function historySnapshot(ledger: SyncLedger, key: string) {
+      const row = ledger.get(key)!;
+      return {
+        bv: row.bv, journal: row.uploadJournal, plan: row.uploadPlan, status: row.uploadStatus,
+        nodes: ledger.getNodeStates(key),
+        parts: ["plain", "append_danmu", "append_livechat"].map((group) => [...ledger.doneParts(key, group)]),
+      };
+    }
     /** 造一个已 done 的 job + 一份节点清单(源仍在 → 能被扫到)。 */
     async function doneJobWith(depsExtra: {
       /** 待补的节点名;undefined = 无待补(对照组)。 */
       node?: "clean_source" | "clean_stage" | "clean_verify";
       nodeState?: "failed" | "pending" | "done";
-    }): Promise<{ ledger: SyncLedger; runPipeline: ReturnType<typeof vi.fn>; reconciler: Reconciler }> {
+    }): Promise<{ ledger: SyncLedger; runPipeline: ReturnType<typeof vi.fn>; reconciler: Reconciler; key: string }> {
       const ledger = freshLedger();
       const rec = makeRec();
       // key 必须与 reconciler 实际聚出来的 streamKey 一致:已有 job 会让聚类强制加 _HHMM 后缀
@@ -1598,16 +1660,17 @@ describe("磁盘看门狗(节点剩余空间告警)", () => {
         reconnectWindowMs: 0,
         cleanupBackfillThrottleMs: 0, // 0 = 无节流,便于测试
       });
-      return { ledger, runPipeline, reconciler };
+      return { ledger, runPipeline, reconciler, key };
     }
 
-    it("done + clean_source=failed → 补跑一次(终态短路之前!)", async () => {
-      const { ledger, runPipeline, reconciler } = await doneJobWith({ node: "clean_source" });
+    it("historical done with failed source cleanup holds before dispatch and retains the failed node", async () => {
+      const { ledger, runPipeline, reconciler, key } = await doneJobWith({ node: "clean_source" });
+      const history = historySnapshot(ledger, key);
       await reconciler.reconcileAll();
-      expect(runPipeline).toHaveBeenCalledTimes(1);
-      // 补跑**不改终态**:上传已成功,不能变 failed(否则自动重跑 = 重复投稿)。
+      expect(runPipeline).not.toHaveBeenCalled();
       const [job] = ledger.listKeys();
-      expect(ledger.get(job.streamKey)?.state).toBe("done");
+      expect(ledger.get(job.streamKey)).toMatchObject({ state: "needs_manual", error: UPLOAD_FINALIZATION_HOLD });
+      expect(historySnapshot(ledger, key)).toEqual(history);
       ledger.close();
     });
 
@@ -1618,12 +1681,13 @@ describe("磁盘看门狗(节点剩余空间告警)", () => {
       ledger.close();
     });
 
-    it("台账单调时钟 vs 墙钟(updatedAt 可能比 Date.now() 大 1ms)→ throttle=0 也必须补跑", async () => {
-      // 回归:SyncLedger.now() 进程内单调递增,同一毫秒内多次写入会 +1 递推,
-      // 于是 `Date.now() - updatedAt` 可能是负数 → 未夹到 0 时 throttleMs=0 也被判「刚失败」而跳过。
-      const { ledger, runPipeline, reconciler } = await doneJobWith({ node: "clean_source" });
+    it("zero throttle reaches the hold despite monotonic ledger timestamps instead of dispatching cleanup", async () => {
+      const { ledger, runPipeline, reconciler, key } = await doneJobWith({ node: "clean_source" });
+      const history = historySnapshot(ledger, key);
       await reconciler.reconcileAll();
-      expect(runPipeline).toHaveBeenCalledTimes(1);
+      expect(runPipeline).not.toHaveBeenCalled();
+      expect(ledger.get(key)).toMatchObject({ state: "needs_manual", error: UPLOAD_FINALIZATION_HOLD });
+      expect(historySnapshot(ledger, key)).toEqual(history);
       ledger.close();
     });
 
@@ -1654,17 +1718,22 @@ describe("磁盘看门狗(节点剩余空间告警)", () => {
       ledger.close();
     });
 
-    it("补跑抛错 → job 仍 done(不改 failed),下轮再试", async () => {
-      const { ledger } = await doneJobWith({ node: "clean_source" });
+    it("a throwing cleanup executor is never entered or retried for historical upload completion", async () => {
+      const { ledger, key } = await doneJobWith({ node: "clean_source" });
+      const history = historySnapshot(ledger, key);
       const [jobRow] = ledger.listKeys();
+      const runPipeline = vi.fn(async () => { throw new Error("ssh 不通"); });
       const boom = new Reconciler({
         platform: "douyin", transports: new Map([["node-1", makeTransport("node-1", [makeRec()])]]),
         ledger, pipelineDeps: makePipelineDeps(ledger, new Map()),
-        runPipeline: (async () => { throw new Error("ssh 不通"); }) as never,
+        runPipeline: runPipeline as never,
         settle: fastSettle, sleep: fastSleep, reconnectWindowMs: 0, cleanupBackfillThrottleMs: 0,
       });
       await boom.reconcileAll();
-      expect(ledger.get(jobRow.streamKey)?.state).toBe("done");   // 绝不被补跑失败改成 failed
+      await boom.reconcileAll();
+      expect(runPipeline).not.toHaveBeenCalled();
+      expect(ledger.get(jobRow.streamKey)).toMatchObject({ state: "needs_manual", error: UPLOAD_FINALIZATION_HOLD });
+      expect(historySnapshot(ledger, key)).toEqual(history);
       ledger.close();
     });
   });
@@ -1978,7 +2047,7 @@ describe("清单三态:失联节点所在的场不选优不收口(#27)", () => {
     ledger.close();
   });
 
-  it("已 done 的场不受影响:失联期间仍可做收尾补跑,状态不变", async () => {
+  it("an offline selected worker cannot authorize historical done cleanup or discard its failure evidence", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const rec = makeRec();
     const live = flaky("live", [rec], "ok");
@@ -1992,10 +2061,13 @@ describe("清单三态:失联节点所在的场不选优不收口(#27)", () => {
     ledger.setBv(key, "BV1");
     ledger.markDone(key, "BV1");
     ledger.syncNodeState(key, "clean_source", "failed", { error: "清理失败" });
+    const nodes = ledger.getNodeStates(key);
+    const journal = ledger.get(key)!.uploadJournal;
 
     await reconciler.reconcileAll();
-    expect(runPipeline).toHaveBeenCalledTimes(1);            // 补跑照常
-    expect(ledger.get(key)?.state).toBe("done");
+    expect(runPipeline).not.toHaveBeenCalled();
+    expect(ledger.get(key)).toMatchObject({ state: "needs_manual", bv: "BV1", error: UPLOAD_FINALIZATION_HOLD, uploadJournal: journal });
+    expect(ledger.getNodeStates(key)).toEqual(nodes);
     ledger.close();
   });
 
@@ -2030,6 +2102,132 @@ describe("清单三态:失联节点所在的场不选优不收口(#27)", () => {
     await reconciler.reconcileAll();
     expect(alerts()).toHaveLength(2);                          // 新一轮失联期可再报
     ledger.close();
+  });
+
+  it("due retry becomes manual after a persistent selected-node outage", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const startedAt = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(startedAt);
+    const live = flaky("live", [makeRec()], "ok");
+    const lost = flaky("lost", [makeRec()], "reject");
+    const { ledger, runPipeline, reconciler } = setup({
+      transports: [live.t, lost.t],
+      cfgFor: () => ({ workers: ["live", "lost"] }),
+    });
+    const key = clusterBroadcasts([{ workerId: "live", recordings: [makeRec()] }], 0, "douyin")[0]!.streamKey;
+    ledger.upsertPending(key, makeRec().startMs);
+    ledger.setState(key, "failed", { error: "safe upload rejection" });
+    ledger.setFailurePlan(key, { failureClass: "safe-retry", nextAttemptAt: 0 });
+
+    await reconciler.pollUploadRetries();
+    clock.mockReturnValue(startedAt + MAX_BACKOFF_MS + 10_000);
+    await reconciler.pollUploadRetries();
+
+    expect(ledger.get(key)?.state).toBe("needs_manual");
+    expect(ledger.get(key)?.error).toContain("minutes");
+    expect(runPipeline).not.toHaveBeenCalled();
+
+    ledger.setState(key, "retrying");
+    ledger.setFailurePlan(key, { failureClass: "safe-retry", nextAttemptAt: 0 });
+    const retryStartedAt = Date.now();
+    await reconciler.pollUploadRetries();
+    clock.mockReturnValue(retryStartedAt + MAX_BACKOFF_MS + 10_000);
+    await reconciler.pollUploadRetries();
+    expect(ledger.get(key)?.state).toBe("needs_manual");
+
+    clock.mockRestore();
+    ledger.close();
+  });
+
+  it("an active retry is not expired while its pipeline owns the stream", async () => {
+    const startedAt = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(startedAt);
+    const rec = makeRec();
+    const { ledger, reconciler, runPipeline } = setup({ transports: [makeTransport("live", [rec])] });
+    const key = clusterBroadcasts([{ workerId: "live", recordings: [rec] }], 0, "douyin")[0]!.streamKey;
+    ledger.upsertPending(key, rec.startMs);
+    ledger.setState(key, "retrying");
+    ledger.setFailurePlan(key, { failureClass: "safe-retry", nextAttemptAt: 0 });
+
+    beginJob(key);
+    try {
+      clock.mockReturnValue(startedAt + MAX_BACKOFF_MS + 10_000);
+      await reconciler.pollUploadRetries();
+      expect(ledger.get(key)).toMatchObject({ state: "retrying", failureClass: "safe-retry" });
+      expect(ledger.get(key)!.nextAttemptAt).toBe(Date.now() + 60_000);
+      expect(runPipeline).not.toHaveBeenCalled();
+    } finally {
+      endJob(key);
+      clock.mockRestore();
+      ledger.close();
+    }
+  });
+
+  it("a queued retry is not expired while it waits for a dispatcher slot", async () => {
+    const failureAt = Date.now();
+    const blocker = makeRec({
+      roomSlug: "blocker-room",
+      startMs: Date.parse("2026-06-22T07:00:00Z"),
+    });
+    const target = makeRec({ roomSlug: "retry-room" });
+    const transports = [makeTransport("live", [blocker, target])];
+    const { ledger, reconciler, runPipeline } = setup({
+      transports,
+      extra: { maxConcurrentPipelines: 1 },
+    });
+    const targetKey = clusterBroadcasts([{ workerId: "live", recordings: [target] }], 0, "douyin")[0]!.streamKey;
+    ledger.upsertPending(targetKey, target.startMs);
+    ledger.setState(targetKey, "failed", { error: "rate limited" });
+    ledger.setFailurePlan(targetKey, { failureClass: "safe-retry", nextAttemptAt: 0 });
+
+    const clock = vi.spyOn(Date, "now").mockReturnValue(failureAt + MAX_BACKOFF_MS + 10_000);
+    let releaseBlocker!: () => void;
+    const blockerGate = new Promise<void>((resolve) => { releaseBlocker = resolve; });
+    runPipeline.mockImplementation(async (broadcast) => {
+      if (broadcast.streamKey !== targetKey) await blockerGate;
+      ledger.markDone(broadcast.streamKey, "BV_TEST");
+      return { state: "done", bv: "BV_TEST" };
+    });
+
+    const reconciling = reconciler.reconcileAll();
+    try {
+      await vi.waitFor(() => expect(runPipeline).toHaveBeenCalledTimes(1));
+      await reconciler.pollUploadRetries();
+
+      expect(ledger.get(targetKey)?.state).not.toBe("needs_manual");
+      expect(ledger.get(targetKey)?.failureClass).toBe("safe-retry");
+      expect(ledger.get(targetKey)?.nextAttemptAt).toBe(Date.now() + 60_000);
+      expect(runPipeline).toHaveBeenCalledTimes(1);
+    } finally {
+      releaseBlocker();
+      clock.mockRestore();
+      await reconciling;
+      ledger.close();
+    }
+  });
+
+  it("a broadcast that resumes recording is deferred without the retry-age cap", async () => {
+    const startedAt = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(startedAt);
+    const rec = makeRec();
+    const transport = makeTransport("live", [rec]);
+    transport.isDone = vi.fn().mockResolvedValue(false);
+    const { ledger, reconciler, runPipeline } = setup({ transports: [transport] });
+    const key = clusterBroadcasts([{ workerId: "live", recordings: [rec] }], 0, "douyin")[0]!.streamKey;
+    ledger.upsertPending(key, rec.startMs);
+    ledger.setState(key, "failed", { error: "safe upload rejection" });
+    ledger.setFailurePlan(key, { failureClass: "safe-retry", nextAttemptAt: 0 });
+
+    try {
+      clock.mockReturnValue(startedAt + MAX_BACKOFF_MS + 10_000);
+      await reconciler.pollUploadRetries();
+      expect(ledger.get(key)).toMatchObject({ state: "failed", failureClass: "safe-retry" });
+      expect(ledger.get(key)!.nextAttemptAt).toBe(Date.now() + 60_000);
+      expect(runPipeline).not.toHaveBeenCalled();
+    } finally {
+      clock.mockRestore();
+      ledger.close();
+    }
   });
 
   it("单轮抖动不累计:失联—恢复—失联 交替不触发通知", async () => {

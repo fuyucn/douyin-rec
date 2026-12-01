@@ -1,6 +1,8 @@
 import { defineConfig } from "vitest/config";
 import { fileURLToPath } from "node:url";
 
+const VITEST_MAX_OLD_SPACE_MB = 1024;
+
 // node:sqlite is a Node 24 builtin. module.builtinModules / isBuiltin only
 // recognise it WITH the "node:" prefix ("sqlite" alone is not a builtin). Vite
 // 5.4 strips the prefix before its builtin check, misses, and then tries to
@@ -43,6 +45,14 @@ export default defineConfig({
     include: ["test/**/*.test.ts", "packages/**/*.test.ts"],
     exclude: ["**/node_modules/**", "**/dist/**", "packages/web/**"],
     setupFiles: ["./test/setup.ts"],
+    pool: "forks",
+    maxWorkers: 1,
+    minWorkers: 1,
+    poolOptions: {
+      forks: {
+        execArgv: [`--max-old-space-size=${VITEST_MAX_OLD_SPACE_MB}`],
+      },
+    },
   },
   // workspace 包别名(随 packages/ 增长在此登记,让 vitest 解析 @drec/*)。
   resolve: {

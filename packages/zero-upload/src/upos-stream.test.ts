@@ -534,6 +534,36 @@ describe("submitStudio", () => {
 });
 
 describe("private archive lookup + append", () => {
+  it.each([
+    ["missing list", undefined],
+    ["null list", null],
+    ["non-array list", { filename: "stem1" }],
+    ["missing identity", [{ filename: "stem1" }, { cid: 12 }]],
+    ["numeric identity", [{ filename: "stem1" }, { filename: 12 }]],
+    ["whitespace identity", [{ filename: "stem1" }, { filename: " stem2 " }]],
+    ["null member", [{ filename: "stem1" }, null]],
+    ["duplicate identity", [{ filename: "stem1" }, { filename: "stem1" }]],
+  ])("rejects %s without observing a partial list or submitting an edit", async (_label, videos) => {
+    const fetchImpl = vi.fn<typeof fetch>(async (_input, init) => {
+      if ((init?.method ?? "GET") !== "GET")
+        return new Response(JSON.stringify({ code: 0, data: { aid: 7 } }));
+      return new Response(JSON.stringify({ code: 0, data: {
+        archive: { aid: 7, bvid: "BILIfake1", title: "private", tid: 21, is_only_self: 1 },
+        videos,
+      } }));
+    });
+    const lookup = await lookupArchive({ cookiesPath: COOKIES, bvid: "BILIfake1", fetchImpl });
+    expect(lookup.ok).toBe(false);
+    expect(lookup.archive).toBeUndefined();
+    const append = await appendStudioPart({
+      cookiesPath: COOKIES, bvid: "BILIfake1", video: { filename: "stem3" }, fetchImpl,
+    });
+    expect(append.ok).toBe(false);
+    expect(append.archive).toBeUndefined();
+    expect(fetchImpl).toHaveBeenCalledTimes(4);
+    expect(fetchImpl.mock.calls.every(([, init]) => (init?.method ?? "GET") === "GET")).toBe(true);
+  });
+
   it("uses the member view endpoint and preserves every existing part", async () => {
     fakeCookies();
     const { lookupArchive: lookup } = await import("./upos-stream.js");
@@ -561,6 +591,33 @@ describe("private archive lookup + append", () => {
       aid: 7, bvid: "BILIfake1", title: "private", tid: 21, tag: "a,b",
       private: true, videos: [{ filename: "stem1" }, { filename: "stem2" }],
     });
+  });
+
+  it("falls back to a complete native list without retaining a partial first response", async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input);
+      if ((init?.method ?? "GET") !== "GET")
+        return new Response(JSON.stringify({ code: 0, data: { aid: 7, bvid: "BILIfake1" } }));
+      return new Response(JSON.stringify({ code: 0, data: {
+        archive: { aid: 7, bvid: "BILIfake1", title: "private", tid: 21, is_only_self: 1 },
+        videos: url.includes("/x/vupre/")
+          ? [{ filename: "partial-only" }, { cid: 12 }]
+          : [{ filename: "stem1" }, { filename: "stem2" }],
+      } }));
+    });
+    const result = await appendStudioPart({
+      cookiesPath: COOKIES, bvid: "BILIfake1", video: { filename: "stem3" }, fetchImpl,
+    });
+    expect(result.ok).toBe(true);
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    expect(String(fetchImpl.mock.calls[1]![0])).toContain("/x/client/archive/view");
+    const [, edit] = fetchImpl.mock.calls[2]!;
+    expect(edit?.method).toBe("POST");
+    expect(JSON.parse(String(edit?.body)).videos).toEqual([
+      { filename: "stem1", title: null, desc: "" },
+      { filename: "stem2", title: null, desc: "" },
+      { filename: "stem3", title: null, desc: "" },
+    ]);
   });
 
   it("append reads first and submits existing parts + the new part (never only the new part)", async () => {

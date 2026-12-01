@@ -1,13 +1,9 @@
 /**
- * 场景驱动(E2E 脚手架):纯本地、进程内跑完整「收播后」流程。
- *
- * 真实部分:`Reconciler.reconcileAll` → `runPipeline`(select / pull / merge|分段|节点侧 / 上传 /
- * 核验 / 清理)、真 `SyncLedger`(sqlite 落盘,可「重启」重开)、真 `LocalTransport`(扫描 + 硬链接 pull)、
- * 真 `ResourcePool`、真 biliup 包装(经 {@link FakeBiliup} 的 `run` 接缝)。
- * 替身部分:ffmpeg/ffprobe(`sh`、remux、时长探测只写占位文件)、biliup 进程与 B站(FakeBiliup)。
- *
- * 「重启」= {@link Scenario.restart}:丢弃 Reconciler / 资源池 / 台账连接,用同一 db 与同一磁盘目录重建
- * (进程内存态全丢,磁盘与台账保留)。
+ * Local integration harness using the real reconciler, pipeline, SQLite ledger, transports,
+ * resource pool and biliup wrapper. Media processes and the server are synthetic. Successful
+ * appends require the separate exact-native-member model in FakeBiliup before cleanup tests
+ * receive observed proof. This model does not qualify the production uploader.
+ * Restart rebuilds the reconciler and ledger connection while retaining the same files.
  */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,8 +12,9 @@ import { vi, type MockInstance } from "vitest";
 import type { NotifyEvent } from "@drec/core";
 import {
   LocalTransport, Reconciler, SyncLedger,
-  type PipelineCfg, type ReconcilerDeps, type PipelineDeps, type Transport,
+  type PipelineCfg, type PipelineDeps, type Transport,
 } from "@drec/orchestrator";
+import type { ReconcilerDeps } from "../../../packages/orchestrator/src/reconciler.js";
 import { ResourcePool } from "../../../packages/orchestrator/src/workflow.js";
 import { FakeBiliup, type RealBiliup } from "./fake-biliup.js";
 import { fakeFfprobe, writeRecording, type RecordingSpec, type WrittenSession } from "./fake-recordings.js";
@@ -176,6 +173,9 @@ export class Scenario {
     this.opts.deps = { ...this.opts.deps, ...d };
   }
 
+  /** Simulate the same live configuration getter used by the production reconciler. */
+  patchConfig(patch: Partial<PipelineCfg>): void { this.cfg = { ...this.cfg, ...patch }; }
+
   /** 对账一轮(= 收播后触发一次完整后处理)。 */
   async reconcile(): Promise<void> {
     await this.reconciler.reconcileAll();
@@ -194,11 +194,9 @@ export class Scenario {
       ledger: this.ledger,
       pool: new ResourcePool({ minBurnFreeMemMB: 0, maxCpuParallel: 1, maxNetParallel: 1, uploadRateLimit: 0 }),
       sh,
-      // 阶段 1b:装配面只有 upload target。这里的 fake 封装与 cli.ts 一样把「分 P 数回读」
-      // 交给 target 侧(失败后查分P数做幂等判定),所以 countParts 在这里一并挂上。
       upload: fakeUploadTarget({
         uploadPlain: (plain) => fake.uploadPlain(plain),
-        appendGroup: (o) => fake.appendGroup({ ...o, countParts: () => fake.countVideoParts(o.bv) }),
+        appendGroup: (options) => fake.appendWithObservation({ ...options, countParts: () => fake.countVideoParts(options.bv) }),
       }),
       countParts: (bv) => fake.countVideoParts(bv),
       splitForUpload: async (mp4) => [mp4],

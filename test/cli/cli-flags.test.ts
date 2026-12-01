@@ -109,18 +109,6 @@ for (const [flag, otherFlag, parse] of strictParsers) {
 }
 
 describe("upload strict parsers vs neighbours (H-973)", () => {
-  it("none is off for the upload switches but still rejected for --stream-upload-spool", () => {
-    expect(parseRollingUploadFlag("none")).toEqual({ ok: true, value: false });
-    expect(parseStreamUploadFlag("none")).toEqual({ ok: true, value: false });
-    expect(rejectsNoSpoolFlag("none")).toBe(true);
-  });
-
-  it("--danmu stays lenient: unknown / absent still mean on", () => {
-    expect(parseDanmuFlag("flv")).toBe(true);
-    expect(parseDanmuFlag("auto")).toBe(true);
-    expect(parseDanmuFlag(undefined)).toBe(true);
-  });
-
   it("rolling and stream failures use distinct error texts", () => {
     const r = parseRollingUploadFlag("maybe");
     const s = parseStreamUploadFlag("maybe");

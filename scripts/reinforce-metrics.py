@@ -29,7 +29,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 REPO = Path(__file__).resolve().parents[1]
-DEFAULT_DB = REPO / "docker-data" / "db" / "douyin-rec-sync.db"
+DEFAULT_DB = REPO / "docker-data" / "db" / "drec.db"
 DEFAULT_STAGE = REPO / "docker-data" / "stage"
 DEFAULT_METRICS_DIR = REPO / "docs" / "metrics"
 

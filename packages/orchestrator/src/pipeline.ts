@@ -1,22 +1,22 @@
 import path from "node:path";
+import { blockUploadFinalization, hasUploadFinalizationHistory } from "./upload-finalization.js";
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, rmdirSync } from "node:fs";
 import type { Broadcast } from "./identity.js";
 import type { NodeRecording, Transport } from "./transport.js";
 import type { NodeUploadConfig } from "./node-upload-config.js";
-import { appendArchive } from "@drec/core";
-import type { JobState, SyncLedger } from "./ledger.js";
-import { resolveSubmissionTitle, isAtomicTempName, formatPartTitle, isAppendAmbiguous, isJobAbort, isUploadRateLimited, burnFlags, pipelineBurns, effectiveStageFormat, resolveOutputStem, runWithJob, resolveJobLogPath, stageSessionDir, anchorNameOfSessionBase, type PathLayout, survivingArtifacts, throwIfAborted, closeStageReady, USER_STOP, VIDEO_EXT_ALT, SIDECAR_SKIP_PREFIX, SIDECAR_UNKNOWN_PREFIX, isSidecarSkipEvent, type BurnSteps, type NotifyEvent, type ScopedLogger } from "@drec/core";
+import { appendMasterParts, prepareMasterUpload, beginMasterUploadRun, markMasterFailure, bindMasterPlan, validateMasterParts, hasVerifiedMasterHistory, hasMasterUploadFailure, MASTER_UPLOAD_STEPS } from "./master-upload.js";
+import type { FinalizationSnapshot, JobState, SyncLedger } from "./ledger.js";
+import { resolveSubmissionTitle, isAtomicTempName, formatPartTitle, isJobAbort, burnFlags, pipelineBurns, effectiveStageFormat, resolveOutputStem, runWithJob, resolveJobLogPath, stageSessionDir, anchorNameOfSessionBase, type PathLayout, survivingArtifacts, throwIfAborted, closeStageReady, USER_STOP, VIDEO_EXT_ALT, SIDECAR_SKIP_PREFIX, SIDECAR_UNKNOWN_PREFIX, isSidecarSkipEvent, type BurnSteps, type NotifyEvent, type ScopedLogger } from "@drec/core";
 import type { OutputFormat, UploadOpts, UploadTarget } from "@drec/core";
 import { groupSessionsInDir } from "@drec/post-process";
 import { selectWinner } from "./select.js";
-import { retry } from "./retry.js";
 import { humanBytes, sumBytes } from "./format.js";
 import { associateSeasonForJob, buildWorkflow, deriveStageProducts, runWorkflowNodes, ResourcePool, type StageProducts, type WorkflowNodeKey } from "./workflow.js";
 import { deriveSegmentPlan, repairStageProductsByAlias, stageProductPaths, UPLOAD_ALIAS_DIR } from "./session-plan.js";
 import { runSegmentPipeline } from "./segment-pipeline.js";
 // 节点侧上传(experimental,plans/027):全部逻辑隔离在 node-side-upload.ts,便于快速开关/回退。
 import { shouldUseNodeSideUpload, tryNodeSideUpload } from "./node-side-upload.js";
-import { canDeferAppendVerification, DEFAULT_READBACK_WINDOW_MS, PART_GROUP_CANONICAL, expectedPartsFromLedger, readbackWithDelays, type VerifyResult } from "./verify.js";
+import { canDeferAppendVerification, DEFAULT_READBACK_WINDOW_MS, PART_GROUP_CANONICAL, readbackWithDelays } from "./verify.js";
 import { launchFinalizeFormat, type FinalizeFormatDeps } from "./finalize-format.js";
 
 /** 每任务可配的流水线步骤(默认全开;false 则跳过该产出)。 */
@@ -407,6 +407,7 @@ export interface CleanupFailure {
 export interface CleanupOutcome {
   ok: boolean;
   failed: CleanupFailure[];
+  blocked?: string;
 }
 const cleanupOk = (): CleanupOutcome => ({ ok: true, failed: [] });
 
@@ -473,6 +474,23 @@ export async function cleanupSourcesShared(o: {
    */
   keepNodeXml?: boolean;
 }): Promise<CleanupOutcome> {
+  const snapshot = o.ledger.captureFinalizationSnapshot(o.streamKey);
+  const block = (original: FinalizationSnapshot): CleanupOutcome => {
+    const error = blockUploadFinalization(o.ledger, o.streamKey, o.log, original, o.notify);
+    return { ok: false, blocked: error, failed: [{ target: "upload-finalization", error }] };
+  };
+  const uploadHold = (): CleanupOutcome | undefined => {
+    if (!hasUploadFinalizationHistory(o.ledger, o.streamKey)) return;
+    return block(snapshot);
+  };
+  const afterCleanup = (original: FinalizationSnapshot): CleanupOutcome | undefined => {
+    try {
+      if (o.ledger.captureFinalizationSnapshot(o.streamKey).image === original.image) return uploadHold();
+    } catch {}
+    return block(original);
+  };
+  const initialHold = uploadHold();
+  if (initialHold) return initialHold;
   const clean = o.cleanup ?? {};
   const survivors = survivingArtifacts({ pipeline: { cleanup: clean } }, { stageHasXmlCopy: !o.keepNodeXml });
   const failed: CleanupFailure[] = [];
@@ -523,9 +541,16 @@ export async function cleanupSourcesShared(o: {
       const t = o.transports.get(m.workerId);
       // 无 cleanup 能力的 transport / 抛错都**如实记账**(不静默):否则磁盘占满时无人知。
       if (!t?.cleanup) { srcFailed.push({ target: m.workerId, error: "transport 无 cleanup 能力" }); continue; }
+      const beforeNode = uploadHold();
+      if (beforeNode) return beforeNode;
+      const dispatched = o.ledger.captureFinalizationSnapshot(o.streamKey);
       try { await t.cleanup(paths); }
       catch (e) { srcFailed.push({ target: m.workerId, error: String((e as Error)?.message ?? e).slice(0, 200), aborted: isJobAbort(e) }); }
+      const changed = afterCleanup(dispatched);
+      if (changed) return changed;
     }
+    const afterNodes = uploadHold();
+    if (afterNodes) return afterNodes;
     failed.push(...srcFailed);
     markStep("clean_source", srcFailed, `删 ${o.members.length} 节点 · ${fileCount} 文件`);
   } else {
@@ -542,6 +567,9 @@ export async function cleanupSourcesShared(o: {
     }
     o.ledger.logStep(o.streamKey, "clean_stage_src", "start");
     const stageFailed: CleanupFailure[] = [];
+    const beforeStage = uploadHold();
+    if (beforeStage) return beforeStage;
+    const dispatched = o.ledger.captureFinalizationSnapshot(o.streamKey);
     // rmStage 逐个路径失败也要归因到具体文件(否则只剩一个匿名错误,补跑时无法定位)。
     try {
       // rmStage 是一批一把梭:整批抛错时逐条重试,只为区分「哪些文件真的删不掉」。
@@ -550,6 +578,8 @@ export async function cleanupSourcesShared(o: {
       const msg = String((e as Error)?.message ?? e).slice(0, 200);
       stageFailed.push({ target: paths.join(",").slice(0, 300), error: msg, aborted: isJobAbort(e) });
     }
+    const afterStage = afterCleanup(dispatched);
+    if (afterStage) return afterStage;
     failed.push(...stageFailed);
     markStep("clean_stage_src", stageFailed, `删 ${paths.length} 文件`);
   } else {
@@ -560,10 +590,8 @@ export async function cleanupSourcesShared(o: {
 
 
 /**
- * **只清理**收口(T12 补跑专用):该场已 done、stage 产物已被清空,再跑一遍上传流程毫无意义
- * 且危险(可能重复投稿)。这里只做收尾:按配置删源,并走一遍统一收口(含删源前的延后回读,issue #327)。
- *
- * 返回值恒为 done —— 上传早已成功,清理结果不该把它降级。
+ * Historical completion cannot authorize cleanup. Keep this exported entry
+ * negative until native member identity qualifies the retained evidence.
  */
 export async function finalizeOnly(
   streamKey: string,
@@ -576,38 +604,8 @@ export async function finalizeOnly(
   /** `keepNodeXml`:节点侧上传的场没有 stage 里的 xml 副本,节点源 xml 是最后一份 → 必须保留。 */
   opts: { keepNodeXml?: boolean } = {},
 ): Promise<{ state: JobState; bv?: string }> {
-  const rmStageFn = deps.rmStage ?? defaultRmStage;
-  const cfg = deps.cfg;
-  const fin = await finalizeAfterUpload({
-    streamKey, bv, deps, log: jlog, notify,
-    cleanupSources: () => cleanupSourcesShared({
-      streamKey, ledger: deps.ledger, transports: deps.transports, members,
-      cleanup: cfg.cleanup,
-      ...(opts.keepNodeXml ? { keepNodeXml: true } : {}),
-      stagePulledSources: members.flatMap((m) => m.rec.tsFiles.map((f) => path.join(stageSub, path.basename(f)))),
-      rmStage: rmStageFn, log: jlog, notify,
-    }),
-    on: { plain: true, danmu: burnFlags(cfg.steps).burnDanmu, livechat: burnFlags(cfg.steps).burnLivechat },
-  });
-  if (fin.blocked) return { state: "needs_manual", bv };
-  // 收尾补跑:此前未清干净的 stage 视频类内容在这里补清(同一口径)。
-  if (cfg.cleanup?.stageAfterDone) {
-    const left = stageVideoLeftovers(stageSub);
-    if (left.length > 0) {
-      deps.ledger.logStep(streamKey, "clean_stage", "start");
-      try { await rmStageFn(left); deps.ledger.logStep(streamKey, "clean_stage", "done", `删 ${left.length} 文件(补清 stage 视频类)`); clearCleanFailure(deps.ledger, streamKey, "clean_stage"); removeEmptyStageDir(cfg.stageDir, stageSub, jlog); }
-      catch (e) {
-        const msg = String((e as Error)?.message ?? e).slice(0, 200);
-        deps.ledger.logStep(streamKey, "clean_stage", "done", `删 ${left.length} 文件 · 失败`);
-        recordCleanFailure({ ledger: deps.ledger, streamKey, node: "clean_stage", error: msg, cause: e, notify, log: jlog });
-      }
-    } else {
-      clearCleanFailure(deps.ledger, streamKey, "clean_stage"); // 无可补清内容:旧失败行复位,不再无限补跑
-    }
-  } else {
-    clearCleanFailure(deps.ledger, streamKey, "clean_stage");
-  }
-  return { state: "done", bv };
+  blockUploadFinalization(deps.ledger, streamKey, jlog, undefined, notify);
+  return { state: "needs_manual", bv };
 }
 
 /** 回读总窗口默认值(issue #92 旁路校验沿用的同一旋钮,#327 起也是删源前回读的窗口)。 */
@@ -615,99 +613,19 @@ export const DEFAULT_SIDE_CHECK_DELAY_MS = DEFAULT_READBACK_WINDOW_MS;
 
 const realSleep = (ms: number): Promise<void> => new Promise((r) => { setTimeout(r, ms).unref?.(); });
 
-/**
- * **删最后一份视频源之前的延后回读闸门**(issue #327)。上传确认仍只看 biliup 返回码(返回 0 = 成功,不重传、
- * 不重 append);这里只**读**稿件分 P 数,与台账 checkpoint 推出的期望数对照:
- * - 一致 → 放行,按配置清理;
- * - 窗口耗尽仍少 / 多 / 读不到 → 不放行:保留**全部**视频源,转 needs_manual(中文原因含期望数与回读数)并通知一次。
- * 无 countParts / 无基线(老 job、节点侧上传)→ 放行,行为与此前一致。
- * 等待期间只持有该场的流锁(不占 cpu/net/upload 资源池),job 状态保持上传中,不会提前 done。
- */
-async function readbackBeforeCleanup(o: {
-  deps: PipelineDeps;
-  streamKey: string;
-  bv: string;
-  on: { plain: boolean; danmu: boolean; livechat: boolean };
-  log: (msg: string) => void;
-}): Promise<{ ok: true } | { ok: false; reason: string }> {
-  const { deps, streamKey, bv, log } = o;
-  if (!deps.countParts || !bv) return { ok: true };
-  const expected = expectedPartsFromLedger(deps.ledger, streamKey, o.on);
-  if (expected <= 0) { log(`删源前回读跳过:台账无分 P 基线`); return { ok: true }; }
-  const windowMs = Math.max(0, deps.sideCheckDelayMs ?? DEFAULT_SIDE_CHECK_DELAY_MS);
-  deps.ledger.logStep(streamKey, "clean_verify", "start", `删源前延后回读分 P 数(期望 ${expected},窗口 ${Math.round(windowMs / 60_000)} 分钟)`);
-  let v: VerifyResult;
-  try {
-    v = await readbackWithDelays({ expected, bv, countParts: deps.countParts, windowMs, sleep: deps.sleep ?? realSleep });
-  } catch (e) {
-    v = { kind: "unknown", reason: String((e as Error)?.message ?? e).slice(0, 200) };
-  }
-  if (v.kind === "ok") {
-    deps.ledger.logStep(streamKey, "clean_verify", "done", `删源前回读通过:${v.actual} 个分 P`);
-    log(`删源前回读通过:${v.actual} 个分 P bv=${bv}`);
-    return { ok: true };
-  }
-  const waited = `已等待 ${Math.round(windowMs / 60_000)} 分钟`;
-  const base = v.kind === "mismatch"
-    ? (v.actual > v.expected
-      ? `上传后回读分 P 数多于期望(期望 ${v.expected}、回读 ${v.actual},${waited}),可能重复分 P;已保留全部视频源,请人工核对`
-      : `上传后回读分 P 数不足(期望 ${v.expected}、回读 ${v.actual},${waited});已保留全部视频源,请在创作中心核对分 P`)
-    : `上传后无法回读分 P 数(${v.kind === "unknown" ? v.reason : "未知"},${waited});已保留全部视频源,请人工核对`;
-  // 诊断用:失败时附上实际分 P 的标题/时长,人工能直接看出缺了哪一段(不改变放行判定)。
-  const actualParts = v.kind === "mismatch" ? await actualPartsSummary(deps, bv) : null;
-  const reason = actualParts ? `${base};实际分P: ${actualParts}` : base;
-  deps.ledger.logStep(streamKey, "clean_verify", "done", reason);
-  log(`${reason} bv=${bv}`);
-  return { ok: false, reason };
-}
-
-/** 最终回读 mismatch 时的诊断摘要:`P1(3601s)/P2(3602s)/…`;读不到 → null(不阻断判定)。 */
-async function actualPartsSummary(deps: PipelineDeps, bv: string): Promise<string | null> {
-  if (!deps.readParts) return null;
-  try {
-    const parts = await deps.readParts(bv);
-    if (!parts || parts.length === 0) return null;
-    return parts.map((p) => `${p.title || "?"}(${Math.round(p.durationSec)}s)`).join("/");
-  } catch {
-    return null;
-  }
-}
-
-/**
- * **上传后的收口(单一插入点,合并路径 / 分段路径 / 两条续跑共用)**。
- *
- * 顺序是硬标准:
- *   1. 删源前延后回读(issue #327,{@link readbackBeforeCleanup}):不符 / 读不到 → 转人工、**保留全部源**、返回 `blocked`,
- *      调用方不得再做任何 stage 清理;
- *   2. `commitDone`(可选):回读通过**之后**才把 job 标 done 并发 uploadDone(等待期间状态保持上传中,不提前 done);
- *      不传 = 调用方此前已标 done(收尾补跑),此时转人工需 force;
- *   3. 清理(T12):按配置清;清理失败**绝不**改终态,只把 `clean_*` 标 failed 供补跑。
- *
- * 上传是否成功仍只看 biliup 返回码:回读只读不写,从不触发重传 / 重 append(issue #92 / #327)。
- */
 export async function finalizeAfterUpload(o: {
   streamKey: string;
   bv: string;
   deps: PipelineDeps;
   log: (msg: string) => void;
-  /** 清理各节点源(+ 可选 stage 拉来源段);回读放行后调用。 */
+  /** Retained callback contract; unqualified finalization never invokes it. */
   cleanupSources: () => Promise<CleanupOutcome>;
   on: { plain: boolean; danmu: boolean; livechat: boolean };
   notify: (e: NotifyEvent) => void;
   commitDone?: () => void;
-}): Promise<CleanupOutcome & { blocked?: string }> {
-  const { deps, streamKey, bv, log } = o;
-  const gate = await readbackBeforeCleanup({ deps, streamKey, bv, on: o.on, log });
-  if (!gate.ok) {
-    // done 无出边:已 done 的场(收尾补跑)转人工必须 force;未提交 done 的走正常迁移。
-    deps.ledger.setState(streamKey, "needs_manual", { error: gate.reason }, { force: !o.commitDone });
-    o.notify({ kind: "error", stage: "上传", message: `${streamKey} ${gate.reason}(bv=${bv})` });
-    return { ok: true, failed: [], blocked: gate.reason };
-  }
-  o.commitDone?.();
-  // clean_verify 记为 done:不产生 pending 软状态,收尾补跑不会因它反复重入。
-  deps.ledger.syncNodeState(streamKey, "clean_verify", "done", { error: null });
-  return await o.cleanupSources();
+}): Promise<CleanupOutcome> {
+  const blocked = blockUploadFinalization(o.deps.ledger, o.streamKey, o.log, undefined, o.notify);
+  return { ok: false, failed: [], blocked };
 }
 
 /**
@@ -1014,6 +932,34 @@ async function runPipelineInner(
   jlog: (msg: string) => void,
 ): Promise<{ state: JobState; bv?: string; stageReady?: true }> {
   const { transports, ledger, notify, cfg } = deps;
+  const existing = ledger.get(b.streamKey);
+  if (existing?.state === "needs_manual" && hasUploadFinalizationHistory(ledger, b.streamKey)) {
+    return { state: "needs_manual", bv: existing.bv };
+  }
+  if ((existing?.state === "done" && cfg.uploadMode === "upload")
+    || ((existing?.state === "done" || cfg.uploadMode !== "upload") && hasUploadFinalizationHistory(ledger, b.streamKey))) {
+    blockUploadFinalization(ledger, b.streamKey, jlog, undefined, notify);
+    return { state: "needs_manual", bv: existing?.bv };
+  }
+  const bindMasterUploadPlan = (): void => {
+    if (cfg.uploadMode !== "upload" || ledger.get(b.streamKey)?.state === "done") return;
+    prepareMasterUpload(ledger, b.streamKey);
+    bindMasterPlan(ledger, b.streamKey, "sources", {
+      members: b.members.map((m) => [m.workerId, m.rec.sessionBase, m.rec.tsFiles, m.rec.xmlPath]).sort(),
+      steps: cfg.steps, minSegmentSec: cfg.minSegmentSec ?? 2, segmentGroupSec: cfg.segmentGroupSec ?? 0,
+      uploadBatchSize: cfg.uploadBatchSize ?? 1, outputFormat: cfg.outputFormat,
+      visibility: cfg.uploadPrivate === false ? "public" : "private",
+    });
+  };
+  // An existing master archive must keep its original visibility policy even if a later config
+  // change makes the node-side path eligible. Bind before every resume branch, not only before
+  // the pull-to-master path.
+  if (cfg.uploadMode === "upload" && existing?.state !== "done"
+    && (existing?.bv != null || hasMasterUploadFailure(ledger, b.streamKey)
+      || !shouldUseNodeSideUpload(cfg, burnFlags(cfg.steps)).ok)) {
+    beginMasterUploadRun(ledger, b.streamKey);
+    bindMasterUploadPlan();
+  }
   // 子命令统一经此执行:命令行 + 耗时 + 输出摘尾(最后 2KB,biliup 输出可能很长)都进 job.log。
   const sh = async (cmd: string): Promise<void> => {
     jlog(`$ ${cmd}`);
@@ -1038,23 +984,16 @@ async function runPipelineInner(
   const stageFmt = effectiveStageFormat(cfg.outputFormat, cfg.uploadMode);
 
   // 续跑:job 已有 bv ⇒ P1 已建稿(不可逆),绝不重传。跳过 select/pull/merge/burn/uploadPlain,只补 append。
-  const existing = ledger.get(streamKey);
   // #70:台账已有 bv 时,同场另一成员可能在建稿中被杀(有意图/不确定段、无稿件号)—— 续跑只认台账 bv,
   // 会漏掉该成员的分 P 却收口 done。续跑任一分支(含节点侧 done 补跑)前先跑同一检查,命中转人工。
   if (existing?.bv && blockUnsettledWithoutBv({ streamKey, members: b.members, ledger, jlog, notify })) {
     return { state: "needs_manual", bv: existing.bv };
   }
-  // issue #91:节点侧上传的 done 场收尾补跑 —— 只补核验 + 删源,**不重新选优/拉回/上传**。
-  // 必须排在下面「合并模式续跑」之前:否则合并模式的 done 场走 resumeAppends → finalizeOnly(不带 keepNodeXml),
-  // 会把节点上**最后一份** .xml 一并删掉。
-  // 此前补跑会重入整条管线,在节点侧入口撞「已建稿」护栏,刷「请人工核对」告警且收尾永不收敛。
-  // 判据 = 「这场实际走过节点侧上传(台账 node_upload=done)」或「当前配置走节点侧」:只看当前配置的话,
-  // 规则后来改了(关节点侧/开烧录)再补跑,会落到 resumeAppends → finalizeOnly 不带 keepNodeXml,删掉最后一份 .xml。
-  const ranNodeSide = ledger.getNodeState(streamKey, "node_upload")?.state === "done";
-  if (existing?.state === "done" && existing.bv
-      && (ranNodeSide || shouldUseNodeSideUpload(cfg, { burnDanmu, burnLivechat }).ok)) {
-    jlog(`节点侧上传的 done 场补跑收尾:只补核验 + 删源(bv=${existing.bv}),不重传`);
-    return await finalizeOnly(streamKey, existing.bv, deps, jlog, notify, b.members, stageSub, { keepNodeXml: true });
+  if (cfg.uploadMode === "upload" && existing?.bv && !hasVerifiedMasterHistory(ledger, streamKey)) {
+    const error = "existing archive has no verified master submission evidence; refusing automatic append";
+    ledger.setState(streamKey, "needs_manual", { error: error });
+    notify({ kind: "error", stage: "上传", message: "已有稿件号但缺少可验证的主控提交记录，无法安全判断哪些分P已落地；已停止续传，请人工核对" });
+    return { state: "needs_manual", bv: existing.bv };
   }
 
   // 分段模式(bv 已存在)有自己的续跑(含 plain 段 checkpoint),不要走合并路径的 resumeAppends。
@@ -1067,8 +1006,12 @@ async function runPipelineInner(
   const nodeStates = ledger.getNodeStates(streamKey);
   if (nodeStates.length > 0 && coreNodes.every((n) => nodeStates.find((r) => r.node === n)?.state === "done")) {
     const bv = ledger.get(streamKey)?.bv;
+    if (cfg.uploadMode === "upload" || hasUploadFinalizationHistory(ledger, streamKey)) {
+      blockUploadFinalization(ledger, streamKey, jlog, undefined, notify);
+      return { state: "needs_manual", bv };
+    }
     jlog(`全部核心节点已 done,直接 markDone 收口`);
-    if (bv) await associateSeasonForJob(ledger, cfg, streamKey, jlog);
+    if (bv) await associateSeasonForJob(ledger, cfg, streamKey, jlog, { notify });
     ledger.markDone(streamKey, bv ?? "");
     return { state: "done", bv };
   }
@@ -1204,7 +1147,10 @@ async function runPipelineInner(
   // ── 节点侧上传(experimental,plans/027)──────────────────────────────────────
   // 全部逻辑隔离在 node-side-upload.ts(含 kill switch);这里只做「是否该走」的判定 + 调用。
   // 不满足条件(未开启/全局停用/stage 模式/需烧录) → 记明原因后继续走下面的 pull 回 master。
-  const nodeSide = shouldUseNodeSideUpload(cfg, { burnDanmu, burnLivechat });
+  const masterUploadOwnsRetry = hasMasterUploadFailure(ledger, streamKey);
+  const nodeSide = masterUploadOwnsRetry
+    ? { ok: false as const, reason: "a previous master upload attempt owns this retry" }
+    : shouldUseNodeSideUpload(cfg, { burnDanmu, burnLivechat });
   // earliest = 本场最早会话:开播时刻 / 直播标题 / 会话 base 的唯一口径。
   // 节点侧上传与 pull 回 master 的常规路径共用同一取值(否则节点侧渲染会偏)。
   const earliestRec = winnerMembers.reduce((a, m) => (m.rec.startMs < a.rec.startMs ? m : a));
@@ -1223,6 +1169,7 @@ async function runPipelineInner(
   }
 
   // stageSub 已在入口声明(续跑分支复用)——stageDir/<sanitized-streamKey>,隔离各场文件。
+  bindMasterUploadPlan();
   const filesToPull = winnerMembers.flatMap((m) => [
     ...m.rec.tsFiles,
     ...(m.rec.xmlPath ? [m.rec.xmlPath] : []),
@@ -1361,22 +1308,25 @@ async function runPipelineInner(
     pool: deps.pool ?? new ResourcePool(),
     autoRetry: new Set<WorkflowNodeKey>(
       failedNodes
-        .filter((n) => n.node === "merge" || n.node === "burn_danmu" || n.node === "burn_livechat")
+        .filter((n) => n.node === "merge" || n.node === "burn_danmu" || n.node === "burn_livechat"
+          || (MASTER_UPLOAD_STEPS.has(n.node) && ledger.get(streamKey)?.failureClass === "safe-retry"))
         .map((n) => n.node as WorkflowNodeKey),
     ),
   });
   // Reconcile before the failure branch: upload_plain may have succeeded even when a sibling burn
   // failed, and a resumed upload_plain does not execute its post-slot hook again.
+  if (result.blockedReason) return { state: "needs_manual", bv: ledger.get(streamKey)?.bv };
   const postWorkflowBv = cfg.uploadMode === "upload" ? ledger.get(streamKey)?.bv : undefined;
-  if (postWorkflowBv) await associateSeasonForJob(ledger, cfg, streamKey, jlog);
+  if (postWorkflowBv && await associateSeasonForJob(ledger, cfg, streamKey, jlog, { notify })) return { state: "needs_manual", bv: postWorkflowBv };
   if (!result.ok) {
     const errText = result.failed.length
       ? ledger.getNodeState(streamKey, result.failed[0])?.error ?? `节点失败: ${result.failed.join(",")}`
       : `节点被阻断: ${result.blocked.join(",")}`;
     jlog(`pipeline 节点失败: failed=${result.failed.join(",")} blocked=${result.blocked.join(",")}`);
-    ledger.markFailed(streamKey, `${errText} [${[...result.failed, ...result.blocked].join(",")}]`);
+    markMasterFailure(deps, streamKey, `${errText} [${[...result.failed, ...result.blocked].join(",")}]`);
     notify({ kind: "error", stage: "同步", message: `${streamKey} 节点失败: ${errText}` });
-    return { state: "failed", bv: ledger.get(streamKey)?.bv };
+    const state = ledger.get(streamKey)?.state === "needs_manual" ? "needs_manual" : "failed";
+    return { state, bv: ledger.get(streamKey)?.bv };
   }
 
   const bv = ledger.get(streamKey)?.bv;
@@ -1384,7 +1334,9 @@ async function runPipelineInner(
     jlog(`stage 模式:合成完毕待人工上传`);
     closeStageReady(ledger, streamKey, cfg.uploadMode);
     // stage 模式**不做分P核验**(没有稿件/bv);清理失败只记 clean_* failed,不影响终态。
-    await cleanupSources();
+    const cleaned = await cleanupSources();
+    if (cleaned.blocked) return { state: "needs_manual", bv: ledger.get(streamKey)?.bv };
+    if (hasUploadFinalizationHistory(ledger, streamKey)) return { state: "needs_manual", bv: ledger.get(streamKey)?.bv };
     // 正常终点(不是错误):走 stageReady,别再以「出错（同步）」打扰用户。
     notify({ kind: "stageReady", streamKey });
     return { state: "needs_manual", stageReady: true };
@@ -1468,12 +1420,8 @@ async function resumeAppends(
   jlog(`续跑:已建稿 bv=${bv},跳过 select/pull/merge/burn/uploadPlain,只补 append`);
   const splitForUpload = deps.splitForUpload ?? defaultSplitForUpload;
   const { burnDanmu, burnLivechat } = burnFlags(cfg.steps);
-  const isPublic = cfg.uploadPrivate === false;
-  // A kill after upload_plain persisted the BV but before its post-slot association leaves "pending".
-  // Run it as a tail so the append work below never waits on this bounded HTTP call.
-  const seasonTail = associateSeasonForJob(ledger, cfg, streamKey, jlog).catch((e) => {
-    jlog(`season association exception (left pending): ${String((e as Error)?.message ?? e).slice(0, 200)}`);
-  });
+  const seasonTail = associateSeasonForJob(ledger, cfg, streamKey, jlog, { notify });
+  if (await seasonTail) return { state: "needs_manual", bv };
   const drainSeason = async <T>(result: T): Promise<T> => {
     await seasonTail;
     return result;
@@ -1515,6 +1463,7 @@ async function resumeAppends(
     notify({ kind: "error", stage: "上传", message: `续跑失败:${bv} 产物缺失,请人工处理(补 append 或删稿重来)` });
     return await drainSeason({ state: "needs_manual", bv });
   }
+  await validateMasterParts(ledger, streamKey, "plain", [prod.plain]);
   // 续跑前先修复失败的烧录节点:docker crash / 中断可能留下半成品(文件在但缺 moov),
   // 直接 append 会把坏文件传上去;烧录是本地产物,重烧不会重复投稿。
   const burnRepairs: Array<{ step: "burn_danmu" | "burn_livechat"; on: boolean }> = [
@@ -1563,11 +1512,13 @@ async function resumeAppends(
   ];
   for (const g of groups) {
     if (!g.on) continue;
-    if (ledger.isStepDone(streamKey, g.step)) { jlog(`append 跳过(已完成): ${g.step}`); continue; }
     const files = await splitForUpload(g.mp4);
+    const stepDone = ledger.isStepDone(streamKey, g.step);
+    await validateMasterParts(ledger, streamKey, g.step, files, stepDone);
+    if (ledger.isStepDone(streamKey, g.step)) { jlog(`append 跳过(已完成): ${g.step}`); continue; }
     if (files.length === 0) continue;
-    // 多段组(>16GB)无法安全续跑:上一轮可能已 append 部分段,重跑会重复分 P(无 per-part checkpoint)→ 转人工。
-    if (files.length > 1) {
+    // Legacy multi-file groups have no atomic submission evidence. New journals fence the whole batch.
+    if (files.length > 1 && !hasVerifiedMasterHistory(ledger, streamKey)) {
       jlog(`续跑无法安全处理多段组 ${g.step}(${files.length} 段,可能已 append 部分)→ 转人工`);
       ledger.setState(streamKey, "needs_manual", { error: `续跑遇多段组 ${g.step}(${files.length} 段),无法安全续传,请人工核对分 P` });
       notify({ kind: "error", stage: "上传", message: `${bv} 续跑遇多段组 ${g.step},无法安全续传,请人工核对分 P` });
@@ -1575,29 +1526,10 @@ async function resumeAppends(
     }
     jlog(`续跑 append 开始: ${g.step} (${files.length} 段)`);
     ledger.logStep(streamKey, g.step, "start");
-    // 与主 workflow 一致:B站追加分 P 后稿件短暂锁定,60s*2^n 退避等锁释放。
-    const tries = files.length === 1 ? 5 : 1;
-    // 经**全局上传队列**执行(与主 workflow / 分段路径同一口径):否则续跑补 append 会绕过
-    // 提交限速与 601 冷却,多场同时续跑时直接打爆 B 站频率限制。
-    const submit = (): Promise<void> =>
-      deps.pool
-        ? deps.pool.withUpload(() => appendArchive(deps.upload, { bv, files, cookies: cfg.cookies, public: isPublic, deferVerificationUntilCleanup: canDeferAppendVerification(deps, streamKey) }), streamKey)
-        : appendArchive(deps.upload, { bv, files, cookies: cfg.cookies, public: isPublic, deferVerificationUntilCleanup: canDeferAppendVerification(deps, streamKey) });
-    await drainSeasonOnThrow(() => retry(submit, {
-      tries,
-      backoffMs: 60_000,
-      sleep: deps.sleep,
-      // append 结果不确定（请求已发出但没拿到响应）→ 服务端可能已追加，**绝不重试**（会重复分P）。
-      // 601 限流是「本次提交未生效」，仍按冷却退避重试；与主 workflow / 分段路径同一口径。
-      shouldRetry: (err) => isUploadRateLimited(err) || !isAppendAmbiguous(err),
-      onRetry: (attempt, err) => jlog(`续跑 append ${g.step} 第 ${attempt} 次失败,重试: ${String((err as Error)?.message ?? err).slice(0, 200)}`),
-    }));
-    // 续跑补的 append 同样要记 checkpoint(T11.8):否则核验基线只含首轮提交的组,
-    // 续跑补上的分 P 不计入期望 → 假 mismatch。
-    for (let i = 0; i < files.length; i++) {
-      const grp = g.step === "append_danmu" ? PART_GROUP_CANONICAL.danmu : PART_GROUP_CANONICAL.livechat;
-      ledger.markPartDone(streamKey, grp, i);
-    }
+    const submit = (): Promise<void> => appendMasterParts(deps, streamKey, bv, g.step,
+      files.map((_, index) => index), files, canDeferAppendVerification(deps, streamKey));
+    await drainSeasonOnThrow(() => deps.pool ? deps.pool.withUpload(submit, streamKey) : submit());
+    // Submission evidence and verification progress were committed together by master-upload.
     ledger.logStep(streamKey, g.step, "done", `${files.length} 段`);
     jlog(`续跑 append 完成: ${g.step}`);
   }

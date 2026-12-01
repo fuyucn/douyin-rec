@@ -8,7 +8,7 @@ import { existsSync, statfsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import {
   classifyRetryableFailure, freeBytesOf, isSameChild, isUncertainOutcome, listProcessors, PART_KINDS,
-  PART_WORKFLOW_TEMPLATES, probeChild, retryBackoffMs, STUCK_ALERT_MS,
+  probeChild, retryBackoffMs, STUCK_ALERT_MS,
   type ChildFingerprint, type PartCtx, type ProcActiveDTO, type ProcessContext, type Processor,
 } from "@drec/core";
 
@@ -83,7 +83,7 @@ export interface ProcRunnerOpts {
   reconcileMaxMs?: number;
   /** Explicit opt-in after a measured settle window exists; default false. */
   reconcileAllowResend?: boolean;
-  /** Roots for the atomic cleanup successor's contract check (defaults to the data root of the store). */
+  /** Compatibility option for deferred qualified cleanup chaining; no current executor authorizes it. */
   chainAllowedRoots?: readonly string[];
   /** Read-only archive query seam for tests; production may leave undefined. */
   reconcileQuery?: (job: ProcJobRecord) => Promise<"yes" | "no" | "unknown">;
@@ -512,6 +512,7 @@ export class ProcRunner {
    * 产生新文件的 cleanup-part)在低水位下仍放行 —— 它们正是释放磁盘的工作,拦住会形成
    * "水位低 → 不上传/不清理 → 永不释放"的循环等待。 */
   private diskDenied(p: Processor, job: ProcJobRecord): string | null {
+    if (job.kind === PART_KINDS.upload) return null;
     const minGB = this.o.diskMinGB();
     if (!(minGB > 0)) return null;
     const dir = dirname(job.outputs?.[0] ?? job.inputs[0]);
@@ -618,12 +619,38 @@ export class ProcRunner {
     }
   }
 
+  private holdUnqualifiedUpload(job: ProcJobRecord): void {
+    if (this.o.store.get(job.jobId)?.state !== "running") return;
+    const error = "Queued upload executor lacks qualified per-part observation; preserve sources for manual review";
+    if (!this.o.store.finish(job.jobId, this.o.owner, { state: "uncertain", error })) {
+      this.log(`${job.jobId}: observation hold could not be persisted`);
+      this.alertSafely(job, "upload-part: observation hold could not be persisted");
+      return;
+    }
+    this.cascadePartBlocked(job);
+    this.alertSafely(job, `${job.kind}: ${error}`);
+  }
+
+  private holdUploadOnShutdown(job: ProcJobRecord): boolean {
+    if (job.kind !== PART_KINDS.upload) return false;
+    try {
+      this.holdUnqualifiedUpload(job);
+    } catch (error) {
+      this.alertSafely(job, `upload-part: shutdown observation hold failed; preserve running history: ${String(error)}`);
+    }
+    return true;
+  }
+
   private async execute(f: Inflight): Promise<void> {
     const { job, proc, ac } = f;
     const { store, owner } = this.o;
+    if (job.kind === PART_KINDS.upload) {
+      this.holdUnqualifiedUpload(job);
+      return;
+    }
     const ctx = this.ctxFor(job, ac);
+    let unqualifiedUpload: { bv?: string } | undefined;
     try {
-      if (job.kind === PART_KINDS.upload) this.inheritPartBv(job);
       const bad = proc.validate(job);
       if (bad !== null) {
         store.finish(job.jobId, owner, { state: "failed", error: `validate: ${bad}` });
@@ -631,7 +658,9 @@ export class ProcRunner {
         this.o.alert(job.owner.taskId, `${job.kind} 任务被拒: ${bad}`);
         return;
       }
+      if (job.kind === PART_KINDS.upload) this.inheritPartBv(job);
       const res = await proc.run(job, ctx);
+      if (job.kind === PART_KINDS.upload && !res.retry) unqualifiedUpload = res;
       if (f.reason === "fenced") return; // 已失租:行不归我们,不写表
       if (res.bv) store.setBv(job.jobId, res.bv);
       if (res.retry) {
@@ -650,14 +679,8 @@ export class ProcRunner {
         return;
       }
       if (job.kind === PART_KINDS.upload) {
-        const chained = this.finishWithChain(job, { ...res, bv: res.bv });
-        if (!chained.ok) {
-          // Chain failure must not leave a done row without its successor and must not be silent.
-          this.log(`${job.jobId}: ${chained.error}`);
-          const what = chained.chained === false ? "任务收尾失败" : "任务确认后链出失败";
-          this.o.alert(job.owner.taskId, `${job.kind} ${what}: ${chained.error}`);
-          return;
-        }
+        this.holdUnqualifiedUpload(job);
+        return;
       } else if (!store.finish(job.jobId, owner, { state: "done", outputs: res.outputs, note: res.note })) {
         this.log(`${job.jobId}: 完成但收尾失败(持有者已换人),忽略`);
         return;
@@ -666,6 +689,17 @@ export class ProcRunner {
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       if (f.reason === "fenced") return;
+      if (unqualifiedUpload) {
+        const error = "Queued upload result requires observation; only checkpoint repair is permitted: " + msg;
+        try {
+          if (unqualifiedUpload.bv) store.setBv(job.jobId, unqualifiedUpload.bv);
+          if (store.finish(job.jobId, owner, { state: "uncertain", error })) this.cascadePartBlocked(job);
+        } catch (writeError) {
+          this.log(`${job.jobId}: observation hold repair failed: ${String(writeError)}`);
+        }
+        this.alertSafely(job, error);
+        return;
+      }
       if (f.reason === "shutdown") {
         // 关停 abort:interruptible 回 pending(attempts 回退);非 interruptible 由 stop() 统一落 uncertain。
         if (proc.interruptible) store.releaseForShutdown(job.jobId, owner, true);
@@ -688,34 +722,6 @@ export class ProcRunner {
   }
 
   // ───────────────────────── 接管 recover ─────────────────────────
-
-  /** Single write path for upload-part success: done + cleanup successor in one transaction. */
-  private finishWithChain(job: ProcJobRecord, res: { outputs: string[]; note?: string; bv?: string; confirmed?: { size: number; mtimeMs: number; ackedBytes: number | null } }): { ok: boolean; error?: string; chained?: boolean } {
-    const finish = { state: "done" as const, outputs: res.outputs, ...(res.note ? { note: res.note } : {}) };
-    const mode: unknown = job.params.partWorkflow;
-    const template = mode === "live-pump" || mode === "rolling" || mode === "whole-order"
-      ? PART_WORKFLOW_TEMPLATES[mode]
-      : null;
-    // Missing/invalid mode and whole-order are deliberately conservative: no successor row.
-    if (!template || template.cleanupAt !== "part-confirmed" || !res.confirmed || !res.bv) {
-      return { ok: this.o.store.finish(job.jobId, this.o.owner, finish), error: "完成但收尾失败(持有者已换人)", chained: false };
-    }
-    const ctx = job.params.ctx as PartCtx | undefined;
-    // ackedBytes null = no readable tcp sample (issue #532). The processor already judged that case
-    // on biliup's explicit success signal, so unknown must not block the chain here; a number below
-    // the size is a real short transfer and still refuses it.
-    if (!ctx || res.confirmed.size !== ctx.fp.size || res.confirmed.mtimeMs !== ctx.fp.mtimeMs
-      || (res.confirmed.ackedBytes !== null && res.confirmed.ackedBytes < res.confirmed.size) || !res.bv) {
-      return { ok: false, error: "确认证据不足,拒绝链出清理" };
-    }
-    const current = this.o.store.get(job.jobId);
-    const attempts = current?.attempts ?? job.attempts;
-    const r = this.o.store.completeAndChain(job.jobId, this.o.owner, finish, {
-      logicalKey: job.logicalKey, generation: job.generation,
-      ctx: { ...ctx, bv: res.bv }, owner: job.owner,
-    }, { allowedRoots: this.o.chainAllowedRoots ?? [dirname(dirname(this.o.store.dbPath))], attempts });
-    return r.ok ? { ok: true, chained: true } : { ok: false, error: r.error, chained: true };
-  }
 
   /** 刚取得租约:对该 kind 非本进程在跑的 running 行逐个 `recover()`(只碰该行列出的路径)。 */
   private async recoverKind(p: Processor): Promise<void> {
@@ -751,7 +757,9 @@ export class ProcRunner {
     const { store, owner } = this.o;
     let outcome: "rerun" | "done" | "uncertain" = "uncertain";
     let why = "该处理器未实现 recover";
-    if (p.recover) {
+    if (row.kind === PART_KINDS.upload) {
+      why = "Queued upload recovery lacks qualified per-part observation; preserve sources for manual review";
+    } else if (p.recover) {
       try {
         outcome = await p.recover(row, this.ctxFor(row, new AbortController()));
         why = "recover() 判定无法确定";
@@ -766,6 +774,7 @@ export class ProcRunner {
       return true;
     }
     if (outcome === "uncertain") {
+      this.cascadePartBlocked(row);
       this.o.alert(row.owner.taskId, `${row.kind} 任务上次执行被中断且无法判定结果(${why}),需人工确认: ${row.jobId}`);
     }
     this.log(`${row.jobId}: 接管 recover → ${outcome}`);
@@ -823,7 +832,8 @@ export class ProcRunner {
     if (!(await withTimeout(interruptible.map((f) => f.settled), abortWait))) {
       // 处理器无视 abort:强制回 pending(租约随后删除,其后续 assertLease 必失败)。
       for (const f of interruptible) {
-        if (this.inflight.has(f.job.jobId)) store.releaseForShutdown(f.job.jobId, owner, true, { kind: f.job.kind, step: f.job.step });
+        if (!this.inflight.has(f.job.jobId) || this.holdUploadOnShutdown(f.job)) continue;
+        store.releaseForShutdown(f.job.jobId, owner, true, { kind: f.job.kind, step: f.job.step });
       }
     }
     const rest = all.filter((f) => !f.proc.interruptible);
@@ -832,9 +842,10 @@ export class ProcRunner {
         if (!this.inflight.has(f.job.jobId)) continue;
         f.reason = "shutdown";
         f.ac.abort();
+        if (this.holdUploadOnShutdown(f.job)) continue;
         const current = store.get(f.job.jobId);
         const stopped = await this.childStopped(current);
-        const verified = stopped && f.proc.verifyStopped
+        const verified = f.job.kind !== PART_KINDS.upload && stopped && f.proc.verifyStopped
           ? await f.proc.verifyStopped(current ?? f.job, this.ctxFor(f.job, f.ac)).catch(() => "uncertain")
           : "uncertain";
         if (verified === "safe") {

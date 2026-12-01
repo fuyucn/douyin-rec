@@ -3,7 +3,7 @@
  *
  * 阶段 1a 的原则：**只包装，不重写**。参数构造与重试语义仍由 `./run-biliup.js` 负责——
  *   - 建稿走 `uploadPlain`（逐线路重试 + parseBV），不是裸 `buildUploadArgs + run`；
- *   - append 走 `appendGroup`（逐线路重试 + 分 P 数回读 + 不确定标记），不是裸 `run`。
+ *   - Protected append preserves request acceptance; legacy calls retain their existing count checks.
  * 本文件只做三件事：契约输入 → 既有函数入参、返回值 → `proof`、错误 → core 的分类。
  *
  * 已是全部生产路径的唯一入口：orchestrator / app / node-pipeline 仍走旧实现，直到阶段 1b。
@@ -123,6 +123,7 @@ export function createBiliupFileTarget(deps: BiliupTargetDeps = {}): UploadTarge
         tag: (input.tags ?? []).join(","),
         public: input.policy.visibility === "public",
         desc: input.desc,
+        ...(input.proofOnly ? { proofOnly: true } : {}),
       };
       try {
         // uploadPlain = 逐线路重试 + parseBV；拿不到 BV 时它自己抛「解析不到」。
@@ -139,8 +140,7 @@ export function createBiliupFileTarget(deps: BiliupTargetDeps = {}): UploadTarge
     async append(input: AppendPartsInput): Promise<AppendPartsResult> {
       assertLocalFiles(input.files);
       try {
-        // appendGroup = 逐线路重试 + 分 P 数回读 + 不确定标记（与旧链完全同一套判定）。
-        await appendGroup({
+        const receipt = await appendGroup({
           cookies: credPath(input.cred),
           bv: input.ref.id,
           files: input.files.map((f) => f.path),
@@ -150,7 +150,11 @@ export function createBiliupFileTarget(deps: BiliupTargetDeps = {}): UploadTarge
           ...(input.countParts ? { countParts: input.countParts } : { countParts: () => countParts(input.ref.id, credPath(input.cred)) }),
           sleep,
           deferVerificationUntilCleanup: input.deferVerificationUntilCleanup,
+          proofOnly: input.proofOnly,
         });
+        if (input.proofOnly) {
+          return receipt ? { proof: receipt.proof, ref: { targetId: BILIUP_TARGET_ID, id: receipt.bv } } : { proof: "unknown" };
+        }
         return { proof: input.deferVerificationUntilCleanup ? "accepted" : "observed" };
       } catch (err) {
         if (isAppendAmbiguous(err)) return { proof: "unknown" };

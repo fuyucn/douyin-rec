@@ -12,7 +12,7 @@
  * 失败门禁转人工。这样接驱动的同时,重试与转人工的口径一个字节都没变。
  */
 import { APPEND_AMBIGUOUS_MARKER, PLAIN_NO_BV_MARKER, type UploadOpts } from "./upload-contract.js";
-import type { UploadChildHooks, UploadPolicy, UploadTarget } from "./upload-target.js";
+import type { AppendPartsResult, CreateArchiveResult, UploadChildHooks, UploadPolicy, UploadTarget } from "./upload-target.js";
 
 /** 平台不可配的硬策略:关水印 + 自制;可见性由调用方给(默认仅自己)。 */
 function policyOf(opts: UploadOpts): UploadPolicy {
@@ -21,8 +21,16 @@ function policyOf(opts: UploadOpts): UploadPolicy {
 
 /** 建稿:返回 BV;`proof` 不是 created 时抛 `[plain-no-bv]`,上层不重试(避免建出第二份稿)。 */
 export async function createArchive(upload: UploadTarget, opts: UploadOpts, hooks?: UploadChildHooks): Promise<string> {
+  const r = await createArchiveReceipt(upload, opts, hooks);
+  if (r.proof !== "created" || !r.ref?.id || r.ref.targetId !== upload.id) {
+    throw new Error(`${PLAIN_NO_BV_MARKER} creation has no matching receipt; refusing to retry`);
+  }
+  return r.ref.id;
+}
+
+export async function createArchiveReceipt(upload: UploadTarget, opts: UploadOpts, hooks?: UploadChildHooks): Promise<CreateArchiveResult> {
   const files = (opts.videos && opts.videos.length > 0 ? opts.videos : opts.video ? [opts.video] : []).map((path) => ({ path }));
-  const r = await upload.create({
+  return upload.create({
     cred: { targetId: upload.id, locator: opts.cookies },
     title: opts.title,
     files,
@@ -33,23 +41,31 @@ export async function createArchive(upload: UploadTarget, opts: UploadOpts, hook
     tags: opts.tag ? [opts.tag] : [],
     tid: opts.tid,
     ...(hooks ? { hooks } : {}),
+    ...(opts.proofOnly ? { proofOnly: true } : {}),
   });
-  if (r.proof !== "created" || !r.ref?.id) {
-    throw new Error(`${PLAIN_NO_BV_MARKER} 建稿结果不确定(proof=${r.proof}),不重试,转人工核对`);
-  }
-  return r.ref.id;
 }
 
 /** Accept deferred verification only when the caller owns the final readback before cleanup. */
-export async function appendArchive(upload: UploadTarget, o: {
+type AppendArchiveOptions = {
   bv: string;
   files: string[];
   cookies: string;
   public: boolean;
   countParts?: () => Promise<number | null>;
   deferVerificationUntilCleanup?: boolean;
-}, hooks?: UploadChildHooks): Promise<void> {
-  const r = await upload.append({
+  proofOnly?: boolean;
+};
+
+export async function appendArchive(upload: UploadTarget, o: AppendArchiveOptions, hooks?: UploadChildHooks): Promise<void> {
+  const r = await appendArchiveReceipt(upload, o, hooks);
+  if ((r.ref && (r.ref.targetId !== upload.id || r.ref.id !== o.bv))
+    || (r.proof !== "observed" && !(r.proof === "accepted" && o.deferVerificationUntilCleanup))) {
+    throw new Error(`${APPEND_AMBIGUOUS_MARKER} append has no qualified observation (proof=${r.proof})`);
+  }
+}
+
+export async function appendArchiveReceipt(upload: UploadTarget, o: AppendArchiveOptions, hooks?: UploadChildHooks): Promise<AppendPartsResult> {
+  return upload.append({
     cred: { targetId: upload.id, locator: o.cookies },
     ref: { targetId: upload.id, id: o.bv },
     files: o.files.map((path) => ({ path })),
@@ -57,8 +73,6 @@ export async function appendArchive(upload: UploadTarget, o: {
     ...(hooks ? { hooks } : {}),
     ...(o.countParts ? { countParts: o.countParts } : {}),
     ...(o.deferVerificationUntilCleanup ? { deferVerificationUntilCleanup: true } : {}),
+    ...(o.proofOnly ? { proofOnly: true } : {}),
   });
-  if (r.proof !== "observed" && !(r.proof === "accepted" && o.deferVerificationUntilCleanup)) {
-    throw new Error(`${APPEND_AMBIGUOUS_MARKER} append 结果不确定(proof=${r.proof}),不重试,转人工核对`);
-  }
 }
