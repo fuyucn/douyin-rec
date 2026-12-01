@@ -146,13 +146,26 @@ Transport 查询各 worker 的活动录制房间，按房间规则选出参与�
 
 ## 数据模型
 
+### 每实例单库与一次性迁移
+
+- 每个独立部署的节点或 Hub 使用自己的 `<dataRoot>/db/drec.db`；配置仍放在现有配置目录。节点队列、回执、统计与本机控制台账共用此库，不跨主机共享 SQLite 文件。
+- 升级前必须停止该实例所有旧版写入进程，包括录制、上传、队列消费者和 serve。首次打开 `drec.db` 时，一次性迁入同目录的 `drec-control.db`、`proc-queue.db`、`notify-outbox.db`；历史 `douyin-rec.db`、`douyin-rec-sync.db`、`room-stats.db` 仍由应用启动时的既有迁移处理。
+- 迁移保留排队任务、不确定提交、回执、顺序游标及上传额度。存在有效的旧队列或上传租约、表冲突，或目标库已有数据但无迁移标记时拒绝迁移，不覆盖数据，也不绕过限制继续上传。
+- 成功后运行时只使用 `drec.db`；旧文件仅保留作核对与回滚备份，不作运行时回退。确认数据完整且不再有旧进程使用后，可以人工移走或删除旧文件。迁移失败时先排查原因，不要删除队列或回执来强行启动。
+
+当前候选版的部署边界：
+
+- 迁移与节点队列的验收路径是默认的 `<dataRoot>/db/drec.db`。仅在 serve 使用自定义 `--db`、而 Fleet、SSH 隐藏命令或 recover-order 继续使用默认路径的混合部署尚不支持；这些入口可能分库。不要据此宣称自定义路径已通过单库验收。
+- `auto-deploy.sh` 的 compose 启动成功提示不是运行时验收。实际部署必须核对 API 返回的候选版本、节点队列接口可用性，以及升级前后的待办、不确定提交、回执和租约；迁移拒绝或 API 未就绪均不算成功。
+- 没有归属于具体请求及源文件的逐 P 原生观察证据时，append 的 accepted 回执仅表示请求已接受。保留源文件并暂停依赖它的后续 append 是安全兜底，不代表异步非阻塞上传已完成验收。
+
 - **`sync_jobs` 台账（master sqlite）**，按 streamKey（`平台:roomSlug:时间标签`，master 聚类赋予，见[识别一致性](#识别一致性跨节点如何认定同一场)）：
   `state ∈ pending|settling|syncing|merging|uploading|done|failed|needs_manual`；记录 seen 租户 + 各自 coverage + 胜者 + BV + 时间戳 + 错误。**幂等**（一场一作业）、**可续**（master 重启按 state 续跑）、**绝不重复投稿**。
 - **`{base}.gaps.json` sidecar（各节点）**：`{ sessionBase, gaps: [{startMs, endMs}], totalGapSec, coverage }`。由节点的 session 在 `recordReconnect`/offline 时累积写入。
 
 ### 台账 sqlite 的并发口径（WAL）：宿主机禁止读写打开 `-sync.db`（issue #428）
 
-`drec-control.db`（master 侧台账）由 SyncLedger 切成 **WAL + busy_timeout**：写端有三个（serve 长连接、
+`drec.db`（每个实例自己的节点库；master 侧包含既有台账）由 SyncLedger 切成 **WAL + busy_timeout**：写端有三个（serve 长连接、
 直播直传收尾的 record 子进程、删除房间历史），撞上他人写事务时等锁（至多约 5s）而不是报 BUSY。
 由此对**人工 / 脚本在宿主机上直接开库**有一条硬约束：
 
@@ -161,10 +174,10 @@ Transport 查询各 worker 的活动录制房间，按房间规则选出参与�
   `-readonly` 连接仍会写/重建 `-shm`，锁也不跨 VM 共享，可能干扰甚至损坏容器侧正在使用的台账。
   宿主**只允许** `file:<db>?immutable=1` 只读快照（不建 `-shm`、不加锁；可能读到旧/撕裂数据，仅作参考）。
 - **查台账**进容器只读（与 [dev-multi-node.md](./dev-multi-node.md)「台账状态」同款；`douyin-rec` = docker-compose 的 container_name）：
-  `docker exec douyin-rec node -e "const {DatabaseSync}=require('node:sqlite');const d=new DatabaseSync('/output-data/db/drec-control.db',{readOnly:true});console.log(JSON.stringify(d.prepare('select streamKey,state,bv,error from sync_jobs').all()))"`；
+  `docker exec douyin-rec node -e "const {DatabaseSync}=require('node:sqlite');const d=new DatabaseSync('/output-data/db/drec.db',{readOnly:true});console.log(JSON.stringify(d.prepare('select streamKey,state,bv,error from sync_jobs').all()))"`；
   `scripts/reinforce-metrics.py` 默认走这条通道（`--db-container` / `--db-container-path` 可改）。
 - **备份在容器内执行**（`VACUUM INTO` 产出一致的单文件快照，目标文件须不存在）：
-  `docker exec douyin-rec node -e "const {DatabaseSync}=require('node:sqlite');const d=new DatabaseSync('/output-data/db/drec-control.db',{readOnly:true});d.exec(\"VACUUM INTO '/output-data/db/backup-$(date +%Y%m%d%H%M%S).db'\");d.close()"`
+  `docker exec douyin-rec node -e "const {DatabaseSync}=require('node:sqlite');const d=new DatabaseSync('/output-data/db/drec.db',{readOnly:true});d.exec(\"VACUUM INTO '/output-data/db/backup-$(date +%Y%m%d%H%M%S).db'\");d.close()"`
   （备份文件落在挂载目录，宿主侧直接拷走；`$(date …)` 由宿主 shell 展开）。
   或先停 `serve`，再把主文件 **连同 `-wal`** 一起拷走；**只拷主文件会漏 `-wal`** —— WAL 里已提交但未
   checkpoint 的事务全丢，恢复出来的是旧账。
