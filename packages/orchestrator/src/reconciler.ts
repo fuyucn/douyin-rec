@@ -240,7 +240,7 @@ export class Reconciler {
     this.cleanupBackfillThrottleMs = deps.cleanupBackfillThrottleMs ?? DEFAULT_CLEANUP_BACKFILL_THROTTLE_MS;
     this.uploadPoller = createUploadQueuePoller({
       ledger: this.ledger, transports: () => this.transports, notify: this.notify, log: (m) => console.info(m),
-      unreachableAlertMs: (deps.nodeUpload ?? DEFAULT_NODE_UPLOAD).unreachableAlertMs, onDispatch: deps.onUploadDispatch ?? ((k, _p, d) => completeFromDispatch(this.ledger, k, d, this.notify)),
+      unreachableAlertMs: (deps.nodeUpload ?? DEFAULT_NODE_UPLOAD).unreachableAlertMs, onDispatch: deps.onUploadDispatch ?? ((k, plan, d) => completeFromDispatch(this.ledger, k, d, this.notify, plan)),
     });
     this.dispatcher = new JobDispatcher({
       maxConcurrent: deps.maxConcurrentPipelines ?? DEFAULT_MAX_CONCURRENT_PIPELINES,

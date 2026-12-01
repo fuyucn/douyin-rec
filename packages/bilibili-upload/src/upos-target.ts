@@ -16,6 +16,7 @@
  *   - a submit whose outcome we cannot read is unknown (hand to a human), never a retry.
  */
 import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { basename } from "node:path";
 import {
   appendStudioPart,
@@ -50,6 +51,7 @@ import {
 } from "@drec/core";
 import { DEFAULT_TID, TITLE_MAX_LENGTH } from "./biliup-target.js";
 import { accountKeyFor, cookieLocator } from "./credential.js";
+import { deliverNativePart } from "./native-part-delivery.js";
 
 /** Registered id for the in-process transport. Distinct from the biliup target: same platform,
  * different wire protocol, and the queue stores this id in its checkpoint. */
@@ -59,6 +61,7 @@ export const UPOS_TARGET_ID = "bilibili-upos";
 export const UPOS_DEFAULT_LINE = "txa";
 
 export interface UposTargetDeps {
+  now?: () => number;
   /** Fake network for tests; forwarded to every protocol call. */
   fetchImpl?: typeof fetch;
   /** Credential seams (same semantics as the biliup target). */
@@ -127,34 +130,86 @@ export function createUposTarget(deps: UposTargetDeps = {}): UploadTarget {
    * bytes. That is why the caller can safely retry them; the submit is the irreversible step and
    * is handled separately.
    */
-  async function uploadPart(file: UploadFile, cookiesPath: string): Promise<StudioInput["videos"][number]> {
+  async function uploadPart(file: UploadFile, cookiesPath: string, control?: {
+    signal: AbortSignal; assertCurrent: () => void; fetchImpl: typeof fetch;
+  }): Promise<{
+    video: StudioInput["videos"][number]; transferSha256: string; transferredBytes: number;
+  }> {
     const totalSize = sizeOf(file);
+    control?.assertCurrent();
+    const chunkHashes = new Map<number, { digest: string; length: number }>();
+    const wire = control?.fetchImpl ?? fetchImpl ?? fetch;
+    const checkedFetch: typeof fetch = async (request, init) => {
+      control?.signal.throwIfAborted();
+      control?.assertCurrent();
+      if (control && init?.method === "PUT") {
+        const url = new URL(request instanceof Request ? request.url : String(request));
+        const index = Number(url.searchParams.get("chunk"));
+        const expected = chunkHashes.get(index);
+        const bytes = init.body instanceof ArrayBuffer ? new Uint8Array(init.body)
+          : ArrayBuffer.isView(init.body) ? new Uint8Array(init.body.buffer, init.body.byteOffset, init.body.byteLength) : null;
+        if (!bytes || !expected || bytes.byteLength !== expected.length
+          || createHash("sha256").update(bytes).digest("hex") !== expected.digest) throw new Error("Transfer retry bytes do not match the sealed chunk");
+      }
+      return wire(request, init);
+    };
     const fileName = basename(file.path) || "part";
     const session: PreuploadResult = await preupload({
       cookiesPath,
       fileName,
       totalSize,
       line,
-      ...(fetchImpl ? { fetchImpl } : {}),
+      fetchImpl: checkedFetch,
+      ...(control ? { signal: control.signal } : {}),
     });
     const chunkSize = session.bucket.chunkSize;
-    if (chunkSize <= 0) throw new Error("preupload returned no usable chunk_size");
-    const readChunk = file.source
-      ? (i: number, size: number) => file.source!.readChunk(i, size)
-      : async (i: number, size: number) => readSlice(file.path, i * chunkSize, size);
+    if (chunkSize <= 0 || (control && !Number.isSafeInteger(chunkSize))) throw new Error("preupload returned no usable chunk_size");
+    const transferHash = createHash("sha256");
+    const firstChunkHashes = new Map<number, string>();
+    let uniqueBytes = 0;
+    let nextIndex = 0;
+    const readChunk = async (i: number, size: number): Promise<Uint8Array> => {
+      control?.assertCurrent();
+      const source = file.source
+        ? await file.source.readChunk(i, size)
+        : readSlice(file.path, i * chunkSize, size);
+      const bytes = Buffer.from(source);
+      control?.assertCurrent();
+      if (control && (size !== Math.min(chunkSize, totalSize - i * chunkSize) || bytes.length !== size)) throw new Error("Sealed transfer chunk coverage changed");
+      const digest = createHash("sha256").update(bytes).digest("hex");
+      const first = firstChunkHashes.get(i);
+      if (first !== undefined) {
+        if (first !== digest) throw new Error("upload source changed while retrying a transfer chunk");
+      } else {
+        if (i !== nextIndex++) throw new Error("Transfer chunk order is not contiguous");
+        firstChunkHashes.set(i, digest);
+        chunkHashes.set(i, { digest, length: bytes.length });
+        uniqueBytes += bytes.length;
+        transferHash.update(bytes);
+      }
+      return bytes;
+    };
     const parts: UposPart[] = await uploadChunks({
       session,
       totalSize,
       readChunk,
       retries: 3,
-      ...(fetchImpl ? { fetchImpl } : {}),
+      fetchImpl: checkedFetch,
+      ...(control ? { signal: control.signal } : {}),
     });
-    const done = await complete({ session, parts, ...(fetchImpl ? { fetchImpl } : {}) });
+    if (control && (uniqueBytes !== totalSize || parts.length !== Math.ceil(totalSize / chunkSize)
+      || parts.some((part, offset) => part.partNumber !== offset + 1))) throw new Error("Sealed transfer coverage is incomplete");
+    control?.assertCurrent();
+    const done = await complete({ session, parts, fetchImpl: checkedFetch, ...(control ? { signal: control.signal } : {}) });
     if (!done.ok || !done.stem) {
       throw new Error("UPOS complete failed: " + JSON.stringify(done.raw).slice(-300));
     }
     log("[upos] part uploaded " + fileName + " (" + done.stem + ", " + parts.length + " chunks)");
-    return { filename: done.stem, ...(file.title ? { title: file.title } : {}) };
+    return {
+      video: { filename: done.stem, ...(file.title ? { title: file.title } : {}) },
+      transferSha256: transferHash.digest("hex"),
+      transferredBytes: uniqueBytes,
+    };
   }
 
   /** Any submit response we cannot read is unknown: the archive may exist, retrying duplicates it. */
@@ -194,6 +249,11 @@ export function createUposTarget(deps: UposTargetDeps = {}): UploadTarget {
     // Group append is biliup's argv shape; UPOS appends one part per edit call, by construction.
     capabilities: { appendGranularity: "single", seasons: false, streamPublish: true },
 
+    deliverPart: input => deliverNativePart(input, {
+      fetchImpl: fetchImpl ?? fetch, now: deps.now ?? Date.now,
+      transfer: (file, control) => uploadPart(file, input.cred.locator, control),
+    }),
+
     resolveCredential({ dataRoot, explicitPath }): CredentialRef {
       const locator = cookieLocator(
         UPOS_TARGET_ID,
@@ -219,7 +279,7 @@ export function createUposTarget(deps: UposTargetDeps = {}): UploadTarget {
       if (input.proofOnly) return { proof: "unknown", ref: null };
       const cookiesPath = credPath(input.cred);
       const videos: StudioInput["videos"] = [];
-      for (const file of input.files) videos.push(await uploadPart(file, cookiesPath));
+      for (const file of input.files) videos.push((await uploadPart(file, cookiesPath)).video);
       let res: SubmitResult;
       try {
         res = await submitStudio({
@@ -257,7 +317,7 @@ export function createUposTarget(deps: UposTargetDeps = {}): UploadTarget {
       let appended = 0;
       let allAlreadyObserved = true;
       for (const file of input.files) {
-        const video = await uploadPart(file, cookiesPath);
+        const { video } = await uploadPart(file, cookiesPath);
         let res: SubmitResult;
         try {
           res = await appendStudioPart({

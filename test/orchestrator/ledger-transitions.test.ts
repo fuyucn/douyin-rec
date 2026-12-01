@@ -173,6 +173,25 @@ describe("SyncLedger 状态转换白名单(#26)", () => {
   });
 });
 
+describe("queue liveness touch", () => {
+  it("never advances updatedAt for a stopped or done row", () => {
+    ledger.upsertPending("k");
+    ledger.setState("k", "needs_manual", { error: "stop" });
+    const stopped = ledger.get("k")!.updatedAt;
+    ledger.touch("k");
+    expect(ledger.get("k")!.updatedAt).toBe(stopped);
+    ledger.setState("k", "retrying");
+    ledger.setState("k", "syncing");
+    const active = ledger.get("k")!.updatedAt;
+    ledger.touch("k");
+    expect(ledger.get("k")!.updatedAt).toBeGreaterThanOrEqual(active);
+    ledger.setState("k", "done");
+    const done = ledger.get("k")!.updatedAt;
+    ledger.touch("k");
+    expect(ledger.get("k")!.updatedAt).toBe(done);
+  });
+});
+
 describe("needs_manual review mark (issue #312)", () => {
   const acked = (k: string) => ledger.get(k)?.ackedAt ?? null;
 

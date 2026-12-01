@@ -3,6 +3,7 @@ export {
   ProcQueueStore, BatchRejected, procQueueDbPath, fileTagOf, FILE_TAG_PLACEHOLDER, LEASE_MS, GC_RETAIN_MS,
   type ProcJobRecord, type LeaseRow, type FinishOutcome, type ChainJob, type CompleteAndChainResult,
   type ListFilter, type ProcQueueStoreOpts,
+  type PartClaim, type PartReceiptEnrollment,
 } from "./store.js";
 export {
   ProcRunner, SimpleSlotLimiter, readProcActive,

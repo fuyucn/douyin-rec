@@ -17,7 +17,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { CONTROL_DB_NAME } from "@drec/app";
 import {
-  EXITED_STATE_IGNORE_AFTER_MS, freeGBOf, linuxProcProbe, listProcessors, platformForRoom, readRecorderStates, redactLogLines,
+  EXITED_STATE_IGNORE_AFTER_MS, freeGBOf, linuxProcProbe, platformForRoom, readRecorderStates, redactLogLines,
   roomActivities, type ProcActiveDTO, type ProcProbe, type RecorderStateFile,
 } from "@drec/core";
 import { applyNodeDataRoot } from "./node-pipeline-commands.js";
@@ -511,7 +511,8 @@ export const NODE_COMMANDS: Readonly<Record<string, NodeCommand>> = Object.freez
     await applyNodeDataRoot(dataRoot);
     const { decodeEnqueue } = await import("@drec/core");
     const { handleEnqueue } = await import("@drec/app");
-    const capabilities = listProcessors().map((p) => p.kind);
+    const { advertisedCapabilities } = await import("@drec/core");
+    const capabilities = advertisedCapabilities();
     return json(handleEnqueue(dataRoot, decodeEnqueue(b64), { capabilities }));
   }),
 

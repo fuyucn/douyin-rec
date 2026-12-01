@@ -20,10 +20,12 @@
  *     实测仅 0.38x 实时,烧不动。
  *   - 节点缺能力(biliup / B站 cookie / 旧 bundle)→ 回落现状,**记明原因,绝不静默**。
  */
-import { resolveDiskMinGB } from "@drec/core";
+import { QUALIFIED_PART_RECEIPT_CAPABILITY, resolveDiskMinGB } from "@drec/core";
 import type { JobState, SyncLedger } from "./ledger.js";
 import type { PipelineCfg, PipelineDeps } from "./pipeline.js";
-import { blockUploadFinalization, hasUploadFinalizationHistory } from "./upload-finalization.js";
+import { blockUploadFinalization, hasUploadFinalizationHistory, ownedNodeUploadState } from "./upload-finalization.js";
+import { tryQueueUpload } from "./node-upload-dispatch.js";
+import { freshNodeUploadJournalGeneration } from "./master-upload.js";
 import type { Transport } from "./transport.js";
 import type { NotifyEvent } from "@drec/core";
 
@@ -153,7 +155,10 @@ export function estimateNodeUploadTimeoutMs(totalBytes?: number): number {
  */
 export async function tryNodeSideUpload(o: NodeSideUploadArgs): Promise<{ state: JobState; bv?: string } | null> {
   const { streamKey, cfg, winner, transport, ledger, jlog } = o;
+  const owned = ownedNodeUploadState(ledger, streamKey);
+  if (owned) return owned;
   const snapshot = ledger.captureFinalizationSnapshot(streamKey);
+  const nativeQueueRequested = o.deps.nodeUpload?.mode === "queue" && o.deps.nodeUpload.partChain;
   const fallback = (): { state: JobState; bv?: string } | null => {
     try {
       if (ledger.captureFinalizationSnapshot(streamKey).image === snapshot.image) return null;
@@ -161,7 +166,9 @@ export async function tryNodeSideUpload(o: NodeSideUploadArgs): Promise<{ state:
     blockUploadFinalization(ledger, streamKey, jlog, snapshot, o.notify);
     return { state: "needs_manual", bv: ledger.get(streamKey)?.bv };
   };
-  if (hasUploadFinalizationHistory(ledger, streamKey)) {
+  const freshQueueJournal = nativeQueueRequested
+    && freshNodeUploadJournalGeneration(ledger, streamKey) !== null;
+  if (hasUploadFinalizationHistory(ledger, streamKey) && !freshQueueJournal) {
     blockUploadFinalization(ledger, streamKey, jlog, undefined, o.notify);
     return { state: "needs_manual", bv: ledger.get(streamKey)?.bv };
   }
@@ -173,7 +180,7 @@ export async function tryNodeSideUpload(o: NodeSideUploadArgs): Promise<{ state:
   }
 
   // 能力探测:旧 bundle 无 _node-capabilities / 节点缺 biliup / 无 cookie → 回落现状。
-  if (!transport.nodeCapabilities || !transport.nodePipeline) {
+  if (!transport.nodeCapabilities || (!nativeQueueRequested && !transport.nodePipeline)) {
     jlog(`节点侧上传不可用:节点 ${winner.workerId} 的 bundle 不支持(_node-pipeline 缺失) → 回落 pull 回 master`);
     return fallback();
   }
@@ -184,6 +191,7 @@ export async function tryNodeSideUpload(o: NodeSideUploadArgs): Promise<{ state:
     jlog(`节点侧上传能力探测失败(${(e as Error)?.message ?? e}) → 回落 pull 回 master`);
     return fallback();
   }
+  if (!transport.nodePipeline && !(nativeQueueRequested && caps.processors?.includes(QUALIFIED_PART_RECEIPT_CAPABILITY))) return fallback();
   // 调用方保证 upload 模式(见 shouldUseNodeSideUpload),这里直接按 upload 校验能力。
   if (!caps.biliup) {
     jlog(`节点侧上传不可用:节点 ${winner.workerId} 无 biliup → 回落 pull 回 master`);
@@ -200,6 +208,11 @@ export async function tryNodeSideUpload(o: NodeSideUploadArgs): Promise<{ state:
   if (!diskGate.ok) {
     jlog(`节点侧上传不可用:节点 ${winner.workerId} ${diskGate.reason} → 回落 pull 回 master`);
     return fallback();
+  }
+  if (nativeQueueRequested
+    && caps.processors?.includes(QUALIFIED_PART_RECEIPT_CAPABILITY)) {
+    const queued = await tryQueueUpload(o, caps.processors);
+    if (queued) return queued;
   }
   blockUploadFinalization(ledger, streamKey, jlog, snapshot, o.notify);
   return { state: "needs_manual", bv: ledger.get(streamKey)?.bv };

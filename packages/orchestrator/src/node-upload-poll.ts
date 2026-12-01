@@ -7,13 +7,13 @@
  */
 import type { NotifyEvent } from "@drec/core";
 import type { SyncLedger } from "./ledger.js";
-import { advanceUpload, type UploadDispatch, type UploadPlan } from "./node-upload-queue.js";
-import { holdUnjournaledNodeDispatch, recordNodeUploadDispatch } from "./master-upload.js";
+import { advanceUpload, uploadPlanCheckpoint, type UploadDispatch, type UploadPlan } from "./node-upload-queue.js";
+import { holdUnjournaledNodeDispatch, recordNodeUploadDispatchCoverage } from "./master-upload.js";
 import { ProcUnsupported, type Transport } from "./transport.js";
 import { uploadStatusOf } from "./node-upload-status.js";
 
 export interface UploadPollerOpts {
-  ledger: Pick<SyncLedger, "listUploadPlans" | "touch" | "setUploadStatus" | "setUploadPlan" | "getUploadPlan" | "get" | "saveUploadJournal">;
+  ledger: Pick<SyncLedger, "listUploadPlans" | "listManualUploadPlans" | "touch" | "setUploadStatus" | "setUploadPlan" | "compareAndSetUploadPlan" | "getUploadPlan" | "get" | "saveUploadJournal">;
   /** Getter, not a map: the hub reloads transports from config between ticks. */
   transports: () => Map<string, Transport>;
   unreachableAlertMs: number;
@@ -54,27 +54,39 @@ export function createUploadQueuePoller(o: UploadPollerOpts): { poll(): Promise<
     const t = o.transports().get(plan.nodeId);
     if (!t) return fail(plan.nodeId, streamKey, "node is not in the current hub config", false);
     let d: UploadDispatch;
+    const checkpoint = uploadPlanCheckpoint(o.ledger, streamKey, plan);
     try {
-      d = await advanceUpload(t, plan, { now, persist: (p) => o.ledger.setUploadPlan(streamKey, JSON.stringify(p)) });
+      if (plan.partProof !== undefined) checkpoint.assertCurrent();
+      d = await advanceUpload(t, plan, { now, persist: checkpoint.persist });
+      plan = checkpoint.current();
     } catch (e) {
       return fail(plan.nodeId, streamKey, (e as Error).message, e instanceof ProcUnsupported);
     }
     down.delete(plan.nodeId);
-    const recorded = recordNodeUploadDispatch(o.ledger, streamKey, plan, d, now);
-    const outcomeDispatch = holdUnjournaledNodeDispatch(d, recorded);
+    const coverage = recordNodeUploadDispatchCoverage(o.ledger, streamKey, plan, d, now);
+    const outcomeDispatch = holdUnjournaledNodeDispatch(d, coverage);
     // Display only: a failed snapshot write must never stop the outcome mapping below.
     try { o.ledger.setUploadStatus(streamKey, JSON.stringify(uploadStatusOf(plan, d, now()))); }
     catch (e) { o.log?.(`[upload-queue] ${streamKey}: status snapshot not saved: ${(e as Error).message}`); }
     // Any observation of a live order is proof of life; terminal outcomes are the callback's business.
+    // `touch` itself excludes done/needs_manual, so a concurrent stop cannot be touched after it lands.
     if (d.phase !== "prep-failed" && d.phase !== "blocked") o.ledger.touch(streamKey);
     await o.onDispatch?.(streamKey, plan, outcomeDispatch);
   };
 
   return {
     async poll(): Promise<void> {
-      for (const row of o.ledger.listUploadPlans()) {
+      for (const row of [...o.ledger.listUploadPlans(), ...o.ledger.listManualUploadPlans()]) {
         const plan = parsePlan(row.uploadPlan);
         if (!plan) { o.log?.(`[upload-queue] ${row.streamKey}: persisted uploadPlan is malformed, skipped`); continue; }
+        // A stopped order is read-only: only a fully enrolled and fully pinned qualified plan is safe
+        // (it cannot enqueue anything new), so its receipts still reach the journal while the ledger
+        // state stays needs_manual. `attempted` alone is set before enqueue; subjects may still be empty
+        // when a stop lands between the acknowledgement and their persistence, so require complete subjects.
+        if (row.state === "needs_manual" && !(
+          plan.partProof !== undefined && plan.enrollment?.attempted === true
+          && (plan.uploadJobIds?.length ?? 0) > 0 && plan.enrollment.subjects.length === plan.uploadJobIds!.length
+        )) continue;
         try { await step(row.streamKey, plan); }
         catch (e) { o.log?.(`[upload-queue] ${row.streamKey}: ${(e as Error).message}`); }
       }

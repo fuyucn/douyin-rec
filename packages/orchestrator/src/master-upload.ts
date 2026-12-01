@@ -10,6 +10,11 @@ import type { PipelineDeps } from "./pipeline.js";
 import type { UploadDispatch, UploadPlan } from "./node-upload-queue.js";
 import { PART_GROUP_CANONICAL, type CanonicalPartGroup } from "./verify.js";
 import type { ProcessReceipt, UploadTargetState } from "@drec/core";
+import {
+  archiveOfPart, hasPinnedPartProof, partRevisionCanAdvance, plannedPartReceipt,
+  sameUploadEvidence, validQualifiedNodeReceipt,
+} from "./node-upload-proof.js";
+import type { PartReceipt } from "@drec/core";
 
 export const MASTER_UPLOAD_STEPS = new Set(["upload_plain", "append_danmu", "append_livechat"]);
 const UPLOAD_GROUPS: readonly CanonicalPartGroup[] = Object.values(PART_GROUP_CANONICAL);
@@ -34,9 +39,10 @@ export type NodeUploadReceipt = {
   nodeId: string;
   jobId: string;
   planGeneration: number;
-  targetId: string;
-  archiveId: string;
-  proof: "accepted";
+  targetId?: string;
+  archiveId?: string;
+  proof?: "accepted";
+  partReceipt?: PartReceipt;
   state: ProcessReceipt["state"];
   nodeStateUpdatedAt?: number;
   receivedAt: number;
@@ -45,6 +51,7 @@ export type NodeUploadReceipt = {
 function validNodeReceipt(value: unknown): value is NodeUploadReceipt {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const r = value as Record<string, unknown>;
+  if (r.partReceipt !== undefined) return validQualifiedNodeReceipt(value);
   return typeof r.nodeId === "string" && r.nodeId !== ""
     && typeof r.jobId === "string" && r.jobId !== ""
     && Number.isSafeInteger(r.planGeneration) && (r.planGeneration as number) >= 1
@@ -71,6 +78,43 @@ function nodeReceiptCanAdvance(previous: NodeUploadReceipt, next: NodeUploadRece
     || (previous.state === "failed" && next.state === "pending")
     || (previous.state === "uncertain" && next.state === "failed");
   return !requiresFreshNodeTimestamp || hasNewerNodeTimestamp;
+}
+
+function sameNodeReceipt(previous: NodeUploadReceipt, next: NodeUploadReceipt): boolean {
+  return previous.nodeId === next.nodeId
+    && previous.jobId === next.jobId
+    && previous.planGeneration === next.planGeneration
+    && previous.targetId === next.targetId
+    && previous.archiveId === next.archiveId
+    && previous.proof === next.proof
+    && previous.state === next.state
+    && (next.nodeStateUpdatedAt === undefined || previous.nodeStateUpdatedAt === next.nodeStateUpdatedAt);
+}
+
+function hasTargetCheckpoint(receipt: ProcessReceipt): boolean {
+  const target = receipt.targetState;
+  return !!target && typeof target === "object"
+    && typeof target.targetId === "string" && target.targetId !== ""
+    && typeof target.archiveId === "string" && target.archiveId !== "";
+}
+
+function redactNodeReceipt(receipt: ProcessReceipt): ProcessReceipt {
+  const redacted = { ...receipt };
+  delete redacted.bv;
+  delete redacted.targetState;
+  delete redacted.partReceipt;
+  return redacted;
+}
+
+export interface NodeUploadDispatchCoverage {
+  /** Every planned job id for this dispatch, in plan order. */
+  expectedJobIds: readonly string[];
+  /** Job ids whose target checkpoint was durably persisted or exactly replayed. */
+  persistedJobIds: readonly string[];
+  /** Planned or received ids whose checkpoint was absent, rejected, stale or conflicting. */
+  uncoveredJobIds: readonly string[];
+  /** True only when every planned checkpoint is covered and no unexpected/duplicate id exists. */
+  complete: boolean;
 }
 
 function parseJournal(raw: string | null | undefined): Journal | null {
@@ -123,6 +167,12 @@ export function recordNodeUploadReceipt(
   receipt: ProcessReceipt,
   now = Date.now(),
 ): boolean {
+  const planRaw = ledger.getUploadPlan(streamKey);
+  let plan: UploadPlan | undefined;
+  try { plan = planRaw ? JSON.parse(planRaw) as UploadPlan : undefined; } catch { return false; }
+  if (receipt.partReceipt !== undefined || plan?.partProof !== undefined) {
+    return !!plan && !!planRaw && recordQualifiedNodeReceipt(ledger, streamKey, planRaw, plan, nodeId, planGeneration, jobId, receipt, now);
+  }
   const target: UploadTargetState | null | undefined = receipt.targetState;
   if (!target || typeof target !== "object" || typeof target.targetId !== "string" || !target.targetId
     || typeof target.archiveId !== "string" || !target.archiveId
@@ -173,11 +223,59 @@ export function recordNodeUploadReceipt(
     const current = parseJournal(currentRow?.uploadJournal);
     const replayed = current?.nodeReceipts?.find((item) => item.jobId === jobId);
     return currentRow?.bv === target.archiveId && ledger.getUploadPlan(streamKey) === persistedPlan
-      && !!replayed && replayed.nodeId === nextReceipt.nodeId && replayed.planGeneration === nextReceipt.planGeneration
-      && replayed.targetId === nextReceipt.targetId && replayed.archiveId === nextReceipt.archiveId
-      && replayed.state === nextReceipt.state
-      && (nextReceipt.nodeStateUpdatedAt === undefined || replayed.nodeStateUpdatedAt === nextReceipt.nodeStateUpdatedAt);
+      && currentRow.uploadJournal === next && !!replayed && sameNodeReceipt(replayed, nextReceipt);
   }
+}
+
+function recordQualifiedNodeReceipt(
+  ledger: Pick<SyncLedger, "get" | "getUploadPlan" | "saveUploadJournal">,
+  streamKey: string, planRaw: string, plan: UploadPlan, nodeId: string, generation: number,
+  jobId: string, incoming: ProcessReceipt, now: number,
+): boolean {
+  try {
+    if (!hasPinnedPartProof(plan) || plan.orderKey !== streamKey || plan.nodeId !== nodeId
+      || plan.generation !== generation || incoming.jobId !== jobId || !plan.enrollment?.attempted) return false;
+    const part = plannedPartReceipt(plan, jobId, incoming.partReceipt);
+    if (!part) return false;
+    const ref = archiveOfPart(part);
+    if ((incoming.bv !== undefined && incoming.bv !== ref?.id)
+      || (incoming.targetState != null && (!ref || incoming.targetState.targetId !== ref.targetId || incoming.targetState.archiveId !== ref.id))) return false;
+    const row = ledger.get(streamKey);
+    const raw = row?.uploadJournal ?? null;
+    const journal = parseJournal(raw);
+    if (!journal || journal.legacy || journal.generation !== plan.partProof!.journalGeneration
+      || journal.entries.length !== 0 || (row?.bv && row.bv !== ref?.id)) return false;
+    const nextReceipt: NodeUploadReceipt = { nodeId, jobId, planGeneration: generation, state: incoming.state,
+      ...(incoming.stateUpdatedAt === undefined ? {} : { nodeStateUpdatedAt: incoming.stateUpdatedAt }),
+      receivedAt: now, partReceipt: part };
+    if (!validQualifiedNodeReceipt(nextReceipt)) return false;
+    const receipts = [...(journal.nodeReceipts ?? [])];
+    if (new Set(receipts.map(item => item.jobId)).size !== receipts.length) return false;
+    const index = receipts.findIndex(item => item.jobId === jobId);
+    if (index >= 0) {
+      const previous = receipts[index]!;
+      if (!previous.partReceipt || !validQualifiedNodeReceipt(previous)
+        || !partRevisionCanAdvance(previous.partReceipt, part)) return false;
+      const newerFact = part.revision > previous.partReceipt.revision;
+      if (previous.nodeStateUpdatedAt !== undefined && (nextReceipt.nodeStateUpdatedAt === undefined
+        || nextReceipt.nodeStateUpdatedAt < previous.nodeStateUpdatedAt)) return false;
+      if (!nodeReceiptCanAdvance(previous, nextReceipt)
+        && !(newerFact && (previous.state === "pending" || previous.state === "running")
+          && nextReceipt.state !== "pending")) return false;
+      if (sameUploadEvidence(previous.partReceipt, part) && previous.state === nextReceipt.state
+        && previous.nodeStateUpdatedAt === nextReceipt.nodeStateUpdatedAt) {
+        return ledger.getUploadPlan(streamKey) === planRaw && ledger.get(streamKey)?.uploadJournal === raw;
+      }
+      receipts[index] = nextReceipt;
+    } else receipts.push(nextReceipt);
+    const next = JSON.stringify({ ...journal, nodeReceipts: receipts });
+    try {
+      ledger.saveUploadJournal(streamKey, raw, next, undefined, planRaw);
+      return true;
+    } catch {
+      return ledger.getUploadPlan(streamKey) === planRaw && ledger.get(streamKey)?.uploadJournal === next;
+    }
+  } catch { return false; }
 }
 
 /** Persist every target checkpoint exposed by one node-queue observation. */
@@ -188,25 +286,119 @@ export function recordNodeUploadDispatch(
   dispatch: UploadDispatch,
   now = Date.now,
 ): boolean {
-  if (dispatch.phase === "biliup") {
-    return recordNodeUploadReceipt(ledger, streamKey, plan.nodeId, plan.generation, plan.biliupJobId, dispatch.receipt, now());
-  }
-  if (dispatch.phase !== "part-chain" && dispatch.phase !== "part-chain-waiting") return false;
-  const ids = plan.uploadJobIds ?? [];
-  let recorded = false;
-  dispatch.receipts.forEach((receipt, index) => {
-    const jobId = ids[index];
-    if (jobId) recorded = recordNodeUploadReceipt(ledger, streamKey, plan.nodeId, plan.generation, jobId, receipt, now()) || recorded;
-  });
-  return recorded;
+  return recordNodeUploadDispatchCoverage(ledger, streamKey, plan, dispatch, now).complete;
 }
 
-/** Prevent an unjournaled node checkpoint from becoming a master BV checkpoint. */
-export function holdUnjournaledNodeDispatch(dispatch: UploadDispatch, recorded: boolean): UploadDispatch {
+/**
+ * Persist each factual checkpoint independently while returning job-ID keyed coverage for the
+ * held-dispatch boundary. A sibling failure must not hide a sibling that was durably recorded.
+ */
+export function recordNodeUploadDispatchCoverage(
+  ledger: Pick<SyncLedger, "get" | "getUploadPlan" | "saveUploadJournal">,
+  streamKey: string,
+  plan: UploadPlan,
+  dispatch: UploadDispatch,
+  now = Date.now,
+): NodeUploadDispatchCoverage {
+  if (dispatch.phase === "blocked" && dispatch.receipts && plan.partProof !== undefined) {
+    return recordNodeUploadDispatchCoverage(ledger, streamKey, plan, { phase: "part-chain-waiting", receipts: dispatch.receipts }, now);
+  }
+  if (dispatch.phase === "part-chain-enqueued" && plan.partProof !== undefined) {
+    const receipts: ProcessReceipt[] = [];
+    for (const result of dispatch.results) {
+      if (result.state !== "stale" && result.state !== "rejected") receipts.push({ ...result, state: result.state, leaseAlive: false });
+    }
+    return recordNodeUploadDispatchCoverage(ledger, streamKey, plan, { phase: "part-chain-waiting", receipts }, now);
+  }
+  if (dispatch.phase === "biliup") {
+    const persisted = recordNodeUploadReceipt(ledger, streamKey, plan.nodeId, plan.generation, plan.biliupJobId, dispatch.receipt, now());
+    return {
+      expectedJobIds: [plan.biliupJobId],
+      persistedJobIds: persisted ? [plan.biliupJobId] : [],
+      uncoveredJobIds: persisted ? [] : [plan.biliupJobId],
+      complete: persisted,
+    };
+  }
+  if (dispatch.phase !== "part-chain" && dispatch.phase !== "part-chain-waiting") {
+    return { expectedJobIds: [], persistedJobIds: [], uncoveredJobIds: [], complete: true };
+  }
+  const ids = plan.uploadJobIds ?? [];
+  if (ids.length === 0 || new Set(ids).size !== ids.length) {
+    return { expectedJobIds: ids, persistedJobIds: [], uncoveredJobIds: ids, complete: false };
+  }
+  const planned = new Set(ids);
+  if (plan.partProof !== undefined) {
+    try {
+      const current = ledger.getUploadPlan(streamKey);
+      if (!current || !sameUploadEvidence(JSON.parse(current), plan)) {
+        return { expectedJobIds: ids, persistedJobIds: [], uncoveredJobIds: ids, complete: false };
+      }
+    } catch { return { expectedJobIds: ids, persistedJobIds: [], uncoveredJobIds: ids, complete: false }; }
+  }
+  const byJobId = new Map<string, ProcessReceipt>();
+  const duplicateIds = new Set<string>();
+  const unexpectedIds = new Set<string>();
+  for (const receipt of dispatch.receipts) {
+    if (!receipt.jobId || !planned.has(receipt.jobId)) {
+      if (receipt.jobId) unexpectedIds.add(receipt.jobId);
+      continue;
+    }
+    if (byJobId.has(receipt.jobId)) {
+      duplicateIds.add(receipt.jobId);
+      continue;
+    }
+    byJobId.set(receipt.jobId, receipt);
+  }
+  const persistedJobIds: string[] = [];
+  const uncoveredJobIds = new Set<string>([...duplicateIds, ...unexpectedIds]);
+  for (const jobId of ids) {
+    const receipt = byJobId.get(jobId);
+    if (!receipt || duplicateIds.has(jobId) || (!receipt.partReceipt && !hasTargetCheckpoint(receipt))
+      || !recordNodeUploadReceipt(ledger, streamKey, plan.nodeId, plan.generation, jobId, receipt, now())) {
+      uncoveredJobIds.add(jobId);
+      continue;
+    }
+    persistedJobIds.push(jobId);
+  }
+  const complete = dispatch.receipts.length === ids.length
+    && unexpectedIds.size === 0
+    && duplicateIds.size === 0
+    && persistedJobIds.length === ids.length;
+  return { expectedJobIds: ids, persistedJobIds, uncoveredJobIds: [...uncoveredJobIds], complete };
+}
+
+/** Prevent an unjournaled node checkpoint from becoming a master or part-chain checkpoint. */
+export function holdUnjournaledNodeDispatch(
+  dispatch: UploadDispatch,
+  coverage: boolean | NodeUploadDispatchCoverage,
+): UploadDispatch {
+  const complete = typeof coverage === "boolean" ? coverage : coverage.complete;
+  const persisted = typeof coverage === "boolean" ? new Set<string>() : new Set(coverage.persistedJobIds);
+  if (dispatch.phase === "blocked" && dispatch.receipts && !complete) {
+    return { ...dispatch, receipts: dispatch.receipts.map(receipt => persisted.has(receipt.jobId) ? receipt : redactNodeReceipt(receipt)) };
+  }
+  if (dispatch.phase === "part-chain-enqueued" && !complete) {
+    return { ...dispatch, results: dispatch.results.map(result => {
+      if (persisted.has(result.jobId)) return result;
+      const redacted = { ...result };
+      delete redacted.partReceipt;
+      delete (redacted as { bv?: unknown }).bv;
+      delete (redacted as { targetState?: unknown }).targetState;
+      return redacted;
+    }) };
+  }
+  if (dispatch.phase === "part-chain" || dispatch.phase === "part-chain-waiting") {
+    if (complete) return dispatch;
+    return {
+      ...dispatch,
+      receipts: dispatch.receipts.map((receipt) =>
+        persisted.has(receipt.jobId) ? receipt : redactNodeReceipt(receipt)),
+    };
+  }
   if (dispatch.phase !== "biliup") return dispatch;
-  if (recorded && dispatch.receipt.state !== "pending" && dispatch.receipt.state !== "running") return dispatch;
-  const { bv: _bv, ...receipt } = dispatch.receipt;
-  return { phase: "biliup", receipt };
+  if (complete && dispatch.receipt.state !== "pending" && dispatch.receipt.state !== "running") return dispatch;
+  if (!complete && typeof coverage !== "boolean" && persisted.has(dispatch.receipt.jobId)) return dispatch;
+  return { phase: "biliup", receipt: redactNodeReceipt(dispatch.receipt) };
 }
 
 type MasterHistoryLedger = Pick<SyncLedger, "get" | "getSteps" | "doneParts" | "getNodeStates">;
@@ -260,6 +452,14 @@ export function prepareMasterUpload(ledger: SyncLedger, key: string): void {
   ledger.saveUploadJournal(key, null, JSON.stringify({
     version: 1, legacy, entries: [], generation: randomUUID(), runId: randomUUID(),
   } satisfies Journal));
+}
+
+export function freshNodeUploadJournalGeneration(ledger: MasterHistoryLedger, key: string): string | null {
+  const row = ledger.get(key);
+  const journal = parseJournal(row?.uploadJournal);
+  return journal && !journal.legacy && journal.generation && !row?.bv && !journal.identity && !journal.failure
+    && journal.entries.length === 0 && !journal.nodeReceipts?.length && !hasPreviousMasterUploadActivity(ledger, key)
+    ? journal.generation : null;
 }
 
 /** Bind failure evidence to one pipeline execution so old upload errors cannot classify later failures. */

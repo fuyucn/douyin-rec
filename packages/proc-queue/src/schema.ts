@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 8;
 const DDL = `
 CREATE TABLE IF NOT EXISTS proc_jobs(
   jobId TEXT PRIMARY KEY,
@@ -35,7 +35,8 @@ CREATE TABLE IF NOT EXISTS proc_jobs(
   childPidStartedAt TEXT,
   prepJobId TEXT,
   progress TEXT,
-  targetState TEXT);
+  targetState TEXT,
+  partReceipt TEXT);
 CREATE INDEX IF NOT EXISTS idx_proc_jobs_kind_state ON proc_jobs(kind, state, createdAt);
 CREATE INDEX IF NOT EXISTS idx_proc_jobs_logical ON proc_jobs(kind, logicalKey);
 CREATE TABLE IF NOT EXISTS proc_runner_lease(
@@ -81,6 +82,21 @@ export const V5_COLUMNS: readonly [string, string][] = [["seasonState", "TEXT"]]
 
 /** Columns added in v5 -> v6 (plans/049 §6: opaque upload-target checkpoint, dual-written). */
 export const V6_COLUMNS: readonly [string, string][] = [["targetState", "TEXT"]];
+export const V7_COLUMNS: readonly [string, string][] = [["partReceipt", "TEXT"]];
+
+/** Compact v8 anti-replay identities; these are neither executable work nor native proof. */
+export const UPLOAD_TOMBSTONE_DDL = [
+  "CREATE TABLE IF NOT EXISTS proc_upload_tombstones(",
+  "jobId TEXT PRIMARY KEY, logicalKey TEXT NOT NULL, generation INTEGER NOT NULL,",
+  "orderKey TEXT, seq INTEGER, retiredState TEXT NOT NULL CHECK(retiredState IN ('done','cancelled','skipped','failed')),",
+  "retiredAt INTEGER NOT NULL) WITHOUT ROWID;",
+  "CREATE INDEX IF NOT EXISTS idx_proc_upload_retired_logical ON proc_upload_tombstones(logicalKey,generation);",
+  "CREATE INDEX IF NOT EXISTS idx_proc_upload_retired_order ON proc_upload_tombstones(orderKey,generation,seq);",
+  "CREATE TRIGGER IF NOT EXISTS proc_upload_retired_insert BEFORE INSERT ON proc_jobs",
+  "WHEN NEW.kind='upload-part' AND EXISTS(SELECT 1 FROM proc_upload_tombstones t",
+  "WHERE t.jobId=NEW.jobId OR t.logicalKey=NEW.logicalKey OR (t.orderKey=NEW.orderKey AND t.seq=NEW.seq))",
+  "BEGIN SELECT RAISE(ABORT,'Retired upload identity cannot be re-enqueued'); END;",
+].join("\n");
 
 type Row = Record<string, unknown>;
 
@@ -96,13 +112,14 @@ export function migrateSchema(db: DatabaseSync): void {
       if (v < 1) db.exec(DDL);
       if (v >= 1) {
         const cols = new Set((db.prepare("PRAGMA table_info(proc_jobs)").all() as Row[]).map((r) => String(r.name)));
-        for (const [name, type] of [...V2_COLUMNS, ...V3_COLUMNS, ...V5_COLUMNS, ...V6_COLUMNS]) {
+        for (const [name, type] of [...V2_COLUMNS, ...V3_COLUMNS, ...V5_COLUMNS, ...V6_COLUMNS, ...V7_COLUMNS]) {
           if (!cols.has(name)) db.exec(`ALTER TABLE proc_jobs ADD COLUMN ${name} ${type}`);
         }
       }
       db.exec(CURSOR_DDL);
       db.exec(ORDER_INDEX);
       db.exec(RESERVATION_DDL);
+      db.exec(UPLOAD_TOMBSTONE_DDL);
       db.exec(`PRAGMA user_version=${SCHEMA_VERSION}`);
     }
     db.exec("COMMIT");

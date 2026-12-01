@@ -1497,7 +1497,7 @@ describe("plan 046 PR5 part-chain runner wiring", () => {
     runner.tick();
     await vi.waitFor(() => expect(store.get(first.jobId)?.state).toBe("uncertain"));
     expect(store.get(first.jobId)?.bv).toBe("KNOWN-ARCHIVE");
-    expect(store.get(first.jobId)?.error).toContain("qualified per-part observation");
+    expect(store.get(first.jobId)?.error).toBe("Legacy or malformed part proof requires manual review; source retained");
     expect(store.get(later.jobId)?.state).toBe("cancelled");
     expect(store.get(later.jobId)?.error).toContain("order-blocked");
     expect(store.list({ kind: PART_KINDS.cleanup })).toHaveLength(0);

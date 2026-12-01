@@ -18,7 +18,7 @@ import { kuaishouPlatform } from "@drec/kuaishou-live";
 import { ffmpegEngine, mesioEngine } from "@drec/record-engine";
 import { existsSync } from "node:fs";
 import { cleanupPartProcessor, reconcilePartProcessor, remuxProcessor, uploadPrepProcessor } from "@drec/processors";
-import { makeBiliupProcessor, makeUploadPartProcessor } from "@drec/bilibili-upload";
+import { createUposTarget, makeBiliupProcessor, makeUploadPartProcessor } from "@drec/bilibili-upload";
 import { openNodeUploadGate, openNodeUploadSlot, resolveUploadAccountKey, rootBiliupCookies } from "@drec/app";
 
 // ── 平台 ────────────────────────────────────────────────────────────────────
@@ -66,7 +66,9 @@ registerProcessor(makeBiliupProcessor({
 
 // upload-part (plan 046 PR6): same node-wide slot and account gate as the biliup processor — one
 // uploader per node, never a second gate/slot instance.
-registerProcessor(makeUploadPartProcessor({
+const nodePartTarget = createUposTarget();
+const nodePartDependencies = {
+  targetFor: () => nodePartTarget,
   gate: () => (nodeUploadGate ??= openNodeUploadGate()),
   slot: nodeUploadSlot,
   accountKey: resolveUploadAccountKey,
@@ -74,7 +76,8 @@ registerProcessor(makeUploadPartProcessor({
     const local = process.env.BILIUP_COOKIE ?? rootBiliupCookies();
     return existsSync(local) ? local : null;
   },
-}));
+};
+registerProcessor(makeUploadPartProcessor(nodePartDependencies));
 
 // ── 弹幕 ──────────────────────────────────────────────────────────────────────
 // 弹幕不再走「按名查 provider」注册表 —— 已收进 Platform.connectDanmu()(抖音见 @drec/douyin-live

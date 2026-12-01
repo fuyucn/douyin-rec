@@ -8,7 +8,7 @@ import { SyncLedger } from "../../packages/orchestrator/src/ledger.js";
 import { applyUploadOutcome, completeFromDispatch, mapUploadOutcome } from "../../packages/orchestrator/src/node-upload-complete.js";
 import { createUploadQueuePoller } from "../../packages/orchestrator/src/node-upload-poll.js";
 import { ensureUploadPlan, planJobIds, type UploadDispatch, type UploadInput } from "../../packages/orchestrator/src/node-upload-queue.js";
-import { holdUnjournaledNodeDispatch, prepareMasterUpload, recordNodeUploadDispatch, recordNodeUploadReceipt } from "../../packages/orchestrator/src/master-upload.js";
+import { holdUnjournaledNodeDispatch, prepareMasterUpload, recordNodeUploadDispatch, recordNodeUploadDispatchCoverage, recordNodeUploadReceipt } from "../../packages/orchestrator/src/master-upload.js";
 import type { UploadPlan } from "../../packages/orchestrator/src/node-upload-queue.js";
 import type { Transport } from "../../packages/orchestrator/src/transport.js";
 import { PART_GROUP_CANONICAL } from "../../packages/orchestrator/src/verify.js";
@@ -119,12 +119,123 @@ describe("queue completion never touches recordings", () => {
     expect(recordNodeUploadDispatch(l, KEY, plan, {
       phase: "part-chain-waiting", receipts: [
         receipt({ jobId: "part-1", state: "done", bv: BV, targetState: { targetId: "bilibili-biliup", archiveId: BV, parts: 1 } }),
-        receipt({ jobId: "part-2", state: "running" }),
+        receipt({ jobId: "part-2", state: "running", bv: BV, targetState: { targetId: "bilibili-biliup", archiveId: BV, parts: 1 } }),
       ],
     }, () => 123)).toBe(true);
     expect(JSON.parse(l.get(KEY)!.uploadJournal!)).toMatchObject({
-      nodeReceipts: [{ nodeId: "n1", jobId: "part-1", planGeneration: 3, targetId: "bilibili-biliup", archiveId: BV, state: "done" }],
+      nodeReceipts: [
+        { nodeId: "n1", jobId: "part-1", planGeneration: 3, targetId: "bilibili-biliup", archiveId: BV, state: "done" },
+        { nodeId: "n1", jobId: "part-2", planGeneration: 3, targetId: "bilibili-biliup", archiveId: BV, state: "running" },
+      ],
     });
+  });
+
+  it("matches part receipts by job id, not response position", () => {
+    const l = uploadingLedger();
+    prepareMasterUpload(l, KEY);
+    const plan = {
+      v: 2, mode: "part-chain", nodeId: "n1", orderKey: KEY, generation: 4,
+      prepJobId: "prep", biliupJobId: "", uploadJobIds: ["part-1", "part-2"], input: {},
+    } as unknown as UploadPlan;
+    l.setUploadPlan(KEY, JSON.stringify(plan));
+    const dispatch: UploadDispatch = {
+      phase: "part-chain-waiting",
+      receipts: [
+        receipt({ jobId: "part-2", state: "running", bv: BV, targetState: { targetId: "bilibili-biliup", archiveId: BV, parts: 2 } }),
+        receipt({ jobId: "part-1", state: "done", bv: BV, targetState: { targetId: "bilibili-biliup", archiveId: BV, parts: 1 } }),
+      ],
+    };
+    expect(recordNodeUploadDispatchCoverage(l, KEY, plan, dispatch, () => 123)).toMatchObject({
+      complete: true, persistedJobIds: ["part-1", "part-2"], uncoveredJobIds: [],
+    });
+    expect(JSON.parse(l.get(KEY)!.uploadJournal!).nodeReceipts.map((r: { jobId: string }) => r.jobId))
+      .toEqual(["part-1", "part-2"]);
+  });
+
+  it("persists a valid sibling when a later journal write fails, but holds the failed fact at handoff", () => {
+    const l = uploadingLedger();
+    prepareMasterUpload(l, KEY);
+    const plan = {
+      v: 2, mode: "part-chain", nodeId: "n1", orderKey: KEY, generation: 5,
+      prepJobId: "prep", biliupJobId: "", uploadJobIds: ["part-1", "part-2"], input: {},
+    } as unknown as UploadPlan;
+    l.setUploadPlan(KEY, JSON.stringify(plan));
+    const save = l.saveUploadJournal.bind(l);
+    let writes = 0;
+    vi.spyOn(l, "saveUploadJournal").mockImplementation((...args) => {
+      writes++;
+      if (writes === 2) throw new Error("journal write failed");
+      return save(...args);
+    });
+    const dispatch: UploadDispatch = {
+      phase: "part-chain-waiting",
+      receipts: [
+        receipt({ jobId: "part-1", state: "done", bv: BV, targetState: { targetId: "bilibili-biliup", archiveId: BV, parts: 1 } }),
+        receipt({ jobId: "part-2", state: "done", bv: BV, targetState: { targetId: "bilibili-biliup", archiveId: BV, parts: 2 } }),
+      ],
+    };
+    const coverage = recordNodeUploadDispatchCoverage(l, KEY, plan, dispatch, () => 123);
+    expect(coverage).toMatchObject({ complete: false, persistedJobIds: ["part-1"] });
+    const held = holdUnjournaledNodeDispatch(dispatch, coverage);
+    expect(held).toMatchObject({ phase: "part-chain-waiting", receipts: [
+      { jobId: "part-1", bv: BV, targetState: { archiveId: BV } },
+      { jobId: "part-2" },
+    ] });
+    expect(held).not.toMatchObject({ receipts: [{ jobId: "part-1", targetState: undefined }] });
+    expect(JSON.parse(l.get(KEY)!.uploadJournal!).nodeReceipts).toMatchObject([{ jobId: "part-1" }]);
+  });
+
+  it.each([
+    { name: "unexpected id", receipts: ["part-1", "unexpected"] },
+    { name: "missing id", receipts: ["part-1"] },
+    { name: "duplicate id", receipts: ["part-1", "part-1"] },
+  ])("holds $name without forwarding an uncovered checkpoint", ({ receipts: receiptIds }) => {
+    const l = uploadingLedger();
+    prepareMasterUpload(l, KEY);
+    const plan = {
+      v: 2, mode: "part-chain", nodeId: "n1", orderKey: KEY, generation: 6,
+      prepJobId: "prep", biliupJobId: "", uploadJobIds: ["part-1", "part-2"], input: {},
+    } as unknown as UploadPlan;
+    l.setUploadPlan(KEY, JSON.stringify(plan));
+    const dispatch: UploadDispatch = {
+      phase: "part-chain-waiting",
+      receipts: receiptIds.map((jobId, index) => receipt({
+        jobId, state: index === 0 ? "done" : "running", bv: BV,
+        targetState: { targetId: "bilibili-biliup", archiveId: BV, parts: index + 1 },
+      })),
+    };
+    const coverage = recordNodeUploadDispatchCoverage(l, KEY, plan, dispatch, () => 123);
+    expect(coverage.complete).toBe(false);
+    const held = holdUnjournaledNodeDispatch(dispatch, coverage);
+    const heldReceipts = (held as Extract<UploadDispatch, { phase: "part-chain-waiting" }>).receipts;
+    for (const r of heldReceipts.filter((r) => !coverage.persistedJobIds.includes(r.jobId))) {
+      expect(r).not.toHaveProperty("bv");
+      expect(r).not.toHaveProperty("targetState");
+      expect(r).not.toHaveProperty("partReceipt");
+    }
+  });
+
+  it("accepts an all-valid dispatch replay without changing persisted coverage", () => {
+    const l = uploadingLedger();
+    prepareMasterUpload(l, KEY);
+    const plan = {
+      v: 2, mode: "part-chain", nodeId: "n1", orderKey: KEY, generation: 7,
+      prepJobId: "prep", biliupJobId: "", uploadJobIds: ["part-1", "part-2"], input: {},
+    } as unknown as UploadPlan;
+    l.setUploadPlan(KEY, JSON.stringify(plan));
+    const dispatch: UploadDispatch = {
+      phase: "part-chain-waiting",
+      receipts: [
+        receipt({ jobId: "part-1", state: "done", stateUpdatedAt: 10, bv: BV, targetState: { targetId: "bilibili-upos", archiveId: BV } }),
+        receipt({ jobId: "part-2", state: "running", stateUpdatedAt: 20, bv: BV, targetState: { targetId: "bilibili-upos", archiveId: BV } }),
+      ],
+    };
+    const first = recordNodeUploadDispatchCoverage(l, KEY, plan, dispatch, () => 123);
+    const persisted = l.get(KEY)!.uploadJournal;
+    const replay = recordNodeUploadDispatchCoverage(l, KEY, plan, dispatch, () => 456);
+    expect(first.complete).toBe(true);
+    expect(replay).toEqual(first);
+    expect(l.get(KEY)!.uploadJournal).toBe(persisted);
   });
 
   it("does not let an out-of-order node snapshot downgrade a persisted terminal receipt", () => {
@@ -403,8 +514,13 @@ describe("node receipt journal CAS", () => {
     await poller.poll();
     expect(journalWrite).toHaveBeenCalledTimes(1);
     expect(onDispatch).toHaveBeenCalledTimes(1);
+    expect(onDispatch.mock.calls[0]![2]).toMatchObject({
+      phase: "biliup",
+      receipt: { jobId: plan.biliupJobId, state: nodeReceipt.state, leaseAlive: true },
+    });
     expect(onDispatch.mock.calls[0]![2]).not.toHaveProperty("receipt.bv");
-    expect(onDispatch.mock.calls[0]![2]).toMatchObject({ receipt: { targetState: { archiveId: BV } } });
+    expect(onDispatch.mock.calls[0]![2]).not.toHaveProperty("receipt.targetState");
+    expect(onDispatch.mock.calls[0]![2]).not.toHaveProperty("receipt.partReceipt");
     expect(setBv).not.toHaveBeenCalled();
     expect(enqueue).not.toHaveBeenCalled();
     expect(ledger.get(KEY)).toMatchObject({ state: "uploading", bv: null, uploadJournal: competing });
