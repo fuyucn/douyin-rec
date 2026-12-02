@@ -19,6 +19,7 @@ timing=$2
 faulted=0
 restored=0
 phase=initial
+queue_polls=0
 seed() { :; }
 manifest() { printf 'unchanged-source'; }
 arch_count() { echo "$restored"; }
@@ -46,7 +47,13 @@ api() {
       ;;
     /api/hub/queue)
       local rounds=6
-      if [[ $phase == follow_up && $timing != stalled ]]; then rounds=7; fi
+      if [[ $phase == follow_up && $timing != stalled ]]; then
+        if [[ $timing == long ]]; then
+          (( queue_polls < 3 )) || rounds=7
+        else
+          rounds=7
+        fi
+      fi
       API_BODY='{"blocked":[{"roomSlug":"fixture-room","platform":"douyin","workers":["node-2"],"threshold":12,"rounds":'"$rounds"'}]}'
       if [[ $timing == escalation && $phase == follow_up ]]; then API_BODY='{"blocked":[]}'; fi
       ;;
@@ -58,7 +65,18 @@ wait_for() {
   local budget=$1; shift
   printf 'WAIT %s %s\n' "$budget" "$1"
   if [[ $1 == hit ]]; then phase=threshold; fi
-  if [[ $1 == another_blocked_round ]]; then phase=follow_up; fi
+  if [[ $1 == another_blocked_round ]]; then
+    phase=follow_up
+    if [[ $timing == long ]]; then
+      # Emulate three 5s poll attempts before a normal full reconcile round is observed.
+      local i
+      for i in 1 2 3; do
+        queue_polls=$((queue_polls + 1))
+        "$@" && return 0
+      done
+      return 1
+    fi
+  fi
   "$@"
 }
 case_escalated() { [[ $timing == escalation && $phase == follow_up ]]; }
@@ -89,7 +107,7 @@ describe("S2 inventory warning timing", () => {
       expect(result.stdout).toContain("FAIL=0");
       expect(result.stdout).toContain(mode === "stop" ? "WAIT 150 hit" : "WAIT 720 hit");
       expect(result.stdout.includes("WAIT 120 have_lost")).toBe(mode === "stop");
-      expect(result.stdout).toContain(mode === "stop" ? "WAIT 50 another_blocked_round" : "WAIT 70 another_blocked_round");
+      expect(result.stdout).toContain("WAIT 180 another_blocked_round");
     }
   });
 
@@ -98,6 +116,14 @@ describe("S2 inventory warning timing", () => {
     expect(result.status, result.stdout + result.stderr).toBe(1);
     expect(result.stdout).toContain("FAIL   [S2] " + mode + "/log:");
     expect(result.stdout).toContain("FAIL=1");
+  });
+
+  it.each(["stop", "pause"])("accepts a normal long reconcile round before restoring the worker for %s", (mode) => {
+    const result = spawnSync("bash", ["-c", harness, "s2-warning", mode, "long"], { encoding: "utf8", timeout: 5000 });
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(result.stdout).toContain("WAIT 180 another_blocked_round");
+    expect(result.stdout).toContain("observed another blocked round before manual escalation");
+    expect(result.stdout).toContain("FAIL=0");
   });
 
   it("requires progress through another blocked round before restoring the worker", () => {

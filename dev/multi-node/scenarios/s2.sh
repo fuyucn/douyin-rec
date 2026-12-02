@@ -55,8 +55,8 @@ s2_phase() {
   # Check its warning within the unchanged threshold deadline, not a separate 120s guess.
   expect_true "$label/log" "unreachable inventory warning is present at the alert threshold" have_lost
   # Prove that the room stayed blocked after the warning without overshooting into manual escalation.
-  local first_round next_round follow_up=50
-  [[ $down != pause ]] || follow_up=70
+  # A full reconcile can spend up to 60s in inventory before settle; allow two collects plus margin.
+  local first_round next_round follow_up=180
   another_blocked_round() { next_round=$(s2_blocked_round "$room") && (( next_round > first_round )); }
   if first_round=$(s2_blocked_round "$room") && wait_for "$follow_up" another_blocked_round; then
     sc_pass "$label/API: observed another blocked round before manual escalation ($first_round → $next_round)"
