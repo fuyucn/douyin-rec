@@ -85,9 +85,11 @@ const DDL = `CREATE TABLE IF NOT EXISTS proc_upload_slot(
 export function openUploadSlotStore(dbPath: string, opts: UploadSlotOpts = {}): UploadSlotStore {
   const log = opts.log ?? ((m: string) => console.error(m));
   let db: DatabaseSync;
+  let opened: DatabaseSync | undefined;
   try {
     mkdirSync(dirname(dbPath), { recursive: true });
     db = new DatabaseSync(dbPath);
+    opened = db;
     db.exec(`PRAGMA busy_timeout=${opts.busyTimeoutMs ?? 5_000}`);
     initFreshDb(db, dbPath, () => {
       if (tableExists(db, "proc_upload_slot")) {
@@ -96,6 +98,7 @@ export function openUploadSlotStore(dbPath: string, opts: UploadSlotOpts = {}): 
       db.exec(DDL);
     });
   } catch (e) {
+    try { opened?.close(); } catch { /* preserve the original error */ }
     log(`[upload-slot] 打开 ${dbPath} 失败,上传槽不可用: ${(e as Error).message}`);
     throw e;
   }

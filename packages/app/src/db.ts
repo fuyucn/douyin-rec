@@ -87,15 +87,13 @@ export function openDb(path?: string): DatabaseSync {
     if (dir && dir !== ".") mkdirSync(dir, { recursive: true });
   }
   const db = new DatabaseSync(p);
-  db.exec("PRAGMA busy_timeout = 5000");
-  ensureSchema(db, p);
-  if (p !== ":memory:") {
-    try {
-      enableWalMode(db, { synchronous: true, bestEffort: true });
-    } catch (e) {
-      db.close();
-      throw e;
-    }
+  try {
+    db.exec("PRAGMA busy_timeout = 5000");
+    ensureSchema(db, p);
+    if (p !== ":memory:") enableWalMode(db, { synchronous: true, bestEffort: true });
+    return db;
+  } catch (error) {
+    try { db.close(); } catch { /* preserve the initialization error */ }
+    throw error;
   }
-  return db;
 }

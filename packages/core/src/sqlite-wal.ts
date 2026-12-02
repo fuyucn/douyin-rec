@@ -12,7 +12,7 @@ function sleepSync(ms: number): void {
  */
 export function enableWalMode(
   db: DatabaseSync,
-  opts: { retries?: number; bestEffort?: boolean; synchronous?: boolean } = {},
+  opts: { retries?: number; bestEffort?: boolean; synchronous?: boolean; onRetry?: (attempt: number) => void } = {},
 ): void {
   const retries = opts.retries ?? 200;
   for (let i = 0; ; i++) {
@@ -27,6 +27,7 @@ export function enableWalMode(
         throw error;
       }
       if (i >= retries) throw error;
+      opts.onRetry?.(i);
       sleepSync(5 + Math.random() * 25);
     }
   }

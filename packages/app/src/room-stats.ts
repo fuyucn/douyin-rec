@@ -97,19 +97,24 @@ CREATE INDEX IF NOT EXISTS room_sessions_start ON room_sessions(startMs);
 function openDb(path: string, readOnly: boolean): DatabaseSync {
   const db = new DatabaseSync(path, readOnly ? { readOnly: true } : {});
   if (!readOnly) {
-    db.exec("PRAGMA busy_timeout=2000");
-    initFreshDb(db, path, () => {
-      if (tableExists(db, "room_sessions")) {
-        assertTableColumns(db, "room_sessions", [
-          "workerId", "platform", "roomSlug", "startMs", "endMs", "durationSec", "gapSec",
-          "danmuCount", "bytes", "title", "sessionBase", "firstSeenAt", "lastSeenAt",
-        ]);
-        assertTablePrimaryKey(db, "room_sessions", ["workerId", "platform", "roomSlug", "sessionBase"]);
-      }
-      db.exec(SCHEMA);
-    });
-    // WAL 首开要排他锁,与被接管/并发进程偶发冲突时直接报错 —— 统计不做重试,失败即放弃本轮。
-    enableWalMode(db, { bestEffort: true });
+    try {
+      db.exec("PRAGMA busy_timeout=2000");
+      initFreshDb(db, path, () => {
+        if (tableExists(db, "room_sessions")) {
+          assertTableColumns(db, "room_sessions", [
+            "workerId", "platform", "roomSlug", "startMs", "endMs", "durationSec", "gapSec",
+            "danmuCount", "bytes", "title", "sessionBase", "firstSeenAt", "lastSeenAt",
+          ]);
+          assertTablePrimaryKey(db, "room_sessions", ["workerId", "platform", "roomSlug", "sessionBase"]);
+        }
+        db.exec(SCHEMA);
+      });
+      // WAL 首开要排他锁,与被接管/并发进程偶发冲突时有界重试;失败即放弃本轮。
+      enableWalMode(db, { bestEffort: true });
+    } catch (error) {
+      try { db.close(); } catch { /* preserve the initialization error */ }
+      throw error;
+    }
   }
   return db;
 }

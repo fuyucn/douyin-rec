@@ -328,10 +328,15 @@ export class ProcQueueStore {
     }
     mkdirSync(dirname(dbPath), { recursive: true });
     this.db = new DatabaseSync(dbPath);
-    this.db.exec(`PRAGMA busy_timeout=${opts.busyTimeoutMs ?? 5000}`);
-    // Validate/refuse an old database before switching its journal mode.
-    this.migrate();
-    this.initWal();
+    try {
+      this.db.exec(`PRAGMA busy_timeout=${opts.busyTimeoutMs ?? 5000}`);
+      // Validate/refuse an old database before switching its journal mode.
+      this.migrate();
+      this.initWal();
+    } catch (error) {
+      try { this.db.close(); } catch { /* preserve the initialization error */ }
+      throw error;
+    }
     this.leases = new ProcLeaseStore(this.db, { now: this.now, isPidAlive: this.isPidAlive });
   }
 

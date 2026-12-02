@@ -134,11 +134,13 @@ export function openUploadLimitStore(dbPath: string, opts: OpenUploadLimitStoreO
   const log = opts.log ?? ((m: string) => console.error(m));
   const now = opts.now ?? Date.now;
   let db: DatabaseSync;
+  let opened: DatabaseSync | undefined;
   try {
     // 父目录不存在时 sqlite 报 `unable to open database file`,退化成 fail-closed 静默冷却
     // (实测节点首次跑时数据根尚未建库 → 整场卡在 30min 冷却)。主动建父目录,消除该静默失败。
     mkdirSync(dirname(dbPath), { recursive: true });
     db = new DatabaseSync(dbPath);
+    opened = db;
     db.exec("PRAGMA busy_timeout=3000");
     initFreshDb(db, dbPath, () => {
       if (tableExists(db, "upload_limits")) {
@@ -147,6 +149,7 @@ export function openUploadLimitStore(dbPath: string, opts: OpenUploadLimitStoreO
       db.exec(CREATE_SQL);
     });
   } catch (e) {
+    try { opened?.close(); } catch { /* preserve the original error */ }
     log(`[upload-gate] 打开 ${dbPath} 失败,进入保守限流: ${(e as Error).message}`);
     return unavailableUploadLimitStore(dbPath, log);
   }
