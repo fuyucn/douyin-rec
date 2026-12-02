@@ -144,7 +144,7 @@ pnpm serve:local                                           # 本地开发（port
 
 ### hub 配置
 
-- 全局 worker 列表：`<root>/config/hub.config.json`（模板在 `configs/hub.config.example.json`），字段含 `platform/workerSeq/workers/cookies/stageDir/...`
+- 全局 worker 列表：`<root>/config` 下的当前约定配置文件（模板在仓库配置示例），字段含 `platform/workerSeq/workers/cookies/stageDir/...`
   `syncIntervalMs`（默认 60s）、`settleMs/pollMs/reconcileIntervalMs` 等。
 - 每个房间一条 hub 规则：`<root>/config/hub/{platform}.{roomSlug}.json`，可在 Web UI
   「hub 房间」页维护：绑定 master 上的源 task（`sourceTaskId`）→ 勾选参与的 workers →

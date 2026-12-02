@@ -184,7 +184,7 @@ Transport 查询各 worker 的活动录制房间，按房间规则选出参与�
 
 ## 配置
 
-hub 全局配置为 **JSON**，路径 `<root>/config/hub.config.json`（不再回退旧名 `hub-config.json`）。解析优先级：`--hub-config`（文件路径 → 读文件 / 否则当内联 JSON 串）> settings 表 `hubConfig` > 自动读 `<root>/config/hub.config.json`。**约定（推荐）**：数据根初始化时自动复制一份模板到 `<root>/config/hub.config.example.json`，改成同目录 `hub.config.json` 后直接 `task serve --hub`（无需 `--hub-config`）自动加载；三者都没有则跳过、warn。模板单一真相 = 仓库源文件 [`configs/hub.config.example.json`](../configs/hub.config.example.json)（打包时 esbuild 内联进 bundle）。
+hub 全局配置为 **JSON**，路径在 `<root>/config` 下的当前约定文件（不再回退旧文件名）。解析优先级：`--hub-config`（文件路径 → 读文件 / 否则当内联 JSON 串）> settings 表 `hubConfig` > 自动读当前约定文件。**约定（推荐）**：数据根初始化时自动复制一份模板到同目录的示例文件，改成当前约定的文件名后直接 `task serve --hub`（无需 `--hub-config`）自动加载；三者都没有则跳过、warn。模板单一真相 = 仓库 `configs` 目录的示例文件（打包时 esbuild 内联进 bundle）。
 
 | 字段 | 类型 | 默认 | 含义 |
 |---|---|---|---|

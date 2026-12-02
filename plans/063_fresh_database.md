@@ -32,7 +32,7 @@ The next release starts from a fresh local database. Runtime code creates the cu
 ## Checklist
 
 - [ ] Add `packages/core/src/fresh-schema.ts` and tests.
-- [ ] Rewrite `packages/app/src/db.ts`; delete `db-merge.ts` and its tests.
+- [ ] Rewrite `packages/app/src/db.ts`; delete the db merge module and its tests.
 - [ ] Rewrite proc queue `schema.ts`; update store.
 - [ ] Rewrite ledger `initSchema`; delete ALTER/RENAME compatibility.
 - [ ] Rewrite room stats and upload limits; remove node-database migration calls.
