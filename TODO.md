@@ -15,6 +15,8 @@
 
 ## 进行中
 
+- [~] **T-256 增加本机可选快速全量测试入口（issue [#765](https://github.com/fuyucn/douyin-rec/issues/765)，2026-12-02）** — **做什么/为什么**：默认 `pnpm test` 保留 #756 的 1–2 worker 资源预算；新增 `pnpm test:fast`（75% CPU、最少 1 worker）供多核开发机跑全量。**验收**：默认 2 worker 141.58s、fast 51.54s（5,179 passed / 42 skipped，2.75x），类型/工具链类型/arch/bundle 通过；版本 0.0.448→0.0.449。**残余**：fast 的峰值 RSS 未采样，默认与 CI 不变。
+
 - [~] **T-253 Bound Vitest resources and consolidate test execution (issue [#756](https://github.com/fuyucn/douyin-rec/issues/756), 2026-11-27)** — 默认测试入口改为 1–2 个隔离 fork（低核 1，其余最多 2），每个 fork 显式限制 `--max-old-space-size=512` 与 `--max-semi-space-size=16`；保留完整文件发现、隔离和现有断言。新增资源边界测试与独立 tooling typecheck（已接入 CI），并补 `docs/testing.md`/README 说明。已 rebase 到当前 main（含 T-254 的 worker scaling），按 #756 把上限重新收回到 2；无生产代码、版本或 bundle 改动。验证记录见 PR #757。
 
 - [~] **T-254 精简重复与无业务意义的测试（issue [#758](https://github.com/fuyucn/douyin-rec/issues/758)，2026-11-29）** — **做什么/为什么**：按用户要求清理测试噪音，只删除有等价保留覆盖或明确不测业务的用例，不删失败换绿。**已验证补丁**：三轮累计删除 10 个通过用例（含 1 个重复文件，并非 10 种独立行为），第三轮只删同 describe 动态绑定测试已保留的 1 个初始 mkv 断言用例；保留测试体、断言、hook、skip、timeout 与发现规则不变，恢复/并发/证据/防重复上传/保源回归保留。完整基线 6060/0/42、394 文件、362.84 秒；首轮 6053/0/42、393 文件、434.82 秒；第二轮 6051/0/42、393 文件、316.27 秒；第三轮 6050/0/42、393 文件、326.46 秒（通过/失败/原有跳过）。类型、架构、输入冻结、差异检查及独立 Standards/Spec 复审通过。**限制/后续**：尚未证明提速或其原因；原 T-251 未完成改动及当时 100 个失败的保全记录不变，不用清理掩盖失败。测试提交 `444ee49f`、`deb1619d`、`f2b994cd` 已独立推送并核对远端 SHA，待集成，未合并或部署；无新证据不继续扩大删除。**计划与逐项保留依据**：[plans/060](plans/060_test_suite_cleanup.md)。
