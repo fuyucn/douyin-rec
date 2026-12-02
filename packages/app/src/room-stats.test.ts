@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -55,6 +56,28 @@ describe("room-stats store", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0].endMs).toBe(NOW - 9 * H);
     expect(rows[0].durationSec).toBe(3600);
+  });
+
+  it("refuses an old room_sessions primary key before switching to WAL", () => {
+    const p = join(dir, "db", "drec.db");
+    mkdirSync(join(dir, "db"), { recursive: true });
+    const old = new DatabaseSync(p);
+    old.exec(`CREATE TABLE room_sessions(
+      workerId TEXT NOT NULL, platform TEXT NOT NULL, roomSlug TEXT NOT NULL, startMs INTEGER NOT NULL,
+      endMs INTEGER NOT NULL, durationSec REAL NOT NULL, gapSec REAL NOT NULL, danmuCount INTEGER,
+      bytes INTEGER, title TEXT, sessionBase TEXT, firstSeenAt INTEGER NOT NULL, lastSeenAt INTEGER NOT NULL,
+      PRIMARY KEY(sessionBase))`);
+    old.exec("PRAGMA user_version=1");
+    old.close();
+    expect(recordRoomSessions(p, "w1", [{
+      platform: "douyin", roomSlug: "123", startMs: NOW, endMs: NOW + H, durationSec: 3600,
+      totalGapSec: 0, sessionBase: "s_2026-11-03_12-00-00",
+    }], NOW)).toBe(0);
+    const raw = new DatabaseSync(p);
+    expect((raw.prepare("PRAGMA journal_mode").get() as { journal_mode: string }).journal_mode).toBe("delete");
+    expect((raw.prepare("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(1);
+    expect((raw.prepare("SELECT COUNT(*) AS n FROM room_sessions").get() as { n: number }).n).toBe(0);
+    raw.close();
   });
 
   it("不同节点同一场各记一行(节点负载要真值)", () => {

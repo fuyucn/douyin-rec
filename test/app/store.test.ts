@@ -276,9 +276,15 @@ describe("TaskStore", () => {
 
   it("refuses an old tasks shape instead of adding columns", () => {
     const old = new DatabaseSync(dbPath);
-    old.exec("CREATE TABLE tasks(id INTEGER PRIMARY KEY, room TEXT NOT NULL)");
+    old.exec("CREATE TABLE tasks(id INTEGER PRIMARY KEY, room TEXT NOT NULL); PRAGMA user_version=1");
     old.close();
     expect(() => openDb(dbPath)).toThrow(/tasks is missing/);
+  });
+  it("refuses a populated database without a user_version marker", () => {
+    const old = new DatabaseSync(dbPath);
+    old.exec("CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT)");
+    old.close();
+    expect(() => openDb(dbPath)).toThrow(/user_version=0 but tables already exist/);
   });
 
   it("accepts an externally provided DatabaseSync", () => {

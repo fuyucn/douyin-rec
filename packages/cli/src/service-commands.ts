@@ -36,7 +36,7 @@ export function registerServiceCommands(program: Command): void {
     .option("--db <path>", "数据库路径")
     .option("--no-schedule", "关闭定时调度，仅手动启停（默认开启调度）")
     .option("--hub", "启用多节点同步编排(默认关)")
-    .option("--hub-config <json|path>", "hub 配置(JSON 串或文件路径);省略则自动读 <root>/config/hub-config.json")
+    .option("--hub-config <json|path>", "hub 配置(JSON 串或文件路径);省略则自动读 <root>/config/hub.config.json")
     .action(async (o: { port?: string; host?: string; db?: string; schedule?: boolean; hub?: boolean; hubConfig?: string }) => {
       const { runServe } = await import("@drec/app");
       await runServe(o, {

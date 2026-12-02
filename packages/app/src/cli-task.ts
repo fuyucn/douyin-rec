@@ -19,8 +19,8 @@ import { parseSchedule, toDanmuFlag, parseBoolFlag } from "./task-input.js";
 
 /**
  * 解析 hub 配置 JSON 串(供 startHub)。优先级:
- *   --hub-config(存在的文件路径→读文件;否则当内联 JSON 串) > settings 表 hubConfig > <root>/config/hub-config.json(自动读)。
- * 即:把 hub-config.example.json 复制成 hub-config.json 改完,`serve --hub` 即自动加载(无需 --hub-config)。都没有 → undefined(跳过)。
+ *   --hub-config(存在的文件路径→读文件;否则当内联 JSON 串) > settings 表 hubConfig > <root>/config/hub.config.json(自动读)。
+ * 即:把 hub.config.example.json 复制成 hub.config.json 改完,`serve --hub` 即自动加载(无需 --hub-config)。都没有 → undefined(跳过)。
  */
 export interface ResolvedHubConfig {
   /** 配置 JSON 串(可直接 JSON.parse);undefined = 没配置。 */

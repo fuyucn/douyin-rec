@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FRESH_DB_VERSION, assertFreshDbVersion, assertTableColumns, markFreshDbVersion, tableExists } from "./fresh-schema.js";
+import { FRESH_DB_VERSION, assertFreshDbVersion, assertTableColumns, assertTablePrimaryKey, markFreshDbVersion, tableExists } from "./fresh-schema.js";
 
 const db = (): DatabaseSync => new DatabaseSync(join(mkdtempSync(join(tmpdir(), "fresh-schema-")), "drec.db"));
 
@@ -16,6 +16,14 @@ describe("fresh database contract", () => {
     markFreshDbVersion(d);
     expect((d.prepare("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(FRESH_DB_VERSION);
     expect(() => assertFreshDbVersion(d, path)).not.toThrow();
+    d.close();
+  });
+
+  it("does not adopt a populated database that has no version marker", () => {
+    const d = db();
+    d.exec("CREATE TABLE settings(key TEXT PRIMARY KEY)");
+    expect(() => assertFreshDbVersion(d, "/data/drec.db"))
+      .toThrow(/user_version=0 but tables already exist.*will not adopt or relabel/s);
     d.close();
   });
 
@@ -35,6 +43,8 @@ describe("fresh database contract", () => {
     expect(() => assertTableColumns(d, "missing_table", ["id"])).toThrow(/table missing_table is missing/);
     expect(tableExists(d, "tasks")).toBe(true);
     expect(tableExists(d, "missing_table")).toBe(false);
+    expect(() => assertTablePrimaryKey(d, "tasks", ["id"])).not.toThrow();
+    expect(() => assertTablePrimaryKey(d, "tasks", ["room"])).toThrow(/primary key is \(id\), expected \(room\)/);
     d.close();
   });
 });
