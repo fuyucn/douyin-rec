@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { ModuleKind, transpileModule } from "typescript";
 import { RollingUploader, makeRollingUploadHookFactory } from "./rolling-upload.js";
 import { ProcQueueStore, procQueueDbPath } from "@drec/proc-queue";
 import { TaskStore } from "./store.js";
@@ -12,7 +13,7 @@ import {
   enqueueRollingUploadPart, enqueueRollingSkipPart, importRollingConfirmedPart, rollingQueueModeEnabled,
   queueOrderHasRows, rollingQueueMaxSeq,
 } from "./rolling-queue.js";
-import { makeUploadPartProcessor } from "@drec/bilibili-upload";
+import { createUposTarget, makeUploadPartProcessor, type UploadPartDeps } from "@drec/bilibili-upload";
 import { uploadAliasPath } from "@drec/processors";
 import { enqueueHubOwnedSkip } from "./hub-owner.js";
 import { uploadOwnerForTask } from "./hub-rule-match.js";
@@ -167,6 +168,7 @@ describe("rolling queue mode (方案 A)", () => {
       enqueueQueuePart: enqueue, enqueueQueueSkip: skip, notify,
     });
     paths.forEach((p) => u.noteSegment(p));
+    expect((readSidecar()?.segments as unknown[]).length).toBe(3);
     for (const recordingActive of [true, false, false]) {
       expect(await u.flush({ recordingActive })).toEqual({ uploaded: [], deleted: [], ambiguous: [] });
     }
@@ -329,15 +331,15 @@ describe("rolling-queue store adapters", () => {
   });
 
   it("the settings switch defaults to off and honours off/on values", () => {
-    const s = new TaskStore(path.join(root, "db", "drec-control.db"));
+    const s = new TaskStore(path.join(root, "db", "drec.db"));
     try {
-      expect(rollingQueueModeEnabled(path.join(root, "db", "drec-control.db"))).toBe(false);
+      expect(rollingQueueModeEnabled(path.join(root, "db", "drec.db"))).toBe(false);
       s.setSetting("rollingQueueMode", "off");
-      expect(rollingQueueModeEnabled(path.join(root, "db", "drec-control.db"))).toBe(false);
+      expect(rollingQueueModeEnabled(path.join(root, "db", "drec.db"))).toBe(false);
       s.setSetting("rollingQueueMode", "on");
-      expect(rollingQueueModeEnabled(path.join(root, "db", "drec-control.db"))).toBe(true);
+      expect(rollingQueueModeEnabled(path.join(root, "db", "drec.db"))).toBe(true);
       s.setSetting("rollingQueueMode", "0");
-      expect(rollingQueueModeEnabled(path.join(root, "db", "drec-control.db"))).toBe(false);
+      expect(rollingQueueModeEnabled(path.join(root, "db", "drec.db"))).toBe(false);
     } finally { s.close(); }
   });
 });
@@ -398,12 +400,12 @@ describe("rework findings (PR6 round 1)", () => {
   });
 
   it("HIGH 6: a misspelled switch value is OFF (explicit on-list)", () => {
-    const s = new TaskStore(path.join(root, "db", "drec-control.db"));
+    const s = new TaskStore(path.join(root, "db", "drec.db"));
     try {
       s.setSetting("rollingQueueMode", "ofl");
-      expect(rollingQueueModeEnabled(path.join(root, "db", "drec-control.db"))).toBe(false);
+      expect(rollingQueueModeEnabled(path.join(root, "db", "drec.db"))).toBe(false);
       s.setSetting("rollingQueueMode", "true");
-      expect(rollingQueueModeEnabled(path.join(root, "db", "drec-control.db"))).toBe(true);
+      expect(rollingQueueModeEnabled(path.join(root, "db", "drec.db"))).toBe(true);
     } finally { s.close(); }
   });
 
@@ -487,12 +489,52 @@ describe("rework findings (PR6 round 1)", () => {
     expect(readSidecar()?.queueOrderKey).toBeUndefined();
   });
 
-  it("CRITICAL 2: providers-register wires upload-part with the shared gate/slot/account key", () => {
+  it("CRITICAL 2: actual provider registration wires the native target and shared gate/slot/account/cookies", async () => {
     const src = readFileSync(path.join(import.meta.dirname, "..", "..", "cli", "src", "providers-register.ts"), "utf-8");
-    expect(src).toContain("registerProcessor(makeUploadPartProcessor({");
-    expect(src).toContain("accountKey: resolveUploadAccountKey");
-    expect(src).toContain("nodeUploadSlot");
-    expect(src).not.toContain("registerProcessor(uploadPartProcessor)");
+    const captures: { biliup?: UploadPartDeps; part?: UploadPartDeps } = {};
+    const registered = vi.fn(), openGate = vi.fn(() => ({ run: vi.fn() }));
+    const slot = { index: 0, acquire: vi.fn(async () => true), release: vi.fn(), touch: vi.fn(), close: vi.fn() };
+    const openSlot = vi.fn(() => slot), accountKey = vi.fn(() => "selected-account");
+    const cookie = path.join(root, "selected-cookies.json");
+    writeFileSync(cookie, "{}");
+    const modules: Record<string, unknown> = {
+      "@drec/core": { registerEngine: vi.fn(), registerPlatform: vi.fn(), registerProcessor: registered },
+      "@drec/douyin-live": { douyinPlatform: {} }, "@drec/bilibili-live": { bilibiliPlatform: {} },
+      "@drec/kuaishou-live": { kuaishouPlatform: {} },
+      "@drec/record-engine": { ffmpegEngine: {}, mesioEngine: {} }, "node:fs": { existsSync },
+      "@drec/processors": { cleanupPartProcessor: {}, reconcilePartProcessor: {}, remuxProcessor: {}, uploadPrepProcessor: {} },
+      "@drec/bilibili-upload": { createUposTarget,
+        makeBiliupProcessor: (deps: UploadPartDeps) => { captures.biliup = deps; return { kind: "biliup" }; },
+        makeUploadPartProcessor: (deps: UploadPartDeps) => { captures.part = deps; return makeUploadPartProcessor(deps); } },
+      "@drec/app": { openNodeUploadGate: openGate, openNodeUploadSlot: openSlot,
+        resolveUploadAccountKey: accountKey, rootBiliupCookies: () => cookie },
+    };
+    const compiled = transpileModule(src, { compilerOptions: { module: ModuleKind.CommonJS } }).outputText;
+    new Function("require", "exports", compiled)((id: string) => {
+      if (!(id in modules)) throw new Error("Unexpected provider dependency " + id);
+      return modules[id];
+    }, {});
+    const native = captures.part!, legacy = captures.biliup!;
+    expect(native.targetFor!({} as ProcessJob)).toMatchObject({ id: "bilibili-upos", deliverPart: expect.any(Function) });
+    expect(registered).toHaveBeenCalledWith(expect.objectContaining({ kind: PART_KINDS.upload, capabilities: ["upload-part-receipt-v1"] }));
+    expect(native.gate!()).toBe(legacy.gate!());
+    expect(openGate).toHaveBeenCalledTimes(1);
+    expect(native.slot).toBe(legacy.slot);
+    expect(await native.slot!.acquire("queue", 123)).toBe(true);
+    expect(openSlot).toHaveBeenCalledTimes(1);
+    expect(slot.acquire).toHaveBeenCalledWith("queue", 123);
+    native.slot!.touch(); native.slot!.release();
+    expect(slot.touch).toHaveBeenCalledOnce(); expect(slot.release).toHaveBeenCalledOnce();
+    expect(native.accountKey).toBe(accountKey); expect(legacy.accountKey).toBe(accountKey);
+    const prior = process.env.BILIUP_COOKIE;
+    try {
+      process.env.BILIUP_COOKIE = cookie;
+      expect(native.localCookies!()).toBe(cookie); expect(legacy.localCookies!()).toBe(cookie);
+      process.env.BILIUP_COOKIE = path.join(root, "missing-cookies.json");
+      expect(native.localCookies!()).toBeNull(); expect(legacy.localCookies!()).toBeNull();
+      delete process.env.BILIUP_COOKIE;
+      expect(native.localCookies!()).toBe(cookie);
+    } finally { if (prior === undefined) delete process.env.BILIUP_COOKIE; else process.env.BILIUP_COOKIE = prior; }
   });
 
 

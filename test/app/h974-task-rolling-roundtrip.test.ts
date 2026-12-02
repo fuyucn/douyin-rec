@@ -13,7 +13,7 @@
  * Rooms are numeric douyin URLs, so no short-URL network call happens; 8s SIGKILL guards hangs.
  */
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -73,11 +73,13 @@ async function withDb(fn: (db: string) => Promise<void>): Promise<void> {
 describe("task add --rolling-upload via env DOUYIN_REC_DB (H-974 acceptance form)", () => {
   it("unknown value 'enble' exits 2, prints the vocabulary, creates no db", async () => {
     await withDb(async (db) => {
+      const before = readdirSync(DATA_ROOT, { recursive: true });
       const r = await run(["task", "add", "--room", "1", "--rolling-upload", "enble"], db);
       expect(r.code, r.stderr || r.stdout).toBe(2);
       expect(r.stderr).toContain('--rolling-upload 取值无效: "enble"');
       expect(r.stderr).toContain(VOCAB);
       expect(existsSync(db)).toBe(false);
+      expect(readdirSync(DATA_ROOT, { recursive: true })).toEqual(before);
     });
   }, 15_000);
 

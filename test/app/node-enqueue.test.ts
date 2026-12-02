@@ -1,6 +1,6 @@
 // plans/036 T9a:远端入队通道 —— 节点侧 `_enqueue` / `_proc-status` 执行体 + capabilities + Transport(ssh / local)。
 // 任务表是真 sqlite(临时目录);ssh 的 `run` 用进程内「假节点」调同一执行体,验证编解码往返。
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { tmpdir } from "node:os";
@@ -11,12 +11,13 @@ import {
 import { ProcQueueStore, fileTagOf, procQueueDbPath } from "@drec/proc-queue";
 import { remuxProcessor, remuxTargetPath } from "@drec/processors";
 import {
-  assertJobInvariantsReal, decodeJobIds, handleEnqueue, handleProcStatus, nodeAllowedRoots, remoteEnqueueKinds,
+  assertJobInvariantsReal, decodeJobIds, handleEnqueue, handleProcCancel, handleProcStatus, nodeAllowedRoots, remoteEnqueueKinds,
 } from "../../packages/app/src/node-enqueue.js";
 import { SshTransport } from "../../packages/orchestrator/src/transport-ssh.js";
 import { LocalTransport } from "../../packages/orchestrator/src/transport-local.js";
 import { ProcUnsupported, getTransport, _resetTransports } from "../../packages/orchestrator/src/transport.js";
 import { registerBuiltinTransports } from "../../packages/orchestrator/src/index.js";
+import { TaskStore } from "../../packages/app/src/store.js";
 
 let root: string, rec: string, outside: string;
 const stores: ProcQueueStore[] = [];
@@ -29,6 +30,7 @@ beforeEach(() => {
   registerProcessor(remuxProcessor);
 });
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const s of stores.splice(0)) s.close();
   _resetProcessors();
   rmSync(root, { recursive: true, force: true });
@@ -47,6 +49,46 @@ const mkJob = (input: string, over: Partial<ProcessJob> = {}, gen = 1): ProcessJ
 };
 const req = (...jobs: ProcessJob[]): EnqueueRequest => ({ v: 1, jobs });
 const opts = (extra: { stageDir?: string | null } = {}) => ({ taskOutDirs: [], stageDir: null, ...extra });
+
+describe("custom node database routing", () => {
+  it.each(["env", "explicit"])("enqueues, reads and cancels in the %s database", (mode) => {
+    const dbPath = join(root, "db", "custom.db");
+    vi.stubEnv("DOUYIN_REC_DB", mode === "env" ? dbPath : join(root, "wrong.db"));
+    const explicit = mode === "explicit" ? dbPath : undefined;
+    const job = mkJob(file(rec, "route.ts"));
+    const accepted = handleEnqueue(root, req(job), { ...opts(), dbPath: explicit }).results[0];
+    expect(accepted.state).toBe("pending");
+    expect(handleProcStatus(root, [accepted.jobId], explicit)).toEqual([
+      expect.objectContaining({ jobId: accepted.jobId, state: "pending" }),
+    ]);
+    expect(handleProcCancel(root, [accepted.jobId], explicit)).toEqual([
+      expect.objectContaining({ jobId: accepted.jobId, state: "cancelled" }),
+    ]);
+    const db = new ProcQueueStore(dbPath);
+    try { expect(db.get(accepted.jobId)?.state).toBe("cancelled"); } finally { db.close(); }
+    expect(existsSync(procQueueDbPath(root))).toBe(false);
+    expect(existsSync(join(root, "wrong.db"))).toBe(false);
+  });
+
+  it.each(["env", "explicit"])("reads task output roots from the %s database", (mode) => {
+    const dbPath = join(root, "db", "custom.db");
+    vi.stubEnv("DOUYIN_REC_DB", mode === "env" ? dbPath : join(root, "wrong.db"));
+    const db = new TaskStore(dbPath);
+    try { db.addTask({ room: "1", outDir: outside }); } finally { db.close(); }
+    const explicit = mode === "explicit" ? dbPath : undefined;
+    expect(nodeAllowedRoots(root, { dbPath: explicit, stageDir: null })).toContain(outside);
+    const job = mkJob(file(outside, "outside.ts"));
+    const accepted = handleEnqueue(root, req(job), { dbPath: explicit, stageDir: null }).results[0];
+    expect(accepted.state).toBe("pending");
+    expect(handleProcStatus(root, [accepted.jobId], explicit)).toEqual([
+      expect.objectContaining({ jobId: accepted.jobId, state: "pending" }),
+    ]);
+    const queue = new ProcQueueStore(dbPath);
+    try { expect(queue.get(accepted.jobId)?.state).toBe("pending"); } finally { queue.close(); }
+    expect(existsSync(procQueueDbPath(root))).toBe(false);
+    expect(existsSync(join(root, "wrong.db"))).toBe(false);
+  });
+});
 
 describe("_enqueue:路径白名单", () => {
   it("数据根内 recordings 下的路径受理", () => {
@@ -236,12 +278,24 @@ describe("_proc-status", () => {
   it("回执含 state / leaseAlive / error;未知 jobId 不出现", () => {
     const input = file(rec, "a.ts");
     const id = handleEnqueue(root, req(mkJob(input)), opts()).results[0].jobId;
-    expect(handleProcStatus(root, [id, "remux:nope@1-1#g1"])).toEqual([{ jobId: id, state: "pending", leaseAlive: false, attempts: 0, notBefore: null, heartbeatAt: null }]);
+    expect(handleProcStatus(root, [id, "remux:nope@1-1#g1"])).toEqual([{ jobId: id, state: "pending", stateUpdatedAt: expect.any(Number), leaseAlive: false, attempts: 0, notBefore: null, heartbeatAt: null }]);
     const s = store();
     s.acquireLease("remux", "A", { pid: process.pid });
     const c = s.claim({ kinds: ["remux"], owner: "A" })!;
     s.finish(c.jobId, "A", { state: "failed", error: "boom" });
-    expect(handleProcStatus(root, [id])).toEqual([{ jobId: id, state: "failed", error: "boom", leaseAlive: true, attempts: 1, notBefore: null, heartbeatAt: expect.any(Number) }]);
+    expect(handleProcStatus(root, [id])).toEqual([{ jobId: id, state: "failed", stateUpdatedAt: expect.any(Number), error: "boom", leaseAlive: true, attempts: 1, notBefore: null, heartbeatAt: expect.any(Number) }]);
+  });
+
+  it("回执透传节点目标检查点,但不透传输入路径", () => {
+    const input = file(rec, "target.ts");
+    const id = jobIdOf("remux", "target", 1);
+    const s = store();
+    expect(handleEnqueue(root, req(mkJob(input, { jobId: id, logicalKey: "target" })), opts()).results[0]?.state).toBe("pending");
+    expect(s.setTargetState(id, { targetId: "bilibili-biliup", archiveId: "BV1target", parts: 1 })).toBe(true);
+    expect(handleProcStatus(root, [id])).toEqual([expect.objectContaining({
+      jobId: id, targetState: { targetId: "bilibili-biliup", archiveId: "BV1target", parts: 1 },
+    })]);
+    expect(handleProcStatus(root, [id])[0]).not.toHaveProperty("inputs");
   });
 
   it("jobIds 编解码往返;非法 base64 / 非数组抛错", () => {
@@ -280,7 +334,7 @@ describe("Transport:ssh / local 往返一致", () => {
     expect(viaSsh.results.map((r) => r.state)).toEqual(["pending", "rejected"]);
     const ids = viaSsh.results.map((r) => r.jobId);
     expect(await ssh(fakeNodeRun(root)).procStatus!(ids)).toEqual(await local().procStatus!(ids));
-    expect(await local().procStatus!(ids)).toEqual([{ jobId: ids[0], state: "pending", leaseAlive: false, attempts: 0, notBefore: null, heartbeatAt: null }]);
+    expect(await local().procStatus!(ids)).toEqual([{ jobId: ids[0], state: "pending", stateUpdatedAt: expect.any(Number), leaseAlive: false, attempts: 0, notBefore: null, heartbeatAt: null }]);
   });
 
   it("旧 bundle(未知命令)→ ProcUnsupported;可达性错误不被误映射", async () => {

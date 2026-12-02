@@ -6,7 +6,7 @@
 import { build } from "esbuild";
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, afterAll, onTestFinished, vi } from "vitest";
 import { mkdtempSync, chmodSync, rmSync, readFileSync, statSync, writeFileSync, existsSync, writeSync, mkdirSync, readdirSync, utimesSync, truncateSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -50,13 +50,51 @@ import {
   type ChildProcessLike,
   type SealedPart,
   type SpawnFn,
+  type LivePumpState,
 } from "./live-pump.js";
 import type { PreuploadResult } from "./upos-stream.js";
+import { LivePumpCheckpoint } from "./live-pump-checkpoint.js";
 import { initRecorderState, parseRecorderState, recorderActivity, recorderStatePath, resetRecorderStateForTest, setRecorderPhase } from "@drec/core";
 import { stream as tsStream, pat, pmt, VIDEO, AUDIO } from "./ts-fixture.js";
 import { TS_PACKET as TS_PACKET_BYTES, TsCutter } from "./ts-cutter.js";
 
 const CHUNK = 1024;
+
+function withSubmittedArchive(fetchImpl: typeof fetch): typeof fetch {
+  const archives = new Map<string, {
+    archive: Record<string, unknown>;
+    videos: Array<{ cid: number; filename: string; title: string }>;
+  }>();
+  return (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
+    const method = (init?.method ?? "GET").toUpperCase();
+    const response = await fetchImpl(input, init);
+    if (method === "POST" && ["/x/vu/web/add/v3", "/x/vu/web/edit"].includes(url.pathname) && response.ok) {
+      const result = await response.clone().json() as { code?: number; data?: { aid?: number; bvid?: string } };
+      if (result.code === 0) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown> & {
+          videos: Array<{ filename: string; title?: string }>;
+        };
+        const archive = { ...body, ...result.data };
+        const key = String(archive.bvid ?? archive.aid);
+        archives.set(key, {
+          archive,
+          videos: body.videos.map((video, index) => ({ cid: index + 1, filename: video.filename, title: video.title ?? "" })),
+        });
+      }
+    }
+    if (method === "GET" && url.pathname === "/x/vupre/web/archive/view") {
+      const bvid = url.searchParams.get("bvid");
+      const aid = url.searchParams.get("aid");
+      const submitted = [...archives.values()].find(({ archive }) =>
+        (bvid !== null || aid !== null)
+        && (bvid === null || archive.bvid === bvid)
+        && (aid === null || String(archive.aid) === aid));
+      if (submitted) return new Response(JSON.stringify({ code: 0, data: submitted }), { status: 200 });
+    }
+    return response;
+  }) as typeof fetch;
+}
 
 /** argv 是否含相邻的 [k, v](Rust 的 `windows(2)` 在 JS 无对应物)。 */
 function hasPair(args: readonly string[], k: string, v: string): boolean {
@@ -349,7 +387,7 @@ describe("seamless parts: one ffmpeg per connection (plans/043)", () => {
     const paths = names.map((n) => join(dir, n));
     paths.forEach((p) => writeFileSync(p, tsStream({ gops: 6 })));
     writeLivePumpState(livePumpStatePath(dir, "sm"), {
-      schemaVersion: 1, room: "sm", createdAt: Date.now(), title: "t", tid: 21, tag: "x", private: true,
+      schemaVersion: 1, submissionProofVersion: 1, room: "sm", createdAt: Date.now(), title: "t", tid: 21, tag: "x", private: true,
       bvid: "BILIfake1", aid: 7,
       parts: paths.map((p, i) => ({ index: i, spoolPath: p, filename: basename(p), stem: "", title: `P${i + 1}`, bytes: statSync(p).size, durationSec: 1, confirmed: false })),
       updatedAt: Date.now(),
@@ -569,7 +607,7 @@ describe("seamless parts: one ffmpeg per connection (plans/043)", () => {
     expect(readdirSync(dir).filter((f) => f.endsWith(".live.ts"))).toEqual([]);
   }, 30_000);
 
-  it("a state file from before the ordered list (one unconfirmed part) still loads and recovers", async () => {
+  it("a legacy state from before the ordered list loads but cannot authorize recovery", async () => {
     // Legacy shape: a single unconfirmed part with an empty stem, as the old WAL wrote it.
     const spool = join(dir, "old_001.live.ts");
     writeFileSync(spool, tsStream({ gops: 6 }));
@@ -581,8 +619,12 @@ describe("seamless parts: one ffmpeg per connection (plans/043)", () => {
     });
     const u = fakeUpos();
     const r = await runLivePump(baseOpts(u, { spoolMode: "full", fetch: async () => ({ living: false }) }));
-    expect(r.ok, r.error ?? "").toBe(true);
-    expect(readLivePumpState(livePumpStatePath(dir, "sm"))!.parts.every((p) => p.confirmed)).toBe(true);
+    expect(r.ok).toBe(false);
+    expect(r.uploadPending).toBe(true);
+    expect(r.error).toBe("queued uploads pending");
+    expect(readLivePumpState(livePumpStatePath(dir, "sm"))!.parts[0]?.confirmed).toBe(false);
+    expect(existsSync(spool)).toBe(true);
+    expect(u.events).toEqual([]);
   }, 30_000);
 
   it.each([
@@ -671,6 +713,7 @@ describe("seamless parts: one ffmpeg per connection (plans/043)", () => {
     expect(r2.ok, r2.error ?? "").toBe(true);
     const st2 = readLivePumpState(statePath)!;
     expect(st2.parts.every((p) => p.confirmed)).toBe(true);
+    expect(st2.parts[0]!.sealed).toBe(true);
     expect(u.archive).toContain(st2.parts[0]!.stem);
     expect(existsSync(spool)).toBe(false); // confirmed spool cleaned up
   }, 30_000);
@@ -679,7 +722,7 @@ describe("seamless parts: one ffmpeg per connection (plans/043)", () => {
     const spool = join(dir, "zero_000.live.ts");
     writeFileSync(spool, Buffer.alloc(0));
     writeLivePumpState(livePumpStatePath(dir, "sm"), {
-      schemaVersion: 1, room: "sm", createdAt: Date.now(), title: "t", tid: 21, tag: "x", private: true,
+      schemaVersion: 1, submissionProofVersion: 1, room: "sm", createdAt: Date.now(), title: "t", tid: 21, tag: "x", private: true,
       bvid: "BILIfake1", aid: 7,
       parts: [{ index: 0, spoolPath: spool, filename: "zero_000.live.ts", stem: "", title: "P1", bytes: 0, durationSec: 0, confirmed: false, sealed: false }],
       updatedAt: Date.now(),
@@ -698,7 +741,7 @@ describe("seamless parts: one ffmpeg per connection (plans/043)", () => {
     // after openPart. Must not become an unreadable "real gap" that needs a human.
     writeFileSync(spool, Buffer.concat([pat(), pmt([[0x1b, VIDEO], [0x0f, AUDIO]])]));
     writeLivePumpState(livePumpStatePath(dir, "sm"), {
-      schemaVersion: 1, room: "sm", createdAt: Date.now(), title: "t", tid: 21, tag: "x", private: true,
+      schemaVersion: 1, submissionProofVersion: 1, room: "sm", createdAt: Date.now(), title: "t", tid: 21, tag: "x", private: true,
       bvid: "BILIfake1", aid: 7,
       parts: [{ index: 0, spoolPath: spool, filename: "head_000.live.ts", stem: "", title: "P1", bytes: statSync(spool).size, durationSec: 0, confirmed: false, sealed: false }],
       updatedAt: Date.now(),
@@ -766,7 +809,7 @@ describe("seamless parts: one ffmpeg per connection (plans/043)", () => {
     expect(st.parts.every((p) => p.sealed !== false)).toBe(true);
   }, 30_000);
 
-  it("issue #581: adopting an open-time orphan keeps the confirmed parts' index order (F5)", async () => {
+  it("issue #581: legacy confirmations hold an open-time orphan without changing part ownership or order", async () => {
     const spool = join(dir, "orphan_002.live.ts");
     writeFileSync(spool, tsStream({ gops: 4 }));
     writeLivePumpState(livePumpStatePath(dir, "sm"), {
@@ -781,14 +824,21 @@ describe("seamless parts: one ffmpeg per connection (plans/043)", () => {
     });
     const u = fakeUpos({ initialArchive: ["stem0", "stem1"] });
     const r = await runLivePump(baseOpts(u, { spoolMode: "full", fetch: async () => ({ living: false }) }));
-    expect(r.ok, r.error ?? "").toBe(true);
+    expect(r.ok).toBe(false);
+    expect(r.uploadPending).toBe(true);
+    expect(r.error).toBe("queued uploads pending");
     const st = readLivePumpState(livePumpStatePath(dir, "sm"))!;
-    expect(st.parts.map((p) => p.index)).toEqual([0, 1, 2]); // orphan adopted in place, no reorder/dup
-    expect(st.parts.every((p) => p.confirmed)).toBe(true);
-    expect(u.archive).toEqual(["stem0", "stem1", st.parts[2]!.stem]); // appended as P3, after the confirmed parts
+    expect(st.parts.map((p) => p.index)).toEqual([0, 1, 2]);
+    expect(st.parts.map((p) => p.confirmed)).toEqual([true, true, false]);
+    expect(st.parts.every((p) => p.proof === undefined)).toBe(true);
+    expect(st.parts[2]).toMatchObject({ spoolPath: spool, stem: "", sealed: false });
+    expect(st.queueManaged).toBeUndefined();
+    expect(readFileSync(spool)).toEqual(tsStream({ gops: 4 }));
+    expect(u.events).toEqual([]);
+    expect(u.archive).toEqual(["stem0", "stem1"]);
   }, 30_000);
 
-  it("issue #581: old state without `sealed` is treated as sealed (backward compatible)", async () => {
+  it("issue #581: legacy state without sealed remains readable but quarantined", async () => {
     const spool = join(dir, "old_000.live.ts");
     writeFileSync(spool, tsStream({ gops: 4 }));
     writeLivePumpState(livePumpStatePath(dir, "sm"), {
@@ -799,8 +849,12 @@ describe("seamless parts: one ffmpeg per connection (plans/043)", () => {
     }); // no `sealed` field
     const u = fakeUpos();
     const r = await runLivePump(baseOpts(u, { spoolMode: "full", fetch: async () => ({ living: false }) }));
-    expect(r.ok, r.error ?? "").toBe(true);
-    expect(readLivePumpState(livePumpStatePath(dir, "sm"))!.parts.every((p) => p.confirmed)).toBe(true);
+    expect(r.ok).toBe(false);
+    expect(r.uploadPending).toBe(true);
+    expect(r.error).toBe("queued uploads pending");
+    expect(readLivePumpState(livePumpStatePath(dir, "sm"))!.parts[0]?.confirmed).toBe(false);
+    expect(existsSync(spool)).toBe(true);
+    expect(u.events).toEqual([]);
   }, 30_000);
 
   it("issue #581: old state without `sealed` + a missing spool still blocks (never silently dropped)", async () => {

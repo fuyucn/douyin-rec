@@ -1,10 +1,12 @@
 import { uploadChunks, type PreuploadResult } from "./upos-stream.js";
 import { CHUNK_UNIT, PartBuffer } from "./live-pump-part-buffer.js";
 import { PartSpool } from "./live-pump-part-spool.js";
+import type { LivePumpSourceFingerprint } from "./live-pump-state.js";
 
 const MiB = 1024 * 1024;
 
 export interface PartSinkOpts {
+  qualifiedDelivery?: boolean;
   /** Declared upper bound, also passed to preupload. */
   sizeCap: number;
   spoolPath: string;
@@ -30,6 +32,7 @@ export interface PartSinkOpts {
 }
 
 export interface PartSinkResult {
+  sourceFp?: LivePumpSourceFingerprint;
   session?: PreuploadResult;
   chunksUploaded: number;
   streamedBytes: number;
@@ -71,6 +74,7 @@ export class PartSink {
   private waitAbandoned = false;
   private sizeOverflow = false;
   private sealed = false;
+  private sourceFp: LivePumpSourceFingerprint | undefined;
   private uploadTask: Promise<void> = Promise.resolve();
   private markSettled!: () => void;
   private markSealed!: () => void;
@@ -79,7 +83,7 @@ export class PartSink {
 
   constructor(private readonly o: PartSinkOpts) {
     this.spoolPath = o.spoolPath;
-    this.spool = new PartSpool(o.spoolPath, o.spoolMode ?? "full", o.writeSpool ?? undefined);
+    this.spool = new PartSpool(o.spoolPath, o.spoolMode ?? "full", o.writeSpool ?? undefined, o.qualifiedDelivery);
     const capacity = o.queueCapacity ?? 4;
     this.buffer = new PartBuffer(capacity);
     this.waitingLimit = capacity * CHUNK_UNIT;
@@ -99,6 +103,7 @@ export class PartSink {
 
   get spooledBytes(): number { return this.spool.bytes; }
   get incomplete(): boolean { return this.spool.incomplete; }
+  get matchesSealedSource(): boolean { return this.spool.matchesSealedSource; }
 
   /** A non-upload failure suppresses the uploader's expected end-of-queue degradation. */
   fail(message: string): void {
@@ -164,7 +169,7 @@ export class PartSink {
   seal(): void {
     if (this.sealed) return;
     this.sealed = true;
-    this.spool.close();
+    this.sourceFp = this.spool.close();
     if (this.ready) this.closeQueue();
     this.markSealed();
   }
@@ -278,6 +283,7 @@ export class PartSink {
       await this.uploadTask;
     }
     return {
+      ...(this.o.qualifiedDelivery && this.sourceFp ? { sourceFp: this.sourceFp } : {}),
       ...(this.session ? { session: this.session } : {}),
       chunksUploaded: this.chunksUploaded,
       streamedBytes: this.streamed,

@@ -36,7 +36,7 @@ describe("paths 转发", () => {
     process.env.DOUYIN_REC_ROOT = "/tmp/some-root";
     try {
       expect(appProcQueueDbPath()).toBe(procQueueDbPath("/tmp/some-root"));
-      expect(appProcQueueDbPath()).toBe("/tmp/some-root/db/proc-queue.db");
+      expect(appProcQueueDbPath()).toBe("/tmp/some-root/db/drec.db");
     } finally {
       if (old === undefined) delete process.env.DOUYIN_REC_ROOT; else process.env.DOUYIN_REC_ROOT = old;
     }

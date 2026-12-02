@@ -299,7 +299,8 @@ describe("real node SQLite admission through the existing master poller", () => 
       const runner = startRunner("proof-aware");
       await vi.waitFor(() => expect(store.get(first.jobId)?.state).toBe("uncertain"));
       expect(store.get(first.jobId)).toMatchObject({ attempts: 1, bv: "KNOWN-ARCHIVE", generation,
-        error: expect.stringContaining("qualified per-part observation") });
+        error: expect.stringContaining(orphan ? "Legacy or malformed part proof requires manual review; source retained"
+          : "qualified per-part observation") });
       expect(store.get(successor.jobId)).toMatchObject({ state: "cancelled", attempts: 0, error: expect.stringContaining("order-blocked") });
       expect(jobs.map((queued) => facts(store.get(queued.jobId)))).toEqual(beforeFacts);
       expect(store.targetState(first.jobId)).toEqual(targetState);

@@ -5,13 +5,14 @@
  * wins), take one advance step, and leave the rest to the upload poller. Anything not confirmed safe keeps
  * the existing blocking path. Never uploads directly, never deletes anything.
  */
-import { PART_KINDS, processTimeZone, resolveOutputStem, resolveSubmissionTitle, sanitizeStreamKey, type TitleContext } from "@drec/core";
+import { PART_KINDS, QUALIFIED_PART_RECEIPT_CAPABILITY, processTimeZone, resolveOutputStem, resolveSubmissionTitle, sanitizeStreamKey, type TitleContext } from "@drec/core";
 import type { JobState } from "./ledger.js";
 import type { NodeSideUploadArgs } from "./node-side-upload.js";
 import { completeFromDispatch } from "./node-upload-complete.js";
 import { DEFAULT_NODE_UPLOAD, decideUploadMode, rollingEnabledCount } from "./node-upload-config.js";
-import { advanceUpload, ensureUploadPlan, type UploadInput } from "./node-upload-queue.js";
+import { advanceUpload, ensureUploadPlan, uploadPlanCheckpoint, type UploadInput } from "./node-upload-queue.js";
 import { uploadStatusOf } from "./node-upload-status.js";
+import { freshNodeUploadJournalGeneration, holdUnjournaledNodeDispatch, prepareMasterUpload, recordNodeUploadDispatchCoverage } from "./master-upload.js";
 
 /** Titles rendered exactly like the blocking node pipeline (submission → `{title}` titleTemplate → stem). */
 export function queueUploadInput(o: NodeSideUploadArgs): UploadInput {
@@ -48,6 +49,7 @@ export function queueUploadInput(o: NodeSideUploadArgs): UploadInput {
       ...(cfg.uploadMeta.partTitleTemplate ? { partTitleTemplate: cfg.uploadMeta.partTitleTemplate, titleCtx: ctx } : {}),
     },
     owner: { streamKey },
+    observationPolicy: null,
   };
 }
 
@@ -68,14 +70,23 @@ export async function tryQueueUpload(o: NodeSideUploadArgs, capabilities?: reado
     jlog(`队列模式未启用:${decision.reason} → blocking`);
     return null;
   }
-  const input = queueUploadInput(o);
+  // A whole-order part proof carries the explicitly selected policy; absence stays null (no auto observer).
+  const input = { ...queueUploadInput(o), observationPolicy: cfg.observationPolicy };
   if (!(input.meta.expectedDurationSec > 0)) {
     jlog(`队列模式不可用:本场时长未知,节点无法做无稿证明 → blocking`);
     return null;
   }
+  prepareMasterUpload(ledger, streamKey);
   const partChain = cfg.partChain === true && capabilities?.includes(PART_KINDS.upload) === true;
   if (cfg.partChain === true && !partChain) jlog("partChain 已开启但节点未广播 upload-part 能力 → 回落旧 prep→biliup 队列路径");
-  const plan = ensureUploadPlan(ledger, streamKey, winner.workerId, input, 1, { partChain });
+  const journalGeneration = freshNodeUploadJournalGeneration(ledger, streamKey);
+  const qualified = partChain && capabilities?.includes(QUALIFIED_PART_RECEIPT_CAPABILITY) === true;
+  if (qualified && !ledger.getUploadPlan(streamKey) && !journalGeneration) {
+    ledger.setState(streamKey, "needs_manual", { error: "Fresh native node upload cannot adopt existing upload history" });
+    return { state: ledger.get(streamKey)!.state };
+  }
+  let plan = ensureUploadPlan(ledger, streamKey, winner.workerId, input, 1, { partChain,
+    ...(qualified ? { qualified: { journalGeneration: journalGeneration ?? "", capabilities: capabilities! } } : {}) });
   // State stays where the blocking node path leaves it (syncing); the step row shows the queue progress.
   ledger.logStep(streamKey, "node_upload", "start", `queued on ${plan.nodeId}`);
   ledger.syncNodeState(streamKey, "node_upload", "running");
@@ -83,9 +94,13 @@ export async function tryQueueUpload(o: NodeSideUploadArgs, capabilities?: reado
     ? `节点侧上传进入队列: node=${plan.nodeId} prep=${plan.prepJobId} mode=part-chain`
     : `节点侧上传进入队列: node=${plan.nodeId} prep=${plan.prepJobId} biliup=${plan.biliupJobId}`);
   try {
-    const d = await advanceUpload(transport, plan, { persist: (p) => ledger.setUploadPlan(streamKey, JSON.stringify(p)) });
+    const checkpoint = uploadPlanCheckpoint(ledger, streamKey, plan);
+    if (plan.partProof !== undefined) checkpoint.assertCurrent();
+    const d = await advanceUpload(transport, plan, { persist: checkpoint.persist });
+    plan = checkpoint.current();
+    const recorded = recordNodeUploadDispatchCoverage(ledger, streamKey, plan, d);
     try { ledger.setUploadStatus(streamKey, JSON.stringify(uploadStatusOf(plan, d, Date.now()))); } catch { /* display only */ }
-    completeFromDispatch(ledger, streamKey, d, o.notify);
+    completeFromDispatch(ledger, streamKey, holdUnjournaledNodeDispatch(d, recorded), o.notify, plan);
   } catch (e) {
     // The plan is persisted: the poller retries with the same job ids, so a failed first step is harmless.
     jlog(`队列首次推进失败(${(e as Error)?.message ?? e}),由轮询重试`);

@@ -10,6 +10,7 @@
  * live process with a reused pid is not (same rule as child processes in `child-identity.ts`).
  */
 import { DatabaseSync } from "node:sqlite";
+import { migrateNodeDatabase } from "./node-database.js";
 import { dirname } from "node:path";
 import { mkdirSync } from "node:fs";
 import { isSameChild, probeChild, type ChildFingerprint } from "./child-identity.js";
@@ -81,6 +82,7 @@ const DDL = `CREATE TABLE IF NOT EXISTS proc_upload_slot(
   expiresAt INTEGER NOT NULL)`;
 
 export function openUploadSlotStore(dbPath: string, opts: UploadSlotOpts = {}): UploadSlotStore | null {
+  migrateNodeDatabase(dbPath);
   const log = opts.log ?? ((m: string) => console.error(m));
   let db: DatabaseSync;
   try {

@@ -12,8 +12,9 @@ import { existsSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { rootDbPath } from "./paths.js";
 import { legacyCandidates, mergeLegacyDatabases } from "./db-merge.js";
+import { migrateNodeDatabase } from "@drec/core";
 
-/** Resolve the db path: explicit arg > env DOUYIN_REC_DB > <root>/db/douyin-rec.db (root always resolves, see paths.ts). */
+/** Resolve the db path: explicit arg > env DOUYIN_REC_DB > <root>/db/drec.db (root always resolves, see paths.ts). */
 export function resolveDbPath(path?: string): string {
   return path ?? process.env.DOUYIN_REC_DB ?? rootDbPath();
 }
@@ -36,6 +37,7 @@ export function openDb(path?: string): DatabaseSync {
     const dir = dirname(p);
     if (dir && dir !== ".") mkdirSync(dir, { recursive: true });
   }
+  migrateNodeDatabase(p);
   const db = new DatabaseSync(p);
   // 节点侧 task serve 常驻持库，hub 的 _inventory/_apply-tasks 会以第二连接短时打开。
   // 不设 busy_timeout 时一旦撞上写事务就立刻 SQLITE_BUSY，导致该轮对账把节点当成缺席。

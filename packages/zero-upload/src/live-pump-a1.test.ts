@@ -6,7 +6,7 @@
 import { build } from "esbuild";
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, afterAll, onTestFinished, vi } from "vitest";
 import { mkdtempSync, chmodSync, rmSync, readFileSync, statSync, writeFileSync, existsSync, writeSync, mkdirSync, readdirSync, utimesSync, truncateSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -50,13 +50,51 @@ import {
   type ChildProcessLike,
   type SealedPart,
   type SpawnFn,
+  type LivePumpState,
 } from "./live-pump.js";
 import type { PreuploadResult } from "./upos-stream.js";
+import { LivePumpCheckpoint } from "./live-pump-checkpoint.js";
 import { initRecorderState, parseRecorderState, recorderActivity, recorderStatePath, resetRecorderStateForTest, setRecorderPhase } from "@drec/core";
 import { stream as tsStream, pat, pmt, VIDEO, AUDIO } from "./ts-fixture.js";
 import { TS_PACKET as TS_PACKET_BYTES, TsCutter } from "./ts-cutter.js";
 
 const CHUNK = 1024;
+
+function withSubmittedArchive(fetchImpl: typeof fetch): typeof fetch {
+  const archives = new Map<string, {
+    archive: Record<string, unknown>;
+    videos: Array<{ cid: number; filename: string; title: string }>;
+  }>();
+  return (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
+    const method = (init?.method ?? "GET").toUpperCase();
+    const response = await fetchImpl(input, init);
+    if (method === "POST" && ["/x/vu/web/add/v3", "/x/vu/web/edit"].includes(url.pathname) && response.ok) {
+      const result = await response.clone().json() as { code?: number; data?: { aid?: number; bvid?: string } };
+      if (result.code === 0) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown> & {
+          videos: Array<{ filename: string; title?: string }>;
+        };
+        const archive = { ...body, ...result.data };
+        const key = String(archive.bvid ?? archive.aid);
+        archives.set(key, {
+          archive,
+          videos: body.videos.map((video, index) => ({ cid: index + 1, filename: video.filename, title: video.title ?? "" })),
+        });
+      }
+    }
+    if (method === "GET" && url.pathname === "/x/vupre/web/archive/view") {
+      const bvid = url.searchParams.get("bvid");
+      const aid = url.searchParams.get("aid");
+      const submitted = [...archives.values()].find(({ archive }) =>
+        (bvid !== null || aid !== null)
+        && (bvid === null || archive.bvid === bvid)
+        && (aid === null || String(archive.aid) === aid));
+      if (submitted) return new Response(JSON.stringify({ code: 0, data: submitted }), { status: 200 });
+    }
+    return response;
+  }) as typeof fetch;
+}
 
 /** argv 是否含相邻的 [k, v](Rust 的 `windows(2)` 在 JS 无对应物)。 */
 function hasPair(args: readonly string[], k: string, v: string): boolean {
@@ -592,7 +630,7 @@ describe("seamless parts: one ffmpeg per connection (plans/043)", () => {
     const paths = names.map((n) => join(dir, n));
     paths.forEach((p) => writeFileSync(p, tsStream({ gops: 6 })));
     writeLivePumpState(livePumpStatePath(dir, "sm"), {
-      schemaVersion: 1, room: "sm", createdAt: Date.now(), title: "t", tid: 21, tag: "x", private: true,
+      schemaVersion: 1, submissionProofVersion: 1, room: "sm", createdAt: Date.now(), title: "t", tid: 21, tag: "x", private: true,
       bvid: "BILIfake1", aid: 7,
       parts: paths.map((p, i) => ({ index: i, spoolPath: p, filename: basename(p), stem: "", title: `P${i + 1}`, bytes: statSync(p).size, durationSec: 1, confirmed: false })),
       updatedAt: Date.now(),
@@ -791,12 +829,12 @@ it("a run that delivered part 1 and lost part 2 to the finalize cut-off is still
 it("a resumed run that delivered nothing itself and loses its only part is not ok (inherited confirmed rows do not count as delivered)", async () => {
     writeLivePumpState(livePumpStatePath(dir, "sm"), {
       schemaVersion: 1, room: "sm", createdAt: Date.now(), title: "t", tid: 21, tag: "x", private: true, bvid: "BILIfake1", aid: 7,
-      parts: [{ index: 0, spoolPath: join(dir, "old.live.ts"), filename: "old.live.ts", stem: "old", title: "P1", bytes: 1, durationSec: 1, confirmed: true }],
+      parts: [{ index: 0, spoolPath: join(dir, "old.live.ts"), filename: "old.live.ts", stem: "old", title: "P1", bytes: 1, durationSec: 1, confirmed: true, proof: "observed", nativeKey: "old", observedAt: Date.now() }],
       updatedAt: Date.now(),
     });
     installFakeFfmpeg(tsStream({ gops: 40 }), { chunkEvery: 752, delayMs: 3 });
     const ac = new AbortController();
-    const u = fakeUpos({ completeDelayMs: (n) => (n === 1 ? 2_500 : 0), completeIgnoresAbort: (n) => n === 1 });
+    const u = fakeUpos({ initialArchive: ["old"], completeDelayMs: (n) => (n === 1 ? 2_500 : 0), completeIgnoresAbort: (n) => n === 1 });
     const t = setInterval(() => { if (u.events.includes("complete-start 1")) { ac.abort(); clearInterval(t); } }, 5);
     let r;
     try {

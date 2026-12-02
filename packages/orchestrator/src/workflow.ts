@@ -3,9 +3,9 @@ import { freemem } from "node:os";
 import type { SyncLedger, StepName } from "./ledger.js";
 import type { PipelineCfg, PipelineDeps } from "./pipeline.js";
 import { createMasterArchive, appendMasterParts } from "./master-upload.js";
+import { blockUploadFinalization } from "./upload-finalization.js";
 import { humanBytes } from "./format.js";
 import { effectiveStageFormat, isJobAbort, isUploadRateLimited, throwIfAborted, USER_STOP, UPLOAD_FAIL_CLOSED_MS } from "@drec/core";
-import { addArchiveToSeasonIfConfigured, seasonCheckpointState } from "@drec/bilibili-api";
 import type { StageProducts } from "./session-plan.js";
 import { prepareUploadAlias } from "./session-plan.js";
 import { canDeferAppendVerification, PART_GROUP_CANONICAL } from "./verify.js";
@@ -801,6 +801,7 @@ export interface WorkflowRunResult {
   ok: boolean;
   failed: WorkflowNodeKey[];
   blocked: WorkflowNodeKey[];
+  blockedReason?: string;
 }
 
 export interface WorkflowRunOptions {
@@ -824,14 +825,12 @@ export interface WorkflowRunOptions {
  */
 export async function runWorkflowNodes(opts: WorkflowRunOptions): Promise<WorkflowRunResult> {
   const { streamKey, nodes, edges, ctx, pool, forceRetry = new Set(), autoRetry = new Set() } = opts;
+  let seasonBlocked: string | undefined;
   let seasonTail: Promise<void> = Promise.resolve();
   const queueSeasonAfterUpload = (): void => {
-    seasonTail = seasonTail
-      .then(() => associateSeasonAfterUpload(ctx, streamKey, false))
-      .catch((e) => {
-        ctx.log(`season association exception (left pending): ${String((e as Error)?.message ?? e).slice(0, 200)}`);
-      });
+    seasonTail = associateSeasonAfterUpload(ctx, streamKey, false).then((reason) => { seasonBlocked ??= reason; });
   };
+  queueSeasonAfterUpload();
   const byKey = new Map(nodes.map((n) => [n.key, n]));
   const parents = new Map<WorkflowNodeKey, WorkflowNodeKey[]>();
   for (const [from, to] of edges) {
@@ -911,10 +910,18 @@ export async function runWorkflowNodes(opts: WorkflowRunOptions): Promise<Workfl
 
   const runNode = async (node: WorkflowNode): Promise<void> => {
     try {
+      if (node.resource === "upload") {
+        await seasonTail;
+        if (seasonBlocked) { state.set(node.key, "blocked"); return; }
+      }
       ctx.ledger.syncNodeState(streamKey, node.key, "running");
       ctx.ledger.logStep(streamKey, node.key, "start");
       ctx.log(`[node] ${node.key} start`);
       const body = async (): Promise<void> => {
+        if (node.resource === "upload") {
+          await seasonTail;
+          if (seasonBlocked) throw new Error(seasonBlocked);
+        }
         validateArtifacts(node.inputs, "输入");
         await node.run(ctx);
         validateArtifacts(node.outputs, "输出");
@@ -923,8 +930,6 @@ export async function runWorkflowNodes(opts: WorkflowRunOptions): Promise<Workfl
       else if (node.resource === "upload") await pool.withUpload(body, streamKey);
       else if (node.resource === "net") await pool.withNet(body, streamKey);
       else await body();
-      // Season association starts only after withUpload has released, so its bounded HTTP budget
-      // cannot hold the global submission chain. Append nodes continue while it is in flight.
       if (node.key === "upload_plain") queueSeasonAfterUpload();
       ctx.ledger.syncNodeState(streamKey, node.key, "done", { error: null });
       const detail = ctx.stepDetail(node.key);
@@ -995,16 +1000,16 @@ export async function runWorkflowNodes(opts: WorkflowRunOptions): Promise<Workfl
 
   const failed = nodes.filter((n) => state.get(n.key) === "failed").map((n) => n.key);
   const blocked = nodes.filter((n) => state.get(n.key) === "blocked").map((n) => n.key);
-  return { ok: failed.length === 0 && blocked.length === 0, failed, blocked };
+  return { ok: failed.length === 0 && blocked.length === 0 && !seasonBlocked, failed, blocked,
+    ...(seasonBlocked ? { blockedReason: seasonBlocked } : {}) };
 }
 
 /**
- * Best-effort season association owned by the merged workflow. The BV and "pending" marker are written
- * by upload_plain before its upload slot is released; this runs after release and records the terminal
- * state. Never throws, so a season-side failure cannot fail an otherwise successful upload.
+ * Retain pending season work until native member identity is qualified. The negative result also
+ * blocks the current execution chain when persisting the hold is unconfirmed.
  */
-export async function associateSeasonAfterUpload(ctx: NodeRunContext, streamKey: string, reconcileFirst = true): Promise<void> {
-  await associateSeasonForJob(ctx.ledger, ctx.cfg, streamKey, (m) => ctx.log(m), { reconcileFirst });
+export async function associateSeasonAfterUpload(ctx: NodeRunContext, streamKey: string, reconcileFirst = true): Promise<string | undefined> {
+  return associateSeasonForJob(ctx.ledger, ctx.cfg, streamKey, (m) => ctx.log(m), { reconcileFirst, notify: ctx.deps.notify });
 }
 
 /** Shared by the merged workflow and its resume path; idempotent and never throws. */
@@ -1013,9 +1018,11 @@ export async function associateSeasonForJob(
   cfg: PipelineCfg,
   streamKey: string,
   log: (msg: string) => void,
-  opts: { reconcileFirst?: boolean } = {},
-): Promise<void> {
-  const row = ledger.get(streamKey);
+  opts: { reconcileFirst?: boolean; notify?: PipelineDeps["notify"] } = {},
+): Promise<string | undefined> {
+  let row;
+  try { row = ledger.get(streamKey); }
+  catch { return blockUploadFinalization(ledger, streamKey, log, undefined, opts.notify); }
   const bv = row?.bv;
   // Only an explicit "pending" checkpoint (or a fresh create that just persisted it) is associated.
   // Legacy rows without any seasonState were never requested, so enabling the feature must never
@@ -1023,16 +1030,7 @@ export async function associateSeasonForJob(
   const pendingNow = row?.seasonState === "pending";
   if (!cfg.uploadMeta.seasonSectionId || !bv || row?.seasonState === "done" || row?.seasonState === "failed") return;
   if (!pendingNow) return;
-  const reconcileFirst = opts.reconcileFirst ?? true;
-  const season = await addArchiveToSeasonIfConfigured({
-    cookiesPath: cfg.cookies,
-    sectionId: cfg.uploadMeta.seasonSectionId,
-    bvid: bv,
-    reconcileFirst,
-    note: log,
-  });
-  try { ledger.setSeasonState(streamKey, seasonCheckpointState(season)); }
-  catch (e) { log(`season terminal checkpoint not saved: ${String((e as Error)?.message ?? e).slice(0, 200)}`); }
+  return blockUploadFinalization(ledger, streamKey, log, undefined, opts.notify);
 }
 
 function shSingleQuote(s: string): string {

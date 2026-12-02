@@ -4,8 +4,13 @@ import { complete, type PreuploadResult } from "./upos-stream.js";
 import { defaultScanDtsGap, heldGapPath, reuploadSpoolFile } from "./live-pump-spool-recovery.js";
 import { MiB } from "./live-pump-policy.js";
 import type { SegmentRunResult } from "./live-pump-types.js";
+import { matchesLivePumpSource, type LivePumpSourceFingerprint } from "./live-pump-state.js";
+import { bindCompletedLivePumpTransfer, type LivePumpTransferProof, type LivePumpTransferAuthority } from "./live-pump-transfer-proof.js";
 type ValidatedPart = SegmentRunResult & { session?: PreuploadResult };
 export type RecordedPartOptions = {
+    qualifiedDelivery?: boolean;
+    transferAuthority?: LivePumpTransferAuthority;
+    sourceFp?: LivePumpSourceFingerprint;
     rec: SegmentRunResult;
     session: PreuploadResult | undefined;
     cookiesPath: string;
@@ -36,6 +41,7 @@ class RecordedPartFinalizer {
   private scanFailed = false;
   private stem: string | undefined;
   private usedFallback = false;
+  private transferProof: LivePumpTransferProof | undefined;
 
   constructor(private readonly o: RecordedPartOptions) {}
 
@@ -140,7 +146,10 @@ class RecordedPartFinalizer {
     const parts = Array.from({ length: rec.chunksUploaded }, (_, i) => ({ partNumber: i + 1, eTag: "etag" }));
     const done = await complete({ session, parts, fetchImpl: this.o.fetchImpl, signal: this.o.signal });
     if (this.o.isClosed?.()) return;
-    if (done.ok) this.stem = done.stem;
+    if (done.ok) {
+      this.stem = done.stem;
+      if (this.o.qualifiedDelivery) this.transferProof = bindCompletedLivePumpTransfer(this.o.spoolPath, rec.streamedBytes, done.stem, this.o.sourceFp, this.o.transferAuthority, this.o.cookiesPath);
+    }
     else rec.uploadError = "complete 失败: " + JSON.stringify(done.raw).slice(0, 200);
   }
 
@@ -152,10 +161,12 @@ class RecordedPartFinalizer {
       cookiesPath: this.o.cookiesPath, fileName: this.o.fileName, spoolPath,
       line: this.o.line, fetchImpl: this.o.fetchImpl, signal: this.o.signal,
       onChunk: this.o.onChunk, log: this.o.log, sleep: this.o.sleep,
+      ...(this.o.qualifiedDelivery ? { sourceFp: this.o.sourceFp, qualifiedDelivery: true, transferAuthority: this.o.transferAuthority } : {}),
     });
     if (this.o.isClosed?.()) return;
     if (!fb.ok) { this.addError("整文件回退也失败: " + fb.error); return; }
     this.stem = fb.stem;
+    this.transferProof = fb.transferProof;
     rec.uploadError = undefined;
     rec.chunksUploaded = fb.chunks;
     rec.streamedBytes = fb.bytes;
@@ -165,6 +176,9 @@ class RecordedPartFinalizer {
 
   async run(): Promise<ValidatedPart> {
     if (this.o.isClosed?.()) return this.result();
+    if (this.o.qualifiedDelivery && (!this.o.sourceFp || this.o.sourceFp.size !== this.o.rec.spooledBytes
+      || !matchesLivePumpSource(this.o.spoolPath, this.o.sourceFp)))
+      return this.result({ uploadError: "sealed source identity changed; source retained", localValidationFailed: true });
     if (this.emptyStall()) return this.result({ spoolDurationSec: 0, usedFileFallback: false });
     await this.probe();
     if (this.o.isClosed?.()) return this.result();
@@ -180,6 +194,7 @@ class RecordedPartFinalizer {
       try { rmSync(this.o.spoolPath, { force: true }); } catch { /* Caller owns confirmed cleanup. */ }
     }
     return this.result({ spoolDurationSec: this.durationSec,
+      ...(this.transferProof ? { transferProof: this.transferProof } : {}),
       stemOfCompleted: this.stem, usedFileFallback: this.usedFallback });
   }
 }

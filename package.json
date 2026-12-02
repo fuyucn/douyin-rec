@@ -1,6 +1,6 @@
 {
   "name": "douyin-rec",
-  "version": "0.0.439",
+  "version": "0.0.447",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@10.33.2",
@@ -20,8 +20,8 @@
     "serve:local": "DOUYIN_REC_ROOT=./data-local node dist/douyin-rec.mjs task serve --port 7861",
     "mesio:install": "sh scripts/install-mesio.sh",
     "biliup:install": "sh scripts/install-biliup.sh",
-    "test": "vitest run",
-    "test:e2e": "vitest run test/e2e",
+    "test": "NODE_OPTIONS=\"$NODE_OPTIONS --max-old-space-size=1024\" vitest run",
+    "test:e2e": "NODE_OPTIONS=\"$NODE_OPTIONS --max-old-space-size=1024\" vitest run test/e2e",
     "typecheck": "tsc --noEmit",
     "check:css": "node scripts/check-css-classes.mjs"
   },

@@ -82,7 +82,7 @@ arch_asset() {
 }
 
 build_one() {
-  local arch="$1" ra stage arch_tmp mesio_url archive digest
+  local arch="$1" ra stage arch_tmp mesio_url archive digest host_os host_arch
   ra="$(arch_asset "$arch")"
   stage="$(mktemp -d)"
   arch_tmp="$(mktemp -d)"
@@ -116,17 +116,22 @@ EOF
   mesio_url="https://github.com/hua0512/rust-srec/releases/download/${MESIO_VERSION}/mesio-${ra}-unknown-linux-musl"
   echo "==> 下载 mesio ($arch, musl 静态): $mesio_url"
   download "$mesio_url" "$arch_tmp/mesio"
-  # 打包前**真的执行一次**:包里塞一个跑不起来的二进制是最难查的故障(装完不报错、用起来才炸)。
-  if ! "$arch_tmp/mesio" --version >/dev/null 2>&1; then
-    # 本机架构与目标架构不同时无法在此执行(交叉打包),此时跳过自检 —— 目标机上由
-    # install-worker.sh 的 check_mesio_runs 兜底。能执行就必须能跑通。
-    case "$(uname -m)" in
-      x86_64|amd64) [ "$arch" = "x86_64" ] && { echo "✗ 打包的 mesio 无法运行(架构匹配却跑不起来)" >&2; exit 1; } ;;
-      arm64|aarch64) [ "$arch" = "arm64" ] && { echo "✗ 打包的 mesio 无法运行(架构匹配却跑不起来)" >&2; exit 1; } ;;
-    esac
-    echo "  (交叉打包,跳过本机自检;目标机安装时会再校验)"
-  fi
   install -m 0755 "$arch_tmp/mesio" "$stage/packages/base/bin/mesio"
+  host_os="$(uname -s)"
+  case "$(uname -m)" in
+    x86_64|amd64) host_arch="amd64" ;;
+    arm64|aarch64) host_arch="arm64" ;;
+    *) host_arch="unknown" ;;
+  esac
+  if [ "$host_os" = "Linux" ] && [ "$host_arch" = "$arch" ]; then
+    if ! "$stage/packages/base/bin/mesio" --version >/dev/null 2>&1; then
+      echo "mesio self-check failed for Linux/$arch" >&2
+      exit 1
+    fi
+    echo "mesio self-check passed for Linux/$arch"
+  else
+    echo "Cross-target build ($host_os/$host_arch -> Linux/$arch): skipping host execution; verify mesio on target Linux"
+  fi
 
   mkdir -p "$OUT_DIR"
   archive="$OUT_DIR/douyin-rec-worker-linux-${arch}.tar.gz"

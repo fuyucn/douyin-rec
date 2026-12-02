@@ -1,5 +1,9 @@
 import { DatabaseSync } from "node:sqlite";
+import { migrateNodeDatabase } from "@drec/core";
 import type { HubJobState, HubNodeStateName, HubStepName } from "@drec/core";
+import { hasPinnedPartProof, qualifyNodeUpload, sameUploadEvidence } from "./node-upload-proof.js";
+import type { UploadPlan } from "./node-upload-queue.js";
+import { PART_GROUP_CANONICAL } from "./verify.js";
 
 /**
  * 写端等锁预算(issue #428):台账有多个写端(serve 长连接、直播直传收尾的 record 子进程每次
@@ -112,6 +116,13 @@ export interface JobRow {
   updatedAt: number;
 }
 
+export interface FinalizationSnapshot {
+  streamKey: string;
+  image: string;
+}
+
+export type FinalizationHold = "held" | "already-held" | "changed" | "missing" | "unconfirmed";
+
 /** 一个节点候选的选优指标(落库供复盘"为什么这台赢")。 */
 export interface CandidateRow {
   streamKey: string;
@@ -153,6 +164,7 @@ export interface NodeStateRow {
 export class SyncLedger {
   private db: DatabaseSync;
   constructor(dbPath: string) {
+    migrateNodeDatabase(dbPath);
     this.db = new DatabaseSync(dbPath);
     try {
       this.initSchema();
@@ -409,9 +421,12 @@ export class SyncLedger {
   /** Compare-and-set evidence, optionally committing submission checkpoints in the same transaction. */
   saveUploadJournal(streamKey: string, previous: string | null, next: string, success?: {
     bv: string; group: string; indices: number[]; seasonPending?: boolean;
-  }): void {
+  }, expectedUploadPlan?: string): void {
     this.db.exec("BEGIN IMMEDIATE");
     try {
+      if (expectedUploadPlan !== undefined && this.getUploadPlan(streamKey) !== expectedUploadPlan) {
+        throw new Error("node upload plan changed concurrently");
+      }
       const changed = this.db.prepare(
         "UPDATE sync_jobs SET uploadJournal=?, updatedAt=? WHERE streamKey=? AND uploadJournal IS ?",
       ).run(next, this.now(), streamKey, previous);
@@ -431,6 +446,63 @@ export class SyncLedger {
     }
   }
 
+  private finalizationImage(streamKey: string): string {
+    return JSON.stringify({
+      job: this.get(streamKey) ?? null,
+      parts: this.db.prepare("SELECT * FROM sync_parts WHERE streamKey=? ORDER BY groupName, partIndex").all(streamKey),
+      nodes: this.db.prepare("SELECT * FROM sync_node_states WHERE streamKey=? ORDER BY node").all(streamKey),
+      steps: this.db.prepare("SELECT * FROM sync_job_steps WHERE streamKey=? ORDER BY rowid").all(streamKey),
+      events: this.db.prepare("SELECT * FROM sync_job_events WHERE streamKey=? ORDER BY rowid").all(streamKey),
+    });
+  }
+
+  captureFinalizationSnapshot(streamKey: string): FinalizationSnapshot {
+    this.db.exec("BEGIN");
+    try {
+      const image = this.finalizationImage(streamKey);
+      this.db.exec("COMMIT");
+      return { streamKey, image };
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  holdUnqualifiedFinalization(snapshot: FinalizationSnapshot, reason: string): FinalizationHold {
+    let postImage: string | undefined;
+    let began = false;
+    try {
+      const at = this.now();
+      this.db.exec("BEGIN IMMEDIATE");
+      began = true;
+      const current = this.get(snapshot.streamKey);
+      let result: FinalizationHold = "missing";
+      if (current) {
+        if (this.finalizationImage(snapshot.streamKey) !== snapshot.image) result = "changed";
+        else if (current.state === "needs_manual" && current.error === reason
+          && current.failureClass == null && current.nextAttemptAt == null && current.retryDeferredAt == null) result = "already-held";
+        else {
+          this.db.prepare("UPDATE sync_jobs SET state='needs_manual', error=?, ackedAt=NULL, ackNote=NULL, "
+            + "failureClass=NULL, nextAttemptAt=NULL, retryDeferredAt=NULL, updatedAt=? WHERE streamKey=?")
+            .run(reason, at, snapshot.streamKey);
+          this.logEvent(snapshot.streamKey, "needs_manual", at);
+          postImage = this.finalizationImage(snapshot.streamKey);
+          result = "held";
+        }
+      }
+      this.db.exec("COMMIT");
+      return result;
+    } catch {
+      if (began) { try { this.db.exec("ROLLBACK"); } catch {} }
+      if (postImage) {
+        try {
+          if (this.captureFinalizationSnapshot(snapshot.streamKey).image === postImage) return "held";
+        } catch {}
+      }
+      return "unconfirmed";
+    }
+  }
+
   /** 到期该被唤醒的 job(按 nextAttemptAt 升序;喂给调度 tick)。 */
   dueForRetry(now = this.now(), limit = 20): JobRow[] {
     // 只取「可自动重试」且「还没收口」的行:人工分类 / done / needs_manual 即使残留时间戳也不许进队列,
@@ -446,6 +518,45 @@ export class SyncLedger {
 
   markDone(streamKey: string, bv: string): boolean {
     return this.transition(streamKey, "done", "bv=?, error=NULL", [bv]);
+  }
+
+  /** The plan, factual receipts and all existing completion bookkeeping have one SQLite commit. */
+  completeNodeUpload(streamKey: string, expectedPlan: string, expectedJournal: string): boolean {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const row = this.get(streamKey);
+      const proof = qualifyNodeUpload(expectedPlan, expectedJournal);
+      if (!row || row.uploadPlan !== expectedPlan || row.uploadJournal !== expectedJournal || !proof
+        || (row.bv && row.bv !== proof.archive.id)) throw new Error("Node completion authority changed or is unqualified");
+      const recordedParts = this.doneParts(streamKey, PART_GROUP_CANONICAL.plain);
+      const otherParts = this.db.prepare("SELECT 1 FROM sync_parts WHERE streamKey=? AND groupName<>? LIMIT 1")
+        .get(streamKey, PART_GROUP_CANONICAL.plain);
+      if (otherParts || [...recordedParts].some(index => !proof.indices.includes(index))) throw new Error("Conflicting node completion part history");
+      if (row.state === "done") {
+        if (row.bv !== proof.archive.id || recordedParts.size !== proof.indices.length
+          || this.getNodeState(streamKey, "node_upload")?.state !== "done" || !this.isStepDone(streamKey, "node_upload")) {
+          throw new Error("Incomplete prior node completion bookkeeping");
+        }
+      } else {
+        if (!["pending", "syncing", "merging", "uploading"].includes(row.state)) throw new Error("Node order is not eligible for automatic completion");
+        for (const index of proof.indices) this.markPartDone(streamKey, PART_GROUP_CANONICAL.plain, index);
+        this.syncNodeState(streamKey, "node_upload", "done");
+        this.logStep(streamKey, "node_upload", "done", "Qualified native members observed; sources retained");
+        if (!this.markDone(streamKey, proof.archive.id)) throw new Error("Node completion state changed");
+      }
+      this.db.exec("COMMIT");
+      return true;
+    } catch {
+      try { this.db.exec("ROLLBACK"); } catch {}
+      const row = this.get(streamKey);
+      const proof = qualifyNodeUpload(expectedPlan, expectedJournal);
+      return !!proof && row?.state === "done" && row.bv === proof.archive.id
+        && row.uploadPlan === expectedPlan && row.uploadJournal === expectedJournal
+        && !this.db.prepare("SELECT 1 FROM sync_parts WHERE streamKey=? AND groupName<>? LIMIT 1").get(streamKey, PART_GROUP_CANONICAL.plain)
+        && this.doneParts(streamKey, PART_GROUP_CANONICAL.plain).size === proof.indices.length
+        && proof.indices.every(index => this.doneParts(streamKey, PART_GROUP_CANONICAL.plain).has(index))
+        && this.getNodeState(streamKey, "node_upload")?.state === "done" && this.isStepDone(streamKey, "node_upload");
+    }
   }
   /** checkpoint:P1 上传成功即落 bv 列(不改 state、不写事件)。续跑靠它判断"已建稿"。 */
   setBv(streamKey: string, bv: string): void {
@@ -498,6 +609,48 @@ export class SyncLedger {
   setUploadPlan(streamKey: string, json: string): void {
     this.db.prepare("UPDATE sync_jobs SET uploadPlan=? WHERE streamKey=?").run(json, streamKey);
   }
+  compareAndSetUploadPlan(streamKey: string, previous: string, next: string): void {
+    let expectedJournal: string | null = null;
+    let wrote = false;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const row = this.get(streamKey);
+      // An identical no-op refresh is allowed after the order was stopped, so read-only observation can keep
+      // the journal current. Any actual plan change still requires a non-terminal, non-stopped order.
+      if (!row || row.uploadPlan !== previous || row.state === "done"
+        || (row.state === "needs_manual" && next !== previous)) throw new Error("Node upload plan changed concurrently");
+      const before = JSON.parse(previous) as UploadPlan;
+      const after = JSON.parse(next) as UploadPlan;
+      expectedJournal = row.uploadJournal ?? null;
+      if (before.partProof !== undefined || after.partProof !== undefined) {
+        const journal = JSON.parse(row.uploadJournal ?? "null");
+        const identity = (plan: UploadPlan): unknown => {
+          const { uploadJobIds: _ids, enrollment: _enrollment, ...fixed } = plan;
+          return fixed;
+        };
+        if (!hasPinnedPartProof(before) || !hasPinnedPartProof(after) || after.orderKey !== streamKey
+          || !sameUploadEvidence(identity(before), identity(after)) || journal?.version !== 1 || journal.legacy !== false
+          || journal.generation !== after.partProof!.journalGeneration || journal.failure !== undefined
+          || !Array.isArray(journal.entries) || journal.entries.length !== 0
+          || (before.uploadJobIds?.length && !sameUploadEvidence(before.uploadJobIds, after.uploadJobIds))
+          || (before.enrollment && (!after.enrollment || !sameUploadEvidence(before.enrollment.jobs, after.enrollment.jobs)
+            || (before.enrollment.attempted && !after.enrollment.attempted)
+            || before.enrollment.subjects.some(subject => !after.enrollment!.subjects.some(other => sameUploadEvidence(subject, other)))))) {
+          throw new Error("Pinned node enrollment authority changed");
+        }
+      }
+      const changed = this.db.prepare("UPDATE sync_jobs SET uploadPlan=? WHERE streamKey=? AND uploadPlan IS ?").run(next, streamKey, previous);
+      if (Number(changed.changes) !== 1) throw new Error("Node upload plan CAS failed");
+      wrote = true;
+      this.db.exec("COMMIT");
+    } catch (error) {
+      try { this.db.exec("ROLLBACK"); } catch {}
+      const row = this.get(streamKey);
+      if (wrote && row?.uploadPlan === next && (row.uploadJournal ?? null) === expectedJournal
+        && row.state !== "done" && (row.state !== "needs_manual" || next === previous)) return;
+      throw error;
+    }
+  }
   /** Store the latest queue observation; does not bump updatedAt (the poller's touch owns liveness). */
   setUploadStatus(streamKey: string, json: string): void {
     this.db.prepare("UPDATE sync_jobs SET uploadStatus=? WHERE streamKey=?").run(json, streamKey);
@@ -511,9 +664,18 @@ export class SyncLedger {
     return this.db.prepare("SELECT streamKey, state, uploadPlan FROM sync_jobs WHERE uploadPlan IS NOT NULL AND state NOT IN('done','needs_manual')")
       .all() as unknown as Array<{ streamKey: string; state: JobState; uploadPlan: string }>;
   }
-  /** Refresh `updatedAt` without changing state: proof of life for a queue-managed order (keeps sweepStale off it). */
+  /**
+   * Stopped orders whose node queue is already enrolled. Their plan cannot enqueue anything new, so the
+   * poller may still read receipts (observe-only) to keep the journal current; the ledger state never moves.
+   */
+  listManualUploadPlans(): Array<{ streamKey: string; state: JobState; uploadPlan: string }> {
+    return this.db.prepare("SELECT streamKey, state, uploadPlan FROM sync_jobs WHERE uploadPlan IS NOT NULL AND state='needs_manual'")
+      .all() as unknown as Array<{ streamKey: string; state: JobState; uploadPlan: string }>;
+  }
+  /** Refresh `updatedAt` without changing state: proof of life for a running queue-managed order.
+   *  The predicate is in the UPDATE itself, so a concurrent stop cannot be touched after it lands. */
   touch(streamKey: string): void {
-    this.db.prepare("UPDATE sync_jobs SET updatedAt=? WHERE streamKey=?").run(this.now(), streamKey);
+    this.db.prepare("UPDATE sync_jobs SET updatedAt=? WHERE streamKey=? AND state NOT IN('done','needs_manual')").run(this.now(), streamKey);
   }
   /**
    * 仍有未终结项的场(对账轮询用)。判据 = JSON 里的 `"open":true`(finalize-format 写入,`JSON.stringify` 无空格);

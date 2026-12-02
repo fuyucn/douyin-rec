@@ -36,21 +36,31 @@ export interface FindArchiveResult {
   raw: Record<string, unknown>;
 }
 
-function archiveFromViewData(data: unknown): StudioArchive | null {
+function archiveFromViewData(data: unknown, strict = false): StudioArchive | null {
   const root = data as {
     archive?: Record<string, unknown>;
     videos?: Array<Record<string, unknown>>;
   } | null;
   const a = root?.archive;
-  if (!a) return null;
+  if (!a || !Array.isArray(root?.videos)) return null;
   const aid = Number(a.aid);
   const title = String(a.title ?? "").trim();
   const tid = Number(a.tid);
   if (!(aid > 0) || !title || !(tid > 0)) return null;
+  if (strict && (!Number.isSafeInteger(aid) || !Number.isSafeInteger(tid)
+    || typeof a.title !== "string" || typeof a.bvid !== "string" || !a.bvid || a.bvid !== a.bvid.trim()
+    || ![0, 1, "0", "1"].includes(a.is_only_self as string | number)
+    || typeof a.desc !== "string" || typeof a.tag !== "string")) return null;
   const videos: StudioVideo[] = [];
-  for (const v of root.videos ?? []) {
-    const filename = String(v.filename ?? "").trim();
-    if (!filename) continue;
+  const nativeKeys = new Set<string>();
+  for (const v of root.videos) {
+    if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+    if (strict && ((v.title !== undefined && typeof v.title !== "string")
+      || (v.desc !== undefined && typeof v.desc !== "string"))) return null;
+    const filename = v.filename;
+    if (typeof filename !== "string" || !filename || filename !== filename.trim()
+      || nativeKeys.has(filename)) return null;
+    nativeKeys.add(filename);
     const cid = Number(v.cid);
     videos.push({
       ...(cid > 0 ? { cid } : {}),
@@ -59,7 +69,7 @@ function archiveFromViewData(data: unknown): StudioArchive | null {
       ...(typeof v.desc === "string" && v.desc ? { desc: v.desc } : {}),
     });
   }
-  const tag = String(a.tag ?? "").trim();
+  const tag = strict ? a.tag as string : String(a.tag ?? "").trim();
   const desc = typeof a.desc === "string" ? a.desc : undefined;
   return {
     aid,
@@ -67,7 +77,7 @@ function archiveFromViewData(data: unknown): StudioArchive | null {
     title,
     tid,
     tag,
-    ...(desc ? { desc } : {}),
+    ...(strict ? { desc: a.desc as string } : desc ? { desc } : {}),
     private: Number(a.is_only_self ?? 0) !== 0,
     videos,
   };
@@ -81,6 +91,7 @@ export async function lookupArchive(o: {
   aid?: number;
   fetchImpl?: typeof fetch;
   signal?: AbortSignal;
+  strict?: boolean;
 }): Promise<LookupArchiveResult> {
   o.signal?.throwIfAborted();
   const doFetch = o.fetchImpl ?? fetch;
@@ -96,22 +107,26 @@ export async function lookupArchive(o: {
   for (const url of endpoints) {
     o.signal?.throwIfAborted();
     let res: Response;
+    let raw: Record<string, unknown>;
     try {
+      const signal = controlSignal(o.signal);
       res = await doFetch(url, {
         headers: { "User-Agent": UA, Cookie: cookie, Referer: "https://member.bilibili.com/" },
-        signal: controlSignal(o.signal),
+        signal,
       });
+      raw = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      signal.throwIfAborted();
     } catch {
       o.signal?.throwIfAborted();
       transportFailures++;
       continue;
     }
-    const raw = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     o.signal?.throwIfAborted();
     lastRaw = raw;
     if (res.ok && raw.code === 0) {
-      const archive = archiveFromViewData(raw.data);
+      const archive = archiveFromViewData(raw.data, o.strict);
       if (archive) return { ok: true, archive, raw };
+      if (o.strict) return { ok: false, raw: { ...raw, nativeProofInvalid: true } };
     }
   }
   if (transportFailures === endpoints.length) {
@@ -161,7 +176,9 @@ export async function findArchiveByTitle(o: {
   cookiesPath: string;
   title: string;
   fetchImpl?: typeof fetch;
+  signal?: AbortSignal;
 }): Promise<FindArchiveResult> {
+  o.signal?.throwIfAborted();
   const doFetch = o.fetchImpl ?? fetch;
   const cookie = cookieHeaderOrThrow(o.cookiesPath);
   const wanted = o.title.trim();
@@ -170,16 +187,22 @@ export async function findArchiveByTitle(o: {
   let lastRaw: Record<string, unknown> = {};
   let successfulLookups = 0;
   for (const status of ["is_only_self", "all"]) {
+    o.signal?.throwIfAborted();
     let res: Response;
+    let raw: Record<string, unknown>;
+    const signal = controlSignal(o.signal);
     try {
       res = await doFetch(`https://member.bilibili.com/x/web/archives?status=${status}&pn=1`, {
         headers: { "User-Agent": UA, Cookie: cookie, Referer: "https://member.bilibili.com/" },
-        signal: controlSignal(),
+        signal,
       });
+      raw = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      signal.throwIfAborted();
     } catch {
+      o.signal?.throwIfAborted();
       continue;
     }
-    const raw = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    o.signal?.throwIfAborted();
     lastRaw = raw;
     if (!res.ok || raw.code !== 0) continue;
     successfulLookups++;
@@ -203,6 +226,8 @@ export async function findArchiveByTitle(o: {
     cookiesPath: o.cookiesPath,
     aid: matches[0]!.aid,
     ...(o.fetchImpl ? { fetchImpl: o.fetchImpl } : {}),
+    signal: o.signal,
   });
+  o.signal?.throwIfAborted();
   return { ok: found.ok, ...(found.archive ? { archive: found.archive } : {}), matches: 1, searched: true, raw: found.raw };
 }

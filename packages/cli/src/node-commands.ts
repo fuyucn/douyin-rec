@@ -17,7 +17,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { CONTROL_DB_NAME } from "@drec/app";
 import {
-  EXITED_STATE_IGNORE_AFTER_MS, freeGBOf, linuxProcProbe, listProcessors, platformForRoom, readRecorderStates, redactLogLines,
+  EXITED_STATE_IGNORE_AFTER_MS, freeGBOf, linuxProcProbe, platformForRoom, readRecorderStates, redactLogLines,
   roomActivities, type ProcActiveDTO, type ProcProbe, type RecorderStateFile,
 } from "@drec/core";
 import { applyNodeDataRoot } from "./node-pipeline-commands.js";
@@ -48,7 +48,7 @@ const guarded = (run: NodeCommand): NodeCommand => async (dataRoot, args) => {
  */
 async function withTaskStore<T>(dataRoot: string, fn: (store: import("@drec/app").TaskStore) => T | Promise<T>): Promise<T> {
   const { TaskStore } = await import("@drec/app");
-  // 与控制库同一文件(issue #750):节点侧 tasks/settings/sync_*/room_sessions 都在 drec-control.db。
+  // All node-local tasks, settings, sync records and room sessions share drec.db.
   const store = new TaskStore(join(dataRoot, "db", CONTROL_DB_NAME));
   try {
     return await fn(store);
@@ -489,7 +489,7 @@ export const NODE_COMMANDS: Readonly<Record<string, NodeCommand>> = Object.freez
   "notify-outbox": async (dataRoot, args) => {
     const o = readOptions(args);
     const { NotifyOutbox } = await import("@drec/app");
-    const box = new NotifyOutbox(join(dataRoot, "db", "notify-outbox.db"));
+    const box = new NotifyOutbox(join(dataRoot, "db", CONTROL_DB_NAME));
     try {
       const ids = (o.ack ?? "").split(",").map((x) => Number(x.trim())).filter((n) => Number.isFinite(n) && n > 0);
       if (ids.length > 0) box.ack(ids);
@@ -511,7 +511,8 @@ export const NODE_COMMANDS: Readonly<Record<string, NodeCommand>> = Object.freez
     await applyNodeDataRoot(dataRoot);
     const { decodeEnqueue } = await import("@drec/core");
     const { handleEnqueue } = await import("@drec/app");
-    const capabilities = listProcessors().map((p) => p.kind);
+    const { advertisedCapabilities } = await import("@drec/core");
+    const capabilities = advertisedCapabilities();
     return json(handleEnqueue(dataRoot, decodeEnqueue(b64), { capabilities }));
   }),
 

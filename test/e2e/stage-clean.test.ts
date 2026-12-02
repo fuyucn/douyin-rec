@@ -1,10 +1,12 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Scenario } from "./harness/scenario.js";
 import { pastStartMs } from "./harness/fake-recordings.js";
-import { expectHealthyDone } from "./harness/invariants.js";
+import { expectSubmittedHeld } from "./harness/invariants.js";
 import type { Transport } from "@drec/orchestrator";
+import { cleanupSourcesShared, defaultRmStage } from "../../packages/orchestrator/src/pipeline.js";
+import { hasUploadFinalizationHistory, UPLOAD_FINALIZATION_HOLD } from "../../packages/orchestrator/src/upload-finalization.js";
 
 // #60:常见配置 = 只开「完成后删源 + 完成后清 stage」,不开「合并后删 stage 源段」。
 const COMMON = { sourceAfterDone: true, stageAfterDone: true, stageSourceAfterMerge: false } as const;
@@ -22,27 +24,29 @@ const record = (sc: Scenario): void => {
 const stageVideos = (sc: Scenario): string[] => sc.stageResidue().filter((f) => VIDEO.test(f) || /(^|\/)\.(work|upload)\//.test(f));
 
 describe("e2e: 完成后清 stage 一并清视频类内容(#60)", () => {
-  it("合并:整稿核验通过 → stage 内拉回的源段副本与成品全清,节点源只剩 xml/session", async () => {
+  it("merged submission retains pulled sources and products without native member qualification", async () => {
     s = await Scenario.create({ cfg: { cleanup: { ...COMMON } } });
     record(s);
     await s.reconcile();
-    expectHealthyDone(s, s.onlyKey(), { parts: 3 });
-    expect(stageVideos(s)).toEqual([]);
+    expectSubmittedHeld(s, s.onlyKey(), { parts: 3 });
+    expect(stageVideos(s).filter((file) => file.endsWith(".ts"))).toHaveLength(6);
+    expect(stageVideos(s).some((file) => file.endsWith(".mp4"))).toBe(true);
   });
 
-  it("分段:整稿核验通过 → stage 内源段副本 + .work 中间产物全清", async () => {
+  it("segmented submission retains source copies and intermediate products on finalization hold", async () => {
     s = await Scenario.create({ cfg: { steps: { mergeSegments: false }, cleanup: { ...COMMON } } });
     record(s);
     await s.reconcile();
-    expectHealthyDone(s, s.onlyKey(), { parts: 18 });
-    expect(stageVideos(s)).toEqual([]);
+    expectSubmittedHeld(s, s.onlyKey(), { parts: 18 });
+    expect(stageVideos(s).filter((file) => file.endsWith(".ts"))).toHaveLength(6);
+    expect(stageVideos(s).some((file) => file.endsWith(".mp4"))).toBe(true);
   });
 
   it("未开 stageAfterDone → stage 视频一概不动(回归)", async () => {
     s = await Scenario.create({ cfg: { cleanup: { sourceAfterDone: true, stageAfterDone: false, stageSourceAfterMerge: false } } });
     record(s);
     await s.reconcile();
-    expect(s.jobState(s.onlyKey())).toBe("done");
+    expectSubmittedHeld(s, s.onlyKey(), { parts: 3 });
     expect(stageVideos(s).filter((f) => f.endsWith(".ts"))).toHaveLength(6);
     expect(stageVideos(s).some((f) => f.endsWith(".mp4"))).toBe(true);
   });
@@ -55,47 +59,64 @@ describe("e2e: 完成后清 stage 一并清视频类内容(#60)", () => {
     expect(stageVideos(s).filter((f) => f.endsWith(".ts"))).toHaveLength(6);
     expect(stageVideos(s).some((f) => f.endsWith(".mp4"))).toBe(true);
     expect(s.ledger.get(s.onlyKey())?.uploadJournal ?? null).toBeNull();
+    expect(hasUploadFinalizationHistory(s.ledger, s.onlyKey())).toBe(false);
+    expect(s.fake.calls).toEqual([]);
+    expect(s.notifications.filter((event) => event.kind === "stageReady")).toHaveLength(1);
   });
 
-  // ── issue #327:上传是否成功仍只看 biliup 返回码,但删最后一份源之前先延后回读分 P 数;
-  //    窗口耗尽仍少 / 读不到 → 保留全部源(stage 产物 + 节点源)并转人工 ──
-  it("回读取不到分P数 → 保留:stage 产物与节点源都不删,转 needs_manual", async () => {
+  it("unavailable count remains diagnostic and retains submitted stage and node sources", async () => {
     s = await Scenario.create({ cfg: { cleanup: { ...COMMON } } });
     s.fake.countAvailable = false;
     record(s);
     await s.reconcile();
-    expect(s.jobState(s.onlyKey())).toBe("needs_manual");
+    expectSubmittedHeld(s, s.onlyKey(), { parts: 3 });
+    expect(await s.fake.countVideoParts(s.fake.onlyArchive.bv)).toBeNull();
     expect(stageVideos(s).filter((f) => f.endsWith(".ts"))).toHaveLength(6);
     expect(stageVideos(s).some((f) => f.endsWith(".mp4"))).toBe(true);
     expect(s.recordingFiles().filter((f) => f.endsWith(".ts"))).toHaveLength(6);
   });
 
-  it("B站回读分P数少于提交数(窗口耗尽仍少)→ 保留 stage 与节点源 + needs_manual(中文原因含期望/回读)", async () => {
-    s = await Scenario.create({ cfg: { cleanup: { ...COMMON } }, deps: { countParts: async () => 1 } });
+  it("a short diagnostic count cannot authorize cleanup or replace the native qualification reason", async () => {
+    const countParts = vi.fn(async () => 1);
+    s = await Scenario.create({ cfg: { cleanup: { ...COMMON } }, deps: { countParts } });
     record(s);
     await s.reconcile();
-    expect(s.jobState(s.onlyKey())).toBe("needs_manual");
-    expect(s.ledger.get(s.onlyKey())?.error).toMatch(/期望 3.*回读 1/);
+    expectSubmittedHeld(s, s.onlyKey(), { parts: 3 });
+    expect(countParts).not.toHaveBeenCalled();
+    expect(await countParts()).toBe(1);
+    await s.reconcile();
+    expect(countParts).toHaveBeenCalledTimes(1);
+    expect(s.ledger.get(s.onlyKey())?.error).toBe(UPLOAD_FINALIZATION_HOLD);
     expect(stageVideos(s).some((f) => f.endsWith(".mp4"))).toBe(true);
     expect(s.recordingFiles().filter((f) => f.endsWith(".ts"))).toHaveLength(6);
   });
 
-  it("回读首读偏少、稍后读到期望(列表延迟)→ 照常清并 done", async () => {
-    s = await Scenario.create({ cfg: { cleanup: { ...COMMON } } });
+  it("lagging then matching diagnostic counts never authorize deletion", async () => {
+    const countParts = vi.fn(async (bv: string) => s.fake.countVideoParts(bv));
+    s = await Scenario.create({ cfg: { cleanup: { ...COMMON } }, deps: { countParts } });
     s.fake.countLagReads = 2;
     record(s);
     await s.reconcile();
-    expectHealthyDone(s, s.onlyKey(), { parts: 3 });
-    expect(stageVideos(s)).toEqual([]);
-    expect(s.recordingFiles().filter((f) => f.endsWith(".ts"))).toHaveLength(0);
+    expectSubmittedHeld(s, s.onlyKey(), { parts: 3 });
+    expect(countParts).not.toHaveBeenCalled();
+    const before = s.stageResidue();
+    const bv = s.fake.onlyArchive.bv;
+    expect(await countParts(bv)).toBe(2);
+    expect(await countParts(bv)).toBe(2);
+    expect(await countParts(bv)).toBe(3);
+    await s.reconcile();
+    expect(countParts).toHaveBeenCalledTimes(3);
+    expectSubmittedHeld(s, s.onlyKey(), { parts: 3 });
+    expect(s.stageResidue()).toEqual(before);
+    expect(s.recordingFiles().filter((file) => file.endsWith(".ts"))).toHaveLength(6);
   });
 
-  it("未注入分P查询 → 同样照常清", async () => {
+  it("an absent count callback cannot authorize stage cleanup", async () => {
     s = await Scenario.create({ cfg: { cleanup: { ...COMMON } }, deps: { countParts: undefined } });
     record(s);
     await s.reconcile();
-    expect(s.jobState(s.onlyKey())).toBe("done");
-    expect(stageVideos(s)).toEqual([]);
+    expectSubmittedHeld(s, s.onlyKey(), { parts: 3 });
+    expect(stageVideos(s).filter((file) => file.endsWith(".ts"))).toHaveLength(6);
   });
 
   // ── 收尾补跑 ──
@@ -106,30 +127,40 @@ describe("e2e: 完成后清 stage 一并清视频类内容(#60)", () => {
     s.fake.countAvailable = false;
     record(s);
     await s.reconcile();
+    const key = s.onlyKey();
+    expectSubmittedHeld(s, key, { parts: 3 });
     const before = s.stageResidue();
+    const row = s.ledger.get(key);
+    const events = s.ledger.getEvents(key);
     const calls = s.fake.calls.length;
     await s.reconcile();
     expect(s.stageResidue()).toEqual(before);
+    expect(s.ledger.get(key)).toEqual(row);
+    expect(s.ledger.getEvents(key)).toEqual(events);
     expect(s.fake.calls, "补跑不得重复上传").toHaveLength(calls);
     expect(s.jobState(s.onlyKey())).toBe("needs_manual");
     expect(s.recordingFiles().filter((f) => f.endsWith(".ts"))).toHaveLength(6);
   });
 
-  it("清理后 .xml/.session.json/job.log 保留(不删最后一份弹幕)", async () => {
-    s = await Scenario.create({ cfg: { cleanup: { ...COMMON } }, cleanupBackfillThrottleMs: 0 });
+  it("history-free stage cleanup retains products, session metadata, job log and the last node XML", async () => {
+    s = await Scenario.create({ cfg: { uploadMode: "stage", cleanup: { ...COMMON, stageSourceAfterMerge: true } }, cleanupBackfillThrottleMs: 0 });
     record(s);
     await s.reconcile();
-    expect(stageVideos(s)).toEqual([]);
-    expect(s.jobState(s.onlyKey())).toBe("done");
+    expect(stageVideos(s).filter((file) => file.endsWith(".ts"))).toEqual([]);
+    expect(stageVideos(s).filter((file) => file.endsWith(".mp4"))).toHaveLength(3);
+    expect(s.jobState(s.onlyKey())).toBe("needs_manual");
+    expect(hasUploadFinalizationHistory(s.ledger, s.onlyKey())).toBe(false);
+    expect(s.fake.calls).toEqual([]);
+    expect(s.recordingFiles().filter((file) => file.endsWith(".ts"))).toEqual([]);
+    expect(s.recordingFiles().filter((file) => file.endsWith(".session.json"))).toHaveLength(2);
     expect(existsSync(join(s.stageSubOf(s.onlyKey()), "job.log"))).toBe(true);
-    // xmlKeepRule:stage 清空时保留节点源 xml,绝不两处同时删光。
     expect(s.recordingFiles().some((f) => f.endsWith(".xml"))).toBe(true);
+    expect(s.notifications.filter((event) => event.kind === "stageReady")).toHaveLength(1);
   });
 
-  // ── 续跑 / 分段主路径 / 分段续跑:未注入分 P 查询(核验关闭)照常清 stage 源段 ──
   const tsCount = (sc: Scenario): number => stageVideos(sc).filter((f) => f.endsWith(".ts")).length;
   const NO_READBACK = [
-    { name: "未注入分P查询", mk: (): void => {}, deps: { countParts: undefined } },
+    { name: "未注入分P查询", mk: (_scenario: Scenario): void => {}, deps: { countParts: undefined } },
   ] as const;
 
   it("分段主路径 回读取不到 → 保留 stage 与节点源 + needs_manual(#327)", async () => {
@@ -137,13 +168,13 @@ describe("e2e: 完成后清 stage 一并清视频类内容(#60)", () => {
     s.fake.countAvailable = false;
     record(s);
     await s.reconcile();
-    expect(s.jobState(s.onlyKey())).toBe("needs_manual");
+    expectSubmittedHeld(s, s.onlyKey(), { parts: 18 });
     expect(tsCount(s)).toBe(6);
     expect(s.recordingFiles().filter((f) => f.endsWith(".ts"))).toHaveLength(6);
   });
 
   describe.each(NO_READBACK)("$name", ({ mk, deps }) => {
-    it("合并续跑(烧录中断、稿件号已落库、成品仍在)→ 续跑完成后 stage 源段副本清空,节点源删除", async () => {
+    it("merged resume completes preprocessing and submission but holds all sources without readback", async () => {
       let boom = true;
       s = await Scenario.create({
         cfg: { cleanup: { ...COMMON } }, deps,
@@ -158,38 +189,45 @@ describe("e2e: 完成后清 stage 一并清视频类内容(#60)", () => {
       expect(tsCount(s)).toBe(6);
       boom = false;
       await s.reconcile();                              // 续跑(resumeAppends)
-      expect(s.jobState(key)).toBe("done");
-      expect(tsCount(s)).toBe(0);
-      expect(s.recordingFiles().filter((f) => f.endsWith(".ts"))).toHaveLength(0);
+      expectSubmittedHeld(s, key, { parts: 3 });
+      expect(tsCount(s)).toBe(6);
+      expect(s.recordingFiles().filter((f) => f.endsWith(".ts"))).toHaveLength(6);
     });
 
-    it("分段主路径 → stage 源段副本清空,节点源删除", async () => {
+    it("segmented submission without readback holds stage copies and node sources", async () => {
       s = await Scenario.create({ cfg: { steps: { mergeSegments: false }, cleanup: { ...COMMON } }, deps });
       mk(s);
       record(s);
       await s.reconcile();
-      expect(s.jobState(s.onlyKey())).toBe("done");
-      expect(tsCount(s)).toBe(0);
-      expect(s.recordingFiles().filter((f) => f.endsWith(".ts"))).toHaveLength(0);
+      expectSubmittedHeld(s, s.onlyKey(), { parts: 18 });
+      expect(tsCount(s)).toBe(6);
+      expect(s.recordingFiles().filter((f) => f.endsWith(".ts"))).toHaveLength(6);
     });
 
-    it("分段续跑(上传已完成、markDone 前中断,稿件号已落库)→ 续跑不重复上传,完成后 stage 源段副本清空", async () => {
+    it("interrupted segmented finalization retains submitted artifacts without replay", async () => {
       s = await Scenario.create({ cfg: { steps: { mergeSegments: false }, cleanup: { ...COMMON, sourceAfterDone: false, stageAfterDone: false } }, deps }); // Keep submitted artifacts to model a crash before final cleanup.
       mk(s);
       record(s);
       await s.reconcile();
       const key = s.onlyKey();
+      expectSubmittedHeld(s, key, { parts: 18 });
       expect(s.ledger.get(key)?.bv).toBeTruthy();
       // 模拟「进程重启中断」:job 退回 failed(稿件号与 stage 产物保留),下一轮对账走 resumeSegmentAppends。
       // merge 节点标 failed(而非全部 done)= 不走「所有节点已完成 → 仅收尾」的幂等捷径。
       s.ledger.setState(key, "failed", { error: "进程重启中断" }, { force: true });
       s.ledger.syncNodeState(key, "merge", "failed", { error: "进程重启中断" });
       const calls = s.fake.calls.length;
+      const bv = s.ledger.get(key)?.bv;
+      const retained = s.stageResidue().map((file) => [file, readFileSync(join(s.stageDir, file), "hex")]);
       s.patchConfig({ cleanup: { ...COMMON, sourceAfterDone: false, stageAfterDone: true } });
       await s.reconcile();
-      expect(s.jobState(key)).toBe("done");
+      expect(s.jobState(key)).toBe("needs_manual");
+      expect(s.ledger.get(key)).toMatchObject({ bv, error: UPLOAD_FINALIZATION_HOLD });
       expect(s.fake.calls, "续跑不得重复上传").toHaveLength(calls);
-      expect(tsCount(s)).toBe(0);
+      expect(s.stageResidue().map((file) => [file, readFileSync(join(s.stageDir, file), "hex")])).toEqual(retained);
+      expect(s.fake.onlyArchive.parts).toHaveLength(18);
+      expect(tsCount(s)).toBe(6);
+      expect(s.recordingFiles().filter((file) => file.endsWith(".ts"))).toHaveLength(6);
     });
   });
 
@@ -215,7 +253,7 @@ describe("e2e: 完成后清 stage 一并清视频类内容(#60)", () => {
   });
 });
 
-// ── 「biliup 返回非 0 → 不 markDone、不删源」是唯一护栏:续跑路径必须有测试钉住 ──
+// Failed append attempts must retain sources on both resume paths.
 describe("e2e: 续跑里 append 返回非 0 → 不 markDone、不清 stage / 节点源(#92)", () => {
   const stageTs = (sc: Scenario): number => sc.stageResidue().filter((f) => f.endsWith(".ts")).length;
 
@@ -258,10 +296,10 @@ describe("e2e: 续跑里 append 返回非 0 → 不 markDone、不清 stage / �
 
 // ── issue #429:清理失败必须可见(transport.cleanup 抛错 → clean_source failed)且可补跑 ──
 describe("e2e: 清理失败可见并可补跑(issue #429)", () => {
-  it("节点清理抛错 → job 仍 done 但 clean_source=failed、源保留;恢复后补跑清掉", async () => {
+  it("history-free stage source cleanup reports failure and a real shared retry resets it without upload", async () => {
     let failCleanup = true;
     s = await Scenario.create({
-      cfg: { cleanup: { ...COMMON } },
+      cfg: { uploadMode: "stage", cleanup: { ...COMMON } },
       cleanupBackfillThrottleMs: 0, // 补跑节流关:第二轮立即重派
       wrapTransport: (base) => {
         const t = Object.create(base) as Transport;
@@ -275,15 +313,30 @@ describe("e2e: 清理失败可见并可补跑(issue #429)", () => {
     record(s);
     await s.reconcile();
     const key = s.onlyKey();
-    expect(s.jobState(key)).toBe("done"); // 终态不被清理失败改写(防重传)
+    expect(s.jobState(key)).toBe("needs_manual");
+    expect(hasUploadFinalizationHistory(s.ledger, key)).toBe(false);
+    expect(s.fake.calls).toEqual([]);
     expect(s.ledger.getNodeState(key, "clean_source")?.state).toBe("failed");
     expect(s.ledger.getNodeState(key, "clean_source")?.error).toContain("节点磁盘只读");
     expect(s.recordingFiles().filter((f) => f.endsWith(".ts")), "清理失败的源必须仍在").toHaveLength(6);
-    // transport 恢复 → reconciler 按「done + clean_* failed」既有机制补跑清源。
+    const retained = s.stageResidue();
+    const failure = s.ledger.getNodeState(key, "clean_source");
     failCleanup = false;
     await s.restart();
     await s.reconcile();
+    expect(s.ledger.getNodeState(key, "clean_source")).toEqual(failure);
+    expect(s.recordingFiles().filter((file) => file.endsWith(".ts"))).toHaveLength(6);
+    const result = await cleanupSourcesShared({
+      streamKey: key, ledger: s.ledger, transports: s.transports,
+      members: s.sessions.map((session) => ({ workerId: "local", rec: session })),
+      cleanup: { ...COMMON }, rmStage: defaultRmStage, log: () => {},
+      notify: (event) => s.notifications.push(event),
+    });
+    expect(result.ok).toBe(true);
     expect(s.recordingFiles().filter((f) => f.endsWith(".ts"))).toHaveLength(0);
-    expect(s.ledger.getNodeState(key, "clean_source")?.state).not.toBe("failed");
+    expect(s.ledger.getNodeState(key, "clean_source")).toMatchObject({ state: "done", attempts: 0, error: null });
+    expect(s.stageResidue()).toEqual(retained);
+    expect(s.fake.calls).toEqual([]);
+    expect(s.notifications.filter((event) => event.kind === "error" && event.stage === "清理")).toHaveLength(1);
   });
 });

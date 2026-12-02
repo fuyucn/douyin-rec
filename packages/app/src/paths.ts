@@ -1,8 +1,7 @@
 /**
  * paths.ts — 单一数据根(DOUYIN_REC_ROOT)+ 固定内部布局。
  *
- *   <root>/db/douyin-rec.db          数据库(含抖音账号 cookie)
- *   <root>/db/room-stats.db          直播统计(节点会话起止/时长;plans/041)
+ *   <root>/db/drec.db                节点数据库(含抖音账号 cookie、队列和回执)
  *   <root>/recordings/               录像输出
  *   <root>/run/rec-<taskId>.json     录制子进程状态文件(子进程唯一写者;路径由 core recorderStatePath(drecRoot(), id) 给出;plans/044)
  *   <root>/stage/                    hub 合成暂存(合并/烧录中间产物)
@@ -21,6 +20,7 @@ import { join } from "node:path";
 import { existsSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { parseOutputLayout, type PathLayout } from "@drec/core";
+import { DREC_DB_NAME } from "@drec/core";
 import { procQueueDbPath as procQueueDbPathOf } from "@drec/proc-queue";
 import { roomStatsDbPath } from "./room-stats.js";
 import { homedir, hostname as osHostname } from "node:os";
@@ -92,14 +92,14 @@ export function ensureHubConfigExample(): string | undefined {
 }
 
 /** 控制库文件名。tasks/settings/merge_jobs + hub 台账(sync_*)+ 房间统计(room_sessions) 全在这**一个**文件里。 */
-export const CONTROL_DB_NAME = "drec-control.db";
+export const CONTROL_DB_NAME = DREC_DB_NAME;
 
 /** <root>/db —— 库目录(容器里挂的是 named volume,不是宿主 bind mount)。 */
 export function dbDir(): string {
   return join(drecRoot(), "db");
 }
 
-/** <root>/db/drec-control.db —— 唯一控制库(tasks、settings、merge_jobs、hub_rules、sync_* 全表、room_sessions、upload_limits)。 */
+/** Default instance database for tasks, queues, receipts, statistics and limits. */
 export function rootDbPath(): string {
   return join(dbDir(), CONTROL_DB_NAME);
 }
@@ -119,9 +119,9 @@ export function legacyDbPaths(): { main: string; sync: string; stats: string } {
   };
 }
 
-/** <root>/db/proc-queue.db —— 处理任务表;路径单点在 `@drec/proc-queue`,此处只转发(不受 `--db` 覆盖)。 */
+/** Processing tables use the same local database as the control tables. */
 export function procQueueDbPath(): string {
-  return procQueueDbPathOf(drecRoot());
+  return process.env.DOUYIN_REC_DB ?? procQueueDbPathOf(drecRoot());
 }
 
 /** 直播统计(plans/041)现在与控制库同文件 → 返回同一路径(不再单独 `room-stats.db`)。 */

@@ -45,7 +45,8 @@ export type {
   StageProducts,
 } from "./workflow.js";
 export { openUploadLimitStore, sanitizeUploadLimitState } from "./upload-limits.js";
-export { beginMasterUploadRun } from "./master-upload.js";
+export { beginMasterUploadRun, prepareMasterUpload, recordNodeUploadDispatch, recordNodeUploadReceipt } from "./master-upload.js";
+export type { NodeUploadReceipt } from "./master-upload.js";
 export type { UploadLimitState, UploadLimitStore } from "./upload-limits.js";
 // verify.ts 的纯判定/推导函数(T32 重核工具也要用;单一真理源,不在工具里另写一份)。
 export {

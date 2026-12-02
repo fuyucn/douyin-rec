@@ -8,9 +8,9 @@
  * 幂等/续跑:sync_node_states(merge / burn_* / upload_plain / append_*)+ sync_parts(每分 P checkpoint)。
  */
 import path from "node:path";
+import { blockUploadFinalization, hasUploadFinalizationHistory } from "./upload-finalization.js";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { effectiveStageFormat, linkOrCopy, burnFlags, resolvePartAliasStem, stageExt, throwIfAborted, closeStageReady } from "@drec/core";
-import { addArchiveToSeasonIfConfigured, seasonCheckpointState } from "@drec/bilibili-api";
 import { isCompleteMedia, planSegmentGroups, renderXmlWindowToXml, unreadableParts } from "@drec/post-process";
 import type { Broadcast } from "./identity.js";
 import type { JobState, SyncLedger } from "./ledger.js";
@@ -310,6 +310,15 @@ export async function runSegmentPipeline(o: {
   renderPartTitle?: (kind: "plain" | "danmu" | "livechat", partIndex: number, partTotal: number) => string | null;
 }): Promise<{ state: JobState; bv?: string; stageReady?: true }> {
   const { streamKey, deps, jlog, stageSub, winnerMembers, allMembers, dateName } = o;
+  const prior = deps.ledger.get(streamKey);
+  if (prior?.state === "needs_manual" && hasUploadFinalizationHistory(deps.ledger, streamKey)) {
+    return { state: "needs_manual", bv: prior.bv };
+  }
+  if ((prior?.state === "done" && deps.cfg.uploadMode === "upload")
+    || ((prior?.state === "done" || deps.cfg.uploadMode !== "upload") && hasUploadFinalizationHistory(deps.ledger, streamKey))) {
+    blockUploadFinalization(deps.ledger, streamKey, jlog, undefined, deps.notify);
+    return { state: "needs_manual", bv: prior?.bv };
+  }
   const uploadTitle = o.uploadTitle ?? dateName;
   const renderPartTitle = o.renderPartTitle;
   // 别名去重:分段模式下同类分P有 N 个,类型后缀由 formatPartTitle 自动加(plain 无),
@@ -542,7 +551,9 @@ export async function runSegmentPipeline(o: {
     }
     closeStageReady(ledger, streamKey, cfg.uploadMode);
     // 产物已落盘待人工上传 → 删各节点源(stage 里的分P交付物保留,不能删)。
-    await cleanupNodeSources();
+    const cleaned = await cleanupNodeSources();
+    if (cleaned.blocked) return { state: "needs_manual", bv: ledger.get(streamKey)?.bv };
+    if (hasUploadFinalizationHistory(ledger, streamKey)) return { state: "needs_manual", bv: ledger.get(streamKey)?.bv };
     notify({ kind: "stageReady", streamKey });
     return { state: "needs_manual", stageReady: true };
   }
@@ -598,11 +609,9 @@ export async function runSegmentPipeline(o: {
     + (burnLivechat ? uploadParts.filter((p) => p.livechat).length : 0);
   let bv = "";
   let p1Done = donePlain.has(0) || ledger.get(streamKey)?.bv != null;
-  let seasonTail: Promise<void> = Promise.resolve();
+  let seasonTail: Promise<string | undefined> = Promise.resolve(undefined);
   const startSeason = (reconcileFirst: boolean): void => {
-    seasonTail = seasonTail
-      .then(() => associateSegmentSeason(ledger, cfg, streamKey, jlog, reconcileFirst))
-      .catch((e) => jlog(`season association exception (left pending): ${String((e as Error)?.message ?? e).slice(0, 200)}`));
+    seasonTail = associateSegmentSeason(ledger, cfg, streamKey, jlog, reconcileFirst, notify);
   };
   if (!p1Done) {
     jlog(`建稿 P1: ${path.basename(plainFiles[0])}(${plainFiles.length} 个 plain 段待传)`);
@@ -633,6 +642,7 @@ export async function runSegmentPipeline(o: {
     ledger.setState(streamKey, "needs_manual", { error: "分段上传:P1 已完成但 bv 为空" });
     return { state: "needs_manual" };
   }
+  if (await seasonTail) return { state: "needs_manual", bv };
   // 其余 plain 段逐个 append(顺序 = 段序)。每个成功即 checkpoint;601 由队列冷却 + retry 吸收。
   try {
     for (let i = 1; i < plainFiles.length; i += batchSize) {
@@ -826,13 +836,11 @@ async function resumeSegmentAppends(
 ): Promise<{ state: JobState; bv?: string; stageReady?: true }> {
   const { ledger, notify, cfg } = deps;
   jlog(`分段续跑:已建稿 bv=${bv},只补 append`);
-  // Resume path owns its own association: the original create may have been killed before the season
-  // call ran. Start it before appends; the append loop does not wait for this bounded HTTP call.
-  let seasonTail: Promise<void> = Promise.resolve();
+  let seasonTail: Promise<string | undefined> = Promise.resolve(undefined);
   if (cfg.uploadMeta.seasonSectionId && ledger.get(streamKey)?.seasonState === "pending") {
-    seasonTail = associateSegmentSeason(ledger, cfg, streamKey, jlog, true)
-      .catch((e) => jlog(`season association exception (left pending): ${String((e as Error)?.message ?? e).slice(0, 200)}`));
+    seasonTail = associateSegmentSeason(ledger, cfg, streamKey, jlog, true, notify);
   }
+  if (await seasonTail) return { state: "needs_manual", bv };
   const drainSeason = async <T>(result: T): Promise<T> => {
     await seasonTail;
     return result;
@@ -977,16 +985,11 @@ async function associateSegmentSeason(
   streamKey: string,
   log: (msg: string) => void,
   reconcileFirst: boolean,
-): Promise<void> {
-  const bv = ledger.get(streamKey)?.bv;
+  notify: PipelineDeps["notify"],
+): Promise<string | undefined> {
+  let bv;
+  try { bv = ledger.get(streamKey)?.bv; }
+  catch { return blockUploadFinalization(ledger, streamKey, log, undefined, notify); }
   if (!cfg.uploadMeta.seasonSectionId || !bv) return;
-  const outcome = await addArchiveToSeasonIfConfigured({
-    cookiesPath: cfg.cookies,
-    sectionId: cfg.uploadMeta.seasonSectionId,
-    bvid: bv,
-    reconcileFirst,
-    note: log,
-  });
-  try { ledger.setSeasonState(streamKey, seasonCheckpointState(outcome)); }
-  catch (e) { log(`season terminal checkpoint not saved: ${String((e as Error)?.message ?? e).slice(0, 200)}`); }
+  return blockUploadFinalization(ledger, streamKey, log, undefined, notify);
 }

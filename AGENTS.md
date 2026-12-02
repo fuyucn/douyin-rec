@@ -12,6 +12,20 @@ commander、esbuild 打包（`dist/douyin-rec.mjs`）、`node:sqlite`（内置�
 （`packages/douyin-live/src/vendor`）；弹幕 WS 客户端自研（参考 `douyin-danma-listener` 重写，
 仅 vendored `webmssdk.js` 签名 + `proto.js` schema，无 pnpm patch）。
 
+## Lightweight-first engineering
+
+- This is a lightweight recorder/uploader for a standalone host or VPS, with an optional Hub. A standalone node must not require a Hub or an additional service to record and upload.
+- Keep storage lightweight: one local SQLite database named `drec.db` (`<dataRoot>/db/drec.db` by default) per independently deployed instance plus the existing configs files. Queue state, receipts and the control ledger belong in tables in that instance's database, not additional database files or services. Each node and Hub instance owns its local database; never share a SQLite file across hosts. Legacy filenames are migration inputs only, not additional runtime databases.
+- Reuse existing configuration files and settings instead of adding a parallel queue configuration system. Consolidating existing separate databases must preserve queued work, receipts, migrations and transaction guarantees; this target does not mean legacy installations already use a single database.
+- The node processing queue owns upload execution, ordering, progress and recovery; the Hub stores factual node receipts in its existing control ledger. Do not introduce a second upload queue or move node execution into the Hub.
+- The queue smooths upload bursts and respects platform limits. Prefer one upload at a time per node and reuse existing retry/backoff rules. Queueing does not remove account-wide limits across nodes and must not be presented as a way to bypass platform restrictions.
+- Persist receipts and protect concurrent updates with existing SQLite transactions and conditional updates. Journal/CAS describe these local implementation details, not a requirement for a new journal service, database, broker, distributed lock or coordination platform.
+- Implement the smallest complete user path first: enqueue locally, execute serially, persist the result, resume safely after restart, and optionally report to the Hub. Avoid speculative adapters, generic frameworks, new daemons and configuration switches unless a concrete supported use case cannot work without them.
+- Lightweight does not mean unsafe: preserve source files and uncertain submissions, never turn a missing ACK into permission to re-upload, and never treat an accepted request as confirmed per-part completion. Keep the existing safety authority rather than adding a parallel one.
+- Bound each increment to a demonstrated defect or acceptance requirement. Test ordering, platform-limit delays, restart without duplicate submission, receipt replay/stale updates and source retention. Prefer real SQLite integration coverage over redundant mocks or assertion-count targets; do not delete unique safety coverage to make tests pass.
+- Use one local Vitest invocation and one worker for this task, with a 1 GiB V8 old-space setting. This is not a hard 1 GiB process-RSS cap. Reuse unchanged verified gates; run the repository-required final gates on the final candidate, not repeatedly for documentation-only changes.
+- Deployment validation must use the existing supported entry points and real process/container evidence. Do not replace missing evidence with a mock, or expand the product into a general distributed isolation system. State a concrete unsupported deployment condition instead of inventing new infrastructure.
+
 ## 任务与 TODO 管理（agent 必读）
 
 **GitHub issue 是本仓库任务与开发记录的唯一真相；`TODO.md` 只是本地索引/进度快照。** 所有跨会话/多步工作必须有 issue，并在 TODO 用 `T-N` 链到它；没有 issue 的先查历史再开票。规则：

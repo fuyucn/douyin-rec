@@ -3,6 +3,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { PART_KINDS, canTransition, jobIdOf, registerProcessor, _resetProcessors, type ProcessJob } from "@drec/core";
 import { ProcQueueStore, ProcRunner } from "@drec/proc-queue";
 import { makeEnv, fakeProcessor, type Env } from "./helpers.js";
+import { enroll, receiptOf, submit } from "./part-receipt-fixture.js";
 
 let env: Env;
 beforeEach(() => { env = makeEnv(); _resetProcessors(); });
@@ -17,7 +18,7 @@ const partJob = (kind: string, confirmedAt: number): ProcessJob => {
     replaceInputs: false, owner: { taskId: 1 }, createdAt: confirmedAt,
   };
 };
-const running = (kind = PART_KINDS.upload) => {
+const running = (kind: string = PART_KINDS.reconcile) => {
   const store = env.open();
   const jobId = store.enqueue(partJob(kind, env.clock.t), roots()).jobId;
   expect(store.acquireLease(kind, "A", { pid: process.pid }).acquired).toBe(true);
@@ -31,7 +32,7 @@ describe("reconciling write API", () => {
     expect(store.finish(jobId, "A", { state: "reconciling", error: "submit", reason: "reconcile-start" })).toBe(false);
     expect(store.startReconciliation(jobId, "A", { error: "submit" })).toBe(true);
     expect(store.get(jobId)).toMatchObject({ state: "reconciling", claimedBy: null });
-    expect(store.getLease(PART_KINDS.upload)).toBeTruthy();
+    expect(store.getLease(PART_KINDS.reconcile)).toBeTruthy();
   });
 
   it("rejects wrong owner, non-running rows and expired leases", () => {
@@ -76,10 +77,34 @@ describe("reconciling write API", () => {
   it("claim never sees reconciling and gc never deletes it", () => {
     const { store, jobId } = running();
     expect(store.startReconciliation(jobId, "A", { error: "submit" })).toBe(true);
-    expect(store.claim({ kinds: [PART_KINDS.upload], owner: "A" })).toBeNull();
+    expect(store.claim({ kinds: [PART_KINDS.reconcile], owner: "A" })).toBeNull();
     env.clock.t += 8 * 24 * 3600_000;
     expect(store.gc()).toBe(0);
     expect(store.get(jobId)?.state).toBe("reconciling");
+  });
+});
+
+describe("protected upload reconciliation cannot use generic settlement", () => {
+  it.each(["yes", "no", "unknown", "timeout"] as const)("holds qualified accepted receipts on generic %s without resend or cleanup", answer => {
+    const store = env.open(), job = enroll(env, store);
+    store.acquireLease(PART_KINDS.upload, "A", { pid: process.pid });
+    expect(store.claim({ kinds: [PART_KINDS.upload], owner: "A" })?.jobId).toBe(job.jobId);
+    submit(store, job.jobId, "A", env.now());
+    const receipt = receiptOf(store, job.jobId);
+    store.settlePartExecution(job.jobId, { owner: "A", attempts: 1, expectedRevision: receipt.revision });
+    expect(store.settleReconciling(job.jobId, "A", answer, { allowResend: true })).toBe(false);
+    expect(store.get(job.jobId)?.state).toBe("reconciling");
+    expect(receiptOf(store, job.jobId)).toEqual(receipt);
+    expect(store.claim({ kinds: [PART_KINDS.upload], owner: "A" })).toBeNull();
+    expect(store.list({ kind: PART_KINDS.cleanup })).toEqual([]);
+  });
+  it.each(["yes", "no", "unknown", "timeout"] as const)("holds historical upload on %s even with resend enabled", answer => {
+    const { store, jobId } = running(PART_KINDS.upload);
+    expect(store.startReconciliation(jobId, "A", { error: "unproved metadata outcome" })).toBe(true);
+    expect(store.settleReconciling(jobId, "A", answer, { allowResend: true })).toBe(false);
+    expect(store.get(jobId)?.state).toBe("reconciling");
+    expect(store.claim({ kinds: [PART_KINDS.upload], owner: "A" })).toBeNull();
+    expect(store.list({ kind: PART_KINDS.cleanup })).toEqual([]);
   });
 });
 

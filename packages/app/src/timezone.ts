@@ -81,9 +81,9 @@ export function applyTimezoneFromDb(dbPath: string = resolveDbPath()): string {
   return tz;
 }
 
-/** 带 `<dataRoot>` 参数的隐藏命令(`_inventory` 等)读的库:`<dataRoot>/db/douyin-rec.db`(与命令本体同一路径,不看 cwd/env 默认根)。 */
+/** Hidden node commands honor the same custom database override as their queue handlers. */
 export function dbPathForDataRoot(dataRoot: string): string {
-  return join(dataRoot, "db", "drec-control.db");
+  return process.env.DOUYIN_REC_DB ?? join(dataRoot, "db", "drec.db");
 }
 
 /**

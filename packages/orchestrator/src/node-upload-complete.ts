@@ -8,7 +8,8 @@
  */
 import type { NotifyEvent } from "@drec/core";
 import type { SyncLedger } from "./ledger.js";
-import type { UploadDispatch } from "./node-upload-queue.js";
+import type { UploadDispatch, UploadPlan } from "./node-upload-queue.js";
+import { hasPinnedPartProof, plannedPartReceipt, qualifyNodeUpload, sameUploadEvidence } from "./node-upload-proof.js";
 
 export type UploadOutcome =
   | { action: "none" }
@@ -58,7 +59,9 @@ export function mapUploadOutcome(d: UploadDispatch): UploadOutcome {
 function mapReceipt(r: { state: string; bv?: string; error?: string; step?: string }): UploadOutcome {
   switch (r.state) {
     case "done":
-      return r.bv ? { action: "done", bv: r.bv } : manual("biliup finished without reporting a BV; verify on the creator center");
+      return manual(r.bv
+        ? "Node upload was accepted, but no qualified per-part observation exists; preserve source and history for manual review"
+        : "biliup finished without reporting a BV; verify on the creator center");
     case "pending":
     case "running":
       return r.bv ? { action: "checkpoint", bv: r.bv } : { action: "none" };
@@ -80,7 +83,9 @@ export function applyUploadOutcome(
   switch (o.action) {
     case "none": return;
     case "checkpoint": ledger.setBv(streamKey, o.bv); return;
-    case "done": ledger.setBv(streamKey, o.bv); ledger.markDone(streamKey, o.bv); return;
+    case "done":
+      applyUploadOutcome(ledger, streamKey, manual(PART_CHAIN_OBSERVATION_HOLD), notify);
+      return;
     case "needs_manual":
       if (ledger.setState(streamKey, "needs_manual", { error: o.reason })) {
         notify?.({ kind: "error", stage: "同步", message: `${streamKey} queued upload needs manual handling: ${o.reason}` });
@@ -90,7 +95,36 @@ export function applyUploadOutcome(
 
 /** Poller callback: observation -> outcome -> ledger. */
 export function completeFromDispatch(
-  ledger: Pick<SyncLedger, "get" | "markDone" | "setBv" | "setState">, streamKey: string, d: UploadDispatch, notify?: (e: NotifyEvent) => void,
+  ledger: Pick<SyncLedger, "get" | "markDone" | "setBv" | "setState"> & Partial<Pick<SyncLedger, "completeNodeUpload">>,
+  streamKey: string, d: UploadDispatch, notify?: (e: NotifyEvent) => void, plan?: UploadPlan,
 ): void {
+  if (plan?.partProof !== undefined) {
+    if (!hasPinnedPartProof(plan) || plan.orderKey !== streamKey) return;
+    if (d.phase === "part-chain" || d.phase === "part-chain-waiting") {
+      const expected = plan.uploadJobIds ?? [];
+      if (!expected.length || d.receipts.length !== expected.length || new Set(d.receipts.map(item => item.jobId)).size !== expected.length) return;
+      for (const jobId of expected) {
+        const incoming = d.receipts.find(item => item.jobId === jobId);
+        const receipt = incoming && plannedPartReceipt(plan, jobId, incoming.partReceipt);
+        if (!incoming || incoming.state !== "done" || !receipt || receipt.stage !== "submitted" || receipt.observation.state !== "observed") return;
+      }
+      const row = ledger.get(streamKey);
+      if (!row?.uploadPlan || !row.uploadJournal || !ledger.completeNodeUpload) return;
+      try {
+        if (!sameUploadEvidence(JSON.parse(row.uploadPlan), plan) || !qualifyNodeUpload(row.uploadPlan, row.uploadJournal)) return;
+        const journal = JSON.parse(row.uploadJournal) as { nodeReceipts: Array<{ jobId: string; partReceipt: unknown; state: string }> };
+        if (!d.receipts.every(incoming => journal.nodeReceipts.some(saved => saved.jobId === incoming.jobId
+          && saved.state === incoming.state && sameUploadEvidence(saved.partReceipt, incoming.partReceipt)))) return;
+        ledger.completeNodeUpload(streamKey, row.uploadPlan, row.uploadJournal);
+      } catch {}
+      return;
+    }
+    if (d.phase === "part-chain-enqueued" || d.phase === "prep-enqueued" || d.phase === "prep-waiting") {
+      if (d.phase === "part-chain-enqueued" && d.results.some(result => result.state === "rejected" || result.state === "stale")) {
+        applyUploadOutcome(ledger, streamKey, mapUploadOutcome(d), notify);
+      } else if (d.phase === "prep-enqueued") applyUploadOutcome(ledger, streamKey, mapUploadOutcome(d), notify);
+      return;
+    }
+  }
   applyUploadOutcome(ledger, streamKey, mapUploadOutcome(d), notify);
 }

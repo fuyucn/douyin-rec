@@ -38,7 +38,7 @@ describe("parseNodeUploadConfig", () => {
 
   it("falls back per field for bad or too-small numbers and keeps good ones", () => {
     expect(parseNodeUploadConfig({ pollMs: 120_000, unreachableAlertMs: 5_000, concurrency: 2 }))
-      .toEqual({ mode: "blocking", pollMs: 120_000, unreachableAlertMs: 5_000, concurrency: 2, partChain: false });
+      .toEqual({ mode: "blocking", pollMs: 120_000, unreachableAlertMs: 5_000, concurrency: 2, partChain: false, observationPolicy: null });
     expect(parseNodeUploadConfig({ pollMs: 10, unreachableAlertMs: "x", concurrency: 0 }))
       .toEqual(DEFAULT_NODE_UPLOAD);
   });
@@ -47,6 +47,31 @@ describe("parseNodeUploadConfig", () => {
     expect(DEFAULT_NODE_UPLOAD.partChain).toBe(false);
     expect(parseNodeUploadConfig({ partChain: true }).partChain).toBe(true);
     for (const v of ["true", 1, {}, null]) expect(parseNodeUploadConfig({ partChain: v }).partChain).toBe(false);
+  });
+
+  it("observationPolicy is copied only from a complete valid selection; anything else stays null", () => {
+    expect(DEFAULT_NODE_UPLOAD.observationPolicy).toBeNull();
+    const selected = { maxAttempts: 3, maxActiveMs: 120_000, delaysMs: [5_000, 15_000] };
+    expect(parseNodeUploadConfig({ observationPolicy: selected }).observationPolicy).toEqual(selected);
+    expect(parseNodeUploadConfig({ observationPolicy: { ...selected, delaysMs: [] } }).observationPolicy).toBeNull();
+    expect(parseNodeUploadConfig({ observationPolicy: { ...selected, maxAttempts: 0 } }).observationPolicy).toBeNull();
+    expect(parseNodeUploadConfig({ observationPolicy: { maxAttempts: 3 } }).observationPolicy).toBeNull();
+    expect(parseNodeUploadConfig({ observationPolicy: "null" }).observationPolicy).toBeNull();
+  });
+
+  it("warns when a selected policy is invalid or the queue path can never observe", () => {
+    const warnings: string[] = [];
+    const selected = { maxAttempts: 3, maxActiveMs: 120_000, delaysMs: [5_000] };
+    expect(parseNodeUploadConfig({ mode: "queue", partChain: true, observationPolicy: selected }, (m) => warnings.push(m))
+      .observationPolicy).toEqual(selected);
+    expect(warnings).toEqual([]);
+    parseNodeUploadConfig({ observationPolicy: { maxAttempts: 3 } }, (m) => warnings.push(m));
+    expect(warnings.join(" ")).toMatch(/invalid/i);
+    warnings.length = 0;
+    parseNodeUploadConfig({ observationPolicy: null }, (m) => warnings.push(m));
+    expect(warnings).toEqual([]);
+    parseNodeUploadConfig({ mode: "queue", partChain: true }, (m) => warnings.push(m));
+    expect(warnings.join(" ")).toMatch(/never observed\/done/i);
   });
 });
 

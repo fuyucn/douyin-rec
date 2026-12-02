@@ -14,6 +14,7 @@ import {
   type WorkflowNodeKey,
 } from "./workflow.js";
 import { SyncLedger } from "./ledger.js";
+import { UPLOAD_FINALIZATION_HOLD } from "./upload-finalization.js";
 import { JobDispatcher } from "./job-dispatcher.js";
 import type { PipelineDeps } from "./pipeline.js";
 import { prepareMasterUpload } from "./master-upload.js";
@@ -163,17 +164,14 @@ function minimalCtx(t: TestDeps, pool: ResourcePool): NodeRunContext {
 }
 
 describe("runWorkflowNodes — 安全阀与分支隔离", () => {
-  it("seasonSectionId: upload_plain persists BV then associates; a later burn failure cannot skip it", async () => {
+  it("season intent and created BV survive a later burn failure without season or append dispatch", async () => {
     const t = makeDeps();
     t.ledger.upsertPending(STREAM_KEY, Date.now());
     t.deps.cfg = { ...t.deps.cfg, uploadMeta: { ...t.deps.cfg.uploadMeta, seasonSectionId: 456 } };
     t.uploadPlain.mockResolvedValue("BVSEASON");
-    vi.mocked(addArchiveToSeasonIfConfigured).mockImplementationOnce(async () => {
-      // The global upload chain must already be released when the bounded season HTTP call starts.
-      expect(t.deps.pool!.snapshot().upload.active).toBe(0);
+    const season = vi.mocked(addArchiveToSeasonIfConfigured).mockClear().mockImplementation(async () => {
       return { status: "added", sectionId: 456, aid: 1, cid: 1, title: "t" };
     });
-    // Burn fails after upload: association must already have happened.
     t.sh.mockImplementation(async (cmd: string) => {
       if (cmd.includes(" merge ")) {
         writeFileSync(t.products.plain, "x");
@@ -188,14 +186,20 @@ describe("runWorkflowNodes — 安全阀与分支隔离", () => {
       ctx: workflow.ctx, pool: t.deps.pool!,
     });
     expect(r.ok).toBe(false);
+    expect(r.blockedReason).toBe(UPLOAD_FINALIZATION_HOLD);
+    expect(t.uploadPlain).toHaveBeenCalledTimes(1);
     expect(t.ledger.get(STREAM_KEY)?.bv).toBe("BVSEASON");
-    expect(t.ledger.get(STREAM_KEY)?.seasonState).toBe("done");
-    expect(vi.mocked(addArchiveToSeasonIfConfigured)).toHaveBeenCalledWith(
-      expect.objectContaining({ bvid: "BVSEASON", sectionId: 456, reconcileFirst: false }),
-    );
+    expect(t.ledger.get(STREAM_KEY)).toMatchObject({ state: "needs_manual", seasonState: "pending" });
+    expect(t.ledger.getNodeState(STREAM_KEY, "burn_danmu")?.state).toBe("failed");
+    expect(t.deps.pool!.snapshot().upload.active).toBe(0);
+    expect(season).not.toHaveBeenCalled();
+    expect(t.appendGroup).not.toHaveBeenCalled();
+    expect(existsSync(t.products.plain)).toBe(true);
+    expect(existsSync(t.products.plainXml)).toBe(true);
+    t.ledger.close();
   });
 
-  it("append nodes do not wait for a slow season association", async () => {
+  it("a configured slow season callback cannot bypass pending-season hold or permit append on reentry", async () => {
     const t = makeDeps();
     t.ledger.upsertPending(STREAM_KEY, Date.now());
     t.deps.cfg = { ...t.deps.cfg, uploadMeta: { ...t.deps.cfg.uploadMeta, seasonSectionId: 456 } };
@@ -204,7 +208,7 @@ describe("runWorkflowNodes — 安全阀与分支隔离", () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
     let appended = false;
-    vi.mocked(addArchiveToSeasonIfConfigured).mockImplementationOnce(async () => {
+    const season = vi.mocked(addArchiveToSeasonIfConfigured).mockClear().mockImplementation(async () => {
       await gate;
       return { status: "added", sectionId: 456, aid: 1, cid: 1, title: "t" };
     });
@@ -217,9 +221,27 @@ describe("runWorkflowNodes — 安全阀与分支隔离", () => {
       streamKey: STREAM_KEY, nodes: workflow.nodes, edges: workflow.edges,
       ctx: workflow.ctx, pool: t.deps.pool!,
     });
-    expect(r.ok).toBe(true);
-    expect(appended).toBe(true);
-    expect(t.ledger.get(STREAM_KEY)?.seasonState).toBe("done");
+    expect(r.ok).toBe(false);
+    expect(r.blockedReason).toBe(UPLOAD_FINALIZATION_HOLD);
+    expect(appended).toBe(false);
+    expect(t.ledger.get(STREAM_KEY)).toMatchObject({ state: "needs_manual", bv: slowBv, seasonState: "pending" });
+    const journal = t.ledger.get(STREAM_KEY)!.uploadJournal;
+    const retry = await runWorkflowNodes({
+      streamKey: STREAM_KEY, nodes: workflow.nodes, edges: workflow.edges,
+      ctx: workflow.ctx, pool: t.deps.pool!,
+    });
+    expect(retry.ok).toBe(false);
+    expect(retry.blockedReason).toBe(UPLOAD_FINALIZATION_HOLD);
+    expect(t.ledger.get(STREAM_KEY)!.uploadJournal).toBe(journal);
+    expect(t.ledger.get(STREAM_KEY)?.seasonState).toBe("pending");
+    expect(t.uploadPlain).toHaveBeenCalledTimes(1);
+    expect(t.appendGroup).not.toHaveBeenCalled();
+    expect(season).not.toHaveBeenCalled();
+    expect(existsSync(t.products.plain)).toBe(true);
+    expect(existsSync(t.products.danmuMp4)).toBe(true);
+    expect(existsSync(t.products.livechatMp4)).toBe(true);
+    release();
+    t.ledger.close();
   });
 
   it("a pending checkpoint failure keeps upload_plain successful and never starts an untracked association", async () => {

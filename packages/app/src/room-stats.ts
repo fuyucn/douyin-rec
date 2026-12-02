@@ -14,6 +14,7 @@
  *   口径改了不用回填历史。
  */
 import { DatabaseSync } from "node:sqlite";
+import { migrateNodeDatabase } from "@drec/core";
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import {
@@ -52,12 +53,12 @@ export interface StoredSession {
 }
 
 /**
- * 统计表所在的库 = **控制库**(`<dataRoot>/db/drec-control.db`)。
+ * 统计表所在的库 = **节点库**(`<dataRoot>/db/drec.db`)。
  * 曾经单独一个 `room-stats.db`,2026-11-25 起与控制库合并(见 issue #750):少一份 WAL/-shm、
  * 少一个连接与备份点,也让「房间统计」与任务/台账用同一把锁以外的一致快照。
  */
 export function roomStatsDbPath(dataRoot: string): string {
-  return `${dataRoot}/db/drec-control.db`;
+  return `${dataRoot}/db/drec.db`;
 }
 
 // 每个 reason 的最近一次告警时刻；5 分钟内同 reason 不重复刷屏，避免库长期不可用时日志被占满，
@@ -145,6 +146,7 @@ function migrateIfNeeded(db: DatabaseSync): void {
 }
 
 function openDb(path: string, readOnly: boolean): DatabaseSync {
+  if (!readOnly) migrateNodeDatabase(path);
   const db = new DatabaseSync(path, readOnly ? { readOnly: true } : {});
   if (!readOnly) {
     // WAL 首开要排他锁,与被接管/并发进程偶发冲突时直接报错 —— 统计不做重试,失败即放弃本轮。

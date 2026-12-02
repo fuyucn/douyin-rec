@@ -214,7 +214,7 @@ export const requestNotifyOutbox = async (
   const w = workerStore.listWorkers(rootHubConfig()).find((x) => x.id === workerId);
   if (!w) return [];
   if (w.kind === "local") {
-    const box = new NotifyOutbox(`${w.dataRoot ?? drecRoot()}/db/notify-outbox.db`);
+    const box = new NotifyOutbox(`${w.dataRoot ?? drecRoot()}/db/drec.db`);
     try {
       if (ackIds.length > 0) box.ack(ackIds);
       return box.list(after, limit);

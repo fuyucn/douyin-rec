@@ -1,9 +1,9 @@
 /**
- * plans/036 T9b:runPipeline 接线 —— done + 清理之后才对留存源分段派发 remux(fire-and-forget),
- * 处理中途从不转换、不阻塞 done、三分 P 不转、边车不进 inputs。
+ * plans/036 T9b: upload history holds survivor remux; history-free stage delivery
+ * retains nonblocking dispatch, format selection and native source-only inputs.
  */
 import { afterEach, describe, it, expect, vi, type Mock } from "vitest";
-import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { EnqueueRequest, EnqueueResponse, NotifyEvent } from "@drec/core";
@@ -14,6 +14,7 @@ import { _resetFinalizeFormatState, parseFollowups } from "../../packages/orches
 import type { Broadcast } from "../../packages/orchestrator/src/identity.js";
 import type { NodeRecording, Transport } from "../../packages/orchestrator/src/transport.js";
 import { fakeUploadTarget } from "@drec/core";
+import { UPLOAD_FINALIZATION_HOLD } from "../../packages/orchestrator/src/upload-finalization.js";
 
 const STREAM_KEY = "douyin:test-room:2026-06-27";
 const SUB = "douyin_test-room_2026-06-27";
@@ -40,6 +41,9 @@ interface Harness {
   seen: Array<{ target: "node" | "stage"; state: string | undefined; cleaned: { node: number; stage: number } }>;
   nodeCleanup: Mock;
   rmStage: Mock;
+  uploadPlain: Mock;
+  appendGroup: Mock;
+  countParts: Mock;
 }
 
 function makeHarness(cfgOver: Partial<PipelineCfg>, o: { finalize?: boolean; hang?: boolean; stageProc?: boolean } = {}): Harness {
@@ -49,6 +53,9 @@ function makeHarness(cfgOver: Partial<PipelineCfg>, o: { finalize?: boolean; han
   const seen: Harness["seen"] = [];
   const nodeCleanup = vi.fn().mockResolvedValue(undefined);
   const rmStage = vi.fn().mockResolvedValue(undefined);
+  const uploadPlain = vi.fn().mockResolvedValue("BV1");
+  const appendGroup = vi.fn().mockResolvedValue(undefined);
+  const countParts = vi.fn().mockResolvedValue(3);
   const cleaned = (): { node: number; stage: number } => ({ node: nodeCleanup.mock.calls.length, stage: rmStage.mock.calls.length });
   const ok = (req: EnqueueRequest): EnqueueResponse => ({ v: 1, results: req.jobs.map((j) => ({ jobId: j.jobId.replace(/@#g/, "@7-1#g"), state: "pending" as const })) });
   const nodeEnqueue = vi.fn(async (req: EnqueueRequest): Promise<EnqueueResponse> => {
@@ -95,7 +102,7 @@ function makeHarness(cfgOver: Partial<PipelineCfg>, o: { finalize?: boolean; han
   };
   const deps = {
     transports: new Map([["node-1", transport]]), ledger, sh,
-    upload: fakeUploadTarget({ uploadPlain: vi.fn().mockResolvedValue("BV1"), appendGroup: vi.fn().mockResolvedValue(undefined) }),
+    upload: fakeUploadTarget({ uploadPlain, appendGroup }), countParts,
     pool: new ResourcePool({ minBurnFreeMemMB: 0, maxCpuParallel: 1, maxNetParallel: 1, uploadRateLimit: 0 }),
     splitForUpload: async (p: string) => [p], rmStage,
     notify: vi.fn<(e: NotifyEvent) => void>(), sleep: async () => {}, cfg,
@@ -103,34 +110,43 @@ function makeHarness(cfgOver: Partial<PipelineCfg>, o: { finalize?: boolean; han
       finalizeFormat: { ...(o.stageProc === false ? {} : { stageProc: { enqueue: stageEnqueue, procStatus: async () => [] } }) },
     }),
   } as unknown as PipelineDeps & { ledger: SyncLedger };
-  return { deps, stageSub, nodeEnqueue, stageEnqueue, seen, nodeCleanup, rmStage };
+  return { deps, stageSub, nodeEnqueue, stageEnqueue, seen, nodeCleanup, rmStage, uploadPlain, appendGroup, countParts };
 }
 
 const flush = async (): Promise<void> => { await new Promise((r) => setTimeout(r, 20)); };
 const tsFiles = [`${REC}/${BASE}_000.ts`, `${REC}/${BASE}_001.ts`];
 
-describe("T9b 接线:done + 清理之后才派发", () => {
+function expectUploadHeld(harness: Harness): void {
+  const row = harness.deps.ledger.get(STREAM_KEY)!;
+  expect(row).toMatchObject({ state: "needs_manual", bv: "BV1", error: UPLOAD_FINALIZATION_HOLD });
+  expect(JSON.parse(row.uploadJournal!).entries[0]).toMatchObject({ proof: "created", bv: "BV1" });
+  expect(harness.deps.ledger.doneParts(STREAM_KEY, "plain").size).toBeGreaterThan(0);
+  expect(harness.uploadPlain).toHaveBeenCalledTimes(1);
+  expect(harness.nodeEnqueue).not.toHaveBeenCalled();
+  expect(harness.stageEnqueue).not.toHaveBeenCalled();
+  expect(harness.nodeCleanup).not.toHaveBeenCalled();
+  expect(harness.rmStage).not.toHaveBeenCalled();
+  expect(harness.countParts).not.toHaveBeenCalled();
+  expect(harness.seen).toEqual([]);
+  expect(harness.deps.ledger.getFollowups(STREAM_KEY)).toBeNull();
+  for (const path of tsFiles) {
+    expect(readFileSync(join(harness.stageSub, path.split("/").pop()!), "utf8")).toBe("x");
+  }
+  expect(readdirSync(harness.stageSub).filter((name) => name.endsWith(".mp4")).length).toBeGreaterThanOrEqual(3);
+  expect((harness.deps.notify as Mock).mock.calls.some(([event]) => event.kind === "uploadDone")).toBe(false);
+}
+
+describe("T9b survivor remux: upload containment and history-free stage controls", () => {
   afterEach(() => { _resetFinalizeFormatState(); });
-  it("上传完成(done)+ stageAfterDone 清理之后,对节点源分段派发 remux;派发时 job 已是 done 且清理已发生", async () => {
+  it("upload receipts do not authorize stage cleanup or survivor remux", async () => {
     const h = makeHarness({ outputFormat: "mkv", cleanup: { stageAfterDone: true } });
     const b = broadcast(tsFiles);
     h.deps.ledger.upsertPending(STREAM_KEY);
     const r = await runPipeline(b, h.deps);
-    expect(r.state).toBe("done");
+    expect(r.state).toBe("needs_manual");
     await flush();
-    expect(h.nodeEnqueue).toHaveBeenCalledTimes(1);
-    const jobs = h.nodeEnqueue.mock.calls[0][0].jobs;
-    expect(jobs.map((j) => j.inputs[0]).sort()).toEqual(tsFiles);
-    for (const j of jobs) {
-      expect(j.params).toMatchObject({ format: "mkv", sidecar: `${REC}/${BASE}.session.json` });
-      expect(j.inputs.some((i) => /\.session\.json$|\.xml$/.test(i))).toBe(false); // 边车只在 params
-    }
-    // 处理中途从不转换:派发时刻 job 已 done、stage 清理(stageAfterDone)已经发生
-    expect(h.seen[0].state).toBe("done");
-    expect(h.seen[0].cleaned.stage).toBeGreaterThan(0);
+    expectUploadHeld(h);
     expect(r.bv).toBe("BV1");
-    const fu = parseFollowups(h.deps.ledger.getFollowups(STREAM_KEY))!;
-    expect(fu.items).toHaveLength(2);
     h.deps.ledger.close();
   });
 
@@ -143,7 +159,7 @@ describe("T9b 接线:done + 清理之后才派发", () => {
     h.deps.ledger.close();
   });
 
-  it("三分 P 成品不转:stage 里的 plain/danmu/livechat/xml 不会出现在任何派发的 inputs 里;stage 源副本派到本机、带边车 params", async () => {
+  it("upload products, XML and sidecars remain staged without any survivor input dispatch", async () => {
     const h = makeHarness({ outputFormat: "mkv" }); // 不清理:stage 里源段副本 + 边车副本都在
     // 拉取时把边车副本也带进 stage(#143)
     (h.deps.transports.get("node-1")!.pull as Mock).mockImplementation(async (paths: string[], localDir: string) => {
@@ -157,14 +173,13 @@ describe("T9b 接线:done + 清理之后才派发", () => {
     const allInputs = [...h.nodeEnqueue.mock.calls, ...h.stageEnqueue.mock.calls].flatMap(([req]) => req.jobs.flatMap((j) => j.inputs));
     expect(allInputs.every((i) => /\.(ts|flv)$/.test(i))).toBe(true);
     expect(readdirSync(h.stageSub).some((f) => /_danmu\.mp4$/.test(f))).toBe(true); // 三分 P 确实在 stage
-    expect(h.stageEnqueue).toHaveBeenCalledTimes(1);
-    const sj = h.stageEnqueue.mock.calls[0][0].jobs;
-    expect(sj.map((j) => j.inputs[0]).sort()).toEqual(tsFiles.map((f) => join(h.stageSub, f.split("/").pop()!)).sort());
-    for (const j of sj) expect(String(j.params.sidecar)).toBe(join(h.stageSub, `${BASE}.session.json`));
+    expect(allInputs).toEqual([]);
+    expect(readFileSync(join(h.stageSub, `${BASE}.session.json`), "utf8")).toBe("{}");
+    expectUploadHeld(h);
     h.deps.ledger.close();
   });
 
-  it("不阻塞 done:入队永不返回时 runPipeline 仍立即返回 done(上传路径不受影响)", async () => {
+  it("an unresolved enqueue trap is never entered by an unqualified upload", async () => {
     const h = makeHarness({ outputFormat: "mkv" }, { hang: true });
     h.deps.ledger.upsertPending(STREAM_KEY);
     const r = await Promise.race([
@@ -172,8 +187,9 @@ describe("T9b 接线:done + 清理之后才派发", () => {
       new Promise<"blocked">((res) => setTimeout(() => res("blocked"), 1500)),
     ]);
     expect(r).not.toBe("blocked");
-    expect((r as { state: string }).state).toBe("done");
-    expect(h.deps.ledger.get(STREAM_KEY)!.state).toBe("done");
+    expect((r as { state: string }).state).toBe("needs_manual");
+    expect(h.deps.ledger.get(STREAM_KEY)!.state).toBe("needs_manual");
+    expectUploadHeld(h);
     h.deps.ledger.close();
   });
 
@@ -187,22 +203,46 @@ describe("T9b 接线:done + 清理之后才派发", () => {
     h.deps.ledger.upsertPending(STREAM_KEY);
     const r = await runPipeline(broadcast(tsFiles), h.deps);
     expect(r.state).toBe("needs_manual");
+    expect((r as { stageReady?: boolean }).stageReady).toBe(true);
     await flush();
     expect(h.nodeEnqueue).toHaveBeenCalledTimes(1);
     expect(h.nodeEnqueue.mock.calls[0][0].jobs.map((j) => j.inputs[0]).sort()).toEqual(tsFiles);
+    for (const job of h.nodeEnqueue.mock.calls[0][0].jobs) {
+      expect(job.params).toMatchObject({ format: "mkv", sidecar: `${REC}/${BASE}.session.json` });
+      expect(job.inputs.some((path) => /\.session\.json$|\.xml$/.test(path))).toBe(false);
+    }
     expect(h.stageEnqueue).toHaveBeenCalledTimes(1);
     expect(h.stageEnqueue.mock.calls[0][0].jobs).toHaveLength(2);
+    const stageJobs = h.stageEnqueue.mock.calls[0][0].jobs;
+    expect(stageJobs.map((job) => job.inputs[0]).sort()).toEqual(tsFiles.map((path) => join(h.stageSub, path.split("/").pop()!)).sort());
+    for (const job of stageJobs) expect(job.params).toMatchObject({ format: "mkv", sidecar: join(h.stageSub, `${BASE}.session.json`) });
+    const allInputs = [...h.nodeEnqueue.mock.calls, ...h.stageEnqueue.mock.calls].flatMap(([request]) => request.jobs.flatMap((job) => job.inputs));
+    expect(allInputs).toHaveLength(4);
+    expect(allInputs.every((path) => /\.(ts|flv)$/.test(path))).toBe(true);
+    expect(h.uploadPlain).not.toHaveBeenCalled();
+    expect(h.appendGroup).not.toHaveBeenCalled();
+    expect(h.countParts).not.toHaveBeenCalled();
     const fu = parseFollowups(h.deps.ledger.getFollowups(STREAM_KEY))!;
     expect(fu.items).toHaveLength(4);
     h.deps.ledger.close();
   });
 
-  it("stage 交付模式 + 清理:派发发生在清理之后;节点源已删则不派节点", async () => {
+  it("history-free stage remux follows source cleanup and never redispatches deleted node sources", async () => {
     const h = makeHarness({ outputFormat: "mkv", uploadMode: "stage", cleanup: { sourceAfterDone: true } });
+    (h.deps.transports.get("node-1")!.pull as Mock).mockImplementation(async (paths: string[], localDir: string) => {
+      mkdirSync(localDir, { recursive: true });
+      for (const path of paths) writeFileSync(join(localDir, path.split("/").pop()!), "x");
+      writeFileSync(join(localDir, `${BASE}.session.json`), "{}");
+    });
     h.deps.ledger.upsertPending(STREAM_KEY);
-    await runPipeline(broadcast(tsFiles), h.deps);
+    expect(await runPipeline(broadcast(tsFiles), h.deps)).toMatchObject({ state: "needs_manual", stageReady: true });
     await flush();
     expect(h.nodeEnqueue).not.toHaveBeenCalled();
+    expect(h.nodeCleanup).toHaveBeenCalledTimes(1);
+    expect(h.stageEnqueue).toHaveBeenCalledTimes(1);
+    expect(h.seen).toEqual([{ target: "stage", state: "needs_manual", cleaned: { node: 1, stage: 0 } }]);
+    expect(h.rmStage).not.toHaveBeenCalled();
+    expect(h.uploadPlain).not.toHaveBeenCalled();
     h.deps.ledger.close();
   });
 
@@ -250,15 +290,16 @@ describe("T9b 接线:done + 清理之后才派发", () => {
     h.deps.ledger.close();
   });
 
-  it("original / 未设格式 / 未注入 finalizeFormat → 完全不派发(行为同旧)", async () => {
+  it("upload hold remains mandatory for original, unset format and absent finalizer", async () => {
     for (const [fmt, fin] of [["original", true], [undefined, true], ["mkv", false]] as const) {
       const h = makeHarness({ outputFormat: fmt }, { finalize: fin });
       h.deps.ledger.upsertPending(STREAM_KEY);
       const r = await runPipeline(broadcast(tsFiles), h.deps);
-      expect(r.state).toBe("done");
+      expect(r.state).toBe("needs_manual");
       await flush();
       expect(h.nodeEnqueue).not.toHaveBeenCalled();
       expect(h.deps.ledger.getFollowups(STREAM_KEY)).toBeNull();
+      expectUploadHeld(h);
       h.deps.ledger.close();
     }
   });
@@ -273,21 +314,20 @@ describe("T9b 接线:done + 清理之后才派发", () => {
     h.deps.ledger.close();
   });
 
-  it("节点不支持(旧 bundle)→ done 不变,followups 标注一次", async () => {
+  it("an unsupported-node trap cannot authorize dispatch or alter retained upload facts", async () => {
     const h = makeHarness({ outputFormat: "mkv", cleanup: { stageAfterDone: true } });
     const { ProcUnsupported } = await import("../../packages/orchestrator/src/transport.js");
     h.nodeEnqueue.mockRejectedValue(new ProcUnsupported());
     h.deps.ledger.upsertPending(STREAM_KEY);
     const r = await runPipeline(broadcast(tsFiles), h.deps);
-    expect(r.state).toBe("done");
+    expect(r.state).toBe("needs_manual");
     await flush();
-    expect(h.deps.ledger.get(STREAM_KEY)!.state).toBe("done");
-    const fu = parseFollowups(h.deps.ledger.getFollowups(STREAM_KEY))!;
-    expect(fu.notes.filter((n) => n.includes("不支持处理任务表"))).toHaveLength(1);
+    expect(h.deps.ledger.get(STREAM_KEY)!.state).toBe("needs_manual");
+    expectUploadHeld(h);
     h.deps.ledger.close();
   });
 
-  it("分段路径(mergeSegments=false)同样在 done + 清理之后派发", async () => {
+  it("segmented upload receipts cannot authorize survivor remux or stage cleanup", async () => {
     const h = makeHarness({ outputFormat: "mkv", steps: { mergeSegments: false }, cleanup: { stageAfterDone: true } });
     Object.assign(h.deps, {
       remuxSegment: async (_s: string, out: string) => { mkdirSync(join(out, ".."), { recursive: true }); writeFileSync(out, "x"); },
@@ -296,23 +336,86 @@ describe("T9b 接线:done + 清理之后才派发", () => {
     });
     h.deps.ledger.upsertPending(STREAM_KEY);
     const r = await runPipeline(broadcast(tsFiles), h.deps);
-    expect(r.state).toBe("done");
+    expect(r.state).toBe("needs_manual");
     await flush();
-    expect(h.nodeEnqueue).toHaveBeenCalledTimes(1);
-    expect(h.seen[0].state).toBe("done");
-    expect(h.seen[0].cleaned.stage).toBeGreaterThan(0);
+    expectUploadHeld(h);
     h.deps.ledger.close();
   });
 
-  it("done 场收尾补跑重入 runPipeline → 不重复派发(每场一次)", async () => {
+  it.each(["upload", "stage"] as const)("held upload reentry in %s mode preserves exact submission evidence and part checkpoints", async (mode) => {
     const h = makeHarness({ outputFormat: "mkv", cleanup: { stageAfterDone: true } });
     h.deps.ledger.upsertPending(STREAM_KEY);
     await runPipeline(broadcast(tsFiles), h.deps);
     await flush();
-    expect(h.nodeEnqueue).toHaveBeenCalledTimes(1);
-    await runPipeline(broadcast(tsFiles), h.deps); // 已 done + 已有 bv:走续跑收尾分支
+    expectUploadHeld(h);
+    expect(h.deps.ledger.ackManual(STREAM_KEY, "Retain reviewed upload evidence")).toBe(true);
+    const heldRow = h.deps.ledger.get(STREAM_KEY)!;
+    expect(heldRow).toMatchObject({ ackedAt: expect.any(Number), ackNote: "Retain reviewed upload evidence" });
+    const journal = heldRow.uploadJournal;
+    const snapshot = h.deps.ledger.captureFinalizationSnapshot(STREAM_KEY);
+    const events = h.deps.ledger.getEvents(STREAM_KEY);
+    const parts = ["plain", "append_danmu", "append_livechat"].map((group) => [...h.deps.ledger.doneParts(STREAM_KEY, group)]);
+    const files = readdirSync(h.stageSub).filter((name) => name !== "job.log").map((name) => [name, readFileSync(join(h.stageSub, name), "utf8")]);
+    const appendCalls = h.appendGroup.mock.calls.length;
+    h.deps.cfg.uploadMode = mode;
+    expect(await runPipeline(broadcast(tsFiles), h.deps)).toEqual({ state: "needs_manual", bv: "BV1" });
     await flush();
-    expect(h.nodeEnqueue).toHaveBeenCalledTimes(1);
+    expectUploadHeld(h);
+    expect(h.deps.ledger.get(STREAM_KEY)!.uploadJournal).toBe(journal);
+    expect(h.deps.ledger.get(STREAM_KEY)).toEqual(heldRow);
+    expect(h.deps.ledger.captureFinalizationSnapshot(STREAM_KEY)).toEqual(snapshot);
+    expect(h.deps.ledger.getEvents(STREAM_KEY)).toEqual(events);
+    expect(["plain", "append_danmu", "append_livechat"].map((group) => [...h.deps.ledger.doneParts(STREAM_KEY, group)])).toEqual(parts);
+    expect(readdirSync(h.stageSub).filter((name) => name !== "job.log").map((name) => [name, readFileSync(join(h.stageSub, name), "utf8")])).toEqual(files);
+    expect(h.appendGroup).toHaveBeenCalledTimes(appendCalls);
     h.deps.ledger.close();
+  });
+
+  it("history-free stage delivery returns stageReady without awaiting a real hanging remux enqueue", async () => {
+    const harness = makeHarness({ outputFormat: "mkv", uploadMode: "stage" }, { hang: true });
+    harness.deps.ledger.upsertPending(STREAM_KEY);
+    const result = await Promise.race([
+      runPipeline(broadcast(tsFiles), harness.deps),
+      new Promise<"blocked">((resolve) => setTimeout(() => resolve("blocked"), 1500)),
+    ]);
+    expect(result).not.toBe("blocked");
+    expect(result).toMatchObject({ state: "needs_manual", stageReady: true });
+    await flush();
+    expect(harness.nodeEnqueue).toHaveBeenCalledTimes(1);
+    expect(harness.uploadPlain).not.toHaveBeenCalled();
+    expect(harness.appendGroup).not.toHaveBeenCalled();
+    harness.deps.ledger.close();
+  });
+
+  it.each([["original", true], [undefined, true], ["mkv", false]] as const)(
+    "history-free stage delivery preserves format selection without remux: %s, finalizer=%s",
+    async (format, finalize) => {
+      const harness = makeHarness({ outputFormat: format, uploadMode: "stage" }, { finalize });
+      harness.deps.ledger.upsertPending(STREAM_KEY);
+      expect(await runPipeline(broadcast(tsFiles), harness.deps)).toMatchObject({ state: "needs_manual", stageReady: true });
+      await flush();
+      expect(harness.nodeEnqueue).not.toHaveBeenCalled();
+      expect(harness.stageEnqueue).not.toHaveBeenCalled();
+      expect(harness.deps.ledger.getFollowups(STREAM_KEY)).toBeNull();
+      expect(harness.uploadPlain).not.toHaveBeenCalled();
+      expect(harness.appendGroup).not.toHaveBeenCalled();
+      harness.deps.ledger.close();
+    },
+  );
+
+  it("history-free stage delivery records an unsupported-node note without turning it into upload authority", async () => {
+    const harness = makeHarness({ outputFormat: "mkv", uploadMode: "stage" });
+    const { ProcUnsupported } = await import("../../packages/orchestrator/src/transport.js");
+    harness.nodeEnqueue.mockRejectedValue(new ProcUnsupported());
+    harness.deps.ledger.upsertPending(STREAM_KEY);
+    expect(await runPipeline(broadcast(tsFiles), harness.deps)).toMatchObject({ state: "needs_manual", stageReady: true });
+    await flush();
+    expect(harness.nodeEnqueue).toHaveBeenCalledTimes(1);
+    const followups = parseFollowups(harness.deps.ledger.getFollowups(STREAM_KEY))!;
+    expect(followups.notes.filter((note) => note.includes("不支持处理任务表"))).toHaveLength(1);
+    expect(harness.deps.ledger.get(STREAM_KEY)!.bv).toBeNull();
+    expect(harness.uploadPlain).not.toHaveBeenCalled();
+    expect(harness.appendGroup).not.toHaveBeenCalled();
+    harness.deps.ledger.close();
   });
 });

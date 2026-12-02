@@ -4,7 +4,7 @@
  * Everything here fails closed toward the existing blocking path: queue mode needs an explicit opt-in AND
  * every safety condition below, and any value we cannot confirm counts as "not safe".
  */
-import { BILIUP_QUEUE_CAPABILITY, BILIUP_SLOT_CAPABILITY, type ProcessReceipt } from "@drec/core";
+import { BILIUP_QUEUE_CAPABILITY, BILIUP_SLOT_CAPABILITY, validObservationPolicy, type ObservationPolicy, type ProcessReceipt } from "@drec/core";
 import { ProcUnsupported, type Transport } from "./transport.js";
 
 /** Capability a node advertises once stall death, deploy guard and the -N gate are all in place (T15). */
@@ -22,6 +22,11 @@ export interface NodeUploadConfig {
   concurrency: number;
   /** Opt-in per-part upload chain (default false; old prep -> biliup path stays byte-identical). */
   partChain: boolean;
+  /**
+   * Explicit observation selection for qualified whole-order parts (default null = the supported
+   * no-auto-observer mode: durable intent/acceptance only, never done). Absent or invalid stays null.
+   */
+  observationPolicy: ObservationPolicy | null;
 }
 
 export const DEFAULT_NODE_UPLOAD: Readonly<NodeUploadConfig> = {
@@ -30,14 +35,26 @@ export const DEFAULT_NODE_UPLOAD: Readonly<NodeUploadConfig> = {
   unreachableAlertMs: 10 * 60_000,
   concurrency: 1,
   partChain: false,
+  observationPolicy: null,
 };
 
 const posInt = (v: unknown, fallback: number, min = 1): number =>
   typeof v === "number" && Number.isFinite(v) && Math.floor(v) >= min ? Math.floor(v) : fallback;
 
 /** Parse `hub.config.json#nodeUpload`. Missing or malformed values fall back to the safe defaults. */
-export function parseNodeUploadConfig(raw: unknown): NodeUploadConfig {
+export function parseNodeUploadConfig(raw: unknown, warn?: (message: string) => void): NodeUploadConfig {
   const o = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
+  const policy = o.observationPolicy;
+  const observationPolicy = validObservationPolicy(policy) ? { ...policy, delaysMs: [...policy.delaysMs] } : null;
+  // An operator typo must not silently disable observation. Explicit null is the supported no-auto-observer
+  // sentinel (and appears in the example config), so only non-null invalid values warn.
+  if (policy !== undefined && policy !== null && observationPolicy === null) {
+    warn?.("nodeUpload.observationPolicy is invalid; qualified whole-order parts stay in no-auto-observer mode (null)");
+  }
+  // This combination can enqueue and submit parts but can never observe them; such orders hold at needs_manual.
+  if (o.mode === "queue" && o.partChain === true && observationPolicy === null) {
+    warn?.("nodeUpload.mode=queue + partChain without observationPolicy: orders can reach accepted but never observed/done");
+  }
   return {
     // Only the exact string "queue" opts in; anything else (typos included) stays blocking.
     mode: o.mode === "queue" ? "queue" : "blocking",
@@ -45,6 +62,7 @@ export function parseNodeUploadConfig(raw: unknown): NodeUploadConfig {
     unreachableAlertMs: posInt(o.unreachableAlertMs, DEFAULT_NODE_UPLOAD.unreachableAlertMs, 1_000),
     concurrency: posInt(o.concurrency, DEFAULT_NODE_UPLOAD.concurrency),
     partChain: o.partChain === true,
+    observationPolicy,
   };
 }
 

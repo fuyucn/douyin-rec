@@ -79,7 +79,7 @@ export interface ArchiveInfo {
   visibility?: UploadVisibility;
   /** null = 查不到 / 无法确认，不是 0。 */
   partCount: number | null;
-  parts?: Array<{ index: number; title?: string }>;
+  parts?: Array<{ index: number; name?: string; title?: string }>;
 }
 
 export type UploadErrorClass =
@@ -137,6 +137,8 @@ export interface CreateArchiveResult {
   proof: CreateArchiveProof;
   /** proof 为 unknown 时为 null。 */
   ref: ArchiveRef | null;
+  /** Native target member identity tied to the exact submitted source file. */
+  observation?: UploadPartObservation;
 }
 
 export interface AppendPartsInput {
@@ -157,6 +159,17 @@ export type AppendProof = "observed" | "accepted" | "confirmed-not-submitted" | 
 export interface AppendPartsResult {
   proof: AppendProof;
   ref?: ArchiveRef;
+  /** Native target member identity tied to the exact submitted source file. */
+  observation?: UploadPartObservation;
+}
+
+/**
+ * A target-native member key is the only positive evidence that permits source cleanup.
+ * Counts, archive ids, titles and request acceptance are not member identity.
+ */
+export interface UploadPartObservation {
+  nativePartKey: string;
+  filePath: string;
 }
 
 /**
@@ -171,6 +184,7 @@ export interface PublishStreamedInput {
   cred: CredentialRef;
   /** null = this is the first part: create the archive. */
   ref: ArchiveRef | null;
+  mustContain?: readonly string[];
   /** File name the transport already produced for these bytes. */
   name: string;
   /** Part title. */
@@ -179,7 +193,7 @@ export interface PublishStreamedInput {
   archive?: { title: string; tid?: number; tags?: string[]; desc?: string; policy?: UploadPolicy };
 }
 
-export type PublishStreamedProof = "created" | "confirmed" | "confirmed-not-submitted" | "unknown";
+export type PublishStreamedProof = "created" | "confirmed" | "accepted" | "confirmed-not-submitted" | "unknown";
 
 export interface PublishStreamedResult {
   /** "created" must carry a ref; "unknown" must not claim one. */
@@ -188,6 +202,7 @@ export interface PublishStreamedResult {
 }
 
 export interface UploadTarget {
+  deliverPart?(input: import("./part-delivery.js").DeliverPartInput): Promise<import("./part-delivery.js").DeliverPartResult>;
   readonly id: string;
   readonly platformIds: readonly string[];
 

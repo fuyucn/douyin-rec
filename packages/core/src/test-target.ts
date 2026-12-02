@@ -41,7 +41,11 @@ export function fakeUploadTarget(o: {
         public: input.policy.visibility === "public",
         desc: input.desc,
       });
-      return { proof: "created" as const, ref: { targetId: "fake", id: bv } };
+      return {
+        proof: "created" as const,
+        ref: { targetId: "fake", id: bv },
+        observation: { nativePartKey: "fake-create:" + bv + ":" + (videos[0] ?? ""), filePath: videos[0] ?? "" },
+      };
     },
     async append(input: AppendPartsInput) {
       const receipt = await (o.appendGroup ?? (async () => {}))({
@@ -54,7 +58,14 @@ export function fakeUploadTarget(o: {
         cookies: input.cred.locator,
         public: input.policy.visibility === "public",
       });
-      return receipt === undefined ? { proof: "observed" as const } : receipt;
+      if (receipt === null) return receipt as unknown as AppendPartsResult;
+      if (receipt === undefined) {
+        return {
+          proof: "observed" as const,
+          observation: { nativePartKey: "fake-append:" + input.ref.id + ":" + (input.files[0]?.path ?? ""), filePath: input.files[0]?.path ?? "" },
+        };
+      }
+      return receipt;
     },
     inspect: async () => null,
     findRecent: async () => "none",
