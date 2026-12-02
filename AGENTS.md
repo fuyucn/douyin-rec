@@ -100,7 +100,7 @@ commander、esbuild 打包（`dist/douyin-rec.mjs`）、`node:sqlite`（内置�
 ## 快速部署
 
 > **库目录已迁到 named volume（issue #750 / #747）**：`db/` 走 `drec-db` 卷，`recordings/stage/config` 仍 bind mount。
-> 首次升级由 compose 的 `db-seed` 一次性服务自动灌库（拷完跑 `PRAGMA integrity_check` 才落 `.seed-complete` 标记，失败下次重做）；
+> 下一版从**空库**开始，compose 不再灌旧库；升级前按 `plans/063_fresh_database.md` 由 agent 备份并导出/导入选定行。
 > 备份：`docker run --rm -v drec-db:/db -v "$DATA_ROOT/backup":/bk node:24-bookworm-slim sh -c 'cp -a /db /bk'`；
 > 回滚：停容器 → `docker run --rm -v drec-db:/db node:24-bookworm-slim rm -rf /db/*` → 从备份还原 → 起容器。
 
@@ -144,8 +144,7 @@ pnpm serve:local                                           # 本地开发（port
 
 ### hub 配置
 
-- 全局 worker 列表：`<root>/config/hub.config.json`（模板在 `configs/hub.config.example.json`；
-  旧名 `hub-config.json` 仍兼容），字段含 `platform/workerSeq/workers/cookies/stageDir/...`
+- 全局 worker 列表：`<root>/config/hub.config.json`（模板在 `configs/hub.config.example.json`），字段含 `platform/workerSeq/workers/cookies/stageDir/...`
   `syncIntervalMs`（默认 60s）、`settleMs/pollMs/reconcileIntervalMs` 等。
 - 每个房间一条 hub 规则：`<root>/config/hub/{platform}.{roomSlug}.json`，可在 Web UI
   「hub 房间」页维护：绑定 master 上的源 task（`sourceTaskId`）→ 勾选参与的 workers →
@@ -177,7 +176,7 @@ packages/
 ├── bilibili-live/            # L1.5 B站平台核心(实现 Platform 契约 + connectDanmu)
 ├── kuaishou-live/            # L1.5 快手平台核心(取流=直播页 __INITIAL_STATE__ 解析;无弹幕)
 ├── manager/                  # L3 RecordingSession:会话编排(重连指数退避 / drain 排空 / 弹幕落盘 / 会话级 xml)
-├── app/                      # L4 有状态层:db(node:sqlite+迁移) / store(TaskStore) / worker-store / hub-store
+├── app/                      # L4 有状态层:db(node:sqlite+第一代 schema) / store(TaskStore) / worker-store / hub-store
 │                             #   / hub-jobs / task-manager(子进程生命周期) / daemon(定时启停) / scheduler
 │                             #   / process / login(扫码) / web(server+api+static) / events / anchor / notify / upload
 ├── hub-compose/              # L4.75 hub 组装层:web 读 hub 状态的访问器 + hub 动作代理(由 hubStarter.start 注入)
@@ -220,7 +219,7 @@ tools/ scripts/rename assets/fonts   # 保留:合并辅助 / 重命名 / 烧字�
   拿本场 liveId 连 WS，`XmlDanmuWriter` 写 biliLive 格式 `.xml`。
 
 ### 处理任务表（@drec/proc-queue，plans/036 T3）
-- 每节点持久任务表 `<root>/db/proc-queue.db`（`node:sqlite` WAL）：`ProcQueueStore`（幂等迁移 / enqueue / `BEGIN IMMEDIATE` claim /
+- 每节点持久任务表 `<root>/db/proc-queue.db`（`node:sqlite` WAL）：`ProcQueueStore`（第一代 schema / enqueue / `BEGIN IMMEDIATE` claim /
   租约 / finish）+ `ProcRunner`（租约心跳 / fencing / 限额 / 磁盘准入 / 接管 recover / `stop()`）。首次切 WAL 带退避重试，
   多进程并发首开安全（真多进程测试 `test/proc-queue/store-multiproc.test.ts`）。`tick()` 永不抛；fence 后同一持有者重获租约时，
   被 abort 的行按孤儿经 `recover()` 处理，不停在 running。已认领过的 pending 行被取消 → 下次 claim 直接落 `cancelled`。
@@ -306,7 +305,7 @@ tools/ scripts/rename assets/fonts   # 保留:合并辅助 / 重命名 / 烧字�
   （与清理同一判定）+ 磁盘实际存在算留存清单，对**容器 ≠ 所选格式的源录像分段**（节点 `recordings` 里的派到该节点；stage 拉回的源段副本派到本机，
   `stageDir` 可在数据根外）经 `_enqueue` / 本机通道入队 `remux`。**不转三分 P 成品（D6）、xml/ass、边车**；会话边车只作 `params.sidecar`、
   **绝不进 `inputs`**（remux 处理器转换前写 `nodeFormat`）。缺会话边车（stage 副本 / 旧节点）→ 跳过并标注；**stage 交付模式**的正常终点（stage 就绪、清理之后；管线返回 `stageReady` 标记）同样派发，失败 / 不确定 / 用户停止的 `needs_manual` 不派发。
-  每场只派发一次（`sync_jobs.followups` JSON 列，`claimFollowups` 为唯一闸门；旧库迁移补列，老行 NULL = 未派发）。对账每轮轮询 `_proc-status`：
+  每场只派发一次（`sync_jobs.followups` JSON 列，`claimFollowups` 为唯一闸门；NULL = 未派发）。对账每轮轮询 `_proc-status`：
   `pending` 且无存活执行者持续 ≥ 60s → 告警一次（每节点一条，不回落、不重派）；入队回执 `stale` → 以 `nextGeneration` 重发**恰一次**；`rejected` 只标注；**入队本身失败**（非「不支持」，如 ssh 抖动）→ 每节点告警一次，条目留在 open 集合（`enqueue-failed`），对账轮询指数退避重入队至多 3 次，耗尽 → 终结并再告警一次；
   `_proc-status` 未知命令（节点已回滚）→ 标注「节点已回滚，留存转格式未执行」、停止轮询、**不进 needs_manual**；回执缺席 → 终结并标注。
   所有失败路径只标注 / 告警，**绝不改 job 终态、绝不删文件**。`no-survivors`：规则使节点与 stage 都不留源视频时才锁格式下拉。
@@ -410,9 +409,8 @@ node dist/douyin-rec.mjs _apply-tasks <dataRoot> <base64>   # 远端应用 maste
 靠 store/hub/orchestrator 测 + `test/setup.ts` 注册假平台 + 真实录制覆盖。
 
 📁 **数据目录**：db / recordings / stage / logs（hub 场次日志，永久保留，不在 stage 内）/ config（含 hub 规则、biliup cookies）全收在**一个数据根**。
-**库里只有一个控制库**：`<root>/db/drec-control.db`（tasks/settings/merge_jobs/hub_rules + hub 台账 `sync_*` + `room_sessions` + `upload_limits`），
-外加**保持独立**的 `<root>/db/proc-queue.db`（多进程 claim/租约，独占一条 WAL，避免与业务写互抢）。
-历史上是 4 个库（`douyin-rec.db` / `douyin-rec-sync.db` / `room-stats.db` / `proc-queue.db`），`openDb()` 首次打开时会**自动并入控制库**（旧文件原样保留，可人工删除）；见 issue #750。
+**库里只有一个库**：`<root>/db/drec.db`（tasks/settings/merge_jobs + hub 台账 `sync_*` + `room_sessions` + `upload_limits` + 处理队列 `proc_*`）。
+下一版是**第一代 schema**：程序只建当前表，旧库（`drec-control.db`、`douyin-rec*.db`、`room-stats.db`、旧 `proc-queue.db`）会 fail-closed，不再自动并入或补列；数据由 agent 按 `plans/063_fresh_database.md` 迁移。
 **容器里 `db/` 必须挂 named volume（`drec-db`），不能走宿主 bind mount**：SQLite 的 `-wal`/`-shm` 经 macOS bind mount 转发时宿主侧看不到 `-shm`，
 会周期性报 `disk I/O error [ERR_SQLITE_ERROR/errcode=522]` → `/api/tasks` 503 且不自愈（#747）。
 
@@ -472,7 +470,7 @@ docker 固定 `/output-data`（映射宿主机 `docker-data/`）。专用 env（
   - hook（`.Codex/hooks/block_xml_ass_delete.py`）已按此口径放宽：只动 `stage/` 的删除放行，触及 `recordings/` 仍拦。
 - **不要破坏 VPS 生产录制**：VPS 只读检查，不杀进程/不删文件。
 - 测试录制只用 VPS，本地仅验证 TS（本地 macOS 有 rc-11 fork 污染）。
-- `cookies.json`（biliup B站上传 auth）、`config.yaml`、`douyin-rec.db`、`.env` 已 gitignore，勿提交。
+- `cookies.json`（biliup B站上传 auth）、`config.yaml`、本地 `.db` 库文件、`.env` 已 gitignore，勿提交。
 
 ## 版本规则（package.json `version`）
 

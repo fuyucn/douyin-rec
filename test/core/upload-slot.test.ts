@@ -83,7 +83,7 @@ describe("upload slot", () => {
   })();
 }, 10000);
 
-  it("touch only refreshes our own slot; a holder that lost the row cannot release someone else's | does not silently bypass a failed legacy-path database migration", async () => {
+  it("touch only refreshes our own slot; a holder that lost the row cannot release someone else's | does not silently bypass a failed database open", async () => {
   await (async () => {
     const p = dbPath();
     const store = openUploadSlotStore(p)!;
@@ -103,7 +103,7 @@ describe("upload slot", () => {
   })();
 }, 10000);
 
-  it("does not silently bypass a failed canonical database migration | serialises concurrent attempts inside one process to at most `concurrency`", async () => {
+  it("does not silently bypass a failed database open | serialises concurrent attempts inside one process to at most `concurrency`", async () => {
   await (() => {
     const parent = dbPath();
     writeFileSync(parent, "not a directory");

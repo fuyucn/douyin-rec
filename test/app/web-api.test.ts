@@ -1940,19 +1940,7 @@ describe("hub 规则/worker 变更立即触发任务同步", () => {
 describe("删除 hub 规则同时清理该直播间历史 run", () => {
   function makeSyncDb(): string {
     const p = join(mkdtempSync(join(tmpdir(), "hubdel-")), "sync.db");
-    const db = new DatabaseSync(p);
-    db.exec(`CREATE TABLE sync_jobs(streamKey TEXT PRIMARY KEY, state TEXT NOT NULL,
-      winnerWorker TEXT, bv TEXT, error TEXT, fails INTEGER NOT NULL DEFAULT 0, updatedAt INTEGER NOT NULL)`);
-    db.exec(`CREATE TABLE sync_job_events(streamKey TEXT NOT NULL, state TEXT NOT NULL, at INTEGER NOT NULL)`);
-    db.exec(`CREATE TABLE sync_job_steps(streamKey TEXT NOT NULL, step TEXT NOT NULL, phase TEXT NOT NULL, at INTEGER NOT NULL, detail TEXT)`);
-    db.exec(`CREATE TABLE sync_candidates(streamKey TEXT NOT NULL, workerId TEXT NOT NULL,
-      coverage REAL NOT NULL, durationSec REAL NOT NULL, startMs INTEGER NOT NULL, endMs INTEGER NOT NULL,
-      totalGapSec REAL NOT NULL, isWinner INTEGER NOT NULL, updatedAt INTEGER NOT NULL,
-      PRIMARY KEY(streamKey, workerId))`);
-    db.exec(`CREATE TABLE sync_node_states(streamKey TEXT NOT NULL, node TEXT NOT NULL, state TEXT NOT NULL,
-      error TEXT, attempts INTEGER NOT NULL DEFAULT 0, updatedAt INTEGER NOT NULL,
-      PRIMARY KEY(streamKey, node))`);
-    db.close();
+    new SyncLedger(p).close();
     return p;
   }
 
@@ -2450,10 +2438,7 @@ describe("rooms 域(T9 统一房间视图)", () => {
   describe("DELETE /api/rooms/:key —— 删除整个房间(#439)", () => {
     function makeSyncDb(prefix: string): string {
       const p = join(mkdtempSync(join(tmpdir(), prefix)), "sync.db");
-      const db = new DatabaseSync(p);
-      db.exec(`CREATE TABLE sync_jobs(streamKey TEXT PRIMARY KEY, state TEXT NOT NULL,
-        winnerWorker TEXT, bv TEXT, error TEXT, fails INTEGER NOT NULL DEFAULT 0, updatedAt INTEGER NOT NULL)`);
-      db.close();
+      new SyncLedger(p).close();
       return p;
     }
 

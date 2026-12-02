@@ -247,8 +247,8 @@ describe("deleteHubJobHistory / activeHubJobKeys", () => {
   await (() => {
     const dir = mkdtempSync(join(tmpdir(), "hubdelete-old-"));
     const dbPath = join(dir, "old-sync.db");
+    new SyncLedger(dbPath).close();
     const db = new DatabaseSync(dbPath);
-    db.exec("CREATE TABLE sync_jobs(streamKey TEXT PRIMARY KEY, state TEXT NOT NULL, updatedAt INTEGER NOT NULL)");
     db.prepare("INSERT INTO sync_jobs(streamKey,state,updatedAt) VALUES(?,?,?)").run("douyin:100:2026-08-01", "done", T0);
     db.close();
 
@@ -1021,55 +1021,17 @@ describe("T5 批量读取", () => {
     expect(countFor200).toBeLessThanOrEqual(countFor10 + 1);
   });
 
-  it("空 job 集合(keys 为空)跳过全部 IN 查询,不炸 | 指定旧 schema 缺 steps 与 review/upload 列时只降级对应字段", async () => {
+  it("空 job 集合(keys 为空)跳过全部 IN 查询,不炸", async () => {
   await (() => {
     const { dbPath, db } = makeSyncDb();
     db.close();
     expect(listHubJobs(dbPath, { states: ["nonexistent-state"] })).toEqual({ jobs: [], total: 0 });
   })();
-  await (() => {
-    const { dbPath, db } = makeSyncDb();
-    db.exec("DROP TABLE sync_job_steps");
-    db.exec("ALTER TABLE sync_jobs DROP COLUMN uploadStatus");
-    db.exec("ALTER TABLE sync_jobs DROP COLUMN ackedAt");
-    db.exec("ALTER TABLE sync_jobs DROP COLUMN ackNote");
-    db.prepare("INSERT INTO sync_jobs(streamKey,state,winnerWorker,bv,error,fails,updatedAt) VALUES(?,?,?,?,?,0,?)")
-      .run("douyin:1:2026-10-01", "merging", "local", null, null, T0);
-    db.prepare("INSERT INTO sync_job_events(streamKey,state,at) VALUES(?,?,?)")
-      .run("douyin:1:2026-10-01", "pending", T0);
-    db.prepare(`INSERT INTO sync_candidates(streamKey,workerId,coverage,durationSec,startMs,endMs,totalGapSec,danmuCount,isWinner,updatedAt)
-      VALUES(?,?,1,100,0,100,0,3,1,?)`).run("douyin:1:2026-10-01", "local", T0);
-    db.close();
-    const { jobs, total } = listHubJobs(dbPath, { now: T0 });
-    expect(total).toBe(1);
-    expect(jobs[0].steps).toEqual([]);           // 仅缺失表对应的字段降级
-    expect(jobs[0].events).toEqual([{ state: "pending", at: T0 }]);
-    expect(jobs[0].candidates).toMatchObject([{ worker: "local", danmuCount: 3 }]);
-    expect(jobs[0]).toMatchObject({ startedAt: T0, nodeUpload: null, ackedAt: null, ackNote: null });
-    expect(listHubJobs(dbPath, { acked: true }).total).toBe(0);
-    expect(listHubJobs(dbPath, { acked: false }).total).toBe(1);
-  })();
+
 }, 10000);
 
-  it("旧可选列仅降级对应字段,非缺失的 steps/candidates 仍完整读取 | events/candidates/nodeStates 必需表缺失时拒绝伪造空投影", async () => {
-  await (() => {
-    const { dbPath, db } = makeSyncDb();
-    db.exec("ALTER TABLE sync_job_steps DROP COLUMN detail");
-    db.exec("ALTER TABLE sync_candidates DROP COLUMN danmuCount");
-    db.prepare("INSERT INTO sync_jobs(streamKey,state,winnerWorker,bv,error,fails,updatedAt) VALUES(?,?,?,?,?,0,?)")
-      .run("douyin:1:2026-10-01", "merging", "local", null, null, T0);
-    db.prepare("INSERT INTO sync_job_events(streamKey,state,at) VALUES(?,?,?)")
-      .run("douyin:1:2026-10-01", "pending", T0);
-    db.prepare("INSERT INTO sync_job_steps(streamKey,step,phase,at) VALUES(?,?,?,?)")
-      .run("douyin:1:2026-10-01", "merge", "done", T0);
-    db.prepare(`INSERT INTO sync_candidates(streamKey,workerId,coverage,durationSec,startMs,endMs,totalGapSec,isWinner,updatedAt)
-      VALUES(?,?,1,100,0,100,0,1,?)`).run("douyin:1:2026-10-01", "local", T0);
-    db.close();
-    const { jobs } = listHubJobs(dbPath, { now: T0 });
-    expect(jobs[0].steps).toEqual([{ step: "merge", phase: "done", at: T0, detail: undefined }]);
-    expect(jobs[0].candidates).toMatchObject([{ worker: "local", danmuCount: null }]);
-    expect(jobs[0].nodeStates).toEqual([]);
-  })();
+  it("events/candidates/nodeStates 必需表缺失时拒绝伪造空投影", async () => {
+
   await (() => {
     for (const table of ["sync_job_events", "sync_candidates", "sync_node_states"]) {
       const { dbPath, db } = makeSyncDb();

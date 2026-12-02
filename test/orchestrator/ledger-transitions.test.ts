@@ -244,16 +244,4 @@ describe("needs_manual review mark (issue #312)", () => {
     expect(acked("k")).not.toBeNull();
   });
 
-  it("migrates an old ledger without the columns", () => {
-    ledger.close();
-    const old = join(dir, "old.db");
-    const db = new DatabaseSync(old);
-    db.exec("CREATE TABLE sync_jobs(streamKey TEXT PRIMARY KEY, state TEXT NOT NULL, winnerWorker TEXT, bv TEXT, error TEXT, fails INTEGER NOT NULL DEFAULT 0, startMs INTEGER, updatedAt INTEGER NOT NULL)");
-    db.prepare("INSERT INTO sync_jobs(streamKey,state,error,updatedAt) VALUES(?,?,?,1)").run("k", "needs_manual", "e");
-    db.close();
-    ledger = new SyncLedger(old);
-    expect(ledger.get("k")?.ackedAt ?? null).toBeNull();
-    expect(ledger.ackManual("k", "n")).toBe(true);
-    expect(ledger.get("k")?.ackNote).toBe("n");
-  });
 });

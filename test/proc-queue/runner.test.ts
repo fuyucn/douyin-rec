@@ -1145,7 +1145,7 @@ describe("返工(PR #154 审查 F1/F2/F4/F5/F6)", () => {
     expect(store.getLease("fake")?.owner).toBe("A"); // 未等任何定时器
   });
 
-  it("F6:readProcActive 对已存在的库不写(只读连接),未迁移的空文件 → 全空", () => {
+  it("F6:readProcActive 对已存在的库不写(只读连接),未建表的空文件 → 全空", () => {
     mkdirSync(dirname(env.dbPath), { recursive: true });
     writeFileSync(env.dbPath, ""); // 0 字节(未迁移)
     expect(readProcActive(env.root)).toEqual({ host: false, running: {}, pending: {}, leaseAlive: {} });

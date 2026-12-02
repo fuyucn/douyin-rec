@@ -14,22 +14,12 @@ const LEDGER_BUSY_TIMEOUT_MS = 3000;
 
 const IN_CHUNK = 900;
 
-/**
- * Read compatibility is deliberately bounded to known legacy omissions: the `sync_job_steps`
- * table, job review/upload columns, step.detail, and candidate.danmuCount. Events, candidates,
- * node states, and every column used by their projections remain required.
- */
-const OPTIONAL_COLUMNS: Readonly<Record<string, readonly string[]>> = {
-  sync_jobs: ["uploadStatus", "ackedAt", "ackNote"],
-  sync_job_steps: ["detail"],
-  sync_candidates: ["danmuCount"],
-};
-
+/** The hub ledger is part of the same fresh schema: every current column is required. */
 const REQUIRED_COLUMNS = {
-  sync_jobs: ["streamKey", "state", "winnerWorker", "bv", "error", "fails", "updatedAt"],
+  sync_jobs: ["streamKey", "state", "winnerWorker", "bv", "error", "fails", "updatedAt", "uploadStatus", "ackedAt", "ackNote", "startMs", "outputStem", "followups", "uploadPlan", "seasonState", "failureClass", "nextAttemptAt", "retryDeferredAt", "uploadJournal"],
   sync_job_events: ["streamKey", "state", "at"],
-  sync_job_steps: ["streamKey", "step", "phase", "at"],
-  sync_candidates: ["streamKey", "workerId", "coverage", "durationSec", "totalGapSec", "isWinner"],
+  sync_job_steps: ["streamKey", "step", "phase", "at", "detail"],
+  sync_candidates: ["streamKey", "workerId", "coverage", "durationSec", "totalGapSec", "isWinner", "danmuCount"],
   sync_node_states: ["streamKey", "node", "state", "error", "attempts", "updatedAt"],
 } as const;
 
@@ -55,21 +45,13 @@ function tableColumns(db: DatabaseSync, table: string): Set<string> | null {
 }
 
 function validateColumns(table: keyof typeof REQUIRED_COLUMNS, columns: ReadonlySet<string> | null, required: readonly string[]): void {
-  if (!columns) {
-    if (table === "sync_job_steps") return; // The supported pre-step-table ledger has no step projection.
-    throw new HubJobLedgerSchemaError(`hub 台账缺少必需表 ${table}`);
-  }
+  if (!columns) throw new HubJobLedgerSchemaError(`hub 台账缺少必需表 ${table}`);
   const missing = required.filter((column) => !columns.has(column));
   if (missing.length) throw new HubJobLedgerSchemaError(`hub 台账表 ${table} 缺少必需列: ${missing.join(", ")}`);
 }
 
-function hasOptionalColumn(table: string, columns: ReadonlySet<string>, column: string): boolean {
-  return OPTIONAL_COLUMNS[table]?.includes(column) === true && columns.has(column);
-}
-
-export function jobProjectionColumns(schema: HubJobLedgerSchema): string[] {
-  const optional = OPTIONAL_COLUMNS.sync_jobs.filter((column) => schema.jobs.has(column));
-  return [...REQUIRED_COLUMNS.sync_jobs, ...optional];
+export function jobProjectionColumns(): string[] {
+  return [...REQUIRED_COLUMNS.sync_jobs];
 }
 
 export function inspectHubJobLedger(db: DatabaseSync): HubJobLedgerSchema {
@@ -136,10 +118,6 @@ export function openLedger(syncDbPath: string): DatabaseSync {
   }
 }
 
-export function hasAckColumns(db: DatabaseSync): boolean {
-  return tableColumns(db, "sync_jobs")?.has("ackedAt") ?? false;
-}
-
 export function historicalRates(db: DatabaseSync, schema: HubJobLedgerSchema): Map<string, number> {
   if (!schema.events || !schema.candidates) return new Map();
   const doneKeys = (db.prepare("SELECT streamKey FROM sync_jobs WHERE state='done' ORDER BY updatedAt DESC LIMIT 5")
@@ -188,9 +166,8 @@ export function batchAttached(db: DatabaseSync, keys: readonly string[], schema:
   }
 
   if (schema.steps) {
-    const detail = hasOptionalColumn("sync_job_steps", schema.steps, "detail") ? ", detail" : "";
     out.steps = groupAttachedRows(
-      queryIn((ph) => `SELECT streamKey, step, phase, at${detail}, rowid AS rid FROM sync_job_steps WHERE streamKey IN (${ph})`),
+      queryIn((ph) => `SELECT streamKey, step, phase, at, detail, rowid AS rid FROM sync_job_steps WHERE streamKey IN (${ph})`),
       (r) => ({
         step: r.step as string, phase: r.phase as string, at: Number(r.at), rid: Number(r.rid),
         detail: (r.detail as string | undefined) ?? undefined,
@@ -199,9 +176,8 @@ export function batchAttached(db: DatabaseSync, keys: readonly string[], schema:
   }
 
   if (schema.candidates) {
-    const danmuCount = hasOptionalColumn("sync_candidates", schema.candidates, "danmuCount") ? ", danmuCount" : "";
     out.candidates = groupAttachedRows(
-      queryIn((ph) => `SELECT streamKey, workerId, coverage, durationSec, totalGapSec${danmuCount}, isWinner
+      queryIn((ph) => `SELECT streamKey, workerId, coverage, durationSec, totalGapSec, danmuCount, isWinner
                        FROM sync_candidates WHERE streamKey IN (${ph})`),
       (r) => ({
         worker: r.workerId as string,
@@ -231,7 +207,8 @@ export function queueStats(syncDbPath: string, windowDays: number, now: number):
   try {
     const db = openLedger(syncDbPath);
     try {
-      if (!hasAckColumns(db) && !tableExists(db)) return undefined;
+      if (!tableExists(db)) return undefined;
+      inspectHubJobLedger(db);
       const dayMs = 24 * 60 * 60;
       const since = now - windowDays * dayMs * 1000;
       const rows = db.prepare(

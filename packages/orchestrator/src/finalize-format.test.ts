@@ -521,15 +521,15 @@ describe("pollFollowups:对账轮询回执", () => {
 }, 10000);
 });
 
-describe("SyncLedger.followups 列:迁移与闸门", () => {
-  it("旧库(无 followups 列)打开后自动补列,老行读为 null;claim 只成功一次;不改 updatedAt | 无此 job 时 claim / set 无副作用", async () => {
+describe("SyncLedger.followups 闸门", () => {
+  it("claim 只成功一次;set 不改 updatedAt | 无此 job 时 claim / set 无副作用", async () => {
   await (async () => {
     const { DatabaseSync } = await import("node:sqlite");
     const p = join(mkdtempSync(join(tmpdir(), "ff-old-")), "old.db");
-    const old = new DatabaseSync(p);
-    old.exec(`CREATE TABLE sync_jobs(streamKey TEXT PRIMARY KEY, state TEXT NOT NULL, winnerTenant TEXT, bv TEXT, error TEXT, fails INTEGER NOT NULL DEFAULT 0, updatedAt INTEGER NOT NULL)`);
-    old.prepare("INSERT INTO sync_jobs(streamKey,state,updatedAt) VALUES(?,?,?)").run("old:key:1", "done", 123);
-    old.close();
+    new SyncLedger(p).close();
+    const raw = new DatabaseSync(p);
+    raw.prepare("INSERT INTO sync_jobs(streamKey,state,updatedAt) VALUES(?,?,?)").run("old:key:1", "done", 123);
+    raw.close();
     const l = new SyncLedger(p);
     expect(l.getFollowups("old:key:1")).toBeNull();
     expect(l.get("old:key:1")!.followups ?? null).toBeNull();
@@ -539,7 +539,6 @@ describe("SyncLedger.followups 列:迁移与闸门", () => {
     l.setFollowups("old:key:1", '{"v":1,"open":true,"items":[],"notes":[]}');
     expect(l.get("old:key:1")!.updatedAt).toBe(123);
     expect(l.listOpenFollowups().map((r) => r.streamKey)).toEqual(["old:key:1"]);
-    // 新库再开一次(列已存在)不报错
     l.close();
     expect(() => new SyncLedger(p).close()).not.toThrow();
   })();

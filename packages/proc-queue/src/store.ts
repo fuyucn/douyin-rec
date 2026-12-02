@@ -1,8 +1,8 @@
 /**
  * proc-queue/store.ts — 每节点持久任务表 `ProcQueueStore`(plans/036 §2.3)。
  *
- * `<root>/db/drec.db`(`node:sqlite`,WAL + busy_timeout)。**任何进程首开都执行幂等迁移**
- * (`PRAGMA user_version` + `CREATE TABLE IF NOT EXISTS`,包在 `BEGIN IMMEDIATE` 内)。
+ * `<root>/db/drec.db`(`node:sqlite`,WAL + busy_timeout)。**任何进程首开只建第一代 schema**
+ * (`PRAGMA user_version=1` + 当前 DDL,包在 `BEGIN IMMEDIATE` 内;旧库直接拒绝)。
  * 多进程同时首开:首次切 WAL 需排他锁,busy_timeout 对它不生效(直接报 `database is locked`),
  * 故 `PRAGMA journal_mode=WAL` 单独带退避重试(`initWal`);test/proc-queue/store-multiproc.test.ts 用真进程钉住。
  * 全部写操作是同步的、单条 `BEGIN IMMEDIATE` 事务 → 跨进程(serve / record)互斥靠 sqlite 文件锁。
@@ -26,7 +26,7 @@ import {
 } from "@drec/core";
 import { migrateSchema } from "./schema.js";
 import { ProcLeaseStore } from "./lease.js";
-import { migrateNodeDatabase, nodeDbPath } from "@drec/core";
+import { nodeDbPath } from "@drec/core";
 
 const WAL_RETRIES = 200;
 
@@ -197,10 +197,8 @@ export interface ProcQueueStoreOpts {
   log?: (m: string) => void;
   /** sqlite busy_timeout(默认 5000ms;测试可调小以快速观察锁冲突)。 */
   busyTimeoutMs?: number;
-  /** 只读打开:不建目录、不切 WAL、不迁移、只读连接;库/表缺失时查询抛错由调用方兜。 */
+  /** 只读打开:不建目录、不切 WAL、不建表、只读连接;库/表缺失时查询抛错由调用方兜。 */
   readOnly?: boolean;
-  /** Migration seam: tests inject a throwing migrator to prove the "warn and keep legacy columns" path. */
-  migrate?: (db: DatabaseSync) => void;
 }
 
 const defaultPidAlive = (pid: number): boolean => {
@@ -312,8 +310,6 @@ export class ProcQueueStore {
   private readonly now: () => number;
   private readonly isPidAlive: (pid: number) => boolean;
   private readonly log?: (m: string) => void;
-  private readonly migrateFn: (db: DatabaseSync) => void;
-  /** Set by migrate(); false means the v6 column is missing and only legacy columns may be written. */
   private hasTargetState = false;
   private hasPartReceipt = false;
   private hasUploadTombstones = false;
@@ -322,7 +318,6 @@ export class ProcQueueStore {
     this.now = opts.now ?? Date.now;
     this.isPidAlive = opts.isPidAlive ?? defaultPidAlive;
     this.log = opts.log;
-    this.migrateFn = opts.migrate ?? migrateSchema;
     if (opts.readOnly) {
       this.db = new DatabaseSync(dbPath, { readOnly: true });
       this.db.exec(`PRAGMA busy_timeout=${opts.busyTimeoutMs ?? 5000}`);
@@ -332,11 +327,11 @@ export class ProcQueueStore {
       return;
     }
     mkdirSync(dirname(dbPath), { recursive: true });
-    migrateNodeDatabase(dbPath);
     this.db = new DatabaseSync(dbPath);
     this.db.exec(`PRAGMA busy_timeout=${opts.busyTimeoutMs ?? 5000}`);
-    this.initWal();
+    // Validate/refuse an old database before switching its journal mode.
     this.migrate();
+    this.initWal();
     this.leases = new ProcLeaseStore(this.db, { now: this.now, isPidAlive: this.isPidAlive });
   }
 
@@ -358,21 +353,12 @@ export class ProcQueueStore {
     }
   }
 
-  /** Idempotent migration (see schema.ts); runs on every open and upgrades old databases step by step. */
+  /** Create the first queue schema. Failure closes the store; it never falls back to old columns. */
   private migrate(): void {
-    try {
-      this.migrateFn(this.db);
-      this.hasTargetState = true;
-      this.hasPartReceipt = (this.db.prepare("PRAGMA table_info(proc_jobs)").all() as Row[]).some(row => row.name === "partReceipt");
-    } catch (e) {
-      // plans/049 §6.2: a failed ALTER must be loud but must not block the queue - legacy columns
-      // stay authoritative, and the next open retries the migration.
-      const msg = "[proc-queue] targetState 迁移失败,保持旧列读写: " + String((e as Error)?.message ?? e);
-      (this.log ?? console.warn)(msg);
-      this.hasTargetState = false;
-      this.hasPartReceipt = (this.db.prepare("PRAGMA table_info(proc_jobs)").all() as Row[]).some(row => row.name === "partReceipt");
-    }
-    this.hasUploadTombstones = !!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='proc_upload_tombstones'").get();
+    migrateSchema(this.db, this.dbPath);
+    this.hasTargetState = true;
+    this.hasPartReceipt = true;
+    this.hasUploadTombstones = true;
   }
 
   /** `BEGIN IMMEDIATE` 事务;抛错回滚并重抛。 */

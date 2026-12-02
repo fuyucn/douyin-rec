@@ -10,10 +10,11 @@
  * live process with a reused pid is not (same rule as child processes in `child-identity.ts`).
  */
 import { DatabaseSync } from "node:sqlite";
-import { migrateNodeDatabase } from "./node-database.js";
+
 import { dirname } from "node:path";
 import { mkdirSync } from "node:fs";
 import { isSameChild, probeChild, type ChildFingerprint } from "./child-identity.js";
+import { assertFreshDbVersion, assertTableColumns, markFreshDbVersion, tableExists } from "./fresh-schema.js";
 
 /** Who wants the uplink: the whole-show queue upload, or a recording process uploading one sealed part. */
 export type UploadSlotKind = "queue" | "rolling";
@@ -81,18 +82,22 @@ const DDL = `CREATE TABLE IF NOT EXISTS proc_upload_slot(
   heartbeatAt INTEGER NOT NULL,
   expiresAt INTEGER NOT NULL)`;
 
-export function openUploadSlotStore(dbPath: string, opts: UploadSlotOpts = {}): UploadSlotStore | null {
-  migrateNodeDatabase(dbPath);
+export function openUploadSlotStore(dbPath: string, opts: UploadSlotOpts = {}): UploadSlotStore {
   const log = opts.log ?? ((m: string) => console.error(m));
   let db: DatabaseSync;
   try {
     mkdirSync(dirname(dbPath), { recursive: true });
     db = new DatabaseSync(dbPath);
     db.exec(`PRAGMA busy_timeout=${opts.busyTimeoutMs ?? 5_000}`);
+    assertFreshDbVersion(db, dbPath);
+    if (tableExists(db, "proc_upload_slot")) {
+      assertTableColumns(db, "proc_upload_slot", ["idx", "kind", "pid", "startedAt", "heartbeatAt", "expiresAt"]);
+    }
     db.exec(DDL);
+    markFreshDbVersion(db);
   } catch (e) {
-    log(`[upload-slot] 打开 ${dbPath} 失败,上传槽不生效: ${(e as Error).message}`);
-    return null;
+    log(`[upload-slot] 打开 ${dbPath} 失败,上传槽不可用: ${(e as Error).message}`);
+    throw e;
   }
   const select = db.prepare("SELECT idx, kind, pid, startedAt, heartbeatAt, expiresAt FROM proc_upload_slot");
   return {

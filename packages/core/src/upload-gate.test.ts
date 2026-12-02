@@ -258,20 +258,14 @@ describe("openUploadLimitStore(sqlite)", () => {
   })();
 }, 10000);
 
-  it("T8 单行表结构 → 自动迁移为按键分行,冷却不丢", () => {
+  it("refuses the old single-row upload_limits table instead of rewriting it", () => {
     const db = p();
     const raw = new DatabaseSync(db);
     raw.exec(`CREATE TABLE upload_limits(id INTEGER PRIMARY KEY CHECK(id=1), blockedUntil INTEGER NOT NULL DEFAULT 0, times TEXT NOT NULL DEFAULT '[]', updatedAt INTEGER NOT NULL DEFAULT 0)`);
     raw.exec("INSERT INTO upload_limits(id, blockedUntil, times, updatedAt) VALUES(1, 555, '[1,2]', 1)");
     raw.close();
     const s = openUploadLimitStore(db, { log: silence });
-    expect(s.load("default")).toEqual({ blockedUntil: 555, times: [1, 2] });
-    s.save("bilibili:7", { blockedUntil: 1, times: [] });
-    expect(s.load("bilibili:7")).toEqual({ blockedUntil: 1, times: [] });
+    expect(s.load("default")).toBeNull();
     s.close();
-    // 迁移幂等:再次打开不炸
-    const s2 = openUploadLimitStore(db, { log: silence });
-    expect(s2.load("default")!.blockedUntil).toBe(555);
-    s2.close();
   });
 });

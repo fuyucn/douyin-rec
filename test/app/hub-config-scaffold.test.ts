@@ -86,11 +86,11 @@ describe("resolveHubConfigJson（配置解析优先级）", () => {
     expect(resolveHubConfigJson(undefined, fakeStore('{"from":"db"}'))).toBe('{"from":"db"}');
   });
 
-  it("无 arg + 无 settings + <root>/config/hub-config.json 存在 → 自动读该文件", () => {
+  it("无 arg + 无 settings + <root>/config/hub.config.json 存在 → 自动读该文件", () => {
     const root = mkdtempSync(join(tmpdir(), "hubroot-cfg-"));
     process.env.DOUYIN_REC_ROOT = root;
     mkdirSync(join(root, "config"), { recursive: true });
-    writeFileSync(join(root, "config", "hub-config.json"), '{"from":"root-file"}');
+    writeFileSync(join(root, "config", "hub.config.json"), '{"from":"root-file"}');
     expect(resolveHubConfigJson(undefined, fakeStore())).toBe('{"from":"root-file"}');
   });
 

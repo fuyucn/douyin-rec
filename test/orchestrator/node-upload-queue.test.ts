@@ -65,25 +65,14 @@ describe("ensureUploadPlan", () => {
   })();
 }, 10000);
 
-  it("throws when the ledger has no row, or the stored plan is malformed | an old sync_jobs table gains uploadPlan; old rows read as null and can claim", async () => {
+  it("throws when the ledger has no row, or the stored plan is malformed", async () => {
   await (() => {
     expect(() => ensureUploadPlan(new SyncLedger(dbPath()), "ghost", "n1", input())).toThrow(/no ledger row/);
     const l = fresh();
     l.setUploadPlan(KEY, JSON.stringify({ v: 1, nodeId: "n1" }));
     expect(() => ensureUploadPlan(l, KEY, "n1", input())).toThrow(/malformed/);
   })();
-  await (() => {
-    const p = dbPath();
-    const raw = new DatabaseSync(p);
-    raw.exec(`CREATE TABLE sync_jobs(streamKey TEXT PRIMARY KEY, state TEXT NOT NULL, winnerWorker TEXT, bv TEXT,
-      error TEXT, fails INTEGER NOT NULL DEFAULT 0, startMs INTEGER, updatedAt INTEGER NOT NULL)`);
-    raw.prepare("INSERT INTO sync_jobs(streamKey, state, updatedAt) VALUES(?, 'done', 1)").run(KEY);
-    raw.close();
-    const l = new SyncLedger(p);
-    expect(l.get(KEY)?.uploadPlan ?? null).toBeNull();
-    expect(l.getUploadPlan(KEY)).toBeNull();
-    expect(ensureUploadPlan(l, KEY, "n1", input()).generation).toBe(1);
-  })();
+
 }, 10000);
 });
 

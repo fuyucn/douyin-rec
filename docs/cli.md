@@ -191,7 +191,7 @@ node dist/douyin-rec.mjs upload --video x.mp4 --title "标题" --public --tag "�
 
 stateful app 层：任务持久化到 sqlite（`node:sqlite`，Node 24 内置），支持手动 CRUD、立即运行、Web 控制台、定时调度。app 层完整设计见 [app.md](./app.md)。
 
-**数据库路径解析**：`--db <path>` > 环境变量 `DOUYIN_REC_DB` > `<DOUYIN_REC_ROOT>/db/douyin-rec.db`（未设 `DOUYIN_REC_ROOT` 时根默认「用户主目录下的 `drec/`」，即 `<家目录>/drec/db/douyin-rec.db`；docker 固定 `DOUYIN_REC_ROOT=/output-data`）。多数 task 子命令都支持 `--db`。db/recordings/stage/config 都收在同一个数据根下，见 [paths.ts](../packages/app/src/paths.ts)。
+**数据库路径解析**：`--db <path>` > 环境变量 `DOUYIN_REC_DB` > `<DOUYIN_REC_ROOT>/db/drec.db`（未设 `DOUYIN_REC_ROOT` 时根默认「用户主目录下的 `drec/`」，即 `<家目录>/drec/db/drec.db`；docker 固定 `DOUYIN_REC_ROOT=/output-data`）。多数 task 子命令都支持 `--db`。db/recordings/stage/config 都收在同一个数据根下，见 [paths.ts](../packages/app/src/paths.ts)。
 
 ### `task add` — 新增任务
 
@@ -322,7 +322,7 @@ node dist/douyin-rec.mjs task serve --port 7860 --hub           # master：Web +
 | `_recording-status <dataRoot>` | 输出当前正在录制的房间 `[{ platform, roomSlug }]`，供主控控制台显示远端录制状态 |
 | `_proc-gc <dataRoot> [--purge-failed]` | 清理处理任务表（`db/drec.db`）：done/cancelled 超 7 天删；加 `--purge-failed` 额外删 failed；**uncertain 永不删**（须先人工确认转 failed）。库不存在 → `{"deleted":0}` 且不建文件 |
 
-`_node-status` 附可选字段 `procActive`（处理任务表快照，旧 master 忽略；只读连接，不跑迁移）。
+`_node-status` 附可选字段 `procActive`（处理任务表快照，旧 master 忽略；只读连接，不建表）。
 
 `_recording-status` 需要较新的 worker bundle；旧 bundle 会自动回退到 `_tasks` + `_is-done` 查询（结果一致，多几次 SSH）。
 
@@ -340,7 +340,7 @@ cookie 采用**两层模型**：
    - **Web 控制台扫码登录**（推荐）：`task serve` → 顶部「抖音账号 Cookie」面板 → 扫码登录。
    - **`cookie set`**（终端，见下）。
    - **手动粘贴**：Web 面板「手动粘贴」 → `POST /api/cookie`。
-2. **每任务 `useCookie` 开关**（任务级，默认开）：决定**该任务**是否把全局 cookie 传给它的录制器。开=带 cookie 拿礼物（已登录会话，更稳）；关=匿名只评论（不传 cookie，避免与另一个用同一 cookie 的录制器抢同一个弹幕 WS 连接）。CLI 用 `task add --use-cookie <0|1>` 设置；Web 创建表单有「使用 cookie 抓弹幕(礼物)」开关。`tasks` 表新增 `useCookie INTEGER NOT NULL DEFAULT 1` 列（旧库自动补列迁移，已有行默认 1）。
+2. **每任务 `useCookie` 开关**（任务级，默认开）：决定**该任务**是否把全局 cookie 传给它的录制器。开=带 cookie 拿礼物（已登录会话，更稳）；关=匿名只评论（不传 cookie，避免与另一个用同一 cookie 的录制器抢同一个弹幕 WS 连接）。CLI 用 `task add --use-cookie <0|1>` 设置；Web 创建表单有「使用 cookie 抓弹幕(礼物)」开关。`tasks` 表包含 `useCookie INTEGER NOT NULL DEFAULT 1` 列。
 
 录制时 cookie 解析规则（两条录制路径——`task run` 与 `task serve`/`daemon` 子进程——共用 `resolveTaskCookies`）：
 

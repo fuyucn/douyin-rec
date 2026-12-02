@@ -54,7 +54,7 @@ export function applyTimezone(store: TaskStore): string {
 /**
  * 独立 CLI 入口(record / merge / burn / upload 等不经 `task serve` 的命令)用:
  * 只读打开数据库取 `settings.timezone`,写进 `process.env.TZ`(与 {@link applyTimezone} 同一口径)。
- * 不走 `TaskStore`(会跑迁移、写库);库存在但没有该设置 → 缺省北京时间;库不存在 / 读库失败 → 保留继承的有效 TZ,否则北京;不抛错(issue #158)。
+ * 不走 `TaskStore`(会建 schema、写库);库存在但没有该设置 → 缺省北京时间;库不存在 / 读库失败 → 保留继承的有效 TZ,否则北京;不抛错(issue #158)。
  * 子进程由 `serve` 拉起时库里的值与继承的 env 一致,这里只是幂等地再设一遍。
  */
 export function applyTimezoneFromDb(dbPath: string = resolveDbPath()): string {

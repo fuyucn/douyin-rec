@@ -600,7 +600,7 @@ export async function runServe(o: ServeOpts, deps: ServeDeps): Promise<void> {
         hubConfigJson: resolveHubConfigJson(o.hubConfig, store),
         // T15:传原始入参,让 hubStarter 能热读「当前生效的那份」配置(见 HubStarter 注释)。
         hubConfigArg: o.hubConfig,
-        // 解析后的 db 路径(--db 省略+DOUYIN_REC_ROOT 时 → <root>/db/douyin-rec.db),
+        // 解析后的 db 路径(--db 省略+DOUYIN_REC_ROOT 时 → <root>/db/drec.db),
         // 使 hub 台账 <…>-sync.db 落数据根而非 cwd。
         dbPath,
         store,

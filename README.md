@@ -96,7 +96,7 @@ db / recordings / stage / config（含 hub 规则、biliup cookies）全部收�
 
 ```
 <DOUYIN_REC_ROOT>/
-├── db/douyin-rec.db
+├── db/drec.db
 ├── recordings/{主播}/…
 ├── stage/…                      # hub 合成暂存
 └── config/
@@ -105,7 +105,7 @@ db / recordings / stage / config（含 hub 规则、biliup cookies）全部收�
     └── hub/{platform}.{roomSlug}.json  # hub 每房间任务配置
 ```
 
-- **未设 `DOUYIN_REC_ROOT`** → 默认 `./output-data`（相对启动 cwd）。裸跑 `node dist/douyin-rec.mjs record ...` 或 `task serve` 不再把文件散在项目根（旧默认 `./recordings`、`./douyin-rec.db`、`./stage` 平铺在 cwd）。
+- **未设 `DOUYIN_REC_ROOT`** → 默认 `./output-data`（相对启动 cwd）。裸跑 `node dist/douyin-rec.mjs record ...` 或 `task serve` 不再把文件散在项目根（旧默认 `./recordings`、`./douyin-rec.db`、`./stage` 平铺在 cwd；下一版库名是 `drec.db`）。
 - **本地多实例约定**：本仓库用 `DOUYIN_REC_ROOT=./data-local` 跑 `pnpm serve:local`（独立于 docker 生产），互不干扰。
 - **Docker** 固定 `DOUYIN_REC_ROOT=/output-data`（容器内路径，与代码默认根同名；compose 挂载卷映射到宿主机 `docker-data/`，见下）——不受上述默认值影响。
 - 专用 env（`DOUYIN_REC_DB` / `DOUYIN_REC_OUTPUT` / `BILIUP_COOKIE`）可单独覆盖某一项，优先级最高。
@@ -216,7 +216,7 @@ node dist/douyin-rec.mjs task serve --port 7860         # worker(如 VPS):普通
 - **录制必须 `node dist`、不能 `tsx`**：`packages/douyin-live` 的 vendored 取流依赖 `sm-crypto`/`protobufjs`（CJS），tsx/直 import 下 ESM interop 拿不到具名导出 → 签名/解码崩溃。打包后 `node dist/douyin-rec.mjs` 正常。也因此 recorder/douyin-live 无法在 vitest 里 import（零单测,靠 live + 假平台 `test/setup.ts`）。
 - **生产用 Linux/VPS**：抖音取流(a_bogus/sm-crypto)在 macOS 下偶发 fork+Network.framework SIGSEGV（rc=-11），生产录制请在 Linux 上跑(docker 镜像免疫)。
 - **Web 静态文件解析**：esbuild 只打包 JS，SPA `index.html` 在运行时从源码树读取；脱离源码树部署需设 `DOUYIN_REC_STATIC`（详见 [docs/app.md](./docs/app.md#spa-静态文件解析-static-htmlts)）。
-- **cookie 两层模型**：(1) **全局账号 cookie**——登录一次（Web 扫码登录 / `cookie set` / Web 手动粘贴），所有任务共享 `settings.defaultCookies`；(2) **每任务 `useCookie` 开关**（默认开，CLI `task add --use-cookie <0|1>`，Web 创建表单有「使用 cookie 抓弹幕(礼物)」开关）——决定该任务是否把全局 cookie 传给录制器。解析规则（`resolveTaskCookies`，两条录制路径共用）：`useCookie=false` → 无 cookie（匿名）；`useCookie=true` → 任务专属 `task.cookies`（`task add --cookies-file` 可选覆盖）> 全局 `defaultCookies` > 无。`tasks` 表新增 `useCookie` 列（旧库自动补列迁移，默认 1）。详见 [docs/cli.md cookie](./docs/cli.md#cookie--全局账号-cookie)。
+- **cookie 两层模型**：(1) **全局账号 cookie**——登录一次（Web 扫码登录 / `cookie set` / Web 手动粘贴），所有任务共享 `settings.defaultCookies`；(2) **每任务 `useCookie` 开关**（默认开，CLI `task add --use-cookie <0|1>`，Web 创建表单有「使用 cookie 抓弹幕(礼物)」开关）——决定该任务是否把全局 cookie 传给录制器。解析规则（`resolveTaskCookies`，两条录制路径共用）：`useCookie=false` → 无 cookie（匿名）；`useCookie=true` → 任务专属 `task.cookies`（`task add --cookies-file` 可选覆盖）> 全局 `defaultCookies` > 无。`tasks` 表包含 `useCookie` 列（NOT NULL，默认 1）。详见 [docs/cli.md cookie](./docs/cli.md#cookie--全局账号-cookie)。
 - **匿名 vs cookie 弹幕**：匿名 WS 即可拿大部分公开直播间的评论弹幕（实测可收 `<d>`）；礼物 `<gift>` 等需登录态 cookie；cookie 还能缓解长连接 session timeout，长录建议带上。把某任务 `useCookie` 设为关，可让它走匿名连接——例如另一个任务已用同一 cookie 录制时，避免第二个 WS 连接冲突。
 - **弹幕 xml 写入**：录制 video-only，弹幕由独立 `DanmuSource` + 本项目 `XmlDanmuWriter` 落盘(biliLive 兼容格式,会话级 xml)。
 - **未实现 `task start` / `task stop` CLI 子命令**：进程化启停只通过 Web API 或 daemon 自动调度暴露（见 [docs/app.md](./docs/app.md#已实现--未实现)）。

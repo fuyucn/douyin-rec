@@ -14,7 +14,7 @@ import { zeroDiskReceiptLedgerEntry, type ZeroDiskReceipt } from "@drec/core";
 import { SyncLedger } from "./ledger.js";
 
 export interface RecordStreamUploadOpts {
-  /** `<root>/db/douyin-rec-sync.db` (the sibling of the main db). */
+  /** `<root>/db/drec.db` (the control DB). */
   syncDbPath: string;
   /** `{platform}:{roomSlug}:{date}` — the ledger's job key. */
   streamKey: string;

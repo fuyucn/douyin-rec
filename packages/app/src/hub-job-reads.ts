@@ -123,7 +123,7 @@ function selectJobPage(db: DatabaseSync, schema: ReturnType<typeof inspectHubJob
   const whereSql = where.length ? ` WHERE ${where.join(" AND ")}` : "";
   const total = Number((db.prepare(`SELECT COUNT(*) AS n FROM sync_jobs${whereSql}`)
     .get(...params) as unknown as { n: number }).n);
-  const columns = jobProjectionColumns(schema).join(", ");
+  const columns = jobProjectionColumns().join(", ");
   const jobs = db.prepare(`SELECT ${columns} FROM sync_jobs${whereSql} ORDER BY updatedAt DESC LIMIT ? OFFSET ?`)
     .all(...params, limit, offset) as unknown as RawJob[];
   return { jobs, total };

@@ -10,34 +10,13 @@ import { listNodeTasks, applyRemoteTasks } from "../../packages/app/src/task-syn
 import { makeApi, type ManagerLike } from "../../packages/app/src/web/api.js";
 import { nodeStageCleanupTargets, listNodeProducts } from "../../packages/app/src/node-pipeline.js";
 
-describe("DB 迁移:老库兼容", () => {
-  it("没有 outputFormat 列的老库:打开后补列,老任务读出来是 original | 库里被手改成非白名单值 → 读取回落 original(不抛)", async () => {
-  await (() => {
-    const dir = mkdtempSync(join(tmpdir(), "of-db-"));
-    const p = join(dir, "old.db");
-    const raw = new DatabaseSync(p);
-    raw.exec(`CREATE TABLE tasks (
-      id INTEGER PRIMARY KEY AUTOINCREMENT, room TEXT NOT NULL, name TEXT, quality TEXT NOT NULL DEFAULT 'origin',
-      engine TEXT NOT NULL DEFAULT 'ffmpeg', danmu INTEGER DEFAULT 1, segmentSec INTEGER DEFAULT 1800, cookies TEXT, outDir TEXT,
-      scheduleStart TEXT, scheduleEnd TEXT, status TEXT DEFAULT 'stopped', createdAt TEXT)`);
-    raw.exec(`INSERT INTO tasks (room, name, createdAt) VALUES ('https://live.douyin.com/111', '老任务', '2026-01-01T00:00:00Z')`);
-    raw.close();
-    const s = new TaskStore(p);
-    expect(s.getTask(1)!.outputFormat).toBe("original");
-    expect(s.updateTask(1, { outputFormat: "mkv" })!.outputFormat).toBe("mkv");
-    s.close();
-    // 重开(迁移幂等)后值仍在
-    const s2 = new TaskStore(p);
-    expect(s2.getTask(1)!.outputFormat).toBe("mkv");
-    s2.close();
-  })();
-  await (() => {
+describe("outputFormat read fallback", () => {
+  it("库里被手改成非白名单值 → 读取回落 original", () => {
     const s = new TaskStore(":memory:");
     const t = s.addTask({ room: "123" });
     s.db.prepare(`UPDATE tasks SET outputFormat='avi' WHERE id=?`).run(t.id);
     expect(s.getTask(t.id)!.outputFormat).toBe("original");
-  })();
-}, 10000);
+  });
 });
 
 describe("store", () => {

@@ -36,7 +36,7 @@ program
   $ douyin-rec record --room 36464127515 --quality origin --danmu 1
   $ douyin-rec merge --in recordings
   $ douyin-rec burn --video out.mp4 --xml out.xml --style danmu
-  $ douyin-rec task serve --port 7860 --db douyin-rec.db
+  $ douyin-rec task serve --port 7860 --db drec.db
 `,
   );
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# auto-deploy.sh — 监听「录制空闲」，空闲即自动执行部署 + id 迁移。
+# auto-deploy.sh — 监听「录制空闲」，空闲即自动执行部署。
 #
 # 硬性 guard(AGENTS.md)：任何重启前必须确认相关节点 `recording===true` 为 0。
 # 本脚本每轮都重新检查；一旦发现有人在录，就继续等，绝不强推。
@@ -10,23 +10,20 @@
 #   ③ VPS1 补 fstab(swap 已存在) —— 只写文件,零风险
 #   ④ VPS2 更新 bundle + 重启    —— 需 VPS2 0 在录
 #   ⑤ VPS1 更新 bundle + 重启    —— 需 VPS1 0 在录(等开播安全)
-#   ⑥ 迁移 id → nodeId           —— 需 master 就绪
-#
 # **分批 rollout**(--stage):VPS1 是唯一可能被打断的节点(有活跃录制),
 # 故默认拆开跑,避免为了等 VPS1 把 master/VPS2 也一起拖住。
 #   --stage first    master + swap + VPS2   (不碰 VPS1,随时可跑)
 #   --stage vps1     仅 VPS1                (等它 0 在录)
-#   --stage migrate  仅迁移 id → nodeId     (master 能读到 nodeId 即可)
 #   --stage all      一次全做(默认;VPS1 不空闲则跳过该步)
 #
-# 用法: scripts/auto-deploy.sh [--stage first|vps1|migrate|all] [--max-min 120] [--dry]
+# 用法: scripts/auto-deploy.sh [--stage first|vps1|all] [--max-min 120] [--dry]
 set -uo pipefail
 cd "$(dirname "$0")/.."
 ROOT="docker-data"
 POLL=60
 MAX_MIN=180
 DRY=0
-STAGE="all"     # first=master+VPS2 | vps1=VPS1 | migrate=迁移 id | all=全做
+STAGE="all"     # first=master+VPS2 | vps1=VPS1 | all=全做
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --max-min) MAX_MIN="$2"; shift 2 ;;
@@ -69,8 +66,8 @@ say "① master:检查是否在录…"
 if wait_idle local "$MAXS"; then
   say "  master 空闲 → 重建镜像"
   if [[ $DRY == 1 ]]; then say "  [dry] 跳过 docker compose up"; else
-    # 先停服务再起(issue #750):库目录换成 named volume 后,`db-seed` 会在起容器前把宿主机 db/ 灌进卷;
-    # 旧容器还在写库时热拷 `.db`/`-wal` 可能不一致。**停不下来就中止本次更新**(不能带着写库的旧容器去灌库)。
+    # 先停服务再起:旧容器还在写库时直接重建可能留下不一致的 .db/-wal。
+    # **停不下来就中止本次更新**。
     if ! docker compose stop douyin-rec >> "$LOG" 2>&1; then
       say "  ✗ 停止旧容器失败 → 跳过 master 更新"; note "master 未更新(停止失败)"
     elif GIT_SHA=$(git rev-parse HEAD) docker compose up -d --build >> "$LOG" 2>&1; then
@@ -156,21 +153,9 @@ update_node() {
   fi
 }
 
-# 迁移 id → nodeId(供 ⑥ 用)
-migrate_ids() {
-  say "⑥ 迁移 worker id → nodeId"
-  sleep 5   # 等各节点 serve 就绪 + node.json 落盘
-  if [[ $DRY == 1 ]]; then
-    scripts/migrate-worker-ids.sh --root "$ROOT" 2>&1 | tee -a "$LOG"
-  else
-    scripts/migrate-worker-ids.sh --root "$ROOT" --apply 2>&1 | tee -a "$LOG" \
-      && say "  ✓ 迁移完成(master 下个 sync tick 自动同步)" || note "id 迁移未完成"
-  fi
-}
-
 # ── 分批 rollout ────────────────────────────────────────────────────────────
 # 默认只做「不碰 VPS1 录制」的部分(master + VPS2 + swap)。VPS1 单独一批,
-# 因为它是唯一可能被打断的节点(有活跃录制)。迁移 id 放最后(master 就绪即可)。
+# 因为它是唯一可能被打断的节点(有活跃录制)。
 case "$STAGE" in
   first)   # 第一批:master + VPS2(+swap)。不碰 VPS1。
     update_node vps2 video-rec-2
@@ -179,16 +164,12 @@ case "$STAGE" in
     fix_vps1_fstab
     update_node vps1 vps
     ;;
-  migrate) # 第三批:迁移 id(master 能读到各节点 nodeId 即可)。
-    migrate_ids
-    ;;
   all)     # 一次全做(旧行为;VPS1 不空闲就跳过)。
     fix_vps1_fstab
     update_node vps2 video-rec-2
     update_node vps1 vps
-    migrate_ids
     ;;
-  *) echo "未知 --stage: $STAGE(可选 first|vps1|migrate|all)" >&2; exit 2 ;;
+  *) echo "未知 --stage: $STAGE(可选 first|vps1|all)" >&2; exit 2 ;;
 esac
 
 say "=== 自动部署结束(stage=$STAGE) ==="

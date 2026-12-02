@@ -1,4 +1,4 @@
-// plans/036 T3 验收:真多进程(child_process)—— 并发首开迁移幂等(F3)、并发 claim 互斥(F4/V1)。
+// plans/036 T3 验收:真多进程(child_process)—— 并发首开建 schema 幂等(F3)、并发 claim 互斥(F4/V1)。
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { execFile } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -42,7 +42,7 @@ describe("多进程", () => {
   let env: Env;
   const fresh = (): Env => (env = makeEnv());
 
-  it("并发首开迁移幂等:3 进程 × 40 轮,全部成功(F3:修前 2 进程 100 轮约 43 轮 database is locked) | 并发 claim:4 进程抢 24 行,每行恰好被认领一次(attempts=1)", async () => {
+  it("并发首开建 schema 幂等:3 进程 × 40 轮,全部成功(F3:修前 2 进程 100 轮约 43 轮 database is locked) | 并发 claim:4 进程抢 24 行,每行恰好被认领一次(attempts=1)", async () => {
   await (async () => {
     for (let round = 0; round < 40; round++) {
       fresh();

@@ -1113,7 +1113,7 @@ export class ProcRunner {
 }
 
 /**
- * 只读快照(`_node-status` 用):库不存在 / 未迁移 → 全空(不创建文件、不跑迁移);存在则只读连接查询。
+ * 只读快照(`_node-status` 用):库不存在 / 未建表 → 全空(不创建文件、不跑迁移);存在则只读连接查询。
  * `host` 恒 false(调用方是独立 CLI 进程,不是 runner 宿主)。
  */
 export function readProcActive(dataRoot: string): ProcActiveDTO {
@@ -1122,7 +1122,7 @@ export function readProcActive(dataRoot: string): ProcActiveDTO {
   if (!existsSync(path)) return empty;
   let store: ProcQueueStore;
   try {
-    store = new ProcQueueStore(path, { readOnly: true }); // 只读连接:不切 WAL、不迁移、不跑写事务
+    store = new ProcQueueStore(path, { readOnly: true }); // 只读连接:不切 WAL、不建表、不跑写事务
   } catch {
     return empty;
   }
@@ -1137,7 +1137,7 @@ export function readProcActive(dataRoot: string): ProcActiveDTO {
     }
     return dto;
   } catch {
-    return empty; // 库存在但尚未迁移(表缺失)等:视为空快照
+    return empty; // 库存在但尚未建表(表缺失)等:视为空快照
   } finally {
     store.close();
   }

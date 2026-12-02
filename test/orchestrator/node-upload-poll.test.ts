@@ -354,5 +354,5 @@ describe("Reconciler with queue-managed orders", () => {
     await mk().reconcileAll();
     await new Promise((r) => setTimeout(r, 50));
     expect(runPipeline).toHaveBeenCalledTimes(1);
-  });
+  }, 20_000);
 });

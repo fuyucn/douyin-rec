@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
-import { migrateNodeDatabase } from "@drec/core";
+
+import { assertFreshDbVersion, markFreshDbVersion } from "@drec/core";
 import type { HubJobState, HubNodeStateName, HubStepName } from "@drec/core";
 import { hasPinnedPartProof, qualifyNodeUpload, sameUploadEvidence } from "./node-upload-proof.js";
 import type { UploadPlan } from "./node-upload-queue.js";
@@ -15,10 +16,8 @@ const LEDGER_BUSY_TIMEOUT_MS = 5000;
 const WAL_RETRIES = 200;
 
 /**
- * Every table/column initSchema must leave behind (issue #478). Its ALTER/CREATE statements are
- * idempotent and swallow duplicate-column errors, so a REAL migration failure (disk full, lock) used to
- * stay invisible and surface later as "never queued" / "no stem". Validated once at the end of the
- * migration: a missing column/table makes opening the ledger fail loudly, naming what is missing.
+ * Every table/column the first-generation schema must contain. Existing tables are validated before
+ * any CREATE INDEX/table runs, so an old ledger is refused without being altered.
  */
 const EXPECTED_SCHEMA: ReadonlyArray<readonly [string, readonly string[]]> = [
   ["sync_jobs", ["streamKey", "state", "winnerWorker", "bv", "error", "fails", "startMs", "outputStem",
@@ -163,87 +162,70 @@ export interface NodeStateRow {
 
 export class SyncLedger {
   private db: DatabaseSync;
-  constructor(dbPath: string) {
-    migrateNodeDatabase(dbPath);
+  constructor(private readonly dbPath: string) {
     this.db = new DatabaseSync(dbPath);
     try {
       this.initSchema();
     } catch (e) {
-      // 连接打开成功但初始化(initWal/建表/迁移)失败 → 先关连接再抛,不泄漏文件句柄(issue #428 复审)。
+      // 连接打开成功但初始化(initWal/建表)失败 → 先关连接再抛,不泄漏文件句柄(issue #428 复审)。
       try { this.db.close(); } catch { /* 已关闭 */ }
       throw e;
     }
   }
 
-  /** busy_timeout + WAL + 建表/迁移。原构造体;任一步抛错由构造函数统一 close 后重抛。 */
+  /** busy_timeout + WAL + 建表。原构造体;任一步抛错由构造函数统一 close 后重抛。 */
   private initSchema(): void {
     // busy_timeout 必须在首个写语句之前生效(每连接设置,不落库;issue #428)。
     this.db.exec(`PRAGMA busy_timeout=${LEDGER_BUSY_TIMEOUT_MS}`);
+    assertFreshDbVersion(this.db, this.dbPath);
+    this.assertExistingSchema();
     this.initWal();
     this.db.exec(`CREATE TABLE IF NOT EXISTS sync_jobs(
       streamKey TEXT PRIMARY KEY, state TEXT NOT NULL,
       winnerWorker TEXT, bv TEXT, error TEXT, fails INTEGER NOT NULL DEFAULT 0,
-      startMs INTEGER, updatedAt INTEGER NOT NULL)`);
-    // 既有库迁移:补 fails 列(已存在则忽略)。
-    try { this.db.exec("ALTER TABLE sync_jobs ADD COLUMN fails INTEGER NOT NULL DEFAULT 0"); } catch { /* 列已存在 */ }
-    try { this.db.exec("ALTER TABLE sync_jobs ADD COLUMN startMs INTEGER"); } catch { /* 列已存在 */ }
-    try { this.db.exec("ALTER TABLE sync_jobs ADD COLUMN outputStem TEXT"); } catch { /* 列已存在 */ }
-    // 收尾后留存转格式的跟随状态(T9b;JSON)。旧库补列,老行为 NULL = 从未派发。
-    try { this.db.exec("ALTER TABLE sync_jobs ADD COLUMN followups TEXT"); } catch { /* 列已存在 */ }
-    // Node upload queue plan (plan 038 T12): persisted job ids per order. Old rows stay NULL = never queued.
-    try { this.db.exec("ALTER TABLE sync_jobs ADD COLUMN uploadPlan TEXT"); } catch { /* column exists */ }
-    // Last queue poll snapshot for the queue page (plan 038 PR5). Display only; NULL = never polled.
-    try { this.db.exec("ALTER TABLE sync_jobs ADD COLUMN uploadStatus TEXT"); } catch { /* column exists */ }
-    // Manual review mark for needs_manual rows (issue #312). NULL = not reviewed.
-    try { this.db.exec("ALTER TABLE sync_jobs ADD COLUMN ackedAt INTEGER"); } catch { /* column exists */ }
-    try { this.db.exec("ALTER TABLE sync_jobs ADD COLUMN ackNote TEXT"); } catch { /* column exists */ }
-    try { this.db.exec("ALTER TABLE sync_jobs ADD COLUMN seasonState TEXT"); } catch { /* column exists */ }
-    // 上传失败处置(issue #752):分类结果 + 下一次该被唤醒的时刻(ms)。旧行 NULL = 未分类(等价「未知 → 人工」)。
-    try { this.db.exec("ALTER TABLE sync_jobs ADD COLUMN failureClass TEXT"); } catch { /* column exists */ }
-    try { this.db.exec("ALTER TABLE sync_jobs ADD COLUMN nextAttemptAt INTEGER"); } catch { /* column exists */ }
-    try { this.db.exec("ALTER TABLE sync_jobs ADD COLUMN retryDeferredAt INTEGER"); } catch { /* column exists */ }
-    try { this.db.exec("ALTER TABLE sync_jobs ADD COLUMN uploadJournal TEXT"); } catch { /* column exists */ }
-    // 选优候选明细:每场每节点一行,记 coverage/时长/起止/缺口 + 是否胜出,供事后复盘选优依据。
+      startMs INTEGER, outputStem TEXT, followups TEXT, uploadPlan TEXT, uploadStatus TEXT,
+      ackedAt INTEGER, ackNote TEXT, seasonState TEXT, failureClass TEXT, nextAttemptAt INTEGER,
+      retryDeferredAt INTEGER, uploadJournal TEXT, updatedAt INTEGER NOT NULL)`);
     this.db.exec(`CREATE TABLE IF NOT EXISTS sync_candidates(
       streamKey TEXT NOT NULL, workerId TEXT NOT NULL,
       coverage REAL NOT NULL, durationSec REAL NOT NULL,
       startMs INTEGER NOT NULL, endMs INTEGER NOT NULL, totalGapSec REAL NOT NULL,
-      isWinner INTEGER NOT NULL, updatedAt INTEGER NOT NULL,
+      danmuCount INTEGER, isWinner INTEGER NOT NULL, updatedAt INTEGER NOT NULL,
       PRIMARY KEY(streamKey, workerId))`);
-    // 既有库迁移:补 danmuCount 列(选优「为什么这台赢」的弹幕维度;已存在则忽略)。
-    try { this.db.exec("ALTER TABLE sync_candidates ADD COLUMN danmuCount INTEGER"); } catch { /* 列已存在 */ }
-    // 既有库列改名 tenant→worker(fresh DB 上旧列不存在会抛 → 吞掉;SQLite ≥3.25 支持 PK 列改名)。
-    try { this.db.exec("ALTER TABLE sync_jobs RENAME COLUMN winnerTenant TO winnerWorker"); } catch { /* 已是新列名或 fresh */ }
-    try { this.db.exec("ALTER TABLE sync_candidates RENAME COLUMN tenantId TO workerId"); } catch { /* 已是新列名或 fresh */ }
-    // 状态转换事件流(append-only):每次 setState/markDone/markFailed/upsertPending 追加一行。
-    // Web「hub 任务」页据此展示步骤时间线/当前步已运行时长/按历史步骤耗时估 ETA。
     this.db.exec(`CREATE TABLE IF NOT EXISTS sync_job_events(
       streamKey TEXT NOT NULL, state TEXT NOT NULL, at INTEGER NOT NULL)`);
     this.db.exec("CREATE INDEX IF NOT EXISTS idx_job_events_key ON sync_job_events(streamKey, at)");
-    // 细粒度子步骤流(start/done):驱动前端「真·分叉双轨」流程图(合并后 烧录轨‖上传轨,再 join)。
-    // 与粗粒度 sync_job_events 分表:events 驱动状态徽标/ETA,steps 驱动流程图。
     this.db.exec(`CREATE TABLE IF NOT EXISTS sync_job_steps(
       streamKey TEXT NOT NULL, step TEXT NOT NULL, phase TEXT NOT NULL, at INTEGER NOT NULL, detail TEXT)`);
-    // 既有库迁移:补 detail 列(已存在则忽略)。
-    try { this.db.exec("ALTER TABLE sync_job_steps ADD COLUMN detail TEXT"); } catch { /* 列已存在 */ }
     this.db.exec("CREATE INDEX IF NOT EXISTS idx_job_steps_key ON sync_job_steps(streamKey, at)");
-    // 单节点状态(workflow 安全阀):pending/running/done/failed/blocked/skipped + error/attempts。
-    // 供 DAG 幂等续跑、reconciler 判定「可安全自动重跑」、UI 单节点重跑入口。
     this.db.exec(`CREATE TABLE IF NOT EXISTS sync_node_states(
       streamKey TEXT NOT NULL, node TEXT NOT NULL, state TEXT NOT NULL,
       error TEXT, attempts INTEGER NOT NULL DEFAULT 0, updatedAt INTEGER NOT NULL,
       PRIMARY KEY(streamKey, node))`);
-    // 分段模式的分 P checkpoint:记录每个已成功 append 的文件(段号 + 该段名),
-    // 供续跑精确跳过已提交的段,避免重复分 P 或漏段(mergeSegments=false 时用)。
     this.db.exec(`CREATE TABLE IF NOT EXISTS sync_parts(
       streamKey TEXT NOT NULL, groupName TEXT NOT NULL, partIndex INTEGER NOT NULL,
       updatedAt INTEGER NOT NULL, PRIMARY KEY(streamKey, groupName, partIndex))`);
     this.assertSchema();
+    markFreshDbVersion(this.db);
+  }
+
+  /** Refuse an existing table with an older shape before any DDL touches the file. */
+  private assertExistingSchema(): void {
+    const problems: string[] = [];
+    for (const [table, expected] of EXPECTED_SCHEMA) {
+      const cols = new Set(
+        (this.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name),
+      );
+      if (cols.size === 0) continue;
+      const missing = expected.filter((c) => !cols.has(c));
+      if (missing.length) problems.push(`${table}: missing ${missing.join(", ")}`);
+    }
+    if (problems.length) throw new Error(`ledger schema incompatible — ${problems.join("; ")}`);
   }
 
   /**
-   * Issue #478: verify every expected table/column exists after the idempotent migration. Throws with the
-   * missing names so a failed ALTER/CREATE (disk full, lock, stale view) cannot hide until a later query.
+   * Verify every expected table/column exists after creation. A missing column means an old/incompatible
+   * database; this release refuses it instead of adding or renaming columns.
    */
   private assertSchema(): void {
     const problems: string[] = [];
@@ -255,7 +237,7 @@ export class SyncLedger {
       const missing = expected.filter((c) => !cols.has(c));
       if (missing.length) problems.push(`${table}: missing ${missing.join(", ")}`);
     }
-    if (problems.length) throw new Error(`ledger migration failed — ${problems.join("; ")}`);
+    if (problems.length) throw new Error(`ledger schema incompatible — ${problems.join("; ")}`);
   }
 
   /**

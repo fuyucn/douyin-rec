@@ -1,0 +1,51 @@
+import type { DatabaseSync } from "node:sqlite";
+
+/** The first and only schema generation. Older databases are refused, not migrated. */
+export const FRESH_DB_VERSION = 1;
+
+type Row = Record<string, unknown>;
+
+function versionOf(db: DatabaseSync): number {
+  return Number((db.prepare("PRAGMA user_version").get() as Row | undefined)?.user_version ?? 0);
+}
+
+function tableColumns(db: DatabaseSync, table: string): string[] {
+  return (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name?: unknown }>)
+    .map((row) => String(row.name ?? ""));
+}
+
+export function tableExists(db: DatabaseSync, table: string): boolean {
+  return db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table) !== undefined;
+}
+
+/**
+ * Refuse anything that is not a fresh database. Version 0 is allowed only while the
+ * current schema is being created; callers must validate table shapes before writing.
+ */
+export function assertFreshDbVersion(db: DatabaseSync, path: string): void {
+  const version = versionOf(db);
+  if (version === 0 || version === FRESH_DB_VERSION) return;
+  throw new Error(
+    `[db] incompatible database at ${path}: user_version=${version}, expected ${FRESH_DB_VERSION}. ` +
+      "This release does not migrate old databases. Back up and move the old DB aside, start a fresh instance, " +
+      "then import selected rows with the documented agent procedure.",
+  );
+}
+
+/** Mark the schema as the first generation after all current tables for this module exist. */
+export function markFreshDbVersion(db: DatabaseSync): void {
+  db.exec(`PRAGMA user_version=${FRESH_DB_VERSION}`);
+}
+
+/** Fail closed when an existing table has an older shape. Missing names are all reported. */
+export function assertTableColumns(db: DatabaseSync, table: string, required: readonly string[]): void {
+  const columns = tableColumns(db, table);
+  if (columns.length === 0) throw new Error(`[db] incompatible database: table ${table} is missing`);
+  const missing = required.filter((column) => !columns.includes(column));
+  if (missing.length > 0) {
+    throw new Error(
+      `[db] incompatible database: table ${table} is missing ${missing.join(", ")}. ` +
+        "This release requires a fresh database; it will not add or rename columns.",
+    );
+  }
+}

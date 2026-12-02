@@ -33,7 +33,7 @@ docker compose exec douyin-rec date   # 验证容器时区
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `DATA_ROOT` | `./docker-data` | 宿主机**单一数据根** → 容器 `/output-data`。内部布局固定：`db/douyin-rec.db`（任务/设置/cookie）、`recordings/`（录像/弹幕）、`config/`（biliup cookie + hub 配置）。 |
+| `DATA_ROOT` | `./docker-data` | 宿主机**单一数据根** → 容器 `/output-data`。内部布局固定：`db/drec.db`（任务/设置/cookie；库目录走 named volume `drec-db`）、`recordings/`（录像/弹幕）、`config/`（biliup cookie + hub 配置）。 |
 | `TS_AUTHKEY` | 无（必填） | Tailscale **可复用** auth key（sidecar 用；docker 作 master 时经 tailscale 够到 VPS）。 |
 | `PORT` | `7860` | Web UI 映射到宿主机的端口。 |
 | `BIND` | 所有网卡 | 端口绑定网卡；非回环访问强制要求 `DREC_WEB_TOKEN`（留空则首启生成 0600 密钥文件）。 |
