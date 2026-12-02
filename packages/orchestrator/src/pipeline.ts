@@ -742,7 +742,7 @@ export function tryRollingShortCircuit(o: {
   if (pipelineBurns(cfg.steps)) {
     const msg = `${streamKey} 该场按起录时配置收口,新配置(烧录)下一场生效`;
     jlog(`边录边传识别:当前规则烧录已开启,与起录时配置不一致 → ${msg}(仍按 rolling 收口 done,BV=${bv})`);
-    o.notify({ kind: "error", stage: "边录边传", message: `${msg}(BV=${bv})` });
+    o.notify({ kind: "error", stage: "节点分P上传", message: `${msg}(BV=${bv})` });
   }
   // Persist the broadcast's time span so the same-broadcast guard can later tell a genuinely new broadcast
   // (gap > 60 min) from a drifted duplicate (issue #292). Rolling jobs return before selectWinner records any.

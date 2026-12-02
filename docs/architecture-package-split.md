@@ -23,7 +23,7 @@
 
 ## 0. 结论先行：为什么 rolling upload 开关挂在 task 内是错位的
 
-「边录边传」回答的是**什么时候上传、什么时候删源**。这是后处理策略，与「怎么录」无关，本应和 `pipeline.upload` 同属 hub 规则。它现在挂在 task 上，是执行位置带来的历史捷径，不是职责划分：
+「节点分P上传」（rolling，旧称边录边传）回答的是**什么时候上传、什么时候删源**。这是后处理策略，与「怎么录」无关，本应和 `pipeline.upload` 同属 hub 规则。它现在挂在 task 上，是执行位置带来的历史捷径，不是职责划分：
 
 - 上传发生在录制子进程内：manager 的会话钩子在每个新分段产生时触发（`packages/manager/src/index:275`），所以开关必须能传进 `record` 子命令，最顺手的通道就是 task 参数（`packages/app/src/process/record-args:47`）。
 - 计划 031 为避免「两处入口漂移」，明确只做任务开关、不暴露 hub 规则开关（`plans/031_rolling_segment_upload`「落地方式」一节）。代价是策略散在三处判定（见 1.1），且判定所需信息（规则勾选了几个节点）只存在于 master。
@@ -42,7 +42,7 @@
 | 编排 | 选优、聚类、台账、对账、pipeline 工作流、Transport | orchestrator |
 | 后处理（纯函数） | concat / burn / ass / ffmpeg | post-process |
 | 上传执行 | biliup 封装 `uploadPlain/appendGroup/countVideoParts` | **app**（`packages/app/src/upload/biliup`） |
-| 边录边传执行体 | `RollingUploader` | **app**（`packages/app/src/rolling-upload`，647 行） |
+| 节点分P上传执行体（rolling） | `RollingUploader` | **app**（`packages/app/src/rolling-upload`，647 行） |
 | 清理 | 孤儿清理 | **app**（`packages/app/src/orphan-cleanup`） |
 | hub 状态存储 | hub-store / hub-jobs / worker-store / hub-config-store | **app** |
 

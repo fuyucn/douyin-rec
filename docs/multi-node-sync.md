@@ -8,27 +8,27 @@
 
 ## 目标
 
-由 master 控制台为每个房间选择一个或多个录制节点。节点（Docker 本地 worker、VPS 等）各自运行普通录制服务；选中多个节点时才会产生冗余副本。收播后 master 发现节点录像，选出覆盖最完整的一份，拉取到 master 后合并、烧录弹幕/聊天，并按既定分 P 流程投稿 B 站。没有干净版本时不自动投，通知人工处理。
+由 master 控制台为每个房间选择一个或多个录制节点。节点（Docker 本地 worker、VPS 等）各自运行普通录制服务；选中多个节点时才会产生冗余副本。收播后 master 发现节点录像并选出覆盖最完整的一份。只有 Hub 合并上传规则（含节点分P上传条件不满足时的回落）才拉取到 master 后合并、烧录弹幕/聊天，并按规则上传或仅合成存档；条件满足的节点分P上传与直播直传由节点完成，不拉回整场。没有干净版本时不自动投，通知人工处理。
 
 ## 心智模型：受管任务下发 + 按需副本 + read-repair
 
 容易误当成数据库 **master-slave 复制**，但要拆成两个方向看，**两侧都已实现**：
 
 - **写侧（已实现，2026-08）= 受管任务下发**：Hub 规则绑定 master 上的源任务（`recording.sourceTaskId`），`workers` 明确该房间要在哪些 worker 录制；master 对每个选中 worker 计算期望任务并对账（local 直接写本机 store，ssh/tailscale-ssh 走隐藏 `_apply-tasks`）。远端任务标记为 `managedBy='hub'`，Web 只读、禁止改删启停；master 的源任务保持用户可编辑。任务页的启停状态表达录制意图，Hub 按规则把该状态同步给选中节点。若 worker 只选 VPS、不含 `local`，master daemon 会抑制源任务的本机录制；选 `local` 与 VPS 则两边都录。登录态单向下发（2026-11，issue #563）：master 是唯一登录源，平台串经 `_apply-cookies` 比对指纹后推给节点（同一内容每 6h 再复核一次），节点无需逐节点扫码；**下发空值永不删除节点登录态**（master 未登录/读取失败不得清空节点鉴权）。受管任务的 `cookies` 由 master 拥有：下发 null 且节点确实有平台串可回落时才清空节点残留串，任务级 override 仍支持；`useCookie` 随 master 同步（2026-11 追加），`outDir` 与通知地址仍保留节点本地 override。移除任务时先停，再于后续对账清理。同步在启动、周期 1min、规则/worker/源任务变更时执行，失败下轮重试。
-- **读侧（已实现）= 按规则收集副本并 read-repair**：master 扫描注册 worker 的录像清单，但每个房间只保留规则选中节点的成员参与 settle 和选优。只有多个 worker 被选中时才有副本可选；单 worker 场景直接使用该节点录像。master 按覆盖度选择最完整副本，拉取后 merge/burn/发布；都断流时保留源文件并挂起交人工。文件由 master 主动读取（SSH inventory + rsync），worker 不主动 report。
+- **读侧（已实现）= 按规则收集副本并 read-repair**：master 扫描注册 worker 的录像清单，但每个房间只保留规则选中节点的成员参与 settle 和选优。只有多个 worker 被选中时才有副本可选；单 worker 场景直接使用该节点录像。master 按覆盖度选择最完整副本；Hub 合并上传规则（含节点分P上传条件不满足时的回落）才拉取后 merge/burn，并按规则上传或仅合成存档；条件满足的节点分P上传与直播直传不拉回整场。都断流时保留源文件并挂起交人工。文件由 master 主动读取（SSH inventory + rsync），worker 不主动 report。
 
-所以一句话：**master 通过控制台管理录制意图与节点分配，选中节点负责录制，master 负责发现、拉取、后处理与发布；冗余录制是按需选择的。**
+所以一句话：**master 通过控制台管理录制意图与节点分配；选中节点负责录制，并在节点分P上传/直播直传路径完成上传。只有需要整场合并/烧录的 Hub 合并上传规则（含节点分P上传条件不满足时的回落），master 才负责拉取与后处理，并按规则上传或仅合成存档；冗余录制是按需选择的。**
 
 ## 角色
 
 - **worker** = 普通 `task serve` 进程，具备任务调度、录制和 REST API。VPS worker 不带 `--hub`，受管任务只能由 master 控制台管理。
-- **master** = `task serve --hub` 进程，提供 Web 控制台、任务同步、跨节点清单/选优、合并/烧录/上传。Docker master 同时注册一个 `local` worker，因此可以录制分配给本机的房间；但这不是必选行为。角色是进程职责，不要求不同职责必须部署在不同机器上。
+- **master** = `task serve --hub` 进程，提供 Web 控制台、任务同步、跨节点清单/选优；仅 Hub 合并上传规则（含 rolling 条件不满足的回落）执行拉取、合并/烧录，并按规则上传或仅存档。Docker master 同时注册一个 `local` worker，因此可以录制分配给本机的房间；但这不是必选行为。角色是进程职责，不要求不同职责必须部署在不同机器上。
 
 > master 需要在线才能同步任务、发现录像并运行后处理。VPS 可独立按已同步的 enabled 状态调度录制；master 离线期间的远端录制会留在 VPS，master 恢复后由周期对账发现并处理。
 
 ### 启动方式：集成进 serve（`task serve --hub`）
 
-编排器集成在 `task serve --hub` 进程中，直接订阅该进程的 EventCenter；本机录像由 `local` transport 读取。即使该房间只分配给远端 worker，master 仍可同步配置、扫描远端、拉取并后处理，不要求 master 为该房间启动本地录制。
+编排器集成在 `task serve --hub` 进程中，直接订阅该进程的 EventCenter；本机录像由 `local` transport 读取。即使该房间只分配给远端 worker，master 仍可同步配置、扫描远端；仅 Hub 合并上传规则（含 rolling 条件不满足的回落）需要拉取并后处理；条件满足的节点分P上传/直播直传不要求 master 为该房间启动本地录制。
 
 - merge/burn/upload 均为 spawn 的子进程（不占 serve 主线程），且只在「那场已收播之后」执行，不与该场录制抢资源。
 - 需要进程隔离时可后续加独立 `task hub`（经 API 订阅本地 + Transport 连远端）；v1 用集成最简。
@@ -123,7 +123,7 @@ Transport 查询各 worker 的活动录制房间，按房间规则选出参与�
 2. **校验 + 收清单**：对每个租户 `isDone` + `listInventory`；对仍在录的，轮询等待至 `maxWait` 或跳过。
 3. **选优（覆盖度，非时长）**：见下。
 4. **逃生口判定**：是否存在「干净」节点。
-5. **同步**：把胜者的分段 + `.xml` `pull` 到 master（master 自己赢则免拉）。
+5. **同步（Hub 合并上传，含 rolling 回落）**：把胜者的分段 + `.xml` `pull` 到 master（master 自己赢则免拉）。rolling 条件满足、节点分P上传/直播直传不执行本步；回落可能只走到合成存档。
 6. **合并**：`merge` → `{主播}_{日期}.mp4`（复用 `post-process`）。
 7. **烧录**：`burn --style danmu` + `--style livechat`（复用 `post-process`）。
 8. **上传**：**P1 plain `upload` → 解析 BVID → `biliup append --vid <BV>` 追加 P2 danmu / P3 livechat**（见 [分P上传规则]）。仅自己可见 + 关水印 + config cookie。

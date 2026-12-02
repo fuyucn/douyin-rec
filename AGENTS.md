@@ -318,8 +318,9 @@ tools/ scripts/rename assets/fonts   # 保留:合并辅助 / 重命名 / 烧字�
   任务页的 enabled/启动状态表达录制意图并同步给选中节点。只选 VPS 时本机 daemon 抑制源任务的录制进程
   （`localSuppressedSourceTaskIds`）；选 `local` + VPS 才会双录。远端受管任务只读，所有任务与节点分配
   通过 master 控制台操作。
-- **数据流**：选中的节点各自录制；master 主动读清单（local scan / SSH `_inventory`），按房间聚类并选优，
-  再把胜出录像经 rsync 拉到 master 的 stage 执行 merge/burn/upload。master 本机 `recordEnd` 可即时触发
+- **数据流**：选中的节点各自录制；master 主动读清单（local scan / SSH `_inventory`），按房间聚类并选优。
+  只有 **Hub 合并上传**（`upload.mode=upload`，需要整场合并/烧录；含 rolling 条件不满足时的回落）才把胜出录像经 rsync 拉到 master 的 stage
+  执行 merge/burn，并按规则 upload 或仅存 stage；**节点分P上传**（`upload.mode=rolling`）和**直播直传**（`streamUpload`）在条件满足时由节点上传，不拉回整场。master 本机 `recordEnd` 可即时触发
   对账；远端收播事件不直接转发，远端独录由周期 `reconcileAll` 扫描发现。
 - 全局配置 `hub.config.json` 定义 `workers` 列表；每个房间一条规则存
   `<root>/config/hub/{platform}.{roomSlug}.json`（字段：`room/enabled/pipeline/sourceTaskId/workers`，
@@ -339,7 +340,7 @@ tools/ scripts/rename assets/fonts   # 保留:合并辅助 / 重命名 / 烧字�
 - **配置 = 文件**（文件是唯一真理源，现读不缓存 → UI ↔ 手改文件天然同步）：全局
   `<root>/config/hub.config.json`（workers，旧名 tenants 兼容；stageDir/时序 + uploadDefaults）+
   每房间 `<root>/config/hub/{platform}.{roomSlug}.json`（`{room,enabled,pipeline:{steps,upload,cleanup},
-  workers,requires}`）。`upload.mode`=stage（只合成）| upload（传）；`private` 布尔（默认仅自己可见）。
+  workers,requires}`）。`upload.mode`=stage（只合成）| upload（Hub 合并上传）| rolling（节点分P上传）；`private` 布尔（默认仅自己可见）。
   **hub 规则不在 DB**（hub-store 文件版 CRUD）；日常从 Web Hub 页维护规则、从任务页维护任务/启停。
 - **SyncLedger**（`<db>-sync.db`）幂等台账：sync_jobs（状态机 pending→syncing→merging→uploading→
   done/needs_manual/failed）+ sync_candidates（选优明细，含 `danmuCount`）。reconciler：本机 `recordEnd`

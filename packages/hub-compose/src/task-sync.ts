@@ -82,7 +82,7 @@ export function createTaskSync(deps: TaskSyncDeps): TaskSync {
       try {
         refreshLocalRollingEffective(deps.store, deps.hubDir(), undefined, deps.warn);
       } catch (e) {
-        deps.warn(`[rolling] 同步 tick 重算边录边传生效值失败: ${(e as Error).message}`);
+        deps.warn(`[rolling] 同步 tick 重算节点分P上传生效值失败: ${(e as Error).message}`);
       }
       const zeroDiskTargets = await deps.beginRound();
       // Issue #563: platform credential push (master = the only login source). Must run before task

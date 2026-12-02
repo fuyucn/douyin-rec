@@ -4,7 +4,7 @@ pnpm workspace monorepo，收敛成 **2 个可插拔接缝** + **1 个多节点�
 
 - **平台轴**（`<平台>-live`）—— 平台专属的一切：取流（`getStream`）+ 弹幕（`connectDanmu`）+ 开播判定（`getLiving`）。接新平台 = 写一个 `<平台>-live` 实现 `Platform` 接口 + `registerPlatform` 一行。
 - **引擎轴**（`record-engine`）—— 平台无关的下载：通用 `PollingRecorder` + 下载引擎策略（`ffmpeg` / `mesio`）。加新引擎 = 写一个 `DownloadEngine` 策略 + `registerEngine` 一行，所有平台立即可用。
-- **多节点 hub**（`orchestrator`）—— Docker `task serve --hub` 同时提供控制台、master 编排和 `local` 录制 worker；录制落在哪个节点由每个房间的 Hub 规则选择。规则绑定 master 上的源任务（`recording.sourceTaskId`）并将启用状态同步给选中的 worker；选 VPS 且不选 `local` 时，master 仍保存任务配置与启停意图，但抑制该房间的本机录制。选中多个 worker 会产生多份录制副本。master 读取节点清单、按 `(platform, roomSlug)` 聚类、覆盖度选优、拉取胜出文件到本机，再执行合并/烧录/上传。VPS worker 运行普通 `task serve`，不运行 Hub。任务与 Hub 配置通过 Web 控制台维护。详见 [multi-node-sync.md](./multi-node-sync.md)。
+- **多节点 hub**（`orchestrator`）—— Docker `task serve --hub` 同时提供控制台、master 编排和 `local` 录制 worker；录制落在哪个节点由每个房间的 Hub 规则选择。规则绑定 master 上的源任务（`recording.sourceTaskId`）并将启用状态同步给选中的 worker；选 VPS 且不选 `local` 时，master 仍保存任务配置与启停意图，但抑制该房间的本机录制。选中多个 worker 会产生多份录制副本。master 读取节点清单、按 `(platform, roomSlug)` 聚类、覆盖度选优；只有 Hub 合并上传规则（含节点分P上传条件不满足时的回落）才拉取胜出文件到本机并合并/烧录，再按规则上传或仅存档；条件满足的节点分P上传与直播直传不拉回整场。VPS worker 运行普通 `task serve`，不运行 Hub。任务与 Hub 配置通过 Web 控制台维护。详见 [multi-node-sync.md](./multi-node-sync.md)。
 
 依赖**只能向下**（`test/arch/layering.test.ts` 守护：每个包的 rank 必须严格大于它依赖的任何包；新增包须在 `RANKS` 登记）。esbuild 把 `cli` 打成自包含单文件 `dist/douyin-rec.mjs`（+ 独立的 `dist/tui.mjs`）。
 
@@ -192,7 +192,7 @@ flowchart LR
 
 启用源任务代表“该房间需要录制”，不单独指定本地录制。通过控制台启动或停用源任务，Hub 会把 enabled 状态同步给规则选中的 worker。Hub 页负责绑定源任务和选择节点；任务页负责房间任务及启停。远端受管任务标记为 `managedBy='hub'`，只能在 master 控制台操作。
 
-实际流程是：master 下发任务期望 → 被选 worker 各自录制 → master 扫描节点清单并等待录制结束 → 按覆盖度选优 → 从胜出节点拉取到 master 的 `stage/` → 合并/烧录/上传。master 是后处理和上传的控制点；VPS 不运行 Hub，也不负责这条后处理管线。master 任务页同时显示所选 worker 的实时录制状态，约每 5 秒刷新一次；不会把本机任务进程状态误当成远端状态。
+实际流程是：master 下发任务期望 → 被选 worker 各自录制 → master 扫描节点清单并等待录制结束 → 按覆盖度选优。只有 **Hub 合并上传** 规则（以及**节点分P上传**条件不满足时的回落）才从胜出节点拉取到 master 的 `stage/` → 合并/烧录，再按规则上传或仅存档；**节点分P上传**在条件满足时于每个分段封口后由节点直接上传，**直播直传**由节点边收边传，二者此时都不拉回整场。VPS 不运行 Hub，也不负责 Hub 合并管线。master 任务页同时显示所选 worker 的实时录制状态，约每 5 秒刷新一次；不会把本机任务进程状态误当成远端状态。
 
 ```mermaid
 flowchart TB
@@ -206,7 +206,8 @@ flowchart TB
     inv["listInventory<br/>local 直接 scan / 远端 ssh _inventory"]
     cluster["identity 聚类<br/>(platform, roomSlug) → streamKey"]
     sel["select 选优<br/>覆盖度优先(完整录全)"]
-    pull["pull 到 stage<br/>(胜出节点→master)"]
+    note["节点分P上传 / 直播直传在条件满足时由节点完成，不经过 pull；rolling 不满足时回落 Hub 管线（可能只存档）"]
+    pull["pull 到 stage<br/>(Hub 合并 / rolling 回落)"]
     merge["merge plain → burn danmu/livechat<br/>(复用 post-process)"]
     up["穿插上传<br/>P1 上传 ∥ 烧录, append 分P"]
     led[("SyncLedger<br/>sync_jobs / candidates")]

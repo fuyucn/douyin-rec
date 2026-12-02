@@ -291,7 +291,7 @@ export class TaskDaemon {
       }
       if (!t.enabled || !inWindow(nowMin, t.scheduleStart, t.scheduleEnd)) continue;
       const label = `${t.name ?? t.room}`;
-      const change = `边录边传生效值已变(进程带 ${st.applied ? "开" : "关"} → 现值 ${st.desired ? "开" : "关"})`;
+      const change = `节点分P上传生效值已变(进程带 ${st.applied ? "开" : "关"} → 现值 ${st.desired ? "开" : "关"})`;
       if (this.manager.isRecording(t.id) || this.manager.isDraining(t.id)) {
         this.driftIdle.delete(t.id);
         if (!this.warnedDrift.has(t.id)) {

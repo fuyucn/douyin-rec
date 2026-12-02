@@ -39,9 +39,9 @@ export async function prepareRollingUpload(ctx: PreparedRecord): Promise<(() => 
     ...(ctx.taskId !== undefined ? { taskId: ctx.taskId } : {}),
     ...ownership, log: (m: string) => console.log(m),
     notify: (message: string) => {
-      void ctx.notifier.notify({ kind: "error", stage: "边录边传", message }).catch(() => {});
+      void ctx.notifier.notify({ kind: "error", stage: "节点分P上传", message }).catch(() => {});
     },
   });
-  console.log(`[rec] 边录边传已开启:每封口一段上传后删该段源(room=${slug})`);
+  console.log(`[rec] 节点分P上传已开启:每封口一段上传后删该段源(room=${slug})`);
   return makeRolling;
 }

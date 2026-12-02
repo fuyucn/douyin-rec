@@ -1,6 +1,6 @@
 # douyin-rec (TS)
 
-抖音 / Bilibili 直播录制 + 弹幕捕获 + 后处理 + 投稿的 TypeScript 实现。从直播流录制视频（`.ts`/`.flv` 分段）、捕获弹幕（biliLive 风格 `.xml`）、合并分段、烧录弹幕字幕、投稿 B 站,支持 sqlite 持久化任务 + Web 控制台 + 定时调度。平台与下载引擎**可插拔**;并支持**多节点同步编排(hub)**——通过控制台按房间分配 Docker 本地 worker 与 VPS worker，master 负责同步任务、回收录像、合并/烧录及上传。
+抖音 / Bilibili 直播录制 + 弹幕捕获 + 后处理 + 投稿的 TypeScript 实现。从直播流录制视频（`.ts`/`.flv` 分段）、捕获弹幕（biliLive 风格 `.xml`）、合并分段、烧录弹幕字幕、投稿 B 站,支持 sqlite 持久化任务 + Web 控制台 + 定时调度。平台与下载引擎**可插拔**;并支持**多节点同步编排(hub)**——通过控制台按房间分配 Docker 本地 worker 与 VPS worker，master 负责同步任务与选优；需要整场合并/烧录的房间走 Hub 合并上传；节点分P上传条件满足时由节点完成、不拉回，条件不满足（如多节点/烧录）则回落 Hub 管线，也会拉回并可能只合成存档。
 
 > **这是一个私人自用项目。** 只为录制我自己关注的几位主播、把成品（仅自己可见）归档到 B 站，按我自己的工作流持续打磨；不面向公开发行、不提供支持或质量保证，文档与默认值都围绕个人使用习惯写死。代码公开仅供参考学习，请勿据此对第三方平台做任何违反其条款的事，自行承担风险。
 
@@ -9,8 +9,24 @@
 - **全流程完成**：录制 / 弹幕 / 合并 / 烧录(danmu + livechat) / 投稿 / Discord 通知 / sqlite 持久化任务 / 子进程化录制 / 定时调度(跨夜窗口) / Web 控制台(REST + SPA) / 终端 TUI。
 - **引擎策略化录制**(通用 `record-engine` + 引擎 `ffmpeg`[默认,.ts] / `mesio`[rust-srec,.flv],任务字段 `engine` 选):取流靠平台 `getStream`(抖音 vendored a_bogus 签名,匿名不踢手机),引擎平台无关;已对真实直播 live 端到端验证。
 - **Platform 抽象**：平台专属逻辑收口 `Platform` 接口 + 注册表(matchUrl/getStream/getLiving/connectDanmu/…),抖音与 bilibili **均完整实装**(取流 + 弹幕);接第二平台 = 写 `<平台>-live` 包 + 注册一行。
-- **多节点 hub**(`orchestrator`):Docker `task serve --hub` 是控制器，也注册为可选的 `local` 录制 worker；VPS 运行普通 `task serve`。每个房间的 Hub 规则选择录制节点：仅 VPS 时 Docker 不会同时本地录制，选择 local+VPS 才会双录。master 按规则下发受管任务(远端只读)、收集录像、覆盖度选优、拉取后合并/烧录并穿插上传;配置文件化(`config/hub/{platform}.{roomSlug}.json` + `hub.config.json`)。详见 [多节点同步](#多节点同步hub)。
+- **多节点 hub**(`orchestrator`):Docker `task serve --hub` 是控制器，也注册为可选的 `local` 录制 worker；VPS 运行普通 `task serve`。每个房间的 Hub 规则选择录制节点：仅 VPS 时 Docker 不会同时本地录制，选择 local+VPS 才会双录。master 按规则下发受管任务(远端只读)、收集录像并按覆盖度选优；Hub 合并上传规则（含节点分P上传条件不满足时的回落）会拉取后合并/烧录，并按规则的 upload 意图上传或仅存档；条件满足的节点分P上传或直播直传由节点完成;按房间文件化配置（全局 worker 列表 + 每房间规则）。详见 [多节点同步](#多节点同步hub)。
 - `packages/` 共 20 个子包（含独立 Web；Web 不参与 pnpm workspace，workspace 成员 19 个），主线在 `main`。
+
+## 上传方式
+
+上传分界只有一条：**是否需要 Hub 整场合并/烧录**。
+
+| 方式 | 谁执行 | 是否拉回 master | 适用 |
+|---|---|---|---|
+| **Hub 合并上传** | master 拉回分段 → 合并/烧录 → 上传 | **是**（rolling 不满足条件时回落此处；回落可能只合成存档） | 需要整场合成一个视频，或需要烧弹幕/聊天版 |
+| **节点分P上传**（rolling / 边录边传） | 录制节点在每个分段封口后直接上传 | 条件满足时否；不满足回落 Hub 管线，会 pull 且可能只合成存档 | 不需要整场合并；一个规则只选 1 个节点、关闭烧录 |
+| **直播直传**（live） | 录制节点边收流边直传，分 P 续同一稿件 | 否 | 开了任务的「直播直传」；与节点分P上传互斥 |
+
+- 不需要整场合并的房间应走**节点分P上传**；Hub 只负责「必须合并/烧录」的场次。
+- 三种方式都保留源文件的确认后清理规则；`.xml`/`.ass` 仍遵守「不得删掉最后一份」。
+- 配置字段不变：Hub 合并上传 = `upload.mode=upload`；节点分P上传 = `upload.mode=rolling`；直播直传 = 任务级 `streamUpload`。详见 **[docs/upload-modes.md](./docs/upload-modes.md)**。
+
+> 当前实现注意：Hub 受管任务的 rolling 路由仍可能被 #744 判回 master；本页描述目标分界，路由修复另票处理。
 
 ## 架构
 
@@ -182,18 +198,18 @@ docker compose down           # 停
 
 ## 多节点同步（hub）
 
-由 **master** 控制台为各房间选择录制节点，再由 master 统一发现录像、拉取、合并/烧录和上传。Docker master 也可以作为 `local` worker 录制，但不会自动参与每个房间:
+由 **master** 控制台为各房间选择录制节点，再由 master 统一发现录像并选优。只有 **Hub 合并上传**规则（含节点分P上传条件不满足时的回落）需要拉取、合并/烧录，并按规则上传或仅存档；条件满足的节点分P上传与直播直传由选中节点完成。Docker master 也可以作为 `local` worker 录制，但不会自动参与每个房间:
 
 ```bash
 node dist/douyin-rec.mjs task serve --port 7860 --hub   # master(如 docker):Web + 调度 + hub
 node dist/douyin-rec.mjs task serve --port 7860         # worker(如 VPS):普通 serve,无 --hub
 ```
 
-- **VPS worker 不需要 `--hub`**:master 经 **SSH** 主动连接——任务同步走 `_tasks`/`_apply-tasks` 对账(见下)，录制拉取走 `_inventory`(扫 `recordings/` 输出 JSON 清单)+ rsync + ssh 清理。worker 只需 SSH 可达 + 有 `dist` 产物。
+- **VPS worker 不需要 `--hub`**:master 经 **SSH** 主动连接——任务同步走 `_tasks`/`_apply-tasks` 对账(见下)，录制清单走 `_inventory`（扫 `recordings/` 输出 JSON 清单）；仅 Hub 合并上传（含 rolling 条件不满足的回落）才走 rsync；回落仍按规则上传或仅合成存档，清理另行判定。worker 只需 SSH 可达 + 有 `dist` 产物。
 - **worker 安装**:Linux/systemd 节点可用 `scripts/install-worker.sh` 安装；脚本只处理 runtime/service/可选 tunnel 客户端，SSH key、Tailscale ACL、Cloudflare Access 等认证全部由用户配置。见 **[docs/worker-install.md](./docs/worker-install.md)**。
 - **受管任务下发(2026-08)**:hub 规则绑定一个 master 本地任务(`recording.sourceTaskId`)并勾选参与节点(`workers`);master 按 `(platform, roomSlug)` 把任务定义下发到各节点(启动 + 周期 1min + 变更即同步),远端任务标 `managedBy='hub'`,Web 只读、禁止改删启停;本机 local worker `adopt=false`,源任务保持可编辑。cookies 只单向下发,节点本地 override(cookies/outDir/webhook)保留;不再期望的任务两阶段删除(先停、收播后删)。
 - **节点分配与任务启停**:Hub 页将源任务绑定到房间规则并选择 `workers`;任务页的 enabled/启动状态代表该房间的录制意图，Hub 将其同步到选中 worker。只选 `vps2` 时 master 抑制该源任务的本机录制；选 `local` 与 `vps2` 才会双录。操作通过 Web 控制台进行，不需要在 VPS 后台单独创建/启停任务。
-- **身份/选优**:录制端写 `{base}.session.json`(roomSlug + platform + 缺口);master 按 **(platform, roomSlug)** 聚成一场(douyin/bilibili 同房间号不撞)→ 覆盖度选优(**完整录全优先**;所有节点都断流 → 中断 + 通知 + 不删源)→ 拉取 → 合并/烧 danmu+livechat → **穿插上传**(P1 上传与烧录并行,append 分 P,关水印/仅自己可见由代码常量保证)。
+- **身份/选优**:录制端写会话边车(roomSlug + platform + 缺口);master 按 **(platform, roomSlug)** 聚成一场(douyin/bilibili 同房间号不撞)→ 覆盖度选优(**完整录全优先**;所有节点都断流 → 中断 + 通知 + 不删源)。**只有 Hub 合并上传的规则（含 rolling 条件不满足的回落）**才会拉取 → 合并/烧 danmu+livechat → **按规则上传或仅合成存档**；条件满足的节点分P上传与直播直传不拉回整场。
 - **收播发现**:master 本机录制的 `recordEnd` 可即时触发处理；远端 worker 的收播事件不直接转发到 master，远端独录由周期 reconcile 扫描发现，master 离线时录制的文件也会在恢复后补处理。
 - **主控录制状态**:master 任务列表和详情读取所选 worker 的活动录制房间，每 5 秒刷新；状态徽章显示实际录制节点名，worker 不可达时显示节点离线。
 - **状态字段**:`GET /api/tasks` 的 `running`/`recording` 只代表 master 本机；远端录制看 `recordingWorkers`（`{workerId, workerName, state}`）。hub 未启用时该字段缺省。

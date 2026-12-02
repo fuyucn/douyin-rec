@@ -238,15 +238,15 @@ export async function runServe(o: ServeOpts, deps: ServeDeps): Promise<void> {
     const hubEnabled = !!(o.hub && hubStarter && resolveHubConfigJson(o.hubConfig, store));
     // Children spawned from here on may take upload ownership for rule-bound rooms (plan 046 PR6).
     spawnerFlags.hubMaster = hubEnabled;
-    // 边录边传生效值(issue #40):首轮 hub 同步前,先用唯一判定刷新绑定了规则的本机任务,
+    // 节点分P上传生效值(issue #40):首轮 hub 同步前,先用唯一判定刷新绑定了规则的本机任务,
     // 堵住「同步未跑完、daemon 已起录」窗口里按旧开关放行而绕过多节点重复投稿闸门。失败只告警(回落旧开关迁移)。
     rollingGuardOn = hubEnabled;
     if (hubEnabled) {
       try {
         const n = refreshLocalRollingEffective(store, rootHubDir(), undefined, (m) => console.log(m));
-        console.log(`[rolling] 启动刷新边录边传生效值:${n} 个任务绑定 hub 规则`);
+        console.log(`[rolling] 启动刷新节点分P上传生效值:${n} 个任务绑定 hub 规则`);
       } catch (e) {
-        console.warn(`[rolling] 启动刷新边录边传生效值失败(回落旧开关迁移):${String((e as Error)?.message ?? e)}`);
+        console.warn(`[rolling] 启动刷新节点分P上传生效值失败(回落旧开关迁移):${String((e as Error)?.message ?? e)}`);
       }
     }
     // Fleet agent (plans/042): workers only. fleet.json is followed, so a master-issued join (or token

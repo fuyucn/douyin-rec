@@ -70,7 +70,7 @@ async function mountIndicators(page) {
 
 async function assertAllMarkGeometry(page) {
   await page.evaluate(async () => {
-    const kinds = ["archive", "bilibili", "zero-disk", "segment", "merge", "node", "split", "danmu"];
+    const kinds = ["archive", "bilibili", "zero-disk", "segment", "merge", "split", "danmu"];
     const { ModeLogo } = await import("/src/components/ModeLogo.tsx");
     const reactModule = await import("/node_modules/.vite/deps/react.js");
     const React = reactModule.default ?? reactModule;
@@ -86,7 +86,7 @@ async function assertAllMarkGeometry(page) {
   });
   await page.waitForFunction(() => {
     const uses = document.querySelectorAll("#mark-geometry svg use");
-    if (uses.length !== 8) return false;
+    if (uses.length !== 7) return false;
     for (const use of uses) {
       try {
         const bbox = use.getBBox();
@@ -102,7 +102,7 @@ async function assertAllMarkGeometry(page) {
         return { width, height };
       } catch { return { width: 0, height: 0 }; }
     }));
-  assert.equal(sizes.length, 8);
+  assert.equal(sizes.length, 7);
   assert(sizes.every(({ width, height }) => width > 0 && height > 0),
     `every mark must render nonempty geometry: ${JSON.stringify(sizes)}`);
 }
@@ -125,7 +125,7 @@ async function assertMobileRoomRow(page) {
   });
   const room = {
     key: "douyin.fixture", platform: "douyin", roomSlug: "fixture", room: "https://example.test/fixture",
-    recording: { taskId: null, name: "Fixture room", danmu: 1, enabled: true, streamUpload: false, scheduleStart: "20:00", scheduleEnd: "02:00" },
+    recording: { taskId: null, name: "Fixture room", danmu: 1, enabled: true, streamUpload: false, outputFormat: "original", scheduleStart: "20:00", scheduleEnd: "02:00" },
     processing: { enabled: true, workers: ["fixture-node"], pipeline: { upload: { mode: "upload" }, steps: { mergeSegments: false } } },
   };
   await page.addInitScript(() => {
@@ -292,7 +292,7 @@ try {
   await isolationProbe.close();
   assert.deepEqual(blockedRequests, ["GET /api/isolation-probe"], "undeclared API request must be blocked");
   assert.throws(() => assert.deepEqual(blockedRequests, []), "unexpected requests must fail the isolation gate");
-  console.log("PASS: SVG geometry all 8 marks; accessible names; hover; Tab; Escape; drag-out keyboard recovery; touch toggle/dismissal; disappearing indicator reset; 320px layout");
+  console.log("PASS: SVG geometry all 7 marks; accessible names; hover; Tab; Escape; drag-out keyboard recovery; touch toggle/dismissal; disappearing indicator reset; 320px layout");
 } finally {
   await browser.close();
 }

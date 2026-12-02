@@ -1,6 +1,6 @@
 # Room mode icons
 
-Issue #531 / T-159 finalizes the approved eight-mark SVG family without changing recording or processing behavior.
+Issue #531 / T-159 finalizes the approved SVG family without changing recording or processing behavior. The node-side upload mark was removed with #769.
 
 The standalone files in packages/web/src/assets/modes are the geometry source:
 
@@ -9,9 +9,8 @@ The standalone files in packages/web/src/assets/modes are the geometry source:
 | archive.svg | Local archive |
 | bilibili.svg | Upload enabled, not upload success |
 | zero-disk.svg | Live-direct upload with a temporary local fallback file, including legacy no-spool settings |
-| segment.svg | Batch upload |
-| merge.svg | Merge processing |
-| node.svg | Node-side upload |
+| segment.svg | Node part upload / rolling |
+| merge.svg | Hub merge upload / merge processing |
 | split.svg | Keep separate segments |
 | danmu.svg | Danmaku capture |
 
@@ -21,7 +20,7 @@ Room rows show icon-only buttons. Hover, keyboard focus, and touch activation ex
 
 The pure roomModeIndicators projection uses recording.danmu rather than burn-output settings. Paused processing rules do not advertise upload enablement; pausing only the recorder does not hide an enabled upload rule, it adds the paused explanation. Legacy rolling follows the authoritative `recording.rollingEffective` flag even when the rule's upload mode is missing, set to upload, or the rule is absent; an explicit stage, its supported legacy `stage-only` alias, or an unknown mode in the rule always wins over a stale effective field, and unknown future modes receive no guessed mark.
 
-The delivery mark is independent of the Bilibili mark. A rule with after-close upload shows merge (whole video) or split (per segment, `mergeSegments: false`). The Bilibili mark still means upload is enabled.
+The delivery mark is independent of the Bilibili mark. A Hub merge rule shows merge (whole video) or split (per segment, `mergeSegments: false`). Non-merge delivery is node part upload or live direct upload; the delivery mark follows `roomMethodKind`. The Bilibili mark still means upload is enabled.
 
 ## Validation
 
@@ -38,7 +37,7 @@ Chromium desktop and touch emulation are covered. Real iPhone Safari and WebKit 
 
 The CI workflow installs Playwright Chromium and its Linux dependencies, starts an isolated Vite process with a readiness check, runs this browser regression, and stops Vite on success or failure. The browser step runs after the unit tests rather than starting another Vitest process.
 
-The browser regression also mounts all eight marks and waits (no sleeps) until every `use` element resolves its referenced `mode-<kind>` group with nonempty width and height, so a broken fragment reference (for example a renamed group id) fails instead of silently passing.
+The browser regression also mounts all seven marks and waits (no sleeps) until every `use` element resolves its referenced `mode-<kind>` group with nonempty width and height, so a broken fragment reference (for example a renamed group id) fails instead of silently passing.
 
 ## Review outcomes
 
