@@ -22,3 +22,7 @@ Issue: [#772](https://github.com/fuyucn/douyin-rec/issues/772)
 - 三种名称在 UI、README、docs、AGENTS 一致。
 - 文档明确：只有 Hub 合并上传会 pull；节点分P上传/直播直传由节点完成。
 - 全量测试、typecheck、web build、bundle 通过；版本 patch bump。
+
+## 结果
+
+PR [#773](https://github.com/fuyucn/douyin-rec/pull/773) 合并 `f51180dc`（2026-12-02），版本 0.0.452；全量测试、typecheck、web build、bundle、浏览器回归与 xingchi GPT-6.1 ultra 审核均通过。未部署。
