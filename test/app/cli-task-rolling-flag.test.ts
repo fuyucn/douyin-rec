@@ -8,43 +8,12 @@
  * 8s SIGKILL catches any hang.
  */
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const ROOT = join(__dirname, "..", "..");
-const SRC = readFileSync(join(ROOT, "packages/app/src/cli-task.ts"), "utf8");
-
-/** Slice the body of one `task.command("<name>")` chain, up to the next `.command(`. */
-function commandBlock(name: string): string {
-  const start = SRC.indexOf(`.command("${name}")`);
-  expect(start, `task ${name} not found`).toBeGreaterThanOrEqual(0);
-  const next = SRC.indexOf(".command(", start + 10);
-  return SRC.slice(start, next < 0 ? undefined : next);
-}
-
-describe("cli-task.ts source wiring (H-974)", () => {
-  it("no lenient parseBoolFlag(o.rollingUpload remains", () => {
-    expect(SRC).not.toMatch(/parseBoolFlag\(o\.rollingUpload/);
-  });
-
-  it.each(["add", "edit"])("task %s strict-parses --rolling-upload before new TaskStore(", (name) => {
-    const block = commandBlock(name);
-    const parse = block.indexOf('parseStrictBoolFlag("--rolling-upload"');
-    const store = block.indexOf("new TaskStore(");
-    expect(parse, `parseStrictBoolFlag missing in task ${name}`).toBeGreaterThanOrEqual(0);
-    expect(store).toBeGreaterThan(parse);
-  });
-
-  it("task add strict parse comes before platform resolution / short-url resolution", () => {
-    const block = commandBlock("add");
-    const parse = block.indexOf('parseStrictBoolFlag("--rolling-upload"');
-    expect(parse).toBeGreaterThanOrEqual(0);
-    expect(block.indexOf("platformForRoom(")).toBeGreaterThan(parse);
-    expect(block.indexOf("resolveShortUrl")).toBeGreaterThan(parse);
-  });
-});
 
 let ENTRY = "";
 let DATA_ROOT = "";

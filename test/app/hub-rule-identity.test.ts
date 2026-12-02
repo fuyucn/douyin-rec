@@ -106,16 +106,6 @@ describe("bound rule sync identity comes from the source task (issue #481 review
     expect(resolveRuleSyncRoom({ platform: "douyin", roomSlug: "333" }, room("333")))
       .toEqual({ platform: "douyin", roomSlug: "333", mismatched: false });
   });
-
-  it("wiring: cli desiredFor / status / zero-disk and rolling-effective use the helper, not a mismatch skip", () => {
-    const cli = readFileSync(new URL("../../packages/cli/src/cli.ts", import.meta.url), "utf-8")
-      + "\n" + readFileSync(new URL("../../packages/hub-compose/src/hub-starter.ts", import.meta.url), "utf-8");
-    expect(cli).toContain("resolveRuleSyncRoom");
-    expect(cli).not.toContain("!== rule.roomSlug) continue"); // the old "drop from desired" guard
-    const rolling = readFileSync(new URL("../../packages/app/src/rolling-effective.ts", import.meta.url), "utf-8");
-    expect(rolling).toContain("resolveRuleSyncRoom");
-    expect(rolling).not.toContain("=== rule.roomSlug ? rule : undefined");
-  });
 });
 
 describe("legacy / edge input (issue #481 review)", () => {
@@ -140,11 +130,6 @@ describe("legacy / edge input (issue #481 review)", () => {
     const raw = jsonOf(key);
     expect("room" in raw).toBe(true);
     expect(raw.room).toBe("");
-  });
-
-  it("wiring: last-run lookup uses the task-derived room key, not the rule stem", () => {
-    const ctx = readFileSync(new URL("../../packages/app/src/web/api/context.ts", import.meta.url), "utf-8");
-    expect(ctx).toContain("listHubJobs(deps.syncDbPath, { room: hubStore.hubKey(platform.id, roomSlug)");
   });
 });
 

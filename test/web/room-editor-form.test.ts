@@ -30,14 +30,6 @@ describe("worker 直传开关的锁按「打开后」假设计算(T-160/#547)", 
   });
 });
 
-describe("RoomEditor 直传锁用开启态约束", () => {
-  it("源码取 streamUpload:true 的约束,而不是当前值", () => {
-    const src = readFileSync(join(__dirname, "../../packages/web/src/modals/RoomEditor.tsx"), "utf8");
-    expect(src).toContain("streamUpload: true }, ctx)).streamUpload");
-    expect(src).toContain("lock={form.streamUpload ? undefined : streamUploadEnableLock}");
-  });
-});
-
 describe("task-only room save judges rolling as if the rule exists (#284)", () => {
   const taskOnly = () => formFromRoom({
     room: "1", platform: "douyin", processing: null,

@@ -2,7 +2,7 @@
 
 > 本文件是本仓库 **agent 工作的唯一待办台账**。管理规则见 `AGENTS.md`「任务与 TODO 管理」。
 > 编号 `T-N` 稳定不变（引用/提交信息里用它指代条目）。
-> 最后更新：2026-11-26
+> 最后更新：2026-11-29
 
 ## 状态约定
 
@@ -15,8 +15,13 @@
 
 ## 进行中
 
+- [~] **T-254 精简重复与无业务意义的测试（issue [#758](https://github.com/fuyucn/douyin-rec/issues/758)，2026-11-29）** — **做什么/为什么**：按用户要求清理测试噪音，只删除有等价保留覆盖或明确不测业务的用例，不删失败换绿。**已验证补丁**：三轮累计删除 10 个通过用例（含 1 个重复文件，并非 10 种独立行为），第三轮只删同 describe 动态绑定测试已保留的 1 个初始 mkv 断言用例；保留测试体、断言、hook、skip、timeout 与发现规则不变，恢复/并发/证据/防重复上传/保源回归保留。完整基线 6060/0/42、394 文件、362.84 秒；首轮 6053/0/42、393 文件、434.82 秒；第二轮 6051/0/42、393 文件、316.27 秒；第三轮 6050/0/42、393 文件、326.46 秒（通过/失败/原有跳过）。类型、架构、输入冻结、差异检查及独立 Standards/Spec 复审通过。**限制/后续**：尚未证明提速或其原因；原 T-251 未完成改动及当时 100 个失败的保全记录不变，不用清理掩盖失败。测试提交 `444ee49f`、`deb1619d`、`f2b994cd` 已独立推送并核对远端 SHA，待集成，未合并或部署；无新证据不继续扩大删除。**计划与逐项保留依据**：[plans/060](plans/060_test_suite_cleanup.md)。
+
+  **第四轮（2026-12-01，用户选「严格 + 策略/实现一起清」）**：在 `plans/061_test_prune_audit.md` 的逐文件清单上删除 295 个静态用例（318 个测试，5.3%）：严格 prune 82 个（文案/资产/类型/注释/源码接线/私有字段），策略与实现 213 个（`test/docs` 8、`test/scripts` 150、除 `layering` 外的 `test/arch` 41、CSS/i18n 守卫 8、proc-queue 源码守卫 2）。保留 `test/arch/layering`（`arch:check` 依赖它）；恢复/并发/证据/防重复上传/保源/兼容/安全重试回归全部保留。预合并结果 5732 passed / 42 skipped / 369 文件，v8 statements/lines 85.84%、branches 85.77%、functions 90.66%。合并当前 main（T-251，7224 tests）后：6909 passed / 42 skipped / 410 文件（净减 315，4.4%），v8 86.80% lines / 85.88% branches / 89.99% functions（main 加了代码与测试，不能与预合并基线直接比较）。把 main 扩展后的 live-pump 测试（249 静态 / 266 运行时）按 describe 拆成 8 个文件，用例不变；`vitest.config.ts` 从固定 1 worker 改为 max(1, min(4, 可用 CPU-1))，2 核 CI 仍为 1。合并后同机 1-worker 271.82 秒、4-worker 76.40 秒（3.56x）；100x 不可能，文件导入与真实子进程已有数十秒成本。类型、`arch:check` 通过；`pr-risk-scan` 因 `packages/**` 下的测试文件 路径命中敏感清单报 RISK，属于纯测试改动的误报，需 review 时说明。残余风险：门禁脚本自身的回归测试被删；架构只剩 layering 守卫；部分不可导入接线的源文本守卫被删（sync-receipt 的 7 条保留）。**证据**：`/tmp/t254b-full-final3.log`、两份覆盖率证据。未合并、未部署、无版本 bump/bundle。
+
 - [~] **T-251 Node upload receipts and safe completion (issue [#755](https://github.com/fuyucn/douyin-rec/issues/755), 2026-12-01)** — Native node execution, durable receipt recovery and exact Hub completion are implemented. Candidate v3 GC passes 7,203 full-suite cases plus 126 focused retention/migration cases; bundle, typecheck and architecture checks pass with all 963 captured inputs unchanged. Five native findings and the legacy GC/tombstone P2 are cleared by bounded independent review; no actionable P1/P2 remains in that reviewed repair slice. Runtime candidate version is 0.0.445 (schema 8). Exact source snapshot, tested bundle and receipts are retained locally. Delivery remains blocked on the required Web artifact, supported Linux archive/image and real process/storage isolation; an upgrade is not proven upload-inactive merely by disabling observation. PR #759 is a merged baseline, not feature completion. Keep all sources; cleanup and real platform activation remain unqualified. Plan and acceptance: [plans/059](plans/059_node_upload_receipts.md). Stability review found 3×P2 + 1×P3 in the observation path; all four are fixed in `9bfd01bc` (version 0.0.447), and a GPT-6.2 independence review closed them with no new P1/P2/P3. No production rollout or remote CI run has started.
   **真机 canary（2026-12-02，隔离节点）**: 在 VPS1 隔离数据根用候选 bundle 走完整场原生队列：4 个分 P 实际媒体时长 171.46 / 169.69 / 171.46 / 121.81s（均 ≤180s），节点回执 4/4 为 submitted+accepted+observed（认证成员端点），同一账号同一稿件，P1 create、P2–P4 append，源文件 SHA256 与回执 transferSha256 一致；Hub 台账镜像全部观察并收口 done，私稿引用保留在本地证据。发现并修：整场队列生产者此前把观察策略写死为 null，新增 `hub.config.json#nodeUpload.observationPolicy` 显式选项（缺省仍为 null，旧行为不变）。修复后定向 105/105、全量 433 文件 / 7224 passed / 42 skipped、typecheck/arch/bundle 全过（修复后 bundle `623a0979…`；真机 canary 跑的是 `a12c7a27…`，之后又加了「已停止订单仅观察 + 原子 touch」增量，仅本地验证）。独立复审两轮：首轮 1×P2 + 3×P3 全部修复，终轮无遗留。发布准备：修复稳定性问题后版本 bump 到 0.0.447，`9bfd01bc` 本地提交（未推送、未部署）；重建 worker 包与 arm64 v7 镜像并从提交源码完成本地 Docker worker/master 资格（各 2 容器、`network none`、schema 8 命名卷、优雅退出、零租约、重建持久化、测试分配原样恢复）。
+
 
 补充状态（2026-11-26，覆盖 T-250 上述旧 SHA/计数）：复审发现 `retryNode` 可绕过同一场上传证据判定；已在 master submit 入口拒绝无 BV 的节点上传历史，并加“禁止调用 create”回归，代码提交 `84e90adb`（本地，尚未推送），版本 `0.0.415`。定向 `master-upload.test.ts` 56/56；类型、架构、bundle、diff 与隐私门禁通过。最近一次完整本地 `pnpm test` 退出 1（终端未保留失败用例），不能视作全量通过；旧远端 SHA `3569e0a` 的 CI 也在未改的 `test/app/task-secrets.test.ts` 报 JSON 截断错误，尚未对新 SHA 或 base 复核。风险扫描仍为 RISK，人工 force 语义待 owner 决定，故不合并。未部署，master 与目标节点空闲状态尚未实测。PR 跟进调度 `ed69afab-3760-408a-a5f1-fb4f684edde8` 仍 active，但旧 hook 需用户在 Automation 中仅替换 command 并保留 180 秒超时。
 

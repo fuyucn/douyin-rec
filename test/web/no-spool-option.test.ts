@@ -21,11 +21,6 @@ describe("no-spool option is not selectable", () => {
     expect(result.payload.recording?.streamUploadSpool).toBe(true);
   });
 
-  it("room editor has no switch that can write streamUploadSpool=false", () => {
-    const source = readFileSync(join(ROOT, "packages", "web", "src", "modals", "RoomEditor.tsx"), "utf-8");
-    expect(source).not.toContain("update({ streamUploadSpool })");
-    expect(source).toContain("room.editor.zeroDiskSpoolHint");
-  });
 });
 
 describe("UI copy describes the mandatory spool", () => {

@@ -713,12 +713,6 @@ describe("rework round 2", () => {
     expect(openQueue().list({ kind: PART_KINDS.upload })).toHaveLength(1);
   });
 
-  it("B2b: task run passes the notifier and gates the owner decision (static)", () => {
-    const src = readFileSync(path.join(import.meta.dirname, "cli-task.ts"), "utf-8");
-    expect(src).toContain("notify: (message: string)");
-    // Same gate as the record path: leftover rule files on a non-hub machine must not stop node uploads.
-    expect(src).toContain("shouldDecideUploadOwner(task, process.env.DOUYIN_REC_HUB_MASTER");
-  });
 });
 
 

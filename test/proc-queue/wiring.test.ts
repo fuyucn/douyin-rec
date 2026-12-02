@@ -1,7 +1,5 @@
-// plans/036 T3:接线 —— 路由 / API handler / paths 转发 / 包内禁用目录推导(grep 验收)。
+// plans/036 T3:接线 —— 路由 / API handler / paths 转发。
 import { describe, it, expect } from "vitest";
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { matchRoute } from "../../packages/app/src/web/server.js";
 import { buildProc } from "../../packages/app/src/web/api/proc.js";
 import { procQueueDbPath as appProcQueueDbPath } from "../../packages/app/src/paths.js";
@@ -41,24 +39,6 @@ describe("paths 转发", () => {
       expect(appProcQueueDbPath()).toBe("/tmp/some-root/db/drec.db");
     } finally {
       if (old === undefined) delete process.env.DOUYIN_REC_ROOT; else process.env.DOUYIN_REC_ROOT = old;
-    }
-  });
-});
-
-describe("proc-queue 包内禁止目录推导(plans/036 Global Constraints)", () => {
-  it("源码不含 readdirSync / groupSessions / readdir", () => {
-    const dir = join(import.meta.dirname, "..", "..", "packages", "proc-queue", "src");
-    for (const f of readdirSync(dir)) {
-      const text = readFileSync(join(dir, f), "utf-8");
-      expect(text, f).not.toMatch(/readdirSync|groupSessions|\breaddir\b|opendir/);
-    }
-  });
-
-  it("不 import 任何处理器 / observability / app(只依赖 core)", () => {
-    const dir = join(import.meta.dirname, "..", "..", "packages", "proc-queue", "src");
-    for (const f of readdirSync(dir)) {
-      const imports = [...readFileSync(join(dir, f), "utf-8").matchAll(/from "(@drec\/[^"]+)"/g)].map((m) => m[1]);
-      for (const i of imports) expect(i, f).toBe("@drec/core");
     }
   });
 });

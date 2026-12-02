@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import type { NodeTasksDTO, RoomDTO, WorkerDTO } from "../../packages/core/src/api-types.js";
 import {
@@ -215,31 +214,5 @@ describe("room log merge, filter and caps", () => {
     expect(mergeRoomLogs(rows, null, NaN).entries).toHaveLength(200);
     expect(mergeRoomLogs(rows, null, 900).entries).toHaveLength(500);
     expect(mergeRoomLogs(rows, null, 1.9).entries).toHaveLength(1);
-  });
-});
-
-describe("room-only component integration (static; no live API)", () => {
-  const source = (file: string): string => readFileSync(new URL(`../../packages/web/src/${file}`, import.meta.url), "utf8");
-  it("only replaces the room reader and also mounts for rooms without a local task", () => {
-    const page = source("pages/RoomPage.tsx");
-    expect(page).toContain('<RoomLogPanel room={room} workers={data.workers} nodes={vis.nodes}');
-    expect(page).not.toContain("TaskLogPanel");
-    expect(page).not.toMatch(/taskId !== null && \([\s\S]{0,100}<RoomLogPanel/);
-    expect(source("components/LogTerminal.tsx")).toContain("export function TaskLogPanel");
-    expect(source("components/LogTerminal.tsx")).toContain("api.getTaskLogs(taskId)");
-  });
-  it("keys session identity, invalidates pending reads on cleanup, and exposes responsive labelled controls", () => {
-    const panel = source("components/RoomLogPanel.tsx");
-    expect(panel).toContain("key={JSON.stringify([room.key, room.platform, room.roomSlug, sources])}");
-    expect(panel).toContain("reader.cancel(); clearInterval(timer)");
-    expect(panel).toContain('if (!open) return');
-    expect(panel).toContain('t("room.logs.source")');
-    expect(panel).toContain('t("room.logs.limit")');
-    expect(panel.match(/<label/g)).toHaveLength(2);
-    expect(panel).toContain("min-w-0 max-w-full");
-    expect(panel).toContain("flex flex-wrap");
-    expect(panel).toContain("break-all");
-    expect(panel).toContain("`[${label(entry.source)}] ${entry.text}`");
-    expect(panel).toContain("<LogTerminal");
   });
 });
