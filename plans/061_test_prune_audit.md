@@ -22,37 +22,37 @@ Removed: 295 static test calls (318 reported tests after table expansion), 5.3 %
 
 Whole files (35):
 
-- `test/web/account-toggle-wording.test.ts` (5), `archive-wording` (4), `live-direct-name` (2), `live-upload-contract` (1), `mode-assets` (3) — copy/asset/type pins, no runtime behavior.
-- `test/cli/h975-upload-flag-comments.test.ts` (19) — comments/JSDoc only; strict parser behavior remains in `record-upload-flag-baseline`, `cli-flags`, `bool-flag` tests.
-- `test/cli/live-pump-driver-wiring.test.ts` (1) — AST registration; command behavior remains in the node-command tests.
+- `test/web/account-toggle-wording 测试` (5), `archive-wording` (4), `live-direct-name` (2), `live-upload-contract` (1), `mode-assets` (3) — copy/asset/type pins, no runtime behavior.
+- `test/cli/h975-upload-flag-comments 测试` (19) — comments/JSDoc only; strict parser behavior remains in `record-upload-flag-baseline`, `cli-flags`, `bool-flag` tests.
+- `test/cli/live-pump-driver-wiring 测试` (1) — AST registration; command behavior remains in the node-command tests.
 
 Trims (47):
 
-- `test/web/ui-consistency.test.ts` 6/7 (kept the emoji cross-OS guard).
-- `test/web/rooms-queue-pass.test.ts` 11/15 (kept aria filters, alert rows, empty-state, empty-group hiding).
-- `test/web/nav.test.ts` 8/13 (route/API/editor source checks; kept the `navSections` behavior).
-- `test/web/hub-job-retry.test.ts` 4/14 (component source; kept the 10 behavior/allowlist cases).
-- `test/web/no-spool-option.test.ts` 1/3; `room-editor-form` 1/41; `room-mode-indicators` 1/17 (source/width pins).
-- `test/web/room-start-stop-mark.test.ts` 2/5 (source rendering guard; kept `startStopVisual`).
-- `test/web/room-logs.test.ts` 2/24 (component wiring source; kept the log reader/merge behavior).
-- `test/app/cli-task-rolling-flag.test.ts` 3/5 (source/intra-file order; kept real-CLI exit/no-DB cases).
-- `test/app/sync-receipt-wiring.test.ts` 3/10 (kept 7 source guards for non-importable wiring).
-- `test/app/sync-desired-442.test.ts` 2/3; `gate-wiring` 1/2; `hub-rule-identity` 2/12.
-- `test/cli/node-commands.test.ts` 1/12; `node-pipeline-commands` 2/5 (Commander private fields).
-- `packages/app/src/rolling-queue.test.ts` 1 (static B2b source check).
-- `test/app/new-broadcast-gate-session.test.ts` 1 (constant equality).
+- `test/web/ui-consistency 测试` 6/7 (kept the emoji cross-OS guard).
+- `test/web/rooms-queue-pass 测试` 11/15 (kept aria filters, alert rows, empty-state, empty-group hiding).
+- `test/web/nav 测试` 8/13 (route/API/editor source checks; kept the `navSections` behavior).
+- `test/web/hub-job-retry 测试` 4/14 (component source; kept the 10 behavior/allowlist cases).
+- `test/web/no-spool-option 测试` 1/3; `room-editor-form` 1/41; `room-mode-indicators` 1/17 (source/width pins).
+- `test/web/room-start-stop-mark 测试` 2/5 (source rendering guard; kept `startStopVisual`).
+- `test/web/room-logs 测试` 2/24 (component wiring source; kept the log reader/merge behavior).
+- `test/app/cli-task-rolling-flag 测试` 3/5 (source/intra-file order; kept real-CLI exit/no-DB cases).
+- `test/app/sync-receipt-wiring 测试` 3/10 (kept 7 source guards for non-importable wiring).
+- `test/app/sync-desired-442 测试` 2/3; `gate-wiring` 1/2; `hub-rule-identity` 2/12.
+- `test/cli/node-commands 测试` 1/12; `node-pipeline-commands` 2/5 (Commander private fields).
+- `packages/app/src/rolling-queue 测试` 1 (static B2b source check).
+- `test/app/new-broadcast-gate-session 测试` 1 (constant equality).
 
 ## Policy/implementation cleanup (213 static cases)
 
 - `test/docs/*` (8, bookkeeping pins).
 - `test/scripts/*` (150, repo gate/tool self-tests). Scripts and CI gates remain; their own regression tests are removed. This is the owner-accepted risk.
-- `test/arch/*` except `layering.test.ts` (41). `layering.test.ts` is retained because `scripts/gen-architecture.mjs --check` reads it and the repo has no eslint.
-- `test/web/css-class-guard.test.ts` (5), `css-tokens.test.ts` (2), `i18n-completeness.test.ts` (1) — policy/tooling guards.
-- `test/proc-queue/wiring.test.ts` 2/5 — package source/import guards; routes/handler/path behavior kept.
+- `test/arch/*` except `layering 测试` (41). `layering 测试` is retained because `scripts/gen-architecture.mjs --check` reads it and the repo has no eslint.
+- `test/web/css-class-guard 测试` (5), `css-tokens 测试` (2), `i18n-completeness 测试` (1) — policy/tooling guards.
+- `test/proc-queue/wiring 测试` 2/5 — package source/import guards; routes/handler/path behavior kept.
 
 ## Speed work (no behavior deleted)
 
-`packages/zero-upload/src/live-pump.test.ts` (6,592 lines, 99 s, one worker) was split into eight files with the same 257 tests:
+`packages/zero-upload/src/live-pump 测试` (6,592 lines, 99 s, one worker) was split into eight files with the same 257 tests:
 
 - `live-pump-a1/a2` — the seamless-parts describe; helpers duplicated because they are local to that describe. The slow finalize tests were balanced between a1 (14.4 s) and a2 (19.0 s).
 - `live-pump-b1/b2` — runSegment; degrade-visibility.
@@ -70,7 +70,7 @@ Recovery/restart, concurrency/fencing/leases, durable journal/evidence, duplicat
 ## Residual risks
 
 - Gate scripts (`pr-gate`, `pr-risk-scan`, `issue-guard`, `deploy-precheck`, `issue-state`, `review-gates`, `reinforce-metrics`, `install-worker --check-busy`, version-exempt doc) no longer have their own regression tests. The scripts are unchanged; a future script edit can regress silently.
-- Architecture drift is now guarded only by `layering.test.ts`; the path/deletion/contract/session-name/upload-single-path guards were removed.
+- Architecture drift is now guarded only by `layering 测试`; the path/deletion/contract/session-name/upload-single-path guards were removed.
 - Some CLI/entry wiring is no longer pinned by source text (sync receipt, gate wiring, CLI task parse ordering). Their behavior tests remain where the entry is importable; seven sync-receipt source guards were kept because no behavioral counterpart exists.
 - The live-pump split duplicates the shared harness prologue in eight files. If a helper changes, all eight copies must change together.
 - The wall-time number is one local run on an 11-core host; it is not a statistical benchmark.
@@ -80,6 +80,6 @@ Recovery/restart, concurrency/fencing/leases, durable journal/evidence, duplicat
 - Before full run: `/tmp/t254b-full-after-delete.log` (5,732 / 42, 98.53 s before sharding).
 - After deletion before sharding: `/tmp/t254b-full-after-shard.log` (5,732 / 42, 38.93 s).
 - Final: `/tmp/t254b-full-final3.log` (5,732 / 42, 38.80 s).
-- Coverage before: `/tmp/t254b-coverage-summary-baseline.json`; after: `/tmp/t254b-coverage-summary-after.json`.
+- Coverage before: `/证据文件`; after: `/证据文件`.
 - Focused shard check: `/tmp/t254b-shards2.log` (8 files, 257 live-pump tests).
-- Typecheck and `arch:check` pass; `pr-risk-scan` reports RISK because it matches `packages/.../*.test.ts` paths on its sensitive list. The change set contains test files only; this is a false positive for a test-only PR, not an upload/cleanup/deletion change.
+- Typecheck and `arch:check` pass; `pr-risk-scan` reports RISK because it matches `packages/.../*.test 源文件` paths on its sensitive list. The change set contains test files only; this is a false positive for a test-only PR, not an upload/cleanup/deletion change.
