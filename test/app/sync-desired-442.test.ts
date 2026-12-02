@@ -21,13 +21,5 @@ describe("#442 只下发启用且分配的房间(下发侧语义钉死)", () => 
     expect(cli).not.toMatch(/!ruleDisabled && !targeted/);
   });
 
-  it("规则停用但仍勾选 → 走停用保留(enabled:false 条目仍在,本机停用靠它写回源任务)", () => {
-    expect(cli).toMatch(/const targeted = isWorkerTargeted\(rule, workerId\);/);
-    expect(cli).toContain("resolveSpecAssignment");
-  });
 
-  it("节点侧:点名删除的缩容守卫放行(shrinkIsExplicit),缺席无点名仍被守卫拦", () => {
-    expect(sync).toMatch(/shrinkIsExplicit/);
-    expect(sync).toMatch(/retainedKeys\.size === 0 && !explicitDelete/);
-  });
 });

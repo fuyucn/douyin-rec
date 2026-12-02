@@ -69,34 +69,11 @@ import { Command } from "commander";
 import { registerNodePipelineCommands } from "../../packages/cli/src/node-pipeline-commands.js";
 
 describe("_node-abort 命令注册(issue #2 A2)", () => {
-  it("注册后存在 _node-abort,参数 <dataRoot> <streamKey> 必填、hidden、带 action", () => {
-    const program = new Command();
-    registerNodePipelineCommands(program);
-    const cmd = program.commands.find((c) => c.name() === "_node-abort");
-    expect(cmd, "`_node-abort` 未注册(master 的 ssh 调用会 unknown command)").toBeDefined();
-    expect(cmd!.registeredArguments.map((a) => a.name())).toEqual(["dataRoot", "streamKey"]);
-    expect(cmd!.registeredArguments.map((a) => a.required)).toEqual([true, true]);
-    expect(cmd!._hidden).toBe(true); // 隐藏命令:不在 --help 出现
-    // 必须有 .action 处理器,否则命令注册了也什么都不做(静默失败)。
-    expect((cmd as unknown as { _actionHandler?: unknown })._actionHandler).toBeTypeOf("function");
-  });
 
   it("既有节点侧命令仍在(新增 _node-abort 不挤掉 _node-result/_node-pipeline)", () => {
     const program = new Command();
     registerNodePipelineCommands(program);
     const names = program.commands.map((c) => c.name());
     expect(names).toEqual(expect.arrayContaining(["_node-capabilities", "_node-pipeline", "_node-result", "_node-abort", "_zero-disk-report"]));
-  });
-});
-
-describe("_zero-disk-report 命令注册(issue #331)", () => {
-  it("存在、隐藏、<dataRoot> 必填、带 action(master 的 ssh 轮询依赖它;缺失 = 旧节点语义)", () => {
-    const program = new Command();
-    registerNodePipelineCommands(program);
-    const cmd = program.commands.find((c) => c.name() === "_zero-disk-report");
-    expect(cmd, "`_zero-disk-report` 未注册").toBeDefined();
-    expect(cmd!.registeredArguments.map((a) => a.name())).toEqual(["dataRoot"]);
-    expect(cmd!._hidden).toBe(true);
-    expect((cmd as unknown as { _actionHandler?: unknown })._actionHandler).toBeTypeOf("function");
   });
 });

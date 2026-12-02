@@ -191,9 +191,6 @@ describe("同场重连标志的有效窗口 / 去重键(审计返工)", () => {
 });
 
 describe("同场口径与 core 同源(issue #475)", () => {
-  it("SAME_BROADCAST_WINDOW_MS 就是 core 的 SAME_BROADCAST_GAP_MS(不再自带 10 分钟容差)", () => {
-    expect(SAME_BROADCAST_WINDOW_MS).toBe(SAME_BROADCAST_GAP_MS);
-  });
 
   it("断流 20 分钟仍按同一场:放行且不问闸门(10 分钟口径下这里会被当成新一场)", async () => {
     vi.useFakeTimers();

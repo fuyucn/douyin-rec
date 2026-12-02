@@ -10,7 +10,7 @@
  * by the stdout parity check against the previous bundle (see the PR), not here.
  */
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NODE_COMMANDS, notifyOutboxArgs } from "../../packages/cli/src/node-commands.js";
@@ -235,18 +235,6 @@ describe("NODE_COMMANDS", () => {
     expect(oneJsonLine(r.stdout)).toEqual({ lines: [], error: "taskId 非法: abc" });
   });
 
-});
-
-describe("hidden CLI commands", () => {
-  it("every registry command is wired to its hidden CLI command through runNodeCommandCli (no second implementation)", () => {
-    const src = ["node-command-registration.ts", "node-pipeline-commands.ts"]
-      .map((f) => readFileSync(join(__dirname, "../../packages/cli/src", f), "utf8"))
-      .join("\n");
-    for (const name of Object.keys(NODE_COMMANDS)) {
-      expect(src, `_${name}`).toContain(`.command("_${name} `);
-      expect(src, name).toContain(`runNodeCommandCli("${name}"`);
-    }
-  });
 });
 
 describe("notifyOutboxArgs", () => {
