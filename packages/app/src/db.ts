@@ -6,7 +6,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { assertTableColumns, initFreshDb, tableExists } from "@drec/core";
+import { assertTableColumns, enableWalMode, initFreshDb, tableExists } from "@drec/core";
 import { rootDbPath } from "./paths.js";
 
 /** Resolve the db path: explicit arg > env DOUYIN_REC_DB > <root>/db/drec.db. */
@@ -91,9 +91,11 @@ export function openDb(path?: string): DatabaseSync {
   ensureSchema(db, p);
   if (p !== ":memory:") {
     try {
-      db.exec("PRAGMA journal_mode = WAL");
-      db.exec("PRAGMA synchronous = NORMAL");
-    } catch { /* read-only media / memory DB: leave the current mode */ }
+      enableWalMode(db, { synchronous: true, bestEffort: true });
+    } catch (e) {
+      db.close();
+      throw e;
+    }
   }
   return db;
 }
