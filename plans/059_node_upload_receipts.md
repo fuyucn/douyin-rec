@@ -486,3 +486,49 @@ Not done or not proven here: production deployment/activation and target Docker 
 systemd process/storage isolation. Two independent reviewer rounds covered the final
 delta (first round 1 P2 + 3 P3, all repaired; second round no actionable findings). The
 release-preparation version bump moves the runtime to 0.0.446; no push or deployment.
+
+## Stability hardening (2026-12-02)
+
+A separate stability-focused review (not feature correctness) found three P2 issues and
+one P3 in the observation path. All four were repaired before the 0.0.447 release
+candidate:
+
+- **P2 pre-reservation failures:** a source digest, credential resolution or transport
+  setup failure happened before the GET reservation, so it neither consumed an attempt
+  nor moved `nextAt`; every reconcile tick reselected the same row and could starve
+  every other part. The runner now applies a process-local 30s→15min backoff to that
+  row and continues to the next due part. It clears on observation. The persisted
+  receipt still owns attempt and active-time accounting; the local backoff is lost on
+  restart by design.
+- **P2 interrupted-observation repair:** after a restart, a failed repair write
+  (for example temporary disk-full) left `activeDeadlineAt` non-null, excluded from the
+  due list, with no retry until another lease acquisition. The runner now retries the
+  repair while the same upload lease is held, with 30s→10min backoff, only when no
+  observer is active.
+- **P2 stopped-order polling:** stopped orders with a permanently held observation (or
+  explicit null policy) stayed `reconciling`, so `journalSettled()` never became true
+  and the master polled the node forever. The journal is now considered quiescent when
+  every planned part is submitted and either held or policy-null. This is read-only:
+  it does not mark the order done, authorize cleanup, or change its state.
+- **P3 scan/dedup growth:** permanently held receipts were decoded on every reconcile
+  tick and `partHoldAlerted` grew without a bound. Held receipts are now excluded from
+  the due/settlement SQL scans with JSON1 (malformed JSON stays included and is
+  filtered by the existing parser), and the in-process alert dedupe is capped at 4096.
+
+The fix commit is `9bfd01bc` (`fix(hub,queue)`, `[skip ci]`), version `0.0.447`,
+runtime `0.0.447-7e23bc`, bundle SHA-256
+`25efc7203617885f0ad5cf5facceab15df24a90645e94164cb3dee2a3b7b60c4`. Full suite:
+433 files passed / 1 skipped, 7,227 passed / 42 skipped; focused 211/211; typecheck,
+architecture and bundle exit 0. A GPT-6.2 independence review of the fix delta closed
+all four findings with no new P1/P2/P3 and confirmed no persisted-shape or wire-format
+change. Both retry schedules and the dedupe cap remain process-local; a restart resets
+them, while the persisted receipt remains authoritative.
+
+Release artifacts rebuilt from the committed source: worker archives embed the same
+bundle; the arm64 v7 image is
+`sha256:5e32c2d001cde5047b413a5db02ff775fe5c814ee3a8c3222095ffe826d2131b`
+(`0.0.447-7e23bc`). Local Docker qualification passed for worker and master (two
+separately created containers each, `network none`, one schema-8 DB on a named volume,
+graceful exit, zero leases, recreation persistence); the sole T-251 test allocation was
+restored identically. This remains local qualification, not target-host isolation or
+deployment. No push, deployment, native activation or source cleanup has occurred.
