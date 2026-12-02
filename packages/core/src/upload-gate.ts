@@ -18,7 +18,7 @@
  * 本模块**不做 IO**:store 由调用方注入(orchestrator 与 app 各自用自己的 sqlite 行)。
  */
 import { DatabaseSync } from "node:sqlite";
-import { assertFreshDbVersion, assertTableColumns, markFreshDbVersion, tableExists } from "./fresh-schema.js";
+import { assertTableColumns, initFreshDb, tableExists } from "./fresh-schema.js";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { isUploadRateLimited } from "./upload-contract.js";
@@ -140,12 +140,12 @@ export function openUploadLimitStore(dbPath: string, opts: OpenUploadLimitStoreO
     mkdirSync(dirname(dbPath), { recursive: true });
     db = new DatabaseSync(dbPath);
     db.exec("PRAGMA busy_timeout=3000");
-    assertFreshDbVersion(db, dbPath);
-    if (tableExists(db, "upload_limits")) {
-      assertTableColumns(db, "upload_limits", ["key", "blockedUntil", "times", "updatedAt"]);
-    }
-    db.exec(CREATE_SQL);
-    markFreshDbVersion(db);
+    initFreshDb(db, dbPath, () => {
+      if (tableExists(db, "upload_limits")) {
+        assertTableColumns(db, "upload_limits", ["key", "blockedUntil", "times", "updatedAt"]);
+      }
+      db.exec(CREATE_SQL);
+    });
   } catch (e) {
     log(`[upload-gate] 打开 ${dbPath} 失败,进入保守限流: ${(e as Error).message}`);
     return unavailableUploadLimitStore(dbPath, log);

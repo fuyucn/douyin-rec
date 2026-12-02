@@ -6,7 +6,7 @@
  * survives a master outage. Standalone (non-managed) nodes keep sending directly.
  */
 import { DatabaseSync } from "node:sqlite";
-import { assertFreshDbVersion, assertTableColumns, markFreshDbVersion, tableExists } from "@drec/core";
+import { assertTableColumns, initFreshDb, tableExists } from "@drec/core";
 import type { NotifyEvent } from "@drec/core";
 
 export interface OutboxEvent {
@@ -47,12 +47,12 @@ export class NotifyOutbox {
     this.db = new DatabaseSync(path);
     // serve 与 `_notify-outbox` 命令是两个进程写同一个文件:WAL + busy_timeout 才不会一撞就丢事件。
     this.db.exec("PRAGMA busy_timeout=5000");
-    assertFreshDbVersion(this.db, path);
-    if (tableExists(this.db, "notify_outbox")) {
-      assertTableColumns(this.db, "notify_outbox", ["id", "at", "task_id", "room", "want_webhook", "payload", "acked"]);
-    }
-    this.db.exec(SCHEMA);
-    markFreshDbVersion(this.db);
+    initFreshDb(this.db, path, () => {
+      if (tableExists(this.db, "notify_outbox")) {
+        assertTableColumns(this.db, "notify_outbox", ["id", "at", "task_id", "room", "want_webhook", "payload", "acked"]);
+      }
+      this.db.exec(SCHEMA);
+    });
     this.db.exec("PRAGMA journal_mode=WAL");
     // 进程重启会重置计数:启动时先清一次,避免长期不停机/不轮询时永远等不到第 200 条。
     try { this.prune(); } catch { /* 启动清理失败不影响使用 */ }

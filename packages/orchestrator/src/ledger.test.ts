@@ -128,6 +128,31 @@ describe("SyncLedger", () => {
   });
 });
 
+describe("outputStem and step completion", () => {
+  it("setOutputStem only lands once and never changes state or events", () => {
+    const l = fresh();
+    l.upsertPending("k1");
+    const before = l.getEvents("k1").length;
+    l.setOutputStem("k1", "主播_2026-09-12_143005");
+    expect(l.get("k1")?.outputStem).toBe("主播_2026-09-12_143005");
+    expect(l.get("k1")?.state).toBe("pending");
+    l.setOutputStem("k1", "别的");
+    expect(l.get("k1")?.outputStem).toBe("主播_2026-09-12_143005");
+    expect(l.getEvents("k1").length).toBe(before);
+    l.close();
+  });
+
+  it("isStepDone: a re-entered start makes the step incomplete again", () => {
+    const l = fresh();
+    l.upsertPending("k1");
+    l.logStep("k1", "append_danmu", "start");
+    l.logStep("k1", "append_danmu", "done");
+    l.logStep("k1", "append_danmu", "start");
+    expect(l.isStepDone("k1", "append_danmu")).toBe(false);
+    l.close();
+  });
+});
+
 describe("logStep detail", () => {
   it("stores and reads back a step detail", () => {
     const l = fresh();

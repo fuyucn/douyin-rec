@@ -6,7 +6,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { assertFreshDbVersion, assertTableColumns, markFreshDbVersion, tableExists } from "@drec/core";
+import { assertTableColumns, initFreshDb, tableExists } from "@drec/core";
 import { rootDbPath } from "./paths.js";
 
 /** Resolve the db path: explicit arg > env DOUYIN_REC_DB > <root>/db/drec.db. */
@@ -29,7 +29,7 @@ const TASK_COLUMNS = [
 
 /** Create the first-generation control schema; refuse an older tasks table instead of ALTERing it. */
 export function ensureSchema(db: DatabaseSync, path = ":memory:"): void {
-  assertFreshDbVersion(db, path);
+  initFreshDb(db, path, () => {
   if (tableExists(db, "tasks")) assertTableColumns(db, "tasks", TASK_COLUMNS);
   db.exec(`
     CREATE TABLE IF NOT EXISTS tasks (
@@ -76,7 +76,7 @@ export function ensureSchema(db: DatabaseSync, path = ":memory:"): void {
     );
   `);
   assertTableColumns(db, "tasks", TASK_COLUMNS);
-  markFreshDbVersion(db);
+  });
 }
 
 /** Open the database at `path` and create the first schema. */

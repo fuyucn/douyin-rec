@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import { assertFreshDbVersion, assertTableColumns, markFreshDbVersion, tableExists } from "@drec/core";
+import { assertTableColumns, initFreshDb, tableExists } from "@drec/core";
 
 /** First and only queue schema generation. Old databases are refused, not migrated. */
 export const SCHEMA_VERSION = 1;
@@ -81,16 +81,9 @@ BEGIN SELECT RAISE(ABORT,'Retired upload identity cannot be re-enqueued'); END;
 
 /** Create the current queue schema. Never adds/renames columns on an existing table. */
 export function migrateSchema(db: DatabaseSync, path = "drec.db"): void {
-  assertFreshDbVersion(db, path);
-  db.exec("BEGIN IMMEDIATE");
-  try {
+  initFreshDb(db, path, () => {
     if (tableExists(db, "proc_jobs")) assertTableColumns(db, "proc_jobs", PROC_JOB_COLUMNS);
     db.exec(DDL);
     assertTableColumns(db, "proc_jobs", PROC_JOB_COLUMNS);
-    markFreshDbVersion(db);
-    db.exec("COMMIT");
-  } catch (e) {
-    try { db.exec("ROLLBACK"); } catch { /* already rolled back */ }
-    throw e;
-  }
+  });
 }

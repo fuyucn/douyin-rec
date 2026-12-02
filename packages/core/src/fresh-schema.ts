@@ -48,6 +48,24 @@ export function markFreshDbVersion(db: DatabaseSync): void {
   db.exec(`PRAGMA user_version=${FRESH_DB_VERSION}`);
 }
 
+/**
+ * Serialize fresh-schema creation: version check, module DDL and version marker run under one
+ * `BEGIN IMMEDIATE`, so two first opens cannot race a version-0 empty read into a false rejection.
+ * `init` must only create/validate tables; it runs inside the transaction.
+ */
+export function initFreshDb(db: DatabaseSync, path: string, init: () => void): void {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    assertFreshDbVersion(db, path);
+    init();
+    markFreshDbVersion(db);
+    db.exec("COMMIT");
+  } catch (error) {
+    try { db.exec("ROLLBACK"); } catch { /* already rolled back */ }
+    throw error;
+  }
+}
+
 /** Refuse an existing table whose primary key order differs from the current schema. */
 export function assertTablePrimaryKey(db: DatabaseSync, table: string, expected: readonly string[]): void {
   const rows = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name?: unknown; pk?: unknown }>;

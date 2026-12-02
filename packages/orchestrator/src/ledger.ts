@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 
-import { assertFreshDbVersion, markFreshDbVersion } from "@drec/core";
+import { initFreshDb } from "@drec/core";
 import type { HubJobState, HubNodeStateName, HubStepName } from "@drec/core";
 import { hasPinnedPartProof, qualifyNodeUpload, sameUploadEvidence } from "./node-upload-proof.js";
 import type { UploadPlan } from "./node-upload-queue.js";
@@ -173,40 +173,40 @@ export class SyncLedger {
     }
   }
 
-  /** busy_timeout + WAL + 建表。原构造体;任一步抛错由构造函数统一 close 后重抛。 */
+  /** busy_timeout + 建表 + WAL。任一步抛错由构造函数统一 close 后重抛。 */
   private initSchema(): void {
     // busy_timeout 必须在首个写语句之前生效(每连接设置,不落库;issue #428)。
     this.db.exec(`PRAGMA busy_timeout=${LEDGER_BUSY_TIMEOUT_MS}`);
-    assertFreshDbVersion(this.db, this.dbPath);
-    this.assertExistingSchema();
+    initFreshDb(this.db, this.dbPath, () => {
+      this.assertExistingSchema();
+      this.db.exec(`CREATE TABLE IF NOT EXISTS sync_jobs(
+        streamKey TEXT PRIMARY KEY, state TEXT NOT NULL,
+        winnerWorker TEXT, bv TEXT, error TEXT, fails INTEGER NOT NULL DEFAULT 0,
+        startMs INTEGER, outputStem TEXT, followups TEXT, uploadPlan TEXT, uploadStatus TEXT,
+        ackedAt INTEGER, ackNote TEXT, seasonState TEXT, failureClass TEXT, nextAttemptAt INTEGER,
+        retryDeferredAt INTEGER, uploadJournal TEXT, updatedAt INTEGER NOT NULL)`);
+      this.db.exec(`CREATE TABLE IF NOT EXISTS sync_candidates(
+        streamKey TEXT NOT NULL, workerId TEXT NOT NULL,
+        coverage REAL NOT NULL, durationSec REAL NOT NULL,
+        startMs INTEGER NOT NULL, endMs INTEGER NOT NULL, totalGapSec REAL NOT NULL,
+        danmuCount INTEGER, isWinner INTEGER NOT NULL, updatedAt INTEGER NOT NULL,
+        PRIMARY KEY(streamKey, workerId))`);
+      this.db.exec(`CREATE TABLE IF NOT EXISTS sync_job_events(
+        streamKey TEXT NOT NULL, state TEXT NOT NULL, at INTEGER NOT NULL)`);
+      this.db.exec("CREATE INDEX IF NOT EXISTS idx_job_events_key ON sync_job_events(streamKey, at)");
+      this.db.exec(`CREATE TABLE IF NOT EXISTS sync_job_steps(
+        streamKey TEXT NOT NULL, step TEXT NOT NULL, phase TEXT NOT NULL, at INTEGER NOT NULL, detail TEXT)`);
+      this.db.exec("CREATE INDEX IF NOT EXISTS idx_job_steps_key ON sync_job_steps(streamKey, at)");
+      this.db.exec(`CREATE TABLE IF NOT EXISTS sync_node_states(
+        streamKey TEXT NOT NULL, node TEXT NOT NULL, state TEXT NOT NULL,
+        error TEXT, attempts INTEGER NOT NULL DEFAULT 0, updatedAt INTEGER NOT NULL,
+        PRIMARY KEY(streamKey, node))`);
+      this.db.exec(`CREATE TABLE IF NOT EXISTS sync_parts(
+        streamKey TEXT NOT NULL, groupName TEXT NOT NULL, partIndex INTEGER NOT NULL,
+        updatedAt INTEGER NOT NULL, PRIMARY KEY(streamKey, groupName, partIndex))`);
+      this.assertSchema();
+    });
     this.initWal();
-    this.db.exec(`CREATE TABLE IF NOT EXISTS sync_jobs(
-      streamKey TEXT PRIMARY KEY, state TEXT NOT NULL,
-      winnerWorker TEXT, bv TEXT, error TEXT, fails INTEGER NOT NULL DEFAULT 0,
-      startMs INTEGER, outputStem TEXT, followups TEXT, uploadPlan TEXT, uploadStatus TEXT,
-      ackedAt INTEGER, ackNote TEXT, seasonState TEXT, failureClass TEXT, nextAttemptAt INTEGER,
-      retryDeferredAt INTEGER, uploadJournal TEXT, updatedAt INTEGER NOT NULL)`);
-    this.db.exec(`CREATE TABLE IF NOT EXISTS sync_candidates(
-      streamKey TEXT NOT NULL, workerId TEXT NOT NULL,
-      coverage REAL NOT NULL, durationSec REAL NOT NULL,
-      startMs INTEGER NOT NULL, endMs INTEGER NOT NULL, totalGapSec REAL NOT NULL,
-      danmuCount INTEGER, isWinner INTEGER NOT NULL, updatedAt INTEGER NOT NULL,
-      PRIMARY KEY(streamKey, workerId))`);
-    this.db.exec(`CREATE TABLE IF NOT EXISTS sync_job_events(
-      streamKey TEXT NOT NULL, state TEXT NOT NULL, at INTEGER NOT NULL)`);
-    this.db.exec("CREATE INDEX IF NOT EXISTS idx_job_events_key ON sync_job_events(streamKey, at)");
-    this.db.exec(`CREATE TABLE IF NOT EXISTS sync_job_steps(
-      streamKey TEXT NOT NULL, step TEXT NOT NULL, phase TEXT NOT NULL, at INTEGER NOT NULL, detail TEXT)`);
-    this.db.exec("CREATE INDEX IF NOT EXISTS idx_job_steps_key ON sync_job_steps(streamKey, at)");
-    this.db.exec(`CREATE TABLE IF NOT EXISTS sync_node_states(
-      streamKey TEXT NOT NULL, node TEXT NOT NULL, state TEXT NOT NULL,
-      error TEXT, attempts INTEGER NOT NULL DEFAULT 0, updatedAt INTEGER NOT NULL,
-      PRIMARY KEY(streamKey, node))`);
-    this.db.exec(`CREATE TABLE IF NOT EXISTS sync_parts(
-      streamKey TEXT NOT NULL, groupName TEXT NOT NULL, partIndex INTEGER NOT NULL,
-      updatedAt INTEGER NOT NULL, PRIMARY KEY(streamKey, groupName, partIndex))`);
-    this.assertSchema();
-    markFreshDbVersion(this.db);
   }
 
   /** Refuse an existing table with an older shape before any DDL touches the file. */

@@ -263,9 +263,13 @@ describe("openUploadLimitStore(sqlite)", () => {
     const raw = new DatabaseSync(db);
     raw.exec(`CREATE TABLE upload_limits(id INTEGER PRIMARY KEY CHECK(id=1), blockedUntil INTEGER NOT NULL DEFAULT 0, times TEXT NOT NULL DEFAULT '[]', updatedAt INTEGER NOT NULL DEFAULT 0)`);
     raw.exec("INSERT INTO upload_limits(id, blockedUntil, times, updatedAt) VALUES(1, 555, '[1,2]', 1)");
+    raw.exec("PRAGMA user_version=1");
     raw.close();
     const s = openUploadLimitStore(db, { log: silence });
     expect(s.load("default")).toBeNull();
     s.close();
+    const after = new DatabaseSync(db, { readOnly: true });
+    expect((after.prepare("SELECT blockedUntil FROM upload_limits WHERE id=1").get() as { blockedUntil: number }).blockedUntil).toBe(555);
+    after.close();
   });
 });

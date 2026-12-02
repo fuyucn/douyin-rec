@@ -54,6 +54,56 @@ describe("迁移", () => {
   });
 });
 
+describe("lease reservations", () => {
+  it("yield reserves the kind: non-requesters refused until it lapses, requesters accepted; yielding a lease we no longer hold reserves nothing", () => {
+    const s = env.open();
+    expect(s.acquireLease("fake", "rec", { pid: process.pid }).acquired).toBe(true);
+    expect(s.yieldLease("fake", "someone-else")).toBe(false);
+    expect(s.reservedUntil("fake")).toBe(0);
+    expect(s.yieldLease("fake", "rec", 1000)).toBe(true);
+    expect(s.getLease("fake")).toBeNull();
+    expect(s.acquireLease("fake", "rec2", { pid: process.pid }).acquired).toBe(false);
+    env.clock.t += 999;
+    expect(s.acquireLease("fake", "rec", { pid: process.pid }).acquired).toBe(false);
+    expect(s.acquireLease("fake", "serve", { pid: process.pid, requestHandover: true }).acquired).toBe(true);
+    expect(s.reservedUntil("fake")).toBe(0);
+    s.releaseLease("fake", "serve");
+    expect(s.acquireLease("fake", "rec2", { pid: process.pid }).acquired).toBe(true);
+    s.close();
+  });
+
+  it("a reservation that looks wrong after a backward clock jump is void", () => {
+    const s = env.open();
+    s.acquireLease("fake", "rec", { pid: process.pid });
+    expect(s.yieldLease("fake", "rec")).toBe(true);
+    env.clock.t -= 60_000;
+    expect(s.reservedUntil("fake")).toBe(0);
+    expect(s.acquireLease("fake", "rec2", { pid: process.pid }).acquired).toBe(true);
+    s.close();
+  });
+});
+
+describe("progress", () => {
+  it("progress is written only while running, cleared on the next claim, and malformed JSON reads as null", () => {
+    const s = env.open();
+    const id = s.enqueue(env.job("a.ts"), roots()).jobId;
+    const p = { doneBytes: 10, totalBytes: 100, bps: 5, at: 1 };
+    expect(s.setProgress(id, p)).toBe(false);
+    s.acquireLease("fake", "A", { pid: process.pid });
+    expect(s.claim({ kinds: ["fake"], owner: "A" })?.jobId).toBe(id);
+    expect(s.setProgress(id, p)).toBe(true);
+    expect(s.get(id)?.progress).toEqual(p);
+    const raw = new DatabaseSync(env.dbPath);
+    raw.prepare("UPDATE proc_jobs SET progress='{bad' WHERE jobId=?").run(id);
+    expect(s.get(id)?.progress).toBeNull();
+    raw.prepare("UPDATE proc_jobs SET state='pending', claimedBy=NULL, progress=? WHERE jobId=?").run(JSON.stringify(p), id);
+    raw.close();
+    expect(s.claim({ kinds: ["fake"], owner: "A" })?.jobId).toBe(id);
+    expect(s.get(id)?.progress).toBeNull();
+    s.close();
+  });
+});
+
 describe("enqueue", () => {
   it("同 jobId 二次入队不改 done 行(updatedAt/结果不变)", () => {
     const s = env.open();
