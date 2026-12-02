@@ -1,5 +1,12 @@
 import { defineConfig } from "vitest/config";
 import { fileURLToPath } from "node:url";
+import { availableParallelism } from "node:os";
+
+const VITEST_MAX_OLD_SPACE_MB = 1024;
+// Keep CI (2 cores) at the same single worker the repo already pins, but let a
+// larger developer host use up to 4 forks. The old hard-coded 1 made the whole
+// suite serial even on an 11-core machine.
+const VITEST_MAX_WORKERS = Math.max(1, Math.min(4, availableParallelism() - 1));
 
 // node:sqlite is a Node 24 builtin. module.builtinModules / isBuiltin only
 // recognise it WITH the "node:" prefix ("sqlite" alone is not a builtin). Vite
@@ -43,6 +50,14 @@ export default defineConfig({
     include: ["test/**/*.test.ts", "packages/**/*.test.ts"],
     exclude: ["**/node_modules/**", "**/dist/**", "packages/web/**"],
     setupFiles: ["./test/setup.ts"],
+    pool: "forks",
+    maxWorkers: VITEST_MAX_WORKERS,
+    minWorkers: 1,
+    poolOptions: {
+      forks: {
+        execArgv: [`--max-old-space-size=${VITEST_MAX_OLD_SPACE_MB}`],
+      },
+    },
   },
   // workspace 包别名(随 packages/ 增长在此登记,让 vitest 解析 @drec/*)。
   resolve: {
