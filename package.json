@@ -1,6 +1,6 @@
 {
   "name": "douyin-rec",
-  "version": "0.0.448",
+  "version": "0.0.449",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@10.33.2",
@@ -21,6 +21,7 @@
     "mesio:install": "sh scripts/install-mesio.sh",
     "biliup:install": "sh scripts/install-biliup.sh",
     "test": "NODE_OPTIONS=\"$NODE_OPTIONS --max-old-space-size=1024\" vitest run",
+  "test:fast": "NODE_OPTIONS=\"$NODE_OPTIONS --max-old-space-size=1024\" vitest run --maxWorkers=75% --minWorkers=1",
     "test:e2e": "NODE_OPTIONS=\"$NODE_OPTIONS --max-old-space-size=1024\" vitest run test/e2e",
     "typecheck": "tsc --noEmit",
     "check:css": "node scripts/check-css-classes.mjs"

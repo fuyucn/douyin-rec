@@ -26,6 +26,21 @@ Worker limits apply within an invocation and do not enforce that machine limit.
 Before starting a run, check for existing Vitest processes and coordinate with
 other agents. Never stop a process based only on its name or memory usage.
 
+## Faster local full run
+
+`pnpm test` keeps the 1–2 worker resource bound from #756. On a many-core
+development host, opt in to the CPU budget with:
+
+    pnpm test:fast
+
+It uses at most 75% of available CPUs (minimum 1 worker) and keeps file
+isolation. On an 11-core host under the same load and checkout, the full suite
+measured 158.85s with the default two workers and 66.61s with `test:fast`
+(5,178 passed / 42 skipped); 10 workers measured 67.59s, so more is not better.
+Host load changes wall time, so treat these as a local comparison, not a promise.
+Do not use `test:fast` as the CI command: CI keeps the default bound and does not
+need the extra memory.
+
 ## Focused and diagnostic runs
 
     pnpm test test/dev/vitest-resources.test.ts
