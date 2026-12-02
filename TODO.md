@@ -15,6 +15,8 @@
 
 ## 进行中
 
+- [~] **T-257 删除数据库迁移，下一版从第一代 schema 开始（issue [#767](https://github.com/fuyucn/douyin-rec/issues/767)，2026-12-02）** — **做什么/为什么**：程序不再迁移旧库：`drec.db` 首次打开直接建当前 `tasks/settings/merge_jobs`、处理队列、台账、统计和上传限额表并标记 `user_version=1`；旧版本或旧表结构 fail-closed，不自动 ALTER/补列/并库/删库。删除 `db-merge`、`migrateNodeDatabase`、旧 `hub-config.json` 回退、compose `db-seed` 和 worker-id 迁移脚本；数据由 agent 按 [plans/063](plans/063_fresh_database.md) 停服、备份、导出/导入。**验收**：新库直接 version 1；旧 `user_version`/旧表结构被明确拒绝且不被改写；全量测试、typecheck、arch、bundle 通过；不部署。
+
 - [~] **T-256 增加本机可选快速全量测试入口（issue [#765](https://github.com/fuyucn/douyin-rec/issues/765)，2026-12-02）** — **做什么/为什么**：默认 `pnpm test` 保留 #756 的 1–2 worker 资源预算；新增 `pnpm test:fast`（75% CPU、最少 1 worker）供多核开发机跑全量。**验收**：默认 2 worker 141.58s、fast 51.54s（5,179 passed / 42 skipped，2.75x），类型/工具链类型/arch/bundle 通过；版本 0.0.448→0.0.449。**残余**：fast 的峰值 RSS 未采样，默认与 CI 不变。
 
 - [~] **T-253 Bound Vitest resources and consolidate test execution (issue [#756](https://github.com/fuyucn/douyin-rec/issues/756), 2026-11-27)** — 默认测试入口改为 1–2 个隔离 fork（低核 1，其余最多 2），每个 fork 显式限制 `--max-old-space-size=512` 与 `--max-semi-space-size=16`；保留完整文件发现、隔离和现有断言。新增资源边界测试与独立 tooling typecheck（已接入 CI），并补 `docs/testing.md`/README 说明。已 rebase 到当前 main（含 T-254 的 worker scaling），按 #756 把上限重新收回到 2；无生产代码、版本或 bundle 改动。验证记录见 PR #757。
