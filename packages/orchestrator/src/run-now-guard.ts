@@ -92,6 +92,11 @@ export async function runNowConflict(
       reasons.push(reason);
       nonForceable.push(reason);
     }
+    if (job?.uploadPlan != null || job?.uploadStatus != null) {
+      const reason = key + " has legacy node upload queue evidence that may still submit";
+      reasons.push(reason);
+      nonForceable.push(reason);
+    }
     const busyConflict = !opts.ignoreBusyKeys?.includes(key)
       && (!!d.isBusy?.(key) || job?.state === "retrying");
     if (busyConflict) {

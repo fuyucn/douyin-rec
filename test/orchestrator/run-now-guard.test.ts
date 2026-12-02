@@ -58,6 +58,16 @@ describe("runNowConflict", () => {
   })();
 }, 10000);
 
+  it("legacy node upload queue evidence blocks a same-broadcast rerun, even with force", async () => {
+    const l = fresh();
+    order(l, BASE);
+    l.claimUploadPlan(BASE, JSON.stringify({ nodeId: "n1", orderKey: BASE, generation: 1, prepJobId: "p", biliupJobId: "b", input: {} }));
+    const msg = await runNowConflict({ ledger: l, transports: new Map() }, `${BASE}-1`, { force: false });
+    expect(msg).toMatch(/rerun blocked:.*legacy node upload queue evidence/i);
+    expect(await runNowConflict({ ledger: l, transports: new Map() }, `${BASE}-1`, { force: true }))
+      .toMatch(/rerun blocked:.*legacy node upload queue evidence/i);
+  });
+
   it("force cannot bypass legacy upload history without a durable journal | another broadcast's BV does not interfere", async () => {
   await (async () => {
     const l = fresh();
