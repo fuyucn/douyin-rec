@@ -15,7 +15,6 @@
 
 ## 进行中
 
-- [~] **T-259 统一上传方式命名与文档（issue [#772](https://github.com/fuyucn/douyin-rec/issues/772)，2026-12-02）** — **做什么/为什么**：把「Hub 合并上传 / 节点分P上传（rolling/边录边传）/ 直播直传」作为唯一三种说法，明确只有 Hub 合并需要拉回 master；更新 UI、README、架构与多节点文档。**验收**：三种名称一致；不改执行路径、配置字段与源保留语义；全量测试、typecheck、web build、bundle 与版本 bump。**计划**：[plans/065](plans/065_upload_naming.md)。
 
 - [~] **T-256 增加本机可选快速全量测试入口（issue [#765](https://github.com/fuyucn/douyin-rec/issues/765)，2026-12-02）** — **做什么/为什么**：默认 `pnpm test` 保留 #756 的 1–2 worker 资源预算；新增 `pnpm test:fast`（75% CPU、最少 1 worker）供多核开发机跑全量。**验收**：默认 2 worker 141.58s、fast 51.54s（5,179 passed / 42 skipped，2.75x），类型/工具链类型/arch/bundle 通过；版本 0.0.448→0.0.449。**残余**：fast 的峰值 RSS 未采样，默认与 CI 不变。
 
@@ -1034,6 +1033,7 @@
 
 ## 已完成
 
+- [x] **T-259 统一上传方式命名与文档（issue [#772](https://github.com/fuyucn/douyin-rec/issues/772)）** — 三种名称统一为 Hub 合并上传 / 节点分P上传（rolling/边录边传）/ 直播直传；README 上传方式表 + `docs/upload-modes.md`，架构/多节点/CLI/Docker/AGENTS 同步；PR #773 merges `f51180dc`，版本 0.0.452（2026-12-02）。
 - [x] **T-258 移除 nodeSide 上传与 nodeUpload whole-order 队列（issue [#769](https://github.com/fuyucn/douyin-rec/issues/769)，2026-12-02）** — **做什么/为什么**：只保留 Hub 处理 / rolling / live 三种上传方式；删除 nodeSide 的 UI、规则投影、节点执行体与隐藏命令，删除 nodeUpload whole-order 队列的派发/poll/complete/status/config/恢复命令；rolling 的分 P 队列与 T-251 native receipt 原语保持不变。**验收**：UI 无 nodeSide 选项；后端无节点侧执行或队列派发；全量测试、typecheck、arch、web build、bundle 通过；版本 0.0.451。**计划**：[plans/064](plans/064_remove_node_side.md)。**残余**：`sync_jobs.uploadPlan`/`uploadStatus` 与 `node_upload` 步骤名保留用于旧台账证据；`_enqueue` 不再受理 upload-prep/biliup；生产唯一开启过 nodeSide 的规则在部署后按 `upload.mode=upload` 走 Hub。**状态**：`pr-risk-scan` 为 RISK；xingchi 复审的 F1/F2/F3 已修复（whole-order 提交入口删除、legacy plan 家庭冲突、共享收尾回归恢复）。PR #770 复审已 APPROVE；仍待 RISK 人工决定合并；不部署。（2026-12-02：PR #770 merged `5fbee65b`；未部署。）
 
 - [x] **T-257 删除数据库迁移，下一版从第一代 schema 开始（issue [#767](https://github.com/fuyucn/douyin-rec/issues/767)，2026-12-02）** — **做什么/为什么**：程序不再迁移旧库：`drec.db` 首次打开直接建当前 `tasks/settings/merge_jobs`、处理队列、台账、统计和上传限额表并标记 `user_version=1`；旧版本或旧表结构 fail-closed，不自动 ALTER/补列/并库/删库。删除 `db-merge`、`migrateNodeDatabase`、旧 hub 全局配置文件回退、compose `db-seed` 和 worker-id 迁移脚本；数据由 agent 按 [plans/063](plans/063_fresh_database.md) 停服、备份、导出/导入。**验收**：新库直接 version 1；旧 `user_version`/旧表结构被明确拒绝且不被改写；全量测试、typecheck、arch、bundle 通过；不部署。**阻塞**：PR #768 已通过审查、CI 全绿，但 RISK 扫描命中 ledger/队列/上传初始化路径；用户 2026-12-02 选择保留 PR，等合并拍板后解除。（2026-12-02：PR #768 merged `2d38dfae`；master/VPS1/VPS2 部署 `0.0.450-5a6246` 并完成数据迁移。）
