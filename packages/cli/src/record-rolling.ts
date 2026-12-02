@@ -30,12 +30,17 @@ async function rollingOwnership(taskId: number | undefined) {
 /** Resolve ownership before building the hook so master-owned parts are not uploaded twice. */
 export async function prepareRollingUpload(ctx: PreparedRecord): Promise<(() => RollingUploadHook) | undefined> {
   if (!ctx.rollingEnabled) return undefined;
-  const { makeRollingUploadHookFactory, rollingQueueModeEnabled } = await import("@drec/app");
+  const { makeRollingUploadHookFactory, rollingQueueModeEnabled, rollingQueueModeForOwner } = await import("@drec/app");
   const slug = ctx.platform.extractRoomSlug(ctx.roomUrl);
   const ownership = await rollingOwnership(ctx.taskId);
+  const requestedQueueMode = rollingQueueModeEnabled();
+  const queueMode = rollingQueueModeForOwner(requestedQueueMode, ownership.uploadOwner?.());
+  if (requestedQueueMode && !queueMode) {
+    console.log("[rec] 节点分P上传使用 legacy 直传；队列模式暂不适用于节点上传");
+  }
   const makeRolling = makeRollingUploadHookFactory({
     enabled: true, platform: ctx.platform.id, roomSlug: slug,
-    queueMode: rollingQueueModeEnabled(),
+    queueMode,
     ...(ctx.taskId !== undefined ? { taskId: ctx.taskId } : {}),
     ...ownership, log: (m: string) => console.log(m),
     notify: (message: string) => {

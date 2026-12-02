@@ -52,6 +52,14 @@ export interface QueuePartInput {
  * lives only in core, and an unknown stored value (a typo, a blank, an unreadable db) must mean
  * OFF — this switch disables the recorder's only upload path, so fail closed, never throw.
  */
+/**
+ * Queue mode is a master-owned skip path today; a node-owned rolling task must use the legacy
+ * recorder-side uploader until qualified rolling jobs are supported end to end.
+ */
+export function rollingQueueModeForOwner(requested: boolean, owner: "node" | "master" | undefined): boolean {
+  return requested && owner === "master";
+}
+
 export function rollingQueueModeEnabled(dbPath: string = resolveDbPath()): boolean {
   try {
     if (!existsSync(dbPath)) return false;
