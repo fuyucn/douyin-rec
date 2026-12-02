@@ -28,7 +28,7 @@ describe("LiveRunTracker", () => {
     s = applyLiveEvent(s, ev(6, "part_confirmed", { part: 0 }));
     expect(s.current.parts[0]?.phase).toBe("confirmed");
   })();
-});
+}, 10000);
 
   it("rotates to previous when a second session starts | progress updates the current part without appending an event", async () => {
   await (() => {
@@ -49,7 +49,7 @@ describe("LiveRunTracker", () => {
     expect(s.current.currentPart?.uploadedBytes).toBe(500);
     expect(s.current.events.length).toBe(before);
   })();
-});
+}, 10000);
 
   it("progress with no current part is a no-op | run_end on a sessionless snapshot is terminal", async () => {
   await (() => {
@@ -61,5 +61,5 @@ describe("LiveRunTracker", () => {
     s = applyLiveEvent(s, ev(2, "run_end", { outcome: "finished" }));
     expect(s.current.state).toBe("finished");
   })();
-});
+}, 10000);
 });

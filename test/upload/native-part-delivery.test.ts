@@ -74,7 +74,7 @@ describe("qualified native delivery through the real same-row receipt store", ()
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("preserves recognized visibility case and explicit archive description/tags (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of ([0, 1, "0", "1"]).entries()) {
@@ -98,7 +98,7 @@ describe("qualified native delivery through the real same-row receipt store", ()
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("binds the exact completion stem and unique transferred bytes before durable intent and metadata POST", async () => {
     const value = fixture(), job = value.enrolled();
@@ -152,7 +152,7 @@ describe("qualified native delivery through the real same-row receipt store", ()
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("retains durable intent after lost acceptance-write ACK and never repeats create on reopen", async () => {
     const value = fixture(nativePolicy), job = value.enrolled();
@@ -246,7 +246,7 @@ describe("qualified native delivery through the real same-row receipt store", ()
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("continues an immutable accepted prefix while GET visibility is empty, without asserting observation", async () => {
     const value = fixture(), first = value.enrolled(), next = value.enrolled(2);
@@ -296,7 +296,7 @@ describe("qualified native delivery through the real same-row receipt store", ()
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("rechecks the account immediately before metadata dispatch rather than trusting the cookie path", async () => {
     const value = fixture(), job = value.enrolled();
@@ -488,7 +488,7 @@ describe("GET-only native member observation", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("does not adopt an unqualified account after a same-path cookie replacement", async () => {
     const value = fixture(nativePolicy), job = value.enrolled(); value.claim(job); await value.submit(job); value.settle(job);

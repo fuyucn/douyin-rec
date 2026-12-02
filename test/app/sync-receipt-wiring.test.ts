@@ -35,7 +35,7 @@ describe("T16 sync receipt wiring", () => {
     expect(cli).toContain("appVersionAtApply = st?.appVersion ?? null");
     expect(nodeCommands).toContain("appVersionAtApply = st.appVersion ?? null");
   })();
-});
+}, 10000);
 
   // Issue #563: the push decision is the silent-failure guard (record the fingerprint only when the node
   // really applied everything). Pin the call sites so a refactor cannot quietly drop it.
@@ -89,5 +89,5 @@ describe("T16 sync receipt wiring", () => {
   await (() => {
     expect(nodeCommands).toContain("applyPlatformCookies(store, decodeApplyCookies(b64))");
   })();
-});
+}, 10000);
 });

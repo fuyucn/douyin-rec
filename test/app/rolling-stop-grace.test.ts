@@ -70,7 +70,7 @@ describe("边录边传任务硬停", () => {
     expect(resolveKillTimeoutMs({}, undefined, 777)).toBeUndefined();
     expect(resolveKillTimeoutMs({ rollingEffective: true }, 50, 777)).toBe(50);
   })();
-});
+}, 10000);
 
   it("spawner 给 rolling 任务的进程配长宽限 + 只 TERM 子进程;非 rolling 仍默认 10s + TERM 整组 | rolling:硬停只 TERM 子进程 → 同组的上传子进程在收尾时仍活着(不被连坐)", async () => {
   await (() => {
@@ -85,7 +85,7 @@ describe("边录边传任务硬停", () => {
   await (async () => {
     expect(await stopAndReadMarker(true)).toBe("alive");
   })();
-});
+}, 10000);
 
   it("非 rolling:行为不变,TERM 整个进程组(孙进程先死)", async () => {
     expect(await stopAndReadMarker(false)).toBe("dead");

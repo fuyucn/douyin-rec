@@ -47,7 +47,7 @@ describe("SyncGate", () => {
     await first;
     expect(seen).toEqual([false, true]);   // 补跑那一轮拿到了 force
   })();
-});
+}, 10000);
 
   it("在途非 force 请求不把下一轮升格为 force | 执行体未就绪:请求挂起,bind 时补跑并带上累积的 force", async () => {
   await (async () => {
@@ -71,7 +71,7 @@ describe("SyncGate", () => {
     expect(run).toHaveBeenCalledWith({ force: true });
     expect(g.pending).toBe(false);
   })();
-});
+}, 10000);
 
   it("unbind 后 request 不再执行(旧 runner 已停,不能被打到) | 多轮在途请求只补跑一次(rerunRequested 是布尔,不是计数器)", async () => {
   await (() => {
@@ -91,5 +91,5 @@ describe("SyncGate", () => {
     expect(g.endRun()).toBe(true);
     expect(g.endRun()).toBe(false);
   })();
-});
+}, 10000);
 });

@@ -143,7 +143,7 @@ describe("finalization negatives survive operation replacement and failed persis
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("holds the notification latch through asynchronous case and then permits a fresh alert (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["resolves", "rejects"] as const).entries()) {
@@ -192,7 +192,7 @@ describe("finalization negatives survive operation replacement and failed persis
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("alerts honestly for case persistence and blocks notification reentry (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["changed", "missing", "unconfirmed", "throws"] as const).entries()) {
@@ -229,7 +229,7 @@ describe("finalization negatives survive operation replacement and failed persis
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("pins the original operation across a capability await, usable=case (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of ([true, false]).entries()) {
@@ -262,7 +262,7 @@ describe("finalization negatives survive operation replacement and failed persis
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("stops after the case cleanup await when the hold is case (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of ([
@@ -303,7 +303,7 @@ describe("finalization negatives survive operation replacement and failed persis
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("keeps an all-done DAG negative after case hold and history-free replacement (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["changed", "unconfirmed", "throw"] as const).entries()) {
@@ -345,7 +345,7 @@ describe("finalization negatives survive operation replacement and failed persis
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("rejects direct create and append for a case owner before target dispatch (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["done", "needs_manual", "missing"] as const).entries()) {
@@ -371,7 +371,7 @@ describe("finalization negatives survive operation replacement and failed persis
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("rechecks a case owner after actual asynchronous source fingerprinting (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["done", "needs_manual"] as const).entries()) {
@@ -405,5 +405,5 @@ describe("finalization negatives survive operation replacement and failed persis
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 });

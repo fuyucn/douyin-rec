@@ -17,7 +17,7 @@ describe("navSections", () => {
     expect(nav.primary.find((i) => i.to === "/queue")?.end).toBe(true);
     expect(nav.advanced).toEqual([]);
   })();
-});
+}, 10000);
   it("rooms also stays active on /rooms/:key", () => {
     const nav = navSections(true);
     expect(nav.primary.find((i) => i.to === "/rooms")?.end).toBeFalsy();

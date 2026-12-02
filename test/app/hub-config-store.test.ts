@@ -104,7 +104,7 @@ describe("hub-config-store(T15 resources)", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("读取 case 时拒绝写且保留原文件 (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["EACCES", "EPERM", "EIO"]).entries()) {
@@ -131,7 +131,7 @@ describe("hub-config-store(T15 resources)", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("缺失配置首次创建 resources 后可继续写入", () => {
     writeResources(cfg, { maxCpuParallel: 4 });

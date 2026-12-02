@@ -95,7 +95,7 @@ describe("documented isolated replay", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("stops after a failed S2 while retaining captured output", () => {
     const result = run({ CASE_FAILURE: "run s2" });

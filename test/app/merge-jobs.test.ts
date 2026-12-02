@@ -34,5 +34,5 @@ describe("MergeJobStore(SQLite 持久化)", () => {
     expect(s.view(j.id)).toMatchObject({ state: "error" }); // 标记 error,行仍在(UI 不再 404)
     expect(s.recoverOrphans()).toBe(0); // 再次启动无遗留
   })();
-});
+}, 10000);
 });

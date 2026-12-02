@@ -72,7 +72,7 @@ describe("SyncLedger WAL + busy_timeout(issue #428)", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   })();
-});
+}, 10000);
 
   it("写端撞上他人写事务:busy_timeout 等锁,不抛 SQLITE_BUSY | 并发首开:他人持写事务时切 WAL 退避重试,构造不抛 database is locked", async () => {
   await (async () => {
@@ -108,7 +108,7 @@ describe("SyncLedger WAL + busy_timeout(issue #428)", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   })();
-});
+}, 10000);
 
   it("构造失败(initWal/建表抛错)先关连接再抛,不泄漏句柄(issue #428 复审) | record 子进程收尾路径(recordStreamUpload)在写锁竞争下也成功,台账落到 done", async () => {
   await (() => {
@@ -147,5 +147,5 @@ describe("SyncLedger WAL + busy_timeout(issue #428)", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   })();
-});
+}, 10000);
 });

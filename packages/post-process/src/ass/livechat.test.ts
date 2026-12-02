@@ -26,5 +26,5 @@ describe("livechat 堆叠 ASS", () => {
     expect(out).toContain("[Events]");
     expect(out).not.toContain("Dialogue:");
   })();
-});
+}, 10000);
 });

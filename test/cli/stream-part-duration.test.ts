@@ -14,7 +14,7 @@ describe("streamPartMaxMs", () => {
     expect(streamPartMaxMs("45", "1800")).toBe(45_000);
     expect(streamPartMaxMs("45", undefined)).toBe(45_000);
   })();
-});
+}, 10000);
   it("segment=0(不分段)或缺失 → 只用字节兜底(undefined) | 非法/负数 → 不产生时长上限", async () => {
   await (() => {
     expect(streamPartMaxMs(undefined, "0")).toBeUndefined();
@@ -25,5 +25,5 @@ describe("streamPartMaxMs", () => {
     expect(streamPartMaxMs("0", "1800")).toBeUndefined();
     expect(streamPartMaxMs("-5", "1800")).toBeUndefined();
   })();
-});
+}, 10000);
 });

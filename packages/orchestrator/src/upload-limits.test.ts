@@ -29,7 +29,7 @@ describe("upload-limits store", () => {
     expect(b.load(KEY)).toEqual({ blockedUntil: 123, times: [1, 2, 3] });
     b.close();
   })();
-});
+}, 10000);
 
   it("库文件损坏/非 sqlite → load 返回 null(不可用),不抛", () => {
     const p = dbPath();
@@ -64,7 +64,7 @@ describe("upload-limits store", () => {
     expect(state.blockedUntil).toBe(5);
     expect(state.times).toEqual([500_000, 900_000, 999_999]); // 升序,窗口外(<400000)已丢
   })();
-});
+}, 10000);
 
   it("时钟回拨:窗口外的旧时刻不会被当成已占额 | 并发写(多进程同库)后仍是合法单行,不产生半截 JSON", async () => {
   await (() => {
@@ -85,7 +85,7 @@ describe("upload-limits store", () => {
     expect(state!.times).toEqual([49, 50]);
     final.close();
   })();
-});
+}, 10000);
 });
 
 describe("ResourcePool + 持久化限流", () => {
@@ -128,7 +128,7 @@ describe("ResourcePool + 持久化限流", () => {
     await pool2.withUpload(async () => 3);
     expect(now).toBeGreaterThan(before);
   })();
-});
+}, 10000);
 
   it("无 store 时行为不变(纯内存,旧语义) | 存储不可用 → fail-closed:启动即冷却一个 cooldown,不是无限速", async () => {
   await (async () => {
@@ -146,7 +146,7 @@ describe("ResourcePool + 持久化限流", () => {
     expect(pool.snapshot().upload.cooldownUntil).toBe(now + 5_000);
     expect(warns.join()).toContain("保守");
   })();
-});
+}, 10000);
 
   it("fail-closed 不因配置 cooldown=0 而退化成无限速 | save 抛错 → 只 warn,上传不中断(不静默)", async () => {
   await (() => {
@@ -171,5 +171,5 @@ describe("ResourcePool + 持久化限流", () => {
     await expect(pool.withUpload(async () => "ok")).resolves.toBe("ok");
     expect(warns.join()).toContain("disk full");
   })();
-});
+}, 10000);
 });

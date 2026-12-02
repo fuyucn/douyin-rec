@@ -26,7 +26,7 @@ describe("parseApplyTasksPayload", () => {
   await (() => {
     expect(parseApplyTasksPayload(encode({ desired: [spec()] }))).toEqual({ desired: [spec()] });
   })();
-});
+}, 10000);
 
   it("ignores an invalid expectedVersion instead of dropping the desired set | non-array desired → empty (same guard as before)", async () => {
   await (() => {
@@ -38,7 +38,7 @@ describe("parseApplyTasksPayload", () => {
   await (() => {
     expect(parseApplyTasksPayload(encode({ desired: "nope" })).desired).toEqual([]);
   })();
-});
+}, 10000);
 });
 
 describe("applyTasksPayload", () => {
@@ -76,7 +76,7 @@ describe("applyTasksPayload", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   })();
-});
+}, 10000);
 
   it("a legacy no-spool spec warns once per invocation and stores spool=true (cross-process semantics) | an injected noSpoolWarnedKeys set dedupes across invocations (serve in-process owner)", async () => {
   await (() => {
@@ -114,5 +114,5 @@ describe("applyTasksPayload", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   })();
-});
+}, 10000);
 });

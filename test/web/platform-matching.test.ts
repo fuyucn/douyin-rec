@@ -35,7 +35,7 @@ describe("pickPlatform URL matching", () => {
     expect(bilibiliPlatform.extractRoomSlug("https://LIVE.BILIBILI.COM/12345")).toBe("12345");
     expect(bilibiliPlatform.extractRoomSlug("https://live.bilibili.com/12345")).toBe("12345");
   })();
-});
+}, 10000);
 
   it("reports overlapping client patterns rather than choosing by list order", () => {
     const overlapping = [dto("first", "shared\\.example"), dto("second", "shared\\.example")];

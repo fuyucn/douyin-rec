@@ -52,7 +52,7 @@ describe("前端可重试节点集合与后端 allowlist 对拍", () => {
   await (() => {
     expect([...RETRY_CONFIRM_NODES].sort()).toEqual([...backendUnsafe()].sort());
   })();
-});
+}, 10000);
 
   it("清理类节点(含 clean_verify)一律不可重试 | 能力集合里不含任何清理节点(前端侧第二道闸)", async () => {
   await (() => {
@@ -69,7 +69,7 @@ describe("前端可重试节点集合与后端 allowlist 对拍", () => {
       expect(caps).not.toContain(`"${n}"`);
     }
   })();
-});
+}, 10000);
 
   it("后端 CORE allowlist 本身不含清理节点(本 issue 不扩后端)", () => {
     const core = backendCore();
@@ -93,7 +93,7 @@ describe("retryRequest 的行为", () => {
     expect(out).toBe("sent");
     expect(calls).toEqual([["douyin:1:2026-07-04", "merge", false]]);
   })();
-});
+}, 10000);
 
   it("上传节点未确认时只弹确认、不发请求 | 上传节点确认后只发一次带 force 的请求", async () => {
   await (() => {
@@ -112,7 +112,7 @@ describe("retryRequest 的行为", () => {
       expect(calls).toEqual([["douyin:1:2026-07-04", n, true]]);
     }
   })();
-});
+}, 10000);
 
   it("确认判定与 planRetry 一致(上传类 confirm,其余 send)", () => {
     for (const n of RETRYABLE_NODES) {

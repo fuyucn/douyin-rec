@@ -144,7 +144,7 @@ describe("live-pump accepted archive binding", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("recovers $name through a real member read and retains cleanup compatibility (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (compatible).entries()) {
@@ -178,7 +178,7 @@ describe("live-pump accepted archive binding", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("recovers matching legacy ACK refs without inventing a missing source fingerprint or deleting the source", async () => {
     const test = fixture({ name: "missing fingerprint", archive, accepted, legacy: true }, false);

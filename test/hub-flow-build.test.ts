@@ -39,7 +39,7 @@ describe("buildFlow — 终态按 job.steps", () => {
     expect(g.edges).toContainEqual(["append_danmu", "clean_source"]);
     expect(g.edges).toContainEqual(["append_livechat", "clean_source"]);
   })();
-});
+}, 10000);
 
   it("clean_stage_src 也是独立并行轨(y=190),merge 直连、末节点 join 到 tail", () => {
     const g = buildFlow(doneJob([
@@ -91,7 +91,7 @@ describe("buildFlow — 进行中按 cfg", () => {
     expect(keys(g)).not.toContain("append_danmu");
     expect(keys(g)).toContain("clean_source");
   })();
-});
+}, 10000);
 });
 
 describe("pickMetric", () => {
@@ -103,7 +103,7 @@ describe("pickMetric", () => {
   await (() => {
     expect(pickMetric("clean_source", "删 2 节点 · 4 文件")).toBe("删 2 节点");
   })();
-});
+}, 10000);
   it("无 detail 返 null", () => {
     expect(pickMetric("pull", undefined)).toBeNull();
   });

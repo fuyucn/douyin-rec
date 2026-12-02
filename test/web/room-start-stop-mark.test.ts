@@ -24,7 +24,7 @@ describe("startStopVisual", () => {
     const mark = startStopVisual(true, "recording");
     expect(mark).toEqual({ action: "stop", state: "live", filled: true, tone: "var(--warning-fg)" });
   })();
-});
+}, 10000);
 
   it("draining (enabled=false, stream still writing) stays a stop action, not a start play (issue #569) | enabled but not recording stays a stop action in a neutral outline", async () => {
   await (() => {
@@ -42,5 +42,5 @@ describe("startStopVisual", () => {
       expect(mark.tone).toBeNull();
     }
   })();
-});
+}, 10000);
 });

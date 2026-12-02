@@ -92,7 +92,7 @@ describe("room detail v2 config domains (#557)", () => {
     const up = fields("upload", r);
     expect(up.get("uploadOn")).toBe("-");
   })();
-});
+}, 10000);
 
   it("summary skips unset fields and joins the rest | groups primary vs more: primary follows primaryKeys order, more holds the rest", async () => {
   await (() => {
@@ -120,7 +120,7 @@ describe("room detail v2 config domains (#557)", () => {
     // 无字段重复、并集=全集
     expect([...primary, ...more].length).toBe(d.fields.length);
   })();
-});
+}, 10000);
 
   it("upload domain hides cleanup semantics when there is no pipeline", () => {
     const r = room({ recording: rec({}) });

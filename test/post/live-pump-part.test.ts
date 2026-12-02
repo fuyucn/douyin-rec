@@ -27,7 +27,7 @@ describe("isLivePumpPartName", () => {
     expect(isLivePumpPartName(`${BASE}_000.live.xml`)).toBe(false);
     expect(isLivePumpPartName(`${BASE}_000.olive.ts`)).toBe(false);
   })();
-});
+}, 10000);
 });
 
 describe("groupSessions ignores live-pump parts", () => {
@@ -41,7 +41,7 @@ describe("groupSessions ignores live-pump parts", () => {
     expect(Object.keys(g)).toEqual([BASE]);
     expect(g[BASE].ts).toEqual([`${BASE}_000.ts`, `${BASE}_001.ts`]);
   })();
-});
+}, 10000);
 });
 
 describe("scanRecordings ignores live-pump parts", () => {
@@ -64,5 +64,5 @@ describe("scanRecordings ignores live-pump parts", () => {
     const rs = await scanRecordings(rec, {}, ffprobe);
     expect(rs.flatMap((r) => r.tsFiles.map((f) => f.split("/").pop()))).toEqual([`${BASE}_000.ts`]);
   })();
-});
+}, 10000);
 });

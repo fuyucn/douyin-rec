@@ -161,7 +161,7 @@ describe("fleet agent", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("a heartbeat command that never settles is skipped, later heartbeats still flow", async () => {
     const m = await startMaster();

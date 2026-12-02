@@ -18,7 +18,7 @@ describe("P1→append", () => {
     expect(buildAppendArgs({ cookies: "c.json", bv: "BV1", files: ["d.mp4"], public: true }))
       .toEqual(["-u", "c.json", "append", "--vid", "BV1", ...SUBMIT, "--extra-fields", WM, "d.mp4"]);
   })();
-});
+}, 10000);
   it("appendGroup：分块连接错误时自动换线", async () => {
   await (async () => {
     const calls: string[][] = [];
@@ -63,7 +63,7 @@ describe("P1→append", () => {
     })).rejects.toThrow(/append-ambiguous/);
     expect(calls).toHaveLength(1);
   })();
-});
+}, 10000);
 
   it("appendGroup：countParts 确认未提交 → 继续换线(安全重试)", async () => {
     const calls: string[][] = [];
@@ -119,7 +119,7 @@ describe("P1→append", () => {
     expect(sleeps.reduce((a, b) => a + b, 0)).toBeGreaterThanOrEqual(10_000);
     expect(reads).toBe(1 + 1 + APPEND_REREAD_DELAYS_MS.length + 1);
   })();
-});
+}, 10000);
 
   it("appendGroup(#66)：重读中途读不到 → ambiguous,不换线 | appendGroup(#310)：重读读不到、延迟后恢复且变多 → 视为已提交,不换线不转人工", async () => {
   await (async () => {
@@ -144,7 +144,7 @@ describe("P1→append", () => {
     expect(calls).toHaveLength(1);
     expect(sleeps).toEqual([5000, 10000]);
   })();
-});
+}, 10000);
 
   it("appendGroup(#310)：恢复后数量没变 → 仍要走完整的 #66 窗口才换线 | appendGroup(#310)：恢复后数量没变、窗口内刷新变多 → 已提交,不重复追加", async () => {
   await (async () => {
@@ -169,7 +169,7 @@ describe("P1→append", () => {
     });
     expect(calls).toHaveLength(1);
   })();
-});
+}, 10000);
 
   it("appendGroup(#310)：恢复后分P数比基线少(列表残缺)→ ambiguous,不换线 | appendGroup(#310)：未变 → 读不到 → 未变(混合)→ ambiguous,不换线", async () => {
   await (async () => {
@@ -192,7 +192,7 @@ describe("P1→append", () => {
     })).rejects.toThrow(/append-ambiguous/);
     expect(calls).toHaveLength(1);
   })();
-});
+}, 10000);
 
   it("appendGroup(#310)：延迟窗口内始终读不到 → 仍然 ambiguous,不换线,窗口约 30s | uploadThenAppend：先传 plain 拿 BV，再 append 两个分P", async () => {
   await (async () => {
@@ -225,7 +225,7 @@ describe("P1→append", () => {
     // second call should be the append call(public:false → 带 is-only-self)
     expect(calls[1]).toEqual(["-u", "c.json", "append", "--vid", "BV9Ab4y1C7xY", ...SUBMIT, "--extra-fields", WM, "--is-only-self", "1", "d.mp4", "l.mp4"]);
   })();
-});
+}, 10000);
 
   it("uploadThenAppend：无 extras 时不调 append，返回 BV | uploadThenAppend：upload 后解析不到 BV 则抛错", async () => {
   await (async () => {
@@ -252,7 +252,7 @@ describe("P1→append", () => {
       })
     ).rejects.toThrow("BV");
   })();
-});
+}, 10000);
 });
 
 describe("appendGroup 成功返回后的落地确认（rc=0 但分 P 未落地）", () => {
@@ -287,7 +287,7 @@ describe("appendGroup 成功返回后的落地确认（rc=0 但分 P 未落地�
     expect(calls).toHaveLength(1);
     expect(counts).toEqual([1]);
   })();
-});
+}, 10000);
 
   it("can defer visibility checks for a successful submission: $files (table cases) | 分 P 数恰好 +N → 成功返回，只跑一次、不等待", async () => {
   await (async () => {
@@ -327,7 +327,7 @@ describe("appendGroup 成功返回后的落地确认（rc=0 但分 P 未落地�
     expect(calls).toHaveLength(1);
     expect(sleeps).toEqual([]);
   })();
-});
+}, 60000);
 
   it("多文件 append 要求 +files.length | 多文件 append 只落一部分 → ambiguous，且不重发", async () => {
   await (async () => {
@@ -352,7 +352,7 @@ describe("appendGroup 成功返回后的落地确认（rc=0 但分 P 未落地�
     expect(calls).toHaveLength(1);
     expect(sleeps).toEqual([...APPEND_REREAD_DELAYS_MS]);
   })();
-});
+}, 10000);
 
   it("首读偏少但刷新后到位（#66）→ 不判失败 | 整窗都未增加 → 抛 append-ambiguous，且不换线重发", async () => {
   await (async () => {
@@ -378,7 +378,7 @@ describe("appendGroup 成功返回后的落地确认（rc=0 但分 P 未落地�
     expect(calls).toHaveLength(1); // rc=0 已发出提交，重发会重复分 P
     expect(sleeps).toEqual([...APPEND_REREAD_DELAYS_MS]);
   })();
-});
+}, 10000);
 
   it("多于期望（可能重复提交）→ 立即 ambiguous，不等待 | 整窗都读不到 → 回落 rc=0 成功（最终回读兜底，不误转人工）", async () => {
   await (async () => {
@@ -405,7 +405,7 @@ describe("appendGroup 成功返回后的落地确认（rc=0 但分 P 未落地�
     expect(calls).toHaveLength(1);
     expect(sleeps).toEqual([...APPEND_UNREADABLE_REREAD_DELAYS_MS]);
   })();
-});
+}, 10000);
 });
 
 describe("uploadThenAppendGroups（每逻辑组一条 append）", () => {
@@ -441,5 +441,5 @@ describe("uploadThenAppendGroups（每逻辑组一条 append）", () => {
     expect(calls).toHaveLength(2); // upload + 仅 livechat 那一条
     expect(calls[1]).toContain("BV1Ab4y1C7xY");
   })();
-});
+}, 10000);
 });

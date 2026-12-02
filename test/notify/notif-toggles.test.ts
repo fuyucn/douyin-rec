@@ -39,7 +39,7 @@ describe("webhook 类型开关", () => {
     expect(shouldSendWebhook(onlyLive, { kind: "mergeDone", file: "/o/a.mp4" })).toBe(false);
     expect(shouldSendWebhook(onlyLive, { kind: "error", stage: "merge", message: "boom" })).toBe(false);
   })();
-});
+}, 10000);
 
   it("EventCenter:webhookToggles 关闭的类别不发 webhook;webhook=false 仍只进本地流 | webhookTogglesFromEnv:env 缺省全关;注入 JSON 后按值解析", async () => {
   await (() => {
@@ -68,5 +68,5 @@ describe("webhook 类型开关", () => {
       else process.env[WEBHOOK_TOGGLES_ENV] = prev;
     }
   })();
-});
+}, 10000);
 });

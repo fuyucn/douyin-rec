@@ -381,7 +381,7 @@ describe("T9b survivor remux: upload containment and history-free stage controls
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("history-free stage delivery returns stageReady without awaiting a real hanging remux enqueue", async () => {
     const harness = makeHarness({ outputFormat: "mkv", uploadMode: "stage" }, { hang: true });
@@ -422,7 +422,7 @@ describe("T9b survivor remux: upload containment and history-free stage controls
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("history-free stage delivery records an unsupported-node note without turning it into upload authority", async () => {
     const harness = makeHarness({ outputFormat: "mkv", uploadMode: "stage" });

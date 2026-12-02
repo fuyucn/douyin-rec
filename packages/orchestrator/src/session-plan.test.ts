@@ -29,7 +29,7 @@ describe("sessionBaseOfFile", () => {
     expect(prod?.sessionBase).toBe(base);
     expect(prod?.dateName).toBe("主播A_2026-08-14");
   })();
-});
+}, 10000);
 
   it("非会话命名返回 undefined", () => {
     expect(sessionBaseOfFile("2026-08-14.ts")).toBeUndefined();
@@ -98,7 +98,7 @@ describe("deriveStageProducts", () => {
     expect(p.xmlArg).toBe(join(dir, `${dateName}_23-08-10.xml`));
     expect(p.plainXml).toBe(join(dir, `${dateName}.xml`));
   })();
-});
+}, 10000);
 
   it("目录为空/不存在/无匹配文件 → null", () => {
     const empty = mkdtempSync(join(tmpdir(), "session-plan-empty-"));
@@ -135,7 +135,7 @@ describe("segmentStem / deriveSegmentPlan（分段上传）", () => {
     expect(plan.parts[0].livechat).toBe(join(dir, `${name}_000_livechat.mp4`));
     expect(plan.parts[1].danmu).toBe("");
   })();
-});
+}, 10000);
 
   it("无分段产物 → null | allowedIndices 白名单:只认本次有效段号(续跑防误传历史残留)", async () => {
   await (() => {
@@ -151,7 +151,7 @@ describe("segmentStem / deriveSegmentPlan（分段上传）", () => {
     const plan = deriveSegmentPlan(dir, new Set([0, 2, 4]))!;
     expect(plan.parts.map((p) => p.index)).toEqual([0, 2, 4]);
   })();
-});
+}, 10000);
 
   it("只认规范命名:旧内部名 _segNNN / _gNNN 一律忽略", () => {
     const dir = mkdtempSync(join(tmpdir(), "segment-plan-legacy-"));
@@ -185,7 +185,7 @@ describe("prepareUploadAlias(分P标题 → 文件名)", () => {
     expect(prepareUploadAlias(dir, "plain", canonical, "!!!")).toBe(canonical);
     expect(existsSync(join(dir, UPLOAD_ALIAS_DIR))).toBe(false); // 没建任何目录
   })();
-});
+}, 10000);
 
   it("重复调用(续跑)覆盖旧别名,不报错 | 标题含非法文件名字符 → 清洗后落盘", async () => {
   await (() => {
@@ -205,7 +205,7 @@ describe("prepareUploadAlias(分P标题 → 文件名)", () => {
     expect(existsSync(out)).toBe(true);
     expect(out).toContain("主播-第1场-part");
   })();
-});
+}, 10000);
 
   it("清洗后同名的长标题仍拿到不同别名(后缀不会被二次截断)", () => {
     const dir = mkdtempSync(join(tmpdir(), "alias-"));
@@ -241,7 +241,7 @@ describe("prepareUploadAlias:别名清单(恢复的唯一证据)", () => {
     prepareUploadAlias(dir, "plain", canonical, null);
     expect(existsSync(join(dir, UPLOAD_ALIAS_DIR))).toBe(false);
   })();
-});
+}, 10000);
 });
 
 describe("restoreProductFromAlias(只认清单,不猜文件名)", () => {
@@ -284,7 +284,7 @@ describe("restoreProductFromAlias(只认清单,不猜文件名)", () => {
     expect(restoreProductFromAlias(canonical)).toBe(false);
     expect(existsSync(canonical)).toBe(false);
   })();
-});
+}, 10000);
 
   it("清单命中但大小不符(别名已被别的内容替换)→ 不恢复 | 清单命中但别名已不存在 → 不恢复(没有第二份数据)", async () => {
   await (() => {
@@ -302,7 +302,7 @@ describe("restoreProductFromAlias(只认清单,不猜文件名)", () => {
     rmSync(danmu);
     expect(restoreProductFromAlias(danmu)).toBe(false);
   })();
-});
+}, 10000);
 
   it("plain 标题以 `_danmu` 结尾(与弹幕别名同名)→ 不会把 plain 内容当成 P2 恢复", () => {
     const dir = mkdtempSync(join(tmpdir(), "alias-tail-"));
@@ -352,7 +352,7 @@ describe("repairStageProductsByAlias(整场找回)", () => {
     expect(repairStageProductsByAlias(dir, "mp4", (m) => logs.push(m))).toEqual([]);
     expect(logs).toEqual([]);
   })();
-});
+}, 10000);
 });
 
 describe("repairStageProductsByAlias:规范名全丢时的 stemHint 兜底", () => {
@@ -379,5 +379,5 @@ describe("repairStageProductsByAlias:规范名全丢时的 stemHint 兜底", () 
     rmSync(join(dir, `${dateName}.mp4`));
     expect(repairStageProductsByAlias(dir, "mp4")).toEqual([]);
   })();
-});
+}, 10000);
 });

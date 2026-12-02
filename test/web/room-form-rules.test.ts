@@ -48,7 +48,7 @@ describe("deriveConstraints — 边录边传(复用 core resolveRollingPolicy)",
     const c = deriveConstraints(facts({ burnLivechat: true }));
     expect(c.rolling).toEqual({ locked: true, reasonKey: "rooms.rollingNeedsBurn" });
   })();
-});
+}, 10000);
   it("无规则(单机任务)→ 不受节点数约束", () => {
     expect(deriveConstraints(facts({ hasRule: false, workers: [] })).rolling.locked).toBe(false);
   });
@@ -63,7 +63,7 @@ describe("deriveConstraints — 0 落盘是 rolling 的子选项", () => {
   await (() => {
     expect(deriveConstraints(facts({ method: "rolling", streamUpload: true, workers: ["vps1"] })).streamUpload).toEqual({ locked: false });
   })();
-});
+}, 10000);
   it("未勾选任何节点(= 全部节点)→ 锁定:必须恰好一个节点 | 收播后上传 / 多节点 / 烧录 → 锁定", async () => {
   await (() => {
     expect(deriveConstraints(facts({ method: "rolling", streamUpload: true, workers: [] })).streamUpload.locked).toBe(true);
@@ -73,7 +73,7 @@ describe("deriveConstraints — 0 落盘是 rolling 的子选项", () => {
     expect(deriveConstraints(facts({ method: "rolling", streamUpload: true, workers: ["local", "vps1"] })).streamUpload.locked).toBe(true);
     expect(deriveConstraints(facts({ method: "rolling", streamUpload: true, burnLivechat: true })).streamUpload.locked).toBe(true);
   })();
-});
+}, 10000);
 });
 
 describe("deriveConstraints — 其余依赖", () => {
@@ -87,7 +87,7 @@ describe("deriveConstraints — 其余依赖", () => {
     expect(deriveConstraints(facts({ cookieForStream: true, danmu: false })).cookie.locked).toBe(false);
     expect(deriveConstraints(facts({ cookieForStream: true, danmuAvailable: false })).cookie.locked).toBe(false);
   })();
-});
+}, 10000);
   it("平台无弹幕 → 烧录锁 | 未登录 → Cookie 锁(原因 = 需登录,任何平台),烧录不锁", async () => {
   await (() => {
     expect(deriveConstraints(facts({ danmuAvailable: false })).burn.locked).toBe(true);
@@ -98,7 +98,7 @@ describe("deriveConstraints — 其余依赖", () => {
     expect(deriveConstraints(facts({ cookieReady: false, cookieForStream: true })).cookie.locked).toBe(true);
     expect(c.burn.locked).toBe(false);
   })();
-});
+}, 10000);
   it("开烧录 → 节点侧上传锁 | .ts 直传只在有效方式为节点侧上传时可用", async () => {
   await (() => {
     expect(deriveConstraints(facts({ burnDanmu: true })).nodeSide.locked).toBe(true);
@@ -109,7 +109,7 @@ describe("deriveConstraints — 其余依赖", () => {
     expect(deriveConstraints(facts({ method: "nodeSide", burnDanmu: true })).tsDirect.locked).toBe(true);
     expect(deriveConstraints(facts({ method: "nodeSide", uploadOn: false })).tsDirect.locked).toBe(true);
   })();
-});
+}, 10000);
   it("不合并 → 「合并后删存档源」锁", () => {
     expect(deriveConstraints(facts({ mergeSegments: false })).clStageSourceAfterMerge.locked).toBe(true);
   });
@@ -126,7 +126,7 @@ describe("投稿后保留存档(存储 cleanup.stageAfterDone 取反)", () => {
     expect(storedFromForm(facts({ uploadOn: false, clKeepArchive: false })).stageAfterDone).toBe(false);
     expect(storedFromForm(facts({ uploadOn: false, clKeepArchive: true })).stageAfterDone).toBe(false);
   })();
-});
+}, 10000);
   it("投稿时可开可关,原值往返 | 读入取反:旧规则 stageAfterDone=true → 不保留;false/缺省 → 保留", async () => {
   await (() => {
     expect(storedFromForm(facts({ clKeepArchive: true })).stageAfterDone).toBe(false);
@@ -137,7 +137,7 @@ describe("投稿后保留存档(存储 cleanup.stageAfterDone 取反)", () => {
     expect(keepArchiveFromStored(false)).toBe(true);
     expect(keepArchiveFromStored(undefined)).toBe(true);
   })();
-});
+}, 10000);
   it("存储 → 表单 → 存储 往返一致(投稿) | 不投稿 → 再切回投稿:表单原值保留(锁只影响写回)", async () => {
   await (() => {
     for (const stored of [true, false]) {
@@ -150,7 +150,7 @@ describe("投稿后保留存档(存储 cleanup.stageAfterDone 取反)", () => {
     expect(off.clKeepArchive).toBe(false);
     expect(applyChange(off, "uploadOn", true).clKeepArchive).toBe(false);
   })();
-});
+}, 10000);
 });
 
 describe("applyChange — 当前方式失效时自动回落", () => {
@@ -165,7 +165,7 @@ describe("applyChange — 当前方式失效时自动回落", () => {
   await (() => {
     expect(applyChange(facts({ method: "rolling" }), "workers", ["local", "vps1"]).method).toBe("after");
   })();
-});
+}, 10000);
   it("节点侧上传选中后开烧录 → 回落 after | 未失效的改动不改变方式", async () => {
   await (() => {
     expect(applyChange(facts({ method: "nodeSide" }), "burnLivechat", true).method).toBe("after");
@@ -173,7 +173,7 @@ describe("applyChange — 当前方式失效时自动回落", () => {
   await (() => {
     expect(applyChange(facts({ method: "rolling" }), "mergeSegments", false).method).toBe("rolling");
   })();
-});
+}, 10000);
 });
 
 describe("methodFromStored / storedFromForm 往返", () => {
@@ -198,7 +198,7 @@ describe("methodFromStored / storedFromForm 往返", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
   const noBurn = { burnDanmu: false, burnLivechat: false };
   it("三种方式与上传关写回存储 | 被锁的方式按 after 写回(绝不把失效的 rolling 存进规则)", async () => {
   await (() => {
@@ -212,7 +212,7 @@ describe("methodFromStored / storedFromForm 往返", () => {
     expect(storedFromForm(facts({ method: "nodeSide", burnDanmu: true })))
       .toEqual({ mode: "upload", stageAfterDone: false, outputFormat: "original", nodeSideUpload: false, burnDanmu: true, burnLivechat: false });
   })();
-});
+}, 10000);
 });
 
 describe("实际烧录:不录弹幕 = 不烧(锁定显示、判定同口径;存储一律写回实际值)", () => {
@@ -232,7 +232,7 @@ describe("实际烧录:不录弹幕 = 不烧(锁定显示、判定同口径;存�
     expect(keys).not.toContain("roomForm.flow.burnLivechat");
     expect(flowSummary({ ...f, ...s }, true)).toEqual(flowSummary(f, true));
   })();
-});
+}, 10000);
   it("方式 nodeSide + 不录弹幕 + 原值开:存储烧录 = false,nodeSideUpload = true | nodeSide 存储结果交给后端判定 → 节点侧上传适用(表单与实际一致)", async () => {
   await (() => {
     expect(storedFromForm({ ...off, method: "nodeSide" }))
@@ -245,7 +245,7 @@ describe("实际烧录:不录弹幕 = 不烧(锁定显示、判定同口径;存�
       { burnDanmu: s.burnDanmu, burnLivechat: s.burnLivechat },
     )).toEqual({ ok: true });
   })();
-});
+}, 10000);
   it("只合成:存储写回实际值 false | 方式 rolling:存储写回关,避免后端据残留烧录开关判定边录边传「需烧录」", async () => {
   await (() => {
     expect(storedFromForm({ ...off, uploadOn: false })).toEqual({ mode: "stage", stageAfterDone: false, outputFormat: "original", nodeSideUpload: false, ...burnOff });
@@ -253,7 +253,7 @@ describe("实际烧录:不录弹幕 = 不烧(锁定显示、判定同口径;存�
   await (() => {
     expect(storedFromForm({ ...off, method: "rolling" })).toEqual({ mode: "rolling", stageAfterDone: false, outputFormat: "original", nodeSideUpload: false, burnDanmu: false, burnLivechat: false });
   })();
-});
+}, 10000);
   it("录弹幕 + 开烧录:rolling 被锁并回落 after,存储烧录 = 原值 true | 边录边传 / 节点侧不因残留烧录开关被锁", async () => {
   await (() => {
     const on = facts({ method: "rolling", burnDanmu: true, burnLivechat: true });
@@ -265,7 +265,7 @@ describe("实际烧录:不录弹幕 = 不烧(锁定显示、判定同口径;存�
     expect(c.rolling.locked).toBe(false);
     expect(c.nodeSide.locked).toBe(false);
   })();
-});
+}, 10000);
   it("流程摘要不出现烧录步骤 | 平台无弹幕同理", async () => {
   await (() => {
     expect(flowSummary(off, true).map((x) => x.key)).toEqual(["roomForm.flow.record", "roomForm.flow.merge", "roomForm.flow.upload"]);
@@ -273,7 +273,7 @@ describe("实际烧录:不录弹幕 = 不烧(锁定显示、判定同口径;存�
   await (() => {
     expect(storedFromForm(facts({ danmuAvailable: false, burnDanmu: true }))).toMatchObject(burnOff);
   })();
-});
+}, 10000);
 });
 
 describe("flowSummary", () => {
@@ -285,7 +285,7 @@ describe("flowSummary", () => {
   await (() => {
     expect(keys(facts({ method: "rolling" }))).toEqual(["record", "rolling"]);
   })();
-});
+}, 10000);
   it("失效的边录边传按收播后上传描述 | 按分段 + 节点侧;只合成;处理关闭", async () => {
   await (() => {
     expect(keys(facts({ method: "rolling", workers: [] }))).toEqual(["record", "merge", "upload"]);
@@ -298,7 +298,7 @@ describe("flowSummary", () => {
       { key: "roomForm.flow.noProcess", on: false },
     ]);
   })();
-});
+}, 10000);
   it("规则停用 = 暂停整个房间:即便任务启用,录制也显示为停(各节点停录) | 无规则(单机任务)处理关闭时录制照常", async () => {
   await (() => {
     expect(flowSummary(facts({ procEnabled: false }), true)[0]).toEqual({ key: "roomForm.flow.record", on: false });
@@ -306,7 +306,7 @@ describe("flowSummary", () => {
   await (() => {
     expect(flowSummary(facts({ procEnabled: false, hasRule: false }), true)[0]).toEqual({ key: "roomForm.flow.record", on: true });
   })();
-});
+}, 10000);
 });
 
 describe("cookieLock — 任务弹窗单独使用,与 deriveConstraints 同口径", () => {
@@ -319,7 +319,7 @@ describe("cookieLock — 任务弹窗单独使用,与 deriveConstraints 同口�
     expect(cookieLock({ ...base, cookieReady: false })).toEqual({ locked: true, reasonKey: "dialog.giftNeedCookie" });
     expect(cookieLock({ ...base, cookieReady: false, cookieForStream: true }).locked).toBe(true);
   })();
-});
+}, 10000);
   it("抖音不录弹幕 → 锁;取流平台不录弹幕 → 可开 | 与 deriveConstraints().cookie 一致", async () => {
   await (() => {
     expect(cookieLock({ ...base, danmu: false })).toEqual({ locked: true, reasonKey: "roomForm.lock.needDanmu" });
@@ -329,7 +329,7 @@ describe("cookieLock — 任务弹窗单独使用,与 deriveConstraints 同口�
     const f = facts({ danmu: false });
     expect(cookieLock(f)).toEqual(deriveConstraints(f).cookie);
   })();
-});
+}, 10000);
 });
 
 describe("cookieReadyFor — account readiness of the room's own platform (#85)", () => {
@@ -349,7 +349,7 @@ describe("cookieReadyFor — account readiness of the room's own platform (#85)"
     expect(cookieReadyFor(undefined, null, true)).toBe(true);
     expect(cookieReadyFor("bilibili", null, false)).toBe(true);
   })();
-});
+}, 10000);
   it("platform missing from the list behaves like not loaded", () => {
     expect(cookieReadyFor("bilibili", [{ platform: "douyin", hasSession: false }], false)).toBe(true);
   });
@@ -365,7 +365,7 @@ describe("accountToggleCopy — toggle copy by what the account does (#85)", () 
     expect(accountToggleCopy({ cookieForStream: true, danmuAvailable: true }))
       .toEqual({ labelKey: "roomForm.useCookieStream", hintKey: "rooms.useCookieHintOther" });
   })();
-});
+}, 10000);
   it("stream only, no danmu (kuaishou)", () => {
     expect(accountToggleCopy({ cookieForStream: true, danmuAvailable: false }))
       .toEqual({ labelKey: "roomForm.useCookieStreamOnly", hintKey: "rooms.useCookieHintStreamOnly" });
@@ -380,7 +380,7 @@ describe("burnVersionsApply — VERSIONS chips only where they can take effect (
   await (() => {
     expect(burnVersionsApply(facts({ procEnabled: false }))).toBe(false);
   })();
-});
+}, 10000);
   it("enabled rule → shown, for archive and upload alike (stage burns too) | danmu off → hidden, matching the detail page (no file to burn from)", async () => {
   await (() => {
     expect(burnVersionsApply(facts({ uploadOn: true }))).toBe(true);
@@ -389,7 +389,7 @@ describe("burnVersionsApply — VERSIONS chips only where they can take effect (
   await (() => {
     expect(burnVersionsApply(facts({ danmu: false }))).toBe(false);
   })();
-});
+}, 10000);
   it("platform without danmu → hidden", () => {
     expect(burnVersionsApply(facts({ danmuAvailable: false }))).toBe(false);
   });

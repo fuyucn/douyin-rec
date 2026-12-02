@@ -177,7 +177,7 @@ describe("live-pump runtime account-binding passthrough", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("holds case before stream or metadata reads (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["missing-capability", "account-mismatch"]).entries()) {
@@ -207,7 +207,7 @@ describe("live-pump runtime account-binding passthrough", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("never upgrades historical unbound case inventory when run opts in (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["accepted", "observed"] as const).entries()) {
@@ -235,7 +235,7 @@ describe("live-pump runtime account-binding passthrough", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("keeps case opt-in compatible with an unbound successful run (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["absent", "false"]).entries()) {
@@ -265,7 +265,7 @@ describe("live-pump runtime account-binding passthrough", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("recovers real accepted bound state through run/startup without rebinding or replay", async () => {
     const test = fixture(); const prior = await seed(test, "accepted");

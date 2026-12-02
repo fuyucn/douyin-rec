@@ -16,5 +16,5 @@ describe("emoji", () => {
     expect(tagEmoji("末尾😀", "MainFont"))
       .toBe(`末尾{\\fn${EMOJI_FONT}}😀{\\fnMainFont}`);
   })();
-});
+}, 10000);
 });

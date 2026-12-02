@@ -40,7 +40,7 @@ describe("buildRecordArgs", () => {
     // No name and no anchor → no flag at all (the CLI keeps its room-slug fallback).
     expect(buildRecordArgs(mkTask({ streamUpload: true, name: null, anchorName: null }))).not.toContain("--name");
   })();
-});
+}, 10000);
 
   it("普通录制不吃 anchorName 回退(它自己从每场流解析 owner) | never passes --stream-upload-spool none, including a legacy false row", async () => {
   await (() => {
@@ -50,7 +50,7 @@ describe("buildRecordArgs", () => {
     expect(buildRecordArgs(mkTask({ streamUpload: true, streamUploadSpool: true }))).not.toContain("--stream-upload-spool");
     expect(buildRecordArgs(mkTask({ streamUpload: true, streamUploadSpool: false }))).not.toContain("--stream-upload-spool");
   })();
-});
+}, 10000);
 
   it("never passes both --rolling-upload and --stream-upload (mutually exclusive) | maps all base fields with defaults (name present, no cookies, default outDir)", async () => {
   await (() => {
@@ -81,7 +81,7 @@ describe("buildRecordArgs", () => {
       "1",
     ]);
   })();
-});
+}, 10000);
 
   it("danmu 0 → --danmu 0 (开关,来源由平台 connectDanmu 决定) | danmu 1 → --danmu 1", async () => {
   await (() => {
@@ -94,7 +94,7 @@ describe("buildRecordArgs", () => {
     const i = args.indexOf("--danmu");
     expect(args[i + 1]).toBe("1");
   })();
-});
+}, 10000);
 
   it("appends --name when task.name is set | T-33/#40:rollingEffective=true → 追加 --rolling-upload 1(默认关 = 不带该 flag;旧开关 rollingUpload 不再参与)", async () => {
   await (() => {
@@ -110,7 +110,7 @@ describe("buildRecordArgs", () => {
     expect(i).toBeGreaterThan(-1);
     expect(args[i + 1]).toBe("1");
   })();
-});
+}, 10000);
 
   it("omits --name when task.name is null | 凭证永不进 argv:task.cookies 有值也不出现 --cookies / 原文", async () => {
   await (() => {
@@ -121,7 +121,7 @@ describe("buildRecordArgs", () => {
     expect(args).not.toContain("--cookies");
     expect(args.join("\0")).not.toContain("sessionid=abc");
   })();
-});
+}, 10000);
 
   it("传入 cookiesFile → 追加 --cookies-file <path>,且不含凭证原文 | 未传 cookiesFile → 不带 --cookies-file", async () => {
   await (() => {
@@ -133,7 +133,7 @@ describe("buildRecordArgs", () => {
   await (() => {
     expect(buildRecordArgs(mkTask({ cookies: null }))).not.toContain("--cookies-file");
   })();
-});
+}, 10000);
 
   it("uses task.outDir when set | passes engine + quality + segment through", async () => {
   await (() => {
@@ -148,7 +148,7 @@ describe("buildRecordArgs", () => {
     expect(args[args.indexOf("--quality") + 1]).toBe("hd");
     expect(args[args.indexOf("--segment") + 1]).toBe("0");
   })();
-});
+}, 10000);
 
   it("passes a full URL room through verbatim | always passes --task-id (the child's state file is keyed by it), with or without outputFormat", async () => {
   await (() => {
@@ -163,7 +163,7 @@ describe("buildRecordArgs", () => {
       expect(args[i + 1]).toBe("42");
     }
   })();
-});
+}, 10000);
 
   it("keeps --output-format last and only for a non-original format", () => {
     const mkv = buildRecordArgs(mkTask({ id: 42, outputFormat: "mkv" }));

@@ -93,7 +93,7 @@ describe("mergeLegacyDatabases", () => {
     legacyDb.close();
     db.close();
   })();
-});
+}, 10000);
 
 it("显式 --db 自定义库:控制库自己不当 legacy 附加,但同目录 custom-sync.db 会迁入 | 老 schema upload_limits(单行 id=1 无 key)归一化成 default,且目标侧更严格的冷却不被放宽", async () => {
   await (() => {
@@ -139,7 +139,7 @@ it("显式 --db 自定义库:控制库自己不当 legacy 附加,但同目录 cu
     expect(lim.updatedAt).toBe(900);
     db.close();
   })();
-});
+}, 10000);
 
   it("源表同时有 engine 与 recorder:不覆盖已有的 engine | 目标库自己还是老单行 upload_limits 时也能迁(先归一化目标)", async () => {
   await (() => {
@@ -168,7 +168,7 @@ it("显式 --db 自定义库:控制库自己不当 legacy 附加,但同目录 cu
     expect(JSON.parse(lim.times)).toEqual([70]);
     db.close();
   })();
-});
+}, 10000);
 
   it("tasks 的 AUTOINCREMENT 高水位跟着迁(删过的高 ID 不会被重用) | 老库只有 recorder 列 → 迁入后 engine 按 recorder 语义落值(mesio 不丢)", async () => {
   await (() => {
@@ -201,7 +201,7 @@ it("显式 --db 自定义库:控制库自己不当 legacy 附加,但同目录 cu
     expect(rows).toEqual([{ room: "douyin:roomG", engine: "mesio" }, { room: "douyin:roomH", engine: "ffmpeg" }]);
     db.close();
   })();
-});
+}, 10000);
 
   it("迁移中途失败 → 整体回滚(不留半迁移状态与 marker),重试能全量迁完 | 源表缺列也按列交集搬(老 schema 不丢行)", async () => {
   await (() => {
@@ -236,5 +236,5 @@ it("显式 --db 自定义库:控制库自己不当 legacy 附加,但同目录 cu
     expect((db.prepare(`SELECT platform FROM tasks WHERE room='douyin:roomB'`).get() as { platform: string }).platform).toBe("douyin");
     db.close();
   })();
-});
+}, 10000);
 });

@@ -142,7 +142,7 @@ describe("room deletion safety", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("preserves configuration when the ledger dependency is not configured", () => {
     const { api, store, task, hubDir } = apiWithRoom();

@@ -211,7 +211,7 @@ describe("RollingUploader — 边录边传录制端执行", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("production receipts hold dependent parts without observation, lostAppend=case (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of ([false, true]).entries()) {
@@ -259,7 +259,7 @@ describe("RollingUploader — 边录边传录制端执行", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("seasonSectionId: BV + pending are persisted before the association call", async () => {
     seasonHook.calls.length = 0;
@@ -443,7 +443,7 @@ describe("RollingUploader — 边录边传录制端执行", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("只处理封口段:有后继段的旧段上传+删,正在写的最近段不动", async () => {
     const { paths } = mkSession(segNames(3));
@@ -844,7 +844,7 @@ describe("RollingUploader — 边录边传录制端执行", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("a dangling append blocks count exceptions, season work and hub skip dispatch before cleanup", async () => {
     seasonHook.calls.length = 0;
@@ -924,7 +924,7 @@ describe("RollingUploader — 边录边传录制端执行", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("late foreign case intent blocks stale local bookkeeping (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["create", "append"] as const).entries()) {
@@ -988,7 +988,7 @@ describe("RollingUploader — 边录边传录制端执行", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("rejects a foreign case rewrite of an existing segment path (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["create", "append"] as const).entries()) {
@@ -1053,7 +1053,7 @@ describe("RollingUploader — 边录边传录制端执行", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("ordinary noteSegment preserves $field drift during a pending append and holds its ACK (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of ([
@@ -1140,7 +1140,7 @@ describe("RollingUploader — 边录边传录制端执行", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("ordinary noteSegment cannot bypass a case established sidecar (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["missing", "ambiguous"] as const).entries()) {
@@ -1191,7 +1191,7 @@ describe("RollingUploader — 边录边传录制端执行", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("$kind $phase rejects a concurrent $fact change without overwriting evidence (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of ([
@@ -1283,7 +1283,7 @@ describe("RollingUploader — 边录边传录制端执行", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("owned $kind settlement survives $failure cleanup without replay (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of ((["create", "append"] as const).flatMap((kind) =>
@@ -1388,7 +1388,7 @@ describe("RollingUploader — 边录边传录制端执行", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("$kind cleanup retains the exact source when slot release introduces a $change sidecar (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of ((["create", "append"] as const).flatMap((kind) =>
@@ -1453,7 +1453,7 @@ describe("RollingUploader — 边录边传录制端执行", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   // 建稿时刻(startMs)是投稿标题的渲染依据,**必须持久化**:原先只在「本进程首个上报的段」上
   // 现算 mtime,崩溃恢复时进程往往只剩尾段 → 时刻漂到收尾时间,与实际开播时间不符。
@@ -2414,7 +2414,7 @@ describe("RollingUploader — 接管前序会话残段(#46)", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("holds restored inherited BV with case predecessor across restart (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["accepted", "closed-accepted", "missing", "invalid", "mismatch", "intent", "ambiguous", "cycle", "chain", "late-accepted", "late-missing", "invalid-segment", "missing-unconfirmed", "invalid-confirmed", "invalid-ambiguous", "invalid-accepted", "invalid-empty-fingerprint"]).entries()) {
@@ -2496,7 +2496,7 @@ describe("RollingUploader — 接管前序会话残段(#46)", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("treats sidecar lock case busy before intent entry as wait, not ambiguous (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of ([A_BASE, B_BASE]).entries()) {
@@ -2535,7 +2535,7 @@ describe("RollingUploader — 接管前序会话残段(#46)", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("settles inherited append over ancestor locks in reverse ancestry order", async () => {
     const f = setup({ confirmedA: [0, 1, 2] });

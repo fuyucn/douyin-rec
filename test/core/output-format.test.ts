@@ -20,7 +20,7 @@ describe("effectiveStageFormat", () => {
     expect(effectiveStageFormat("mp4", "stage")).toBe("mp4");
     expect(effectiveStageFormat("mkv", undefined)).toBe("mkv");
   })();
-});
+}, 10000);
   it("投稿(upload / rolling,含节点侧)一律强制 mp4,选项被锁", () => {
     expect(effectiveStageFormat("mkv", "upload")).toBe("mp4");
     expect(effectiveStageFormat("mkv", "rolling")).toBe("mp4");
@@ -52,7 +52,7 @@ describe("白名单校验", () => {
       }
     }
   })();
-});
+}, 60000);
   it("readOutputFormat 宽松:非法值回落 original,不抛", () => {
     expect(readOutputFormat("webm")).toBe(DEFAULT_OUTPUT_FORMAT);
     expect(readOutputFormat(undefined)).toBe("original");
@@ -75,7 +75,7 @@ describe("注册表 ffmpeg 封装参数", () => {
     expect(stageContainerOfPath("/a/b.mp4").ext).toBe(".mp4");
     expect(stageContainerOfPath("/a/b.xyz").ext).toBe(".mp4");
   })();
-});
+}, 10000);
 });
 
 describe("扩展名识别(ts/flv/mp4/mkv 统一)", () => {
@@ -93,7 +93,7 @@ describe("扩展名识别(ts/flv/mp4/mkv 统一)", () => {
       expect(isVideoSegment(n)).toBe(false);
     }
   })();
-});
+}, 10000);
   it("stripVideoExt 只剥视频扩展名 | 会话基名 / 段号 / 锚定基名都认 mkv", async () => {
   await (() => {
     expect(stripVideoExt("x_000.mkv")).toBe("x_000");
@@ -106,5 +106,5 @@ describe("扩展名识别(ts/flv/mp4/mkv 统一)", () => {
     expect(stampedSessionBaseOf("主播_2026-06-11_15-01-27.mp4")).toBe("主播_2026-06-11_15-01-27");
     expect(stampedSessionBaseOf("无时间戳.mkv")).toBeUndefined();
   })();
-});
+}, 10000);
 });

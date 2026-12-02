@@ -27,7 +27,7 @@ describe("rooms list subtractive pass (#552)", () => {
     expect(ROOMS).not.toContain("WorkersPanel");
     expect(ROOMS).not.toContain("openWorkers");
   })();
-});
+}, 10000);
 
   it("alert band lists up to 3 rooms, one row each | empty state distinguishes the attention filter", async () => {
   await (() => {
@@ -39,5 +39,5 @@ describe("rooms list subtractive pass (#552)", () => {
     expect(ROOMS).toContain('attentionOnly={filter === "attention"}');
     expect(ROOMS).toContain('attentionOnly ? t("rooms.noAttention")');
   })();
-});
+}, 10000);
 });

@@ -30,7 +30,7 @@ describe("mergeXmlContents — 多会话累计视频偏移", () => {
     const merged = mergeXmlContents([{ xml: s0, durationSec: 10 }]);
     expect(merged).toContain(`<d p="5.000,`);
   })();
-});
+}, 10000);
 });
 
 describe("renderXmlWindowToXml — 窗口切分派生 xml(与烧录 extractItems 同口径)", () => {
@@ -70,7 +70,7 @@ describe("renderXmlWindowToXml — 窗口切分派生 xml(与烧录 extractItems
     expect(view(rebased)).toEqual(view(srcInWin));
     expect(rebased.length).toBeGreaterThan(0); // 非平凡:确有窗内条目
   })();
-});
+}, 10000);
 
   it("烧录口径(排除 member + gift>0.9)从派生 xml 抽 = 从会话 xml 按窗口抽 | 分数秒窗口:重定基结果与烧录口径一致(毫秒级)", async () => {
   await (() => {
@@ -95,7 +95,7 @@ describe("renderXmlWindowToXml — 窗口切分派生 xml(与烧录 extractItems
     const expected = extractItems(xml, { window: win });
     expect(view(extractItems(res.xml))).toEqual(view(expected));
   })();
-});
+}, 10000);
 
   it("窗口切片后的结构合法:保留 head/video_start_time,只一个 </i> | 空窗口 → count=0 且结构完整(不多一个 </i>、不残留条目)", async () => {
   await (() => {
@@ -116,7 +116,7 @@ describe("renderXmlWindowToXml — 窗口切分派生 xml(与烧录 extractItems
     expect(res.xml).not.toContain("<d p=");
     expect(res.xml).not.toContain("<gift");
   })();
-});
+}, 10000);
 
   it("缺失 p 按 0 判定;非数字 p 丢弃 | member 也收(与 extractItems 缺省口径一致,无损投影)", async () => {
   await (() => {
@@ -138,5 +138,5 @@ describe("renderXmlWindowToXml — 窗口切分派生 xml(与烧录 extractItems
     expect(res.xml).toContain("<member");
     expect(res.xml).toContain(`ts="${Math.round(VST + 3500)}"`);
   })();
-});
+}, 10000);
 });

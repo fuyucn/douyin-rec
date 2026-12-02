@@ -34,7 +34,7 @@ describe("notifier", () => {
   await (() => {
       expect(formatRoomUrl("HTTP://live.douyin.com/ROOM?x=1#f")).toBe("<HTTP://live.douyin.com/ROOM?x=1#f>");
     })();
-});
+}, 10000);
 
     it("非 URL 原样返回：纯房号 / 空串 / 无 scheme 短链 / 其它协议 / 控制字符与尖括号 | anchor 为空时 URL 兜底也带边界（不留下第二个裸链接）", async () => {
   await (() => {
@@ -49,7 +49,7 @@ describe("notifier", () => {
       expect(formatMessage({ kind: "recordStart", anchor: "", room: url, quality: "origin" }))
         .toBe(`🔴 开播录制：<${url}>（房间 <${url}>，画质 origin）`);
     })();
-});
+}, 10000);
 
     it("空 room 走 anchor 兜底，不产生空链接 | hubTaskStart 的纯房间号不出现 <>（对照组）", async () => {
   await (() => {
@@ -62,7 +62,7 @@ describe("notifier", () => {
       expect(msg).toBe("📋 Hub 任务开始：123456（1 个节点：w）· 上传");
       expect(msg).not.toContain("<");
     })();
-});
+}, 10000);
   });
 
   it("makeNotifier：无 webhook → NullNotifier（no-op 不抛） | DiscordNotifier：webhook 失败只吞错不抛", async () => {
@@ -78,7 +78,7 @@ describe("notifier", () => {
     expect(spy).toHaveBeenCalled();
     spy.mockRestore();
   })();
-});
+}, 10000);
   it("DiscordNotifier：POST body 含 content", async () => {
     let body = "";
     const spy = vi.spyOn(globalThis, "fetch" as never).mockImplementation((async (_u: string, init: { body: string }) => {

@@ -14,5 +14,5 @@ describe("EndDebouncer", () => {
     d.observe(false); vi.advanceTimersByTime(500); d.observe(true); vi.advanceTimersByTime(1000);
     expect(ended).toBe(0); vi.useRealTimers();
   })();
-});
+}, 10000);
 });

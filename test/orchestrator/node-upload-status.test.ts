@@ -39,7 +39,7 @@ describe("uploadStatusOf", () => {
     expect(uploadStatusOf(plan, { phase: "biliup", receipt: { jobId: "b", state: "pending", leaseAlive: false } }, 5))
       .toMatchObject({ attempts: null, heartbeatAt: null, progress: null, notBefore: null });
   })();
-});
+}, 10000);
 });
 
 describe("poller stores the snapshot", () => {
@@ -78,5 +78,5 @@ describe("poller stores the snapshot", () => {
     expect(onDispatch).toHaveBeenCalledTimes(1);
     expect(log.mock.calls.some(([m]) => /status snapshot not saved/.test(String(m)))).toBe(true);
   })();
-});
+}, 10000);
 });

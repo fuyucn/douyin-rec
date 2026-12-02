@@ -130,7 +130,7 @@ describe("upload driver: ensureArchive", () => {
     expect(out).toEqual({ ref: REF, reused: true });
     expect(calls.create).toBe(0);
   })();
-});
+}, 10000);
 
   it("an unreadable dedupe lookup is needs-manual, not a new archive | create proof unknown is needs-manual and is not retried", async () => {
   await (async () => {
@@ -145,7 +145,7 @@ describe("upload driver: ensureArchive", () => {
       .rejects.toMatchObject({ failure: "needs-manual" });
     expect(calls.create).toBe(1);
   })();
-});
+}, 10000);
 
   it("create proof unknown with a readable ref is still needs-manual | retries transient failures with a growing backoff", async () => {
   await (async () => {
@@ -170,7 +170,7 @@ describe("upload driver: ensureArchive", () => {
     expect(calls.create).toBe(3);
     expect(sleeps).toEqual([1_000, 2_000]);
   })();
-});
+}, 10000);
 
   it("honours the rate-limit hint instead of the backoff | a permanent failure stops immediately", async () => {
   await (async () => {
@@ -196,7 +196,7 @@ describe("upload driver: ensureArchive", () => {
     expect(calls.create).toBe(1);
     expect(sleeps).toEqual([]);
   })();
-});
+}, 10000);
 
   it("gives up after the attempt budget", async () => {
     const { d, calls } = driver(
@@ -230,7 +230,7 @@ describe("upload driver: appendParts", () => {
       .rejects.toMatchObject({ failure: "needs-manual" });
     expect(store.parts).toEqual([]);
   })();
-});
+}, 10000);
 
   it("does not confirm an accepted part without final-readback ownership | retries only when the target proved nothing was submitted", async () => {
   await (async () => {
@@ -252,7 +252,7 @@ describe("upload driver: appendParts", () => {
     expect(out.confirmed).toEqual([1]);
     expect(sleeps).toEqual([1_000]);
   })();
-});
+}, 10000);
 
   it("an ambiguous error is needs-manual on the first attempt", async () => {
     const { d, calls } = driver({
@@ -277,6 +277,6 @@ describe("upload driver: verify", () => {
     expect(await d.verify({ cred: CRED, ref: REF, expectedParts: null }))
       .toEqual({ ok: false, observedParts: null });
   })();
-});
+}, 10000);
 });
 

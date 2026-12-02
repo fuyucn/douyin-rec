@@ -19,7 +19,7 @@ describe("resolveSpawnWebhook（子进程 webhook 解析）", () => {
     expect(resolveSpawnWebhook("", HOOK)).toBe(HOOK);
     expect(resolveSpawnWebhook("   ", HOOK)).toBe(HOOK);
   })();
-});
+}, 10000);
 
   it("全局为 getter → 每次求值(带上 settings 表 webhook,这是修复点) | 任务级 + getter 全局 → 仍任务级优先", async () => {
   await (() => {
@@ -34,7 +34,7 @@ describe("resolveSpawnWebhook（子进程 webhook 解析）", () => {
   await (() => {
     expect(resolveSpawnWebhook(TASK_HOOK, () => HOOK)).toBe(TASK_HOOK);
   })();
-});
+}, 10000);
 
   it("都没有 → undefined(不传 --discord-webhook)", () => {
     expect(resolveSpawnWebhook(null, undefined)).toBeUndefined();

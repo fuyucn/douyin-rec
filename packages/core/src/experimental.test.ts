@@ -20,7 +20,7 @@ describe("experimental 注册表", () => {
       expect(["hub", "task", "global"]).toContain(f.layer);
     }
   })();
-});
+}, 10000);
   it("首批登记 rolling-upload / node-side-upload / segment-part-xml / stream-upload | 未登记 id → undefined / false;按层过滤", async () => {
   await (() => {
     // 0 落盘流式直传(plans/039):层 = task(任务录制配置开关,不是 hub 规则的「上传方式」)。
@@ -38,7 +38,7 @@ describe("experimental 注册表", () => {
     expect(byLayer).toBe(EXPERIMENTAL_FEATURES.length);
     expect(experimentalByLayer("global")).toEqual([]);
   })();
-});
+}, 10000);
   it("默认策略 key 随 defaultEnabled | 每项都有退役口径(观察时长 > 0)与跟踪票(正整数或 null);rolling / 分段 xml 有票号", async () => {
   await (() => {
     expect(experimentalDefaultKey({ defaultEnabled: false })).toBe("experimental.defaultOff");
@@ -52,7 +52,7 @@ describe("experimental 注册表", () => {
     expect(getExperimentalFeature("rolling-upload")?.trackingIssue).toBe(40);
     expect(getExperimentalFeature("segment-part-xml")?.trackingIssue).toBe(7);
   })();
-});
+}, 10000);
   it("isGraduated:观察满 48h 且票已关才退役;票未关或不足时长都不退", () => {
     const f = { graduation: { observeHours: 48, closeTrackingIssue: true } };
     expect(isGraduated(f, { observedHours: 48, trackingIssueClosed: true })).toBe(true);

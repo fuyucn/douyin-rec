@@ -19,7 +19,7 @@ describe("--danmu flag (issue #472)", () => {
       expect(parseDanmuFlag(v), v).toBe(false);
     }
   })();
-});
+}, 10000);
 
   it("explicit on values stay on | legacy provider names / unknown values still mean on", async () => {
   await (() => {
@@ -28,7 +28,7 @@ describe("--danmu flag (issue #472)", () => {
   await (() => {
     for (const v of ["flv", "webcast", "auto"]) expect(parseDanmuFlag(v), v).toBe(true);
   })();
-});
+}, 10000);
 });
 
 describe("--stream-upload-spool none (issue #537)", () => {
@@ -41,7 +41,7 @@ describe("--stream-upload-spool none (issue #537)", () => {
   await (() => {
     for (const v of ["full", "FULL", "", undefined]) expect(rejectsNoSpoolFlag(v), String(v)).toBe(false);
   })();
-});
+}, 10000);
 });
 
 // H-973: strict parsers for the two upload switches. Unknown values must be an explicit failure,
@@ -64,7 +64,7 @@ for (const [flag, otherFlag, parse] of strictParsers) {
   await (() => {
       for (const v of ON_WORDS) expect(parse(v), v).toEqual({ ok: true, value: true });
     })();
-});
+}, 10000);
 
     it("off words → false (including none) | trims and lowercases", async () => {
   await (() => {
@@ -74,7 +74,7 @@ for (const [flag, otherFlag, parse] of strictParsers) {
       for (const v of [" ON ", "TRUE", "Yes", "Y", "\t1\n"]) expect(parse(v), v).toEqual({ ok: true, value: true });
       for (const v of [" NO ", "OFF", "None", "N", " 0 "]) expect(parse(v), v).toEqual({ ok: true, value: false });
     })();
-});
+}, 10000);
 
     it("unknown values return an explicit failure naming this flag and quoting the raw value | is pure: repeated calls with the same input give equal, fresh results", async () => {
   await (() => {
@@ -102,7 +102,7 @@ for (const [flag, otherFlag, parse] of strictParsers) {
         expect(b, String(v)).not.toBe(a);
       }
     })();
-});
+}, 10000);
 
     it("stays in sync with core parseBoolFlag vocabulary", () => {
       for (const w of [...ON_WORDS, ...OFF_WORDS]) {

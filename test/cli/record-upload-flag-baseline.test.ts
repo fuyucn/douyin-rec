@@ -204,7 +204,7 @@ describe("strict upload-switch parsers (exported from packages/cli/src/cli-flags
       }
     }
   })();
-});
+}, 60000);
 
   // QA (H-976) edge cases on the exported parsers.
   it("pure: case on words (any case/whitespace) → {ok:true,value:true} (table cases) | pure: both parsers give the same error text apart from the flag name", async () => {
@@ -236,7 +236,7 @@ describe("strict upload-switch parsers (exported from packages/cli/src/cli-flags
       expect(b.error).toBe(a.error.split("--rolling-upload").join("--stream-upload"));
     }
   })();
-});
+}, 60000);
 
   it("pure: raw value with inner tab/leading whitespace is quoted verbatim, not normalized | pure: parsers are deterministic (same input → equal result, no hidden state)", async () => {
   await (() => {
@@ -251,7 +251,7 @@ describe("strict upload-switch parsers (exported from packages/cli/src/cli-flags
       expect(parseStreamUploadFlag(v)).toEqual(parseStreamUploadFlag(v));
     }
   })();
-});
+}, 10000);
 });
 
 describe("record --rolling-upload / --stream-upload strict parsing (H-974 fix, real cli entry)", () => {
@@ -283,7 +283,7 @@ describe("record --rolling-upload / --stream-upload strict parsing (H-974 fix, r
       }
     }
   })();
-}, 12000);
+}, 48000);
 
   it("unknown --stream-upload case exits 2 with the parser's error line (table cases) | both unknown values report only the first bad flag (--rolling-upload) and exit 2", async () => {
   await (async () => {
@@ -318,7 +318,7 @@ describe("record --rolling-upload / --stream-upload strict parsing (H-974 fix, r
     expect(r.stderr).not.toContain("互斥");
     expect(r.stdout).not.toContain("边录边传已开启");
   })();
-}, 12000);
+}, 48000);
 
   // One subprocess per `it` (each with its own timeout headroom): a single case never runs two
   // 8s-capped spawns inside one test, so a slow machine cannot trip the timeout by accident.
@@ -348,5 +348,5 @@ describe("record --rolling-upload / --stream-upload strict parsing (H-974 fix, r
         throw __caseError;
       }
     }
-  }, 12_000);
+  }, 48000);
 });

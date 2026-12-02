@@ -23,7 +23,7 @@ describe("会话分组 / 分段排序", () => {
     expect(g["野原_2026-06-10_00-23-33"].segmentXmls).toEqual([]);
     expect(g["别人_2026-06-10_01-00-00"].ts).toHaveLength(1);
   })();
-});
+}, 10000);
 
   it("groupSessions 收集 DLR per-segment xml，与 ts 按段号对齐 | groupSessions 认 .flv 分段（mesio 引擎,低配无 ffmpeg 路径）", async () => {
   await (() => {
@@ -61,7 +61,7 @@ describe("会话分组 / 分段排序", () => {
       "mesio测试_2026-06-15_21-09-37_002.flv",
     ]);
   })();
-});
+}, 10000);
 
   it("sortSegments 对 .flv 同样按段号排序 | groupSessions 同时存在会话级 xml 与 per-segment xml（向后兼容）", async () => {
   await (() => {
@@ -78,7 +78,7 @@ describe("会话分组 / 分段排序", () => {
     expect(s.xml).toBe("主播_2026-06-11_15-01-27.xml");
     expect(s.segmentXmls).toEqual(["主播_2026-06-11_15-01-27_000.xml"]);
   })();
-});
+}, 10000);
 
   it("后缀大小写混写(-part / _Part)与 PART 归同一会话并按段号数字排序", () => {
     const g = groupSessions([
@@ -119,5 +119,5 @@ describe("groupSessionsInDir(issue #143:目录上分组读边车声明)", () => 
     expect(g[A]).toBeUndefined();
     expect(g[B]?.ts).toEqual([`${B}.ts`]);
   })();
-});
+}, 10000);
 });

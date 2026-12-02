@@ -29,7 +29,7 @@ describe("packet framing", () => {
     const body = JSON.parse(pkt.subarray(HEADER_LEN).toString("utf8"));
     expect(body).toMatchObject({ uid: 0, roomid: 12345, protover: 3, platform: "web", type: 2, key: "tok-abc" });
   })();
-});
+}, 10000);
 
   it("encodeHeartbeat is op=2 with empty body", () => {
     const pkt = encodeHeartbeat();
@@ -59,7 +59,7 @@ describe("parseFrames", () => {
     expect(frames[2].op).toBe(OP.HEARTBEAT);
     expect(frames[2].json).toBeNull();
   })();
-});
+}, 10000);
 
   it("decompresses zlib (protover=2) inner concatenated frames | decompresses brotli (protover=3) inner concatenated frames", async () => {
   await (() => {
@@ -74,7 +74,7 @@ describe("parseFrames", () => {
     const frames = parseFrames(outer);
     expect(frames.map((f) => (f.json as { cmd: string }).cmd)).toEqual(["DANMU_MSG", "SEND_GIFT"]);
   })();
-});
+}, 10000);
 
   it("stops on a truncated (half) frame without throwing", () => {
     const full = jsonFrame({ cmd: "A" });
@@ -124,7 +124,7 @@ describe("mapCmdToDanmu", () => {
     expect(m.price).toBeCloseTo(5.2, 6);
     expect(m.tsMs).toBe(1700000000 * 1000); // 秒 → 毫秒
   })();
-});
+}, 10000);
 
   it("SEND_GIFT silver (free) gift → price 0 | maps INTERACT_WORD msg_type=1 → member (enter)", async () => {
   await (() => {
@@ -144,7 +144,7 @@ describe("mapCmdToDanmu", () => {
     expect(m.uid).toBe("42");
     expect(m.tsMs).toBe(1700000000 * 1000);
   })();
-});
+}, 10000);
 
   it("ignores INTERACT_WORD non-enter (msg_type=2 follow) | returns null for unknown cmd", async () => {
   await (() => {
@@ -153,5 +153,5 @@ describe("mapCmdToDanmu", () => {
   await (() => {
     expect(mapCmdToDanmu({ cmd: "ONLINE_RANK_COUNT" })).toBeNull();
   })();
-});
+}, 10000);
 });

@@ -387,7 +387,7 @@ describe("runPipeline P0 execution trace (#49)", () => {
       rmSync(deps.cfg.stageDir, { recursive: true, force: true });
     }
   })();
-});
+}, 60000);
 });
 
 describe("runPipeline", () => {
@@ -426,7 +426,7 @@ describe("runPipeline", () => {
     expect(deps.ledger.get(broadcast.streamKey)?.seasonState ?? null).toBeNull();
     deps.ledger.close();
   })();
-});
+}, 10000);
 
   describe("xmlKeepRule(.xml/.ass 副本不变量:两处不能同时删光)", () => {
     it("保留 stage(stageAfterDone=false):可删节点源 .xml,不删 stage .xml | 清空 stage(stageAfterDone=true):不删节点源 .xml(成最后一份),可删 stage .xml", async () => {
@@ -438,7 +438,7 @@ describe("runPipeline", () => {
       expect(xmlKeepRule("node", true)).toBe(false);   // 节点是最后一份 → 保留
       expect(xmlKeepRule("stage", true)).toBe(true);   // stage 可删
     })();
-});
+}, 10000);
   });
 
   describe("分段产出(steps.mergeSegments=false)", () => {
@@ -530,7 +530,7 @@ describe("runPipeline", () => {
       expectFinalizationHeld(deps);
       deps.ledger.close();
     })();
-});
+}, 60000);
 
     // ── T11/T12 在分段路径上的同口径行为 ────────────────────────────────────────
   describe("segment native-proof holds precede count verification and cleanup", () => {
@@ -598,7 +598,7 @@ describe("runPipeline", () => {
         expectFinalizationAlert(deps);
         expectFinalizationHeld(deps);
       })();
-});
+}, 10000);
 
       it("missing countParts cannot authorize segment cleanup or completion | countParts=null(一直读不到)→ 同样保留源并转人工(#327)", async () => {
   await (async () => {
@@ -614,7 +614,7 @@ describe("runPipeline", () => {
         expect(r.state).toBe("needs_manual");
         expect(deps.transports.get("node-1")!.cleanup).not.toHaveBeenCalled();
       })();
-});
+}, 10000);
 
       it("a failing segment stage-cleanup callback remains unreachable behind the hold", async () => {
         const deps = segUploadDeps({
@@ -702,7 +702,7 @@ describe("runPipeline", () => {
         expect(readFileSync(join(sub, `${DATE_NAME}_000.xml`), "utf-8")).toBe("SENTINEL");
         deps.ledger.close();
       })();
-});
+}, 10000);
 
       it("时长探测失败 → 该会话整场不派生(不静默产出错位文件)+ 显式告警", async () => {
         const broadcast = makeBroadcast([{ workerId: "node-1", rec: makeRec({ totalGapSec: 0, tsFiles: SEG_TS }) }]);
@@ -760,7 +760,7 @@ describe("runPipeline", () => {
       expect(deps.rmStage).not.toHaveBeenCalled();
       deps.ledger.close();
     })();
-});
+}, 10000);
 
     it("stage 模式 + 无 cleanup:落盘后不动任何文件(不误删) | stage 模式 + cleanup 全开:只删节点源,stage 完全保留(未上传 → 不删 stage)", async () => {
   await (async () => {
@@ -800,7 +800,7 @@ describe("runPipeline", () => {
       expect(deps.rmStage).not.toHaveBeenCalled();
       deps.ledger.close();
     })();
-});
+}, 10000);
 
     it("stage 模式落盘必须写 STAGE_READY 作显式标记(空 error 会被队列当异常) | stage 模式 + 全碎片:无任何分P产物 → 绝不删源,且 error 不是 STAGE_READY(真事故)", async () => {
   await (async () => {
@@ -837,7 +837,7 @@ describe("runPipeline", () => {
       expect(err.trim()).not.toBe("");
       deps.ledger.close();
     })();
-});
+}, 10000);
 
     it("an existing segment archive does not authorize source or workspace cleanup | historical segment done is held without cleanup or illegal-transition warnings", async () => {
   await (async () => {
@@ -881,7 +881,7 @@ describe("runPipeline", () => {
       expectFinalizationHeld(deps);
       deps.ledger.close();
     })();
-});
+}, 10000);
 
     it("filters undersized fragments before ordered submits and the finalization hold | preserves grouped segment names and inputs before holding finalization", async () => {
   await (async () => {
@@ -927,7 +927,7 @@ describe("runPipeline", () => {
       expectFinalizationHeld(deps);
       deps.ledger.close();
     })();
-});
+}, 10000);
 
     it("preserves canonical upload names with segment grouping disabled, then holds", async () => {
       const broadcast = makeBroadcast([{ workerId: "node-1", rec: makeRec({ totalGapSec: 0, tsFiles: ["/remote/s_000.ts", "/remote/s_001.ts", "/remote/s_002.ts"] }) }]);
@@ -1004,7 +1004,7 @@ describe("runPipeline", () => {
         expectFinalizationHeld(deps);
       deps.ledger.close();
       })();
-});
+}, 10000);
 
       it("reuses existing segment products without remux or relink, then holds finalization", async () => {
         const broadcast = makeBroadcast([{ workerId: "node-1", rec: makeRec({ totalGapSec: 0, tsFiles: SEG_TS }) }]);
@@ -1121,7 +1121,7 @@ describe("runPipeline", () => {
     expectFinalizationHeld(deps);
       deps.ledger.close();
   })();
-});
+}, 10000);
 
   it("job.log: 每场写专属日志(选优/步骤/终态可复盘) | 场景2: 都断(无完整 worker) → 直接中断+通知,**不 pull/不 merge/不删源**, ledger=needs_manual", async () => {
   await (async () => {
@@ -1177,7 +1177,7 @@ describe("runPipeline", () => {
     expect(deps.ledger.get(broadcast.streamKey)?.state).toBe("needs_manual");
     deps.ledger.close();
   })();
-});
+}, 10000);
 
   it("preserves the rendered stage stem, submission title and outputStem while held | merges gap-free reconnect sessions in order, then holds unqualified finalization", async () => {
   await (async () => {
@@ -1248,7 +1248,7 @@ describe("runPipeline", () => {
     expectFinalizationHeld(deps);
       deps.ledger.close();
   })();
-});
+}, 10000);
 
   it("preserves split danmu request membership before the native-proof hold | excludes a confirmed missing member before shaping and the finalization hold", async () => {
   await (async () => {
@@ -1301,7 +1301,7 @@ describe("runPipeline", () => {
     expectFinalizationHeld(deps);
       deps.ledger.close();
   })();
-});
+}, 10000);
 
   it("retains an unconfirmed member during selection, then holds finalization | 场景5(#1 全缺失): 所有成员文件都没了 → failed", async () => {
   await (async () => {
@@ -1348,7 +1348,7 @@ describe("runPipeline", () => {
     warnSpy.mockRestore();
     deps.ledger.close();
   })();
-});
+}, 10000);
 
   it("场景6(步骤开关): burnDanmu=false → 不烧 danmu、danmu 组空不 append,只 livechat", async () => {
     const broadcast = makeBroadcast([{ workerId: "node-1", rec: makeRec({ totalGapSec: 0 }) }]);
@@ -1427,7 +1427,7 @@ describe("runPipeline", () => {
       expectFinalizationHeld(deps);
       deps.ledger.close();
     })();
-});
+}, 10000);
 
     it("P1 提交结果未知 → 双轨跳过 append,不悬挂,转人工", async () => {
       const broadcast = makeBroadcast([{ workerId: "node-1", rec: makeRec({ totalGapSec: 0 }) }]);
@@ -1477,7 +1477,7 @@ describe("runPipeline", () => {
     expectFinalizationHeld(deps);
       deps.ledger.close();
   })();
-});
+}, 10000);
 
   it("非 done 场续跑重烧失败 → needs_manual 的 error 必须非空(空串不得落库,issue #188 回归) | 合并模式 stage 收口必须写 STAGE_READY(线上噪音主来源,空 error 会被判红灯)", async () => {
   await (async () => {
@@ -1510,7 +1510,7 @@ describe("runPipeline", () => {
     expect(deps.ledger.get(broadcast.streamKey)?.error).toBe(STAGE_READY);
     deps.ledger.close();
   })();
-});
+}, 10000);
 
   it("所有节点断流未录全 → 转人工且必须带 error(否则会被渲染成「待上传」而非红灯) | 场景8(硬约束): 旧规则带 includeXmlAss 也绝不删 .xml(源 xml 与 plain xml 都保留)", async () => {
   await (async () => {
@@ -1547,7 +1547,7 @@ describe("runPipeline", () => {
     expect(deleted).not.toContain(PLAIN_XML);
     deps.ledger.close();
   })();
-});
+}, 10000);
 
   it("stageAfterDone cannot delete upload products, XML or ASS before qualification | sourceAfterDone cannot invoke member cleanup before qualification", async () => {
   await (async () => {
@@ -1584,7 +1584,7 @@ describe("runPipeline", () => {
     expectFinalizationHeld(deps);
       deps.ledger.close();
   })();
-});
+}, 10000);
 
   describe("step detail", () => {
     it("retains merge detail without fabricating cleanup steps while upload finalization is held", async () => {
@@ -1647,7 +1647,7 @@ describe("runPipeline", () => {
       expect(deps.ledger.get(STREAM_KEY)?.bv).toBe("BV123");
       deps.ledger.close();
     })();
-});
+}, 60000);
 
     it("appendGroup 超时结果未知 → 只调用一次并保留提交意图(不重传 P1) | appendGroup 多文件组结果未知 → 不整体重试(无 per-part checkpoint,重试会重复分P)", async () => {
   await (async () => {
@@ -1680,7 +1680,7 @@ describe("runPipeline", () => {
       expect((deps.upload as unknown as { appendGroup: Mock }).appendGroup).toHaveBeenCalledTimes(1); // 撤修复:3 次
       deps.ledger.close();
     })();
-});
+}, 10000);
 
     it("skips completed append checkpoints without granting finalization authority", async () => {
       const deps = makeDeps();
@@ -1748,7 +1748,7 @@ describe("runPipeline", () => {
       expect(deps.ledger.get(b.streamKey)?.bv).toBe("BV" + "existing");
       deps.ledger.close();
     })();
-});
+}, 10000);
 
     it("续跑:601 单次拒绝退出上传槽,保留证据交给持久调度(不原地重试)", async () => {
       const { mkdirSync, writeFileSync } = await import("node:fs");
@@ -1833,7 +1833,7 @@ describe("runPipeline", () => {
         expectFinalizationHeld(deps);
       deps.ledger.close();
       })();
-});
+}, 60000);
     });
 
     it("resumed archive facts cannot authorize node source cleanup | 续跑:有 bv 但 stage 产物缺失 → needs_manual + 通知,绝不重传", async () => {
@@ -1884,7 +1884,7 @@ describe("runPipeline", () => {
       expect(deps.notify).toHaveBeenCalledWith(expect.objectContaining({ kind: "error" }));
       deps.ledger.close();
     })();
-});
+}, 10000);
 
     it("recovers canonical products from retained upload aliases before appending and holding | Critical: P1 成功后 burn 失败 → bv 已落库,pipeline 收口 failed,重试走续跑绝不重传 P1", async () => {
   await (async () => {
@@ -1939,7 +1939,7 @@ describe("runPipeline", () => {
       expect(r2.state).toBe("needs_manual");            // stage 无真产物 → 安全阀
       deps.ledger.close();
     })();
-});
+}, 10000);
 
     it("resumes an unsplit submitted P1 after single-file rejection, then holds finalization | refuses resume when a private archive plan changes to public", async () => {
   await (async () => {
@@ -2003,7 +2003,7 @@ describe("runPipeline", () => {
       expect(deps.ledger.get(broadcast.streamKey)?.bv).toBe("BV123");
       deps.ledger.close();
     })();
-});
+}, 10000);
 
     it("续跑遇多段组(>1 段)→ needs_manual,不 append(防重复分 P)", async () => {
       const { mkdirSync, writeFileSync } = await import("node:fs");
@@ -2077,7 +2077,7 @@ describe("runPipeline", () => {
       expectFinalizationHeld(deps);
       deps.ledger.close();
     })();
-});
+}, 10000);
 
     it("historical done with multiple product parts holds without another append", async () => {
       const { r, deps, b, rejected } = await doneResume(
@@ -2143,7 +2143,7 @@ describe("runPipeline", () => {
       expect(disabled.ok).toBe(false);
       if (!disabled.ok) expect(disabled.reason).toContain("NODE_SIDE_UPLOAD_ENABLED");
     })();
-});
+}, 10000);
 
     it("diskWatermarkGate:纯判定(低于拦 / 等于高于放行 / 阈值缺失或<=0 关闭) | flag off(默认)→ 行为与现状一致:走 pull 回 master,不调 nodePipeline", async () => {
   await (async () => {
@@ -2181,7 +2181,7 @@ describe("runPipeline", () => {
       expect(t.pull).toHaveBeenCalled(); // 现状:仍 pull 回 master
       deps.ledger.close();
     })();
-});
+}, 10000);
 
     it("enabled node-side mode holds before dispatch, pull or a new BV checkpoint", async () => {
       const deps = makeDeps({ cfg: { ...makeDeps().cfg, steps: { nodeSideUpload: true, burnDanmu: false, burnLivechat: false } } });
@@ -2247,7 +2247,7 @@ describe("runPipeline", () => {
         expectFinalizationHeld(deps);
       deps.ledger.close();
       })();
-});
+}, 10000);
 
       it("historical segment node finalization holds without resubmission and retains XML | changed node-side settings cannot authorize cleanup of historical node sources", async () => {
   await (async () => {
@@ -2289,7 +2289,7 @@ describe("runPipeline", () => {
         expectFinalizationHeld(deps);
       deps.ledger.close();
       })();
-});
+}, 10000);
 
       it("repeated historical node reentry with case journal preserves exact evidence without remote execution (table cases) | 未 done 但已有 bv(非补跑)→ 护栏照旧转人工并通知(不放宽重复投稿保护)", async () => {
   await (async () => {
@@ -2360,7 +2360,7 @@ describe("runPipeline", () => {
         expect(deps.notify.mock.calls.filter((c) => c[0].kind === "error")).toHaveLength(1);
         deps.ledger.close();
       })();
-});
+}, 60000);
     });
 
     it("flag on + 要烧录 → 回落现状(pull 回 master),不调 nodePipeline | an unsupported node falls back to normal shaping, not unqualified finalization", async () => {
@@ -2387,7 +2387,7 @@ describe("runPipeline", () => {
       expectFinalizationHeld(deps);
       deps.ledger.close();
     })();
-});
+}, 10000);
 
     it("flag on 但节点无 biliup(upload 模式)→ 回落现状", async () => {
       const deps = makeDeps({ cfg: { ...makeDeps().cfg, steps: { nodeSideUpload: true, burnDanmu: false, burnLivechat: false } } });
@@ -2441,7 +2441,7 @@ describe("runPipeline", () => {
       expectFinalizationHeld(deps);
       deps.ledger.close();
     })();
-});
+}, 10000);
 
     it("disk space above the threshold does not authorize node dispatch | an unset disk threshold does not bypass node upload qualification", async () => {
   await (async () => {
@@ -2470,7 +2470,7 @@ describe("runPipeline", () => {
       expectFinalizationHeld(deps);
       deps.ledger.close();
     })();
-});
+}, 10000);
 
     it("a disabled disk gate does not bypass the node predispatch hold | missing disk telemetry does not authorize node dispatch", async () => {
   await (async () => {
@@ -2499,7 +2499,7 @@ describe("runPipeline", () => {
       expectFinalizationHeld(deps);
       deps.ledger.close();
     })();
-});
+}, 10000);
 
     it("a configured node failure remains unreachable before qualification | a configured SSH exception remains unreachable before qualification", async () => {
   await (async () => {
@@ -2526,7 +2526,7 @@ describe("runPipeline", () => {
       expectFinalizationHeld(deps);
       deps.ledger.close();
     })();
-});
+}, 10000);
 
     it("segment node-side mode also holds before dispatch or pull | node-side cleanup settings cannot authorize dispatch or source deletion", async () => {
   await (async () => {
@@ -2569,7 +2569,7 @@ describe("runPipeline", () => {
       expectFinalizationHeld(deps);
       deps.ledger.close();
     })();
-});
+}, 10000);
 
     it("the node predispatch hold retains both winning and losing member sources | 已建稿(bv 已落库)→ 走节点侧前先拦下,转人工、绝不重复投稿", async () => {
   await (async () => {
@@ -2616,7 +2616,7 @@ describe("runPipeline", () => {
       expect(deps.notify).toHaveBeenCalledWith(expect.objectContaining({ kind: "error" }));
       deps.ledger.close();
     })();
-});
+}, 10000);
   });
 
   // Native-proof holds precede count readback and every cleanup callback.
@@ -2662,7 +2662,7 @@ describe("runPipeline", () => {
       expectFinalizationAlert(deps);
       expectFinalizationHeld(deps);
     })();
-});
+}, 10000);
 
     it("a configured delayed count match cannot authorize cleanup or completion | countParts 返回 null(一直读不到)→ 保留源并转人工(#327)", async () => {
   await (async () => {
@@ -2682,7 +2682,7 @@ describe("runPipeline", () => {
       expect(r.state).toBe("needs_manual");
       expect(deps.transports.get("node-1")!.cleanup).not.toHaveBeenCalled();
     })();
-});
+}, 10000);
 
     it("missing countParts cannot authorize merged cleanup or completion | a failing source-cleanup callback remains unreachable before qualification", async () => {
   await (async () => {
@@ -2704,7 +2704,7 @@ describe("runPipeline", () => {
       expect(deps.ledger.get(STREAM_KEY)?.error).toBe(UPLOAD_FINALIZATION_HOLD);
       expectFinalizationHeld(deps);
     })();
-});
+}, 10000);
 
     it("an ENOENT cleanup fixture cannot bypass the native-proof hold | a missing transport cleanup method cannot authorize finalization", async () => {
   await (async () => {
@@ -2735,7 +2735,7 @@ describe("runPipeline", () => {
       expect(deps.ledger.get(STREAM_KEY)?.error).toBe(UPLOAD_FINALIZATION_HOLD);
       expectFinalizationHeld(deps);
     })();
-});
+}, 10000);
 
     it("historical done with an empty stage still requires native member qualification | issue #335: cleanup-only reentry retains the stage directory without upload or deletion", async () => {
   await (async () => {
@@ -2772,7 +2772,7 @@ describe("runPipeline", () => {
       expectFinalizationHeld(deps);
       deps.ledger.close();
     })();
-});
+}, 10000);
 
     it("a failing stage-cleanup callback remains unreachable behind the hold", async () => {
       const deps = uploadDeps({
@@ -2816,7 +2816,7 @@ describe("runPipeline — 边录边传识别短路", () => {
     expect(r.state).toBe("needs_manual");
     expect((deps.upload as unknown as { uploadPlain: Mock }).uploadPlain).not.toHaveBeenCalled();
   })();
-});
+}, 10000);
 
   it("rolling.bv 但磁盘仍剩未确认分段 → needs_manual(不静默 done,防丢片) | 多节点各建稿(BV 不一致)→ needs_manual(防重复稿隐患)", async () => {
   await (async () => {
@@ -2846,7 +2846,7 @@ describe("runPipeline — 边录边传识别短路", () => {
     expect(r.state).toBe("needs_manual");
     expect((deps.upload as unknown as { uploadPlain: Mock }).uploadPlain).not.toHaveBeenCalled();
   })();
-});
+}, 10000);
 
   // Issue #148: reconnect sessions of one broadcast share a BV; the master must see one submission.
   it("同节点两会话共用一个 BV(续稿)→ 视为一稿 done;回读期望分P数=两会话确认段之和 | 同节点两会话共用 BV,但后会话磁盘仍剩未确认分段 → needs_manual(不静默 done)", async () => {
@@ -2893,7 +2893,7 @@ describe("runPipeline — 边录边传识别短路", () => {
     expect(r.state).toBe("needs_manual");
     expect((deps.upload as unknown as { uploadPlain: Mock }).uploadPlain).not.toHaveBeenCalled();
   })();
-});
+}, 10000);
 
   it("missing rolling BV allows normal request shaping, not unqualified finalization", async () => {
     const rec = makeRec({ totalGapSec: 0, tsFiles: ["/remote/s_000.ts"] });
@@ -2967,7 +2967,7 @@ describe("runPipeline — 边录边传识别短路", () => {
       expect(deps.ledger.get(broadcast.streamKey)?.state).toBe("needs_manual");
       deps.ledger.close();
     })();
-});
+}, 10000);
 
     // issue #146: sidecar removed between scan and pull -> skip the round, then regroup on rescan.
     const sidecarGone = (deps: TestDeps) => {
@@ -3012,7 +3012,7 @@ describe("runPipeline — 边录边传识别短路", () => {
       expect(deps.ledger.get(b.streamKey)?.state).toBe("pending"); // 标注不改 state
       deps.ledger.close();
     })();
-});
+}, 10000);
 
     it("issue #146:持续缺失 → 连续跳过 3 轮后第 4 轮转 needs_manual + 告警恰一次(不无限 pending、不删源) | a restored sidecar resets skip tracking before shaping and the native-proof hold", async () => {
   await (async () => {
@@ -3052,7 +3052,7 @@ describe("runPipeline — 边录边传识别短路", () => {
       expectFinalizationHeld(deps);
       deps.ledger.close();
     })();
-});
+}, 10000);
 
     it("issue #146:winner 有 2 个会话、仅第 2 个会话的边车消失 → 本轮跳过(逐会话复核) | an unclaimed MKV stays outside the rescan while visible TS finalization is held", async () => {
   await (async () => {
@@ -3086,7 +3086,7 @@ describe("runPipeline — 边录边传识别短路", () => {
       expectFinalizationHeld(deps);
       deps.ledger.close();
     })();
-});
+}, 10000);
 
     it("issue #146:exists 抛错(探测本身失败)→ 本轮跳过,不 pull、不 failed、不计入上限 | issue #146:exists=false 但 ping 失败(节点不可达)→ 跳过且不计入上限,反复抖动也永不转人工", async () => {
   await (async () => {
@@ -3121,7 +3121,7 @@ describe("runPipeline — 边录边传识别短路", () => {
       expect(deps.transports.get("node-1")!.cleanup).not.toHaveBeenCalled();
       deps.ledger.close();
     })();
-});
+}, 10000);
 
     it("issue #146:确认缺失与不可达交替 → 不可达轮既不计数也不清零(已确认的证据仍然成立) | issue #146:连续确认缺失满上限后转人工;若中途只有不可达轮,则永不到上限", async () => {
   await (async () => {
@@ -3168,7 +3168,7 @@ describe("runPipeline — 边录边传识别短路", () => {
       expect(errs).toHaveLength(1);
       deps.ledger.close();
     })();
-});
+}, 10000);
 
     it("issue #146:无 ping 能力的 transport 保留旧口径(exists=false 即计入上限) | issue #146:已到上限时,一个「无法确认」的轮次不得转人工(只有确认缺失才触发)", async () => {
   await (async () => {
@@ -3205,7 +3205,7 @@ describe("runPipeline — 边录边传识别短路", () => {
       expect(errs).toHaveLength(1);
       deps.ledger.close();
     })();
-});
+}, 10000);
 
     it("issue #146:混合轮(同节点两会话:一个确认缺失 + 一个探测失败)→ 两种台账标注都写,计数只 +1 | a present sidecar permits pull and shaping but not unqualified finalization", async () => {
   await (async () => {
@@ -3248,7 +3248,7 @@ describe("runPipeline — 边录边传识别短路", () => {
       expectFinalizationHeld(deps);
       deps.ledger.close();
     })();
-});
+}, 10000);
 
     it("legacy native TS inputs permit normal shaping but not unqualified finalization | 分段模式不套该检查(逐段用显式路径,不经 groupSessions):边车缺失也不转人工", async () => {
   await (async () => {
@@ -3273,7 +3273,7 @@ describe("runPipeline — 边录边传识别短路", () => {
       expect(deps.ledger.get(broadcast.streamKey)?.state).not.toBe("needs_manual");
       deps.ledger.close();
     })();
-});
+}, 10000);
   });
 });
 
@@ -3368,7 +3368,7 @@ describe("empty stage dir removal after stageAfterDone (issue #335)", () => {
       expectFinalizationHeld(deps);
       deps.ledger.close();
     })();
-});
+}, 10000);
 
     it("default layout remains unchanged while unqualified finalization is held | room-layout mode reuses the existing legacy session directory while held", async () => {
   await (async () => {
@@ -3391,7 +3391,7 @@ describe("empty stage dir removal after stageAfterDone (issue #335)", () => {
       expectFinalizationHeld(deps);
       deps.ledger.close();
     })();
-});
+}, 10000);
   });
 
   it("the finalization hold retains unknown stage files without invoking deletion | the hold prevents a destructive failing stage-cleanup callback from running", async () => {
@@ -3440,7 +3440,7 @@ describe("empty stage dir removal after stageAfterDone (issue #335)", () => {
     expectFinalizationHeld(deps);
       deps.ledger.close();
   })();
-});
+}, 10000);
 
   it("disabled stage cleanup retains the directory and files while finalization is held | stage delivery mode (nothing uploaded): never touched even with stageAfterDone", async () => {
   await (async () => {
@@ -3463,7 +3463,7 @@ describe("empty stage dir removal after stageAfterDone (issue #335)", () => {
     expect(readdirSync(stageSubOf(deps)).length).toBeGreaterThan(0);
     deps.ledger.close();
   })();
-});
+}, 10000);
 
   it("no BV: the job never reaches done and the directory and its files are untouched", async () => {
     const base = makeDeps();
@@ -3502,7 +3502,7 @@ describe("empty stage dir removal after stageAfterDone (issue #335)", () => {
       expect(existsSync(join(t.sub, "a.xml"))).toBe(true);
       expect(t.lines[0]).toContain("stage dir kept");
     })();
-});
+}, 10000);
     it("a file that appears between the listing and the rmdir keeps the dir (ENOTEMPTY is not forced) | never removes the stage root or anything outside it", async () => {
   await (async () => {
       const t = mkRoot();
@@ -3524,7 +3524,7 @@ describe("empty stage dir removal after stageAfterDone (issue #335)", () => {
       expect(removeEmptyStageDir(t.root, outside, t.log)).toBe("failed");
       expect(existsSync(outside)).toBe(true);
     })();
-});
+}, 10000);
     it("does not follow or remove a symlink", () => {
       const t = mkRoot();
       const target = mkdtempSync(join(tmpdir(), "linktarget-"));

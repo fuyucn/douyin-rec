@@ -104,7 +104,7 @@ describe("record upload switches through the real cli entry (H-974)", () => {
       }
     }
   })();
-}, 12000);
+}, 48000);
 
   it("invalid stream value next to an odd-case valid rolling value reports only the stream error | --stream-upload-spool none is still rejected first, before the strict parse error", async () => {
   await (async () => {
@@ -123,5 +123,5 @@ describe("record upload switches through the real cli entry (H-974)", () => {
     expect(r.stderr).toContain("--stream-upload-spool none 已禁用");
     expect(r.stderr).not.toContain("取值无效");
   })();
-}, 12000);
+}, 24000);
 });

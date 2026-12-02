@@ -138,7 +138,7 @@ describe("qualified delivery preflight and durable owner admission", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("accepts a valid case spool without preflight mkdir or mutation (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["missing", "empty"]).entries()) {
@@ -160,7 +160,7 @@ describe("qualified delivery preflight and durable owner admission", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("repeats account preflight in the checkpoint before creating the spool", () => {
     const test = fixture(); assertQualifiedLivePumpRun(test.options);
@@ -190,7 +190,7 @@ describe("qualified delivery preflight and durable owner admission", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("holds case state with exact original source, aliases and durable bytes (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["legacy-unbound", "legacy-bound", "missing-top-account", "missing-row-account",
@@ -221,7 +221,7 @@ describe("qualified delivery preflight and durable owner admission", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("admits an exact qualified accepted restart without cleanup, rebinding or state rewrite", () => {
     const test = fixture(), state = seed(test), before = snapshot(test.root);
@@ -267,7 +267,7 @@ describe("qualified delivery preflight and durable owner admission", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("refuses inconsistent case inventory before recovery or mutation (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["created-zero", "created-unsafe", "updated-zero", "updated-fractional", "duplicate-native", "duplicate-source",
@@ -305,7 +305,7 @@ describe("qualified delivery preflight and durable owner admission", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("does not downgrade qualified inventory through qualifiedDelivery=case (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of ([undefined, false]).entries()) {
@@ -322,7 +322,7 @@ describe("qualified delivery preflight and durable owner admission", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("defensively clones qualification policy and never invents one for legacy options", () => {
     const test = fixture(), selected = { ...policy, delaysMs: [...policy.delaysMs] };

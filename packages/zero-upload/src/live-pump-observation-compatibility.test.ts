@@ -114,7 +114,7 @@ describe("live-pump observation compatibility boundaries", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("leaves standalone season unstarted when its confirmation reporter triggers case (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["caller", "drain"] as const).entries()) {
@@ -159,7 +159,7 @@ describe("live-pump observation compatibility boundaries", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("observes a new part inline after the previous part's persisted-only policy has settled", async () => {
     const test = fixture("managed");

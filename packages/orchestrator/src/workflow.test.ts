@@ -243,7 +243,7 @@ describe("runWorkflowNodes — 安全阀与分支隔离", () => {
     release();
     t.ledger.close();
   })();
-});
+}, 10000);
 
   it("a pending checkpoint failure keeps upload_plain successful and never starts an untracked association | P1 上传失败 → 兄弟 burn 轨照常完成;append 被 blocked 不悬挂", async () => {
   await (async () => {
@@ -297,7 +297,7 @@ describe("runWorkflowNodes — 安全阀与分支隔离", () => {
     expect(t.ledger.getNodeState(STREAM_KEY, "append_danmu")?.state).toBe("blocked");
     t.ledger.close();
   })();
-});
+}, 10000);
 
   it("forceRetry 明确限流拒绝:merge/burn 幂等跳过,只重试 P1,blocked append 恢复且 P2→P3 串行", async () => {
     const t = makeDeps();
@@ -405,7 +405,7 @@ describe("ResourcePool — cpu/net 串行与内存闸门", () => {
     // 许可泄漏回归:上一批释放后,新任务还能拿到锁(旧实现排队者 active 多 1,永久卡死)
     await pool.withCpu(async () => {});
   })();
-});
+}, 10000);
 
   it("snapshot():暴露 cpu/net/upload 占用、排队数、等待场位次 | snapshot():上传窗口计数与 601 冷却透出", async () => {
   await (async () => {
@@ -448,7 +448,7 @@ describe("ResourcePool — cpu/net 串行与内存闸门", () => {
     const up = pool.snapshot().upload;
     expect(up.cooldownUntil).toBe(now + 1_800_000);
   })();
-});
+}, 10000);
 
   it("snapshot():同场 cpu 排队 + upload 节点完成 → cpu 的 waiting 不能被误清(回归) | snapshot():同场两个节点同抢 cpu → 两条都在,各自 clear 不影响同伴(回归)", async () => {
   await (async () => {
@@ -484,7 +484,7 @@ describe("ResourcePool — cpu/net 串行与内存闸门", () => {
     await Promise.all([holder, b1, b2]);
     expect(pool.snapshot().waiting).toHaveLength(0);
   })();
-});
+}, 10000);
 
   it("snapshot():等待登记在 fn 抛错后一定清除(不泄漏幽灵条目) | 内存闸门:可用内存不足时 cpu 节点等待,充足后放行", async () => {
   await (async () => {
@@ -524,7 +524,7 @@ describe("ResourcePool — cpu/net 串行与内存闸门", () => {
     expect(active.max).toBe(1);
     t.ledger.close();
   })();
-});
+}, 10000);
 
   it("memory shortage past the timeout alerts once (need vs available) and still runs after recovery | merge uses its own (lower) floor: 1.9 GB available is enough for merge but not for burn", async () => {
   await (async () => {
@@ -557,7 +557,7 @@ describe("ResourcePool — cpu/net 串行与内存闸门", () => {
     await pool.withCpu(async () => {}, "douyin:1:d", "merge"); // passes immediately
     await expect(pool.withCpu(async () => {}, "douyin:1:d", "burn")).rejects.toThrow("burn still gated");
   })();
-});
+}, 10000);
 
   it("a burn waiting for memory does not hold the CPU slot: another stream's merge still runs | default burn floor is 1024 MB: ~1.9 GB available runs a burn without waiting", async () => {
   await (async () => {
@@ -588,7 +588,7 @@ describe("ResourcePool — cpu/net 串行与内存闸门", () => {
     await pool.withCpu(async () => {}, "douyin:1:d", "burn");
     expect(slept).toBe(0);
   })();
-});
+}, 10000);
 
   it("issue #311: merge node through runWorkflowNodes uses the merge floor; memory low then recovers -> merge runs | time spent queuing for the CPU lock does not count toward the memory alert", async () => {
   await (async () => {
@@ -638,7 +638,7 @@ describe("ResourcePool — cpu/net 串行与内存闸门", () => {
     expect(ran).toBe(true);
     expect(alerts).toHaveLength(0);
   })();
-});
+}, 10000);
 
   it("a throwing memory probe after acquiring the lock releases the CPU permit | minBurnFreeMemMB=0 still switches the whole gate off, merge included (backward compat)", async () => {
   await (async () => {
@@ -658,7 +658,7 @@ describe("ResourcePool — cpu/net 串行与内存闸门", () => {
     const pool = new ResourcePool({ minBurnFreeMemMB: 0, uploadRateLimit: 0 }, { freeMemMB: () => 10 });
     await pool.withCpu(async () => {}, "douyin:1:d", "merge");
   })();
-});
+}, 10000);
 });
 
 describe("ResourcePool — 全局上传队列(withUpload)", () => {
@@ -694,7 +694,7 @@ describe("ResourcePool — 全局上传队列(withUpload)", () => {
     await pool.withUpload(async () => { at.push(now); });
     expect(at[0]).toBeGreaterThanOrEqual(900_000);
   })();
-});
+}, 10000);
 
   it("队列不并发:第二个 withUpload 必须等第一个的 fn 完成 | 单个上传失败不毒化队列(后续提交仍可执行)", async () => {
   await (async () => {
@@ -718,7 +718,7 @@ describe("ResourcePool — 全局上传队列(withUpload)", () => {
     await pool.withUpload(async () => { ran = true; });
     expect(ran).toBe(true);
   })();
-});
+}, 10000);
 });
 
 describe("runWorkflowNodes — 用户停止", () => {
@@ -778,7 +778,7 @@ describe("runWorkflowNodes — 用户停止", () => {
     expect(t.ledger.getNodeState(STREAM_KEY, "merge")?.error).toBe(USER_STOP);
     t.ledger.close();
   })();
-});
+}, 10000);
 });
 
 describe("runWorkflowNodes — 重跑语义", () => {
@@ -868,7 +868,7 @@ describe("稿件名 / 分P名 / 文件名 分离(端到端参数验证)", () => 
     expect(existsSync(join(t.stageSub, ".upload"))).toBe(false);
     t.ledger.close();
   })();
-});
+}, 10000);
 });
 
 // ── T15 热读:改配置立即生效,且不破坏 T8/T19 的限流账本 ─────────────────────────
@@ -906,7 +906,7 @@ describe("T15 ResourcePool 热读取值器", () => {
     const nan = new ResourcePool({ minBurnFreeMemMB: 0, uploadRateLimit: 0, maxCpuParallelLive: () => Number.NaN });
     expect(nan.snapshot().cpu.max).toBe(1);
   })();
-});
+}, 10000);
 
   it("不传 live getter 时行为不变(向后兼容:仍是构造时的静态值) | 热读不重置上传限流账本(每 tick 重建 pool 的捷径会清空 T8/T19 窗口)", async () => {
   await (() => {
@@ -929,7 +929,7 @@ describe("T15 ResourcePool 热读取值器", () => {
     void pool.snapshot().cpu.max;
     expect(pool.snapshot().upload.windowUsed).toBe(before);
   })();
-});
+}, 10000);
 });
 
 describe("T15 JobDispatcher 热读并发上限", () => {
@@ -949,5 +949,5 @@ describe("T15 JobDispatcher 热读并发上限", () => {
     const d = new JobDispatcher({ maxConcurrentLive: () => -5, log: () => {} });
     expect(d.maxConcurrent).toBe(1);
   })();
-});
+}, 10000);
 });

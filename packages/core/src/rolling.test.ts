@@ -26,7 +26,7 @@ describe("sealedSegmentIndices — 只认已封口分段(绝不碰正在写的�
     const sealed = sealedSegmentIndices(segs, { recordingActive: true, nowMs: 10_000 });
     expect([...sealed].sort()).toEqual([0, 1]);
   })();
-});
+}, 10000);
 
   it("录制中:只有一段 → 空集(正在写,绝不上传/删除) | 录制已收尾:最新段需过 grace 才算封口(防 flush 未完)", async () => {
   await (() => {
@@ -42,7 +42,7 @@ describe("sealedSegmentIndices — 只认已封口分段(绝不碰正在写的�
     const late = sealedSegmentIndices(segs, { recordingActive: false, nowMs: 5_000 + DEFAULT_SEAL_GRACE_MS });
     expect([...late].sort()).toEqual([0, 1]);
   })();
-});
+}, 10000);
 
   it("单段 + 已收尾 + 过 grace → 封口(整场只有一段也能传) | 段号乱序/不连续(重连重开)→ 按最大段号定最新,更早段全封口", async () => {
   await (() => {
@@ -54,7 +54,7 @@ describe("sealedSegmentIndices — 只认已封口分段(绝不碰正在写的�
     const sealed = sealedSegmentIndices(segs, { recordingActive: true, nowMs: 1 });
     expect([...sealed].sort()).toEqual([0, 2]);
   })();
-});
+}, 10000);
 
   it("grace=0 且已收尾 → 最新段立即封口(显式关宽限)", () => {
     const sealed = sealedSegmentIndices([seg(0, 1_000)], { recordingActive: false, nowMs: 1_000, sealGraceMs: 0 });
@@ -74,7 +74,7 @@ describe("planRollingUploads — 只列未确认的封口段,按段序", () => {
     const plan = planRollingUploads(segs, { recordingActive: true, nowMs: 1 }, new Set());
     expect(plan.map((s) => s.index)).toEqual([0]);
   })();
-});
+}, 10000);
 
   it("乱序输入也按段号升序输出(分 P 顺序稳定)", () => {
     const segs = [seg(2, 0), seg(0, 0), seg(1, 0)];
@@ -95,7 +95,7 @@ describe("headOfLineFilter — 头阻塞:阻塞段及其后的段避免形成不
     const out = headOfLineFilter(mk([0, 1, 2, 3]), new Set([1]));
     expect(out.map((s) => s.index)).toEqual([0]);
   })();
-});
+}, 10000);
   it("阻塞段是最新一段 → 仅截断它自己 | 阻塞段号不在本轮 pending → 不误伤已列出的段", async () => {
   await (() => {
     expect(headOfLineFilter(mk([0, 1, 2]), new Set([2])).map((s) => s.index)).toEqual([0, 1]);
@@ -104,7 +104,7 @@ describe("headOfLineFilter — 头阻塞:阻塞段及其后的段避免形成不
     const out = headOfLineFilter(mk([1, 2]), new Set([0])); // 段 0 不在 pending(未列出)
     expect(out.map((s) => s.index)).toEqual([1, 2]);
   })();
-});
+}, 10000);
   it("空 pending → 空", () => {
     expect(headOfLineFilter([], new Set([0])).length).toBe(0);
   });
@@ -121,7 +121,7 @@ describe("shouldRefuseNewRecording — 低水位拒绝新开录", () => {
     expect(shouldRefuseNewRecording(2_000, 2_000)).toBe(false);
     expect(shouldRefuseNewRecording(5_000, 2_000)).toBe(false);
   })();
-});
+}, 10000);
   it("NaN/负剩余(查询失败)→ 保守拒绝", () => {
     expect(shouldRefuseNewRecording(Number.NaN, 2_000)).toBe(true);
     expect(shouldRefuseNewRecording(-1, 2_000)).toBe(true);
@@ -136,7 +136,7 @@ describe("sameRoomIdentity — 跨节点身份证据(绝不靠主播名)", () =>
   await (() => {
     expect(sameRoomIdentity({ platform: "douyin", roomSlug: "123" }, { platform: "bilibili", roomSlug: "123" })).toBe(false);
   })();
-});
+}, 10000);
   it("房间号不同 → false | 任一为空 → false(缺证据不删)", async () => {
   await (() => {
     expect(sameRoomIdentity({ platform: "douyin", roomSlug: "123" }, { platform: "douyin", roomSlug: "456" })).toBe(false);
@@ -145,7 +145,7 @@ describe("sameRoomIdentity — 跨节点身份证据(绝不靠主播名)", () =>
     expect(sameRoomIdentity({ platform: "", roomSlug: "123" }, { platform: "douyin", roomSlug: "123" })).toBe(false);
     expect(sameRoomIdentity({ platform: "douyin", roomSlug: "123" }, { platform: "douyin", roomSlug: " " })).toBe(false);
   })();
-});
+}, 10000);
 });
 
 describe("canDeleteRollingSource — 删源三重证据闸门", () => {
@@ -157,7 +157,7 @@ describe("canDeleteRollingSource — 删源三重证据闸门", () => {
   await (() => {
     expect(canDeleteRollingSource({ sealed: false, ack: true, segmentRoom: room, targetRoom: room })).toBe(false);
   })();
-});
+}, 10000);
   it("未确认上传(无 BV/ack)→ 绝不删 | 身份不符 → 绝不删(不误删他房间)", async () => {
   await (() => {
     expect(canDeleteRollingSource({ sealed: true, ack: false, segmentRoom: room, targetRoom: room })).toBe(false);
@@ -168,7 +168,7 @@ describe("canDeleteRollingSource — 删源三重证据闸门", () => {
       segmentRoom: room, targetRoom: { platform: "douyin", roomSlug: "999" },
     })).toBe(false);
   })();
-});
+}, 10000);
 });
 
 describe("withConfirmed — 幂等合并已确认段号", () => {
@@ -188,7 +188,7 @@ describe("segmentSessionBase — 分段文件名 → 会话 base", () => {
   await (() => {
     expect(segmentSessionBase("主播_2026-10-12_09-30-00.ts")).toBe("主播_2026-10-12_09-30-00");
   })();
-});
+}, 10000);
   it("非会话文件名 → undefined(不硬猜)", () => {
     expect(segmentSessionBase("random.ts")).toBeUndefined();
     expect(segmentSessionBase("主播_2026-10-12.ts")).toBeUndefined();
@@ -205,7 +205,7 @@ describe("isVideoSegment — .xml/.ass 恒不视为可删分段", () => {
     expect(isVideoSegment("a.xml")).toBe(false);
     expect(isVideoSegment("a.ass")).toBe(false);
   })();
-});
+}, 10000);
 });
 
 describe("rollingUploadSingleNode — 跨节点重复投稿闸门", () => {
@@ -218,7 +218,7 @@ describe("rollingUploadSingleNode — 跨节点重复投稿闸门", () => {
     expect(rollingUploadSingleNode(true, undefined)).toBe(false);
     expect(rollingUploadSingleNode(true, [])).toBe(false);
   })();
-});
+}, 10000);
   it("规则恰好 1 个节点 → 允许 | 规则 ≥2 个节点 → 拒绝", async () => {
   await (() => {
     expect(rollingUploadSingleNode(true, ["vps2"])).toBe(true);
@@ -226,5 +226,5 @@ describe("rollingUploadSingleNode — 跨节点重复投稿闸门", () => {
   await (() => {
     expect(rollingUploadSingleNode(true, ["vps1", "vps2"])).toBe(false);
   })();
-});
+}, 10000);
 });

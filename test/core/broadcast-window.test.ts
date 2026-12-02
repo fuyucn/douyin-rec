@@ -11,7 +11,7 @@ describe("isSameBroadcast (issue #320)", () => {
     expect(isSameBroadcast({ aLiveId: "a", bLiveId: null, gapMs: SAME_BROADCAST_GAP_MS })).toBe(true);
     expect(isSameBroadcast({ gapMs: SAME_BROADCAST_GAP_MS + 1 })).toBe(false);
   })();
-});
+}, 10000);
 });
 
 describe("effectiveReconnectWindowMs", () => {
@@ -23,7 +23,7 @@ describe("effectiveReconnectWindowMs", () => {
     expect(effectiveReconnectWindowMs(45 * 60_000)).toEqual({ ms: 45 * 60_000, clamped: false });
     expect(effectiveReconnectWindowMs(3_600_000)).toEqual({ ms: 3_600_000, clamped: false });
   })();
-});
+}, 10000);
   it("undefined falls back to the constant; <= 0 means disabled", () => {
     expect(effectiveReconnectWindowMs(undefined)).toEqual({ ms: SAME_BROADCAST_GAP_MS, clamped: false });
     expect(effectiveReconnectWindowMs(0)).toEqual({ ms: 0, clamped: false });

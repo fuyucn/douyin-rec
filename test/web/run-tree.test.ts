@@ -44,7 +44,7 @@ describe("liveNode", () => {
     expect(n.parts[0]).toMatchObject({ state: "failed", collapsed: false });
     expect(n.parts[0].steps.some((s) => s.state === "done")).toBe(false);
   })();
-});
+}, 10000);
 });
 
 describe("rollingNode", () => {
@@ -79,7 +79,7 @@ describe("pipelineTree", () => {
     const running = pipelineTree(job({ state: "pending" }), undefined, name);
     expect(running.steps.every((s) => s.state === "waiting")).toBe(true);
   })();
-});
+}, 10000);
 
   it("maps candidates with friendly names and marks the winner | uses the node-side chain without pull/merge for a node upload run", async () => {
   await (() => {
@@ -95,7 +95,7 @@ describe("pipelineTree", () => {
     expect(t.steps.map((s) => s.key)).toContain("node_upload");
     expect(t.steps.map((s) => s.key)).not.toContain("pull");
   })();
-});
+}, 10000);
 });
 
 describe("rootStateOf", () => {
@@ -132,7 +132,7 @@ describe("liveBroadcast (issue #408)", () => {
     expect(idle.onAir).toHaveLength(0);
     expect(idle.state).toBe("waiting");
   })();
-});
+}, 10000);
 
   it("works on the component's {e, s} pairs", () => {
     const pairs = [{ s: snap({ state: "waiting" }) }, { s: snap({ state: "stopped" }) }];
@@ -160,7 +160,7 @@ describe("treeEdges", () => {
     expect(e.filter(([, to]) => to === "sel")).toEqual([["c:a", "sel", false], ["c:b", "sel", true]]);
     expect(e.filter(([f]) => f === "sel")).toEqual([["sel", "h:pull"]]);
   })();
-});
+}, 10000);
 
   it("links the hub steps left to right, one edge per neighbour pair (issue #407) | puts the source cleanup state on every candidate, losers included (issue #407)", async () => {
   await (() => {
@@ -177,7 +177,7 @@ describe("treeEdges", () => {
     const without = pipelineTree(job({ candidates: cands }), undefined, (id) => id);
     expect(without.candidates.map((c) => c.cleanState)).toEqual([undefined, undefined]);
   })();
-});
+}, 10000);
 
   it("links a node to its folded summary only when there is something folded", () => {
     const n = liveNode(snap({ parts: [{ index: 0, phase: "confirmed", uploadedBytes: 1, bytes: 1, chunks: 1 }] }), "a", "A", "winner");

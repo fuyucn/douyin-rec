@@ -64,7 +64,7 @@ describe("UploadGate 窗口限速", () => {
     await gate.awaitSlot("k");
     expect(c.now() - t0).toBe(5000);
   })();
-});
+}, 10000);
 
   it("同键并发 4 次 awaitSlot 不超 rateLimit(串行链) | 不同键互不影响", async () => {
   await (async () => {
@@ -84,7 +84,7 @@ describe("UploadGate 窗口限速", () => {
     await gate.awaitSlot("bilibili:2"); // 另一个账号 → 立即放行
     expect(c.now()).toBe(t0);
   })();
-});
+}, 10000);
 });
 
 describe("UploadGate 冷却 / fail-closed", () => {
@@ -107,7 +107,7 @@ describe("UploadGate 冷却 / fail-closed", () => {
     expect(store.data.get("k")!.blockedUntil).toBe(1_001_000); // 未被覆盖/延长
     await expect(gate.run("k", async () => "ok")).resolves.toBe("ok");
   })();
-});
+}, 10000);
 
   it("21566 也算限流(与 upload-contract 同一判定) | store 不可用(load=null)→ fail-closed 冷却,不是无限速", async () => {
   await (async () => {
@@ -133,7 +133,7 @@ describe("UploadGate 冷却 / fail-closed", () => {
     expect(warns.join()).toMatch(/限流状态不可用/);
     void gate;
   })();
-});
+}, 10000);
 
   it("显式关冷却(cooldownMs=0)时 fail-closed 仍不退化成无限速 | save 抛错 → 只 warn,不阻断上传(内存/后续窗口仍限流)", async () => {
   await (async () => {
@@ -153,7 +153,7 @@ describe("UploadGate 冷却 / fail-closed", () => {
     await gate.run("k", async () => "ok");
     expect(warns.join()).toMatch(/持久化失败/);
   })();
-});
+}, 10000);
 
   it("recordRateLimit 取更晚的截止(旧记录不覆盖新冷却) | peek 只读、不占额", async () => {
   await (async () => {
@@ -172,7 +172,7 @@ describe("UploadGate 冷却 / fail-closed", () => {
     gate.peek("k"); gate.peek("k");
     expect(store.data.get("k")?.times ?? []).toEqual([]);
   })();
-});
+}, 10000);
 
   it("throwIfBlocked 在冷却等待期间可中断", async () => {
     const c = fakeClock();
@@ -208,7 +208,7 @@ describe("openUploadLimitStore(sqlite)", () => {
     expect(s.load("k")).toEqual({ blockedUntil: 0, times: [] });
     s.close();
   })();
-});
+}, 10000);
 
   it("父目录不存在 → 自动创建,不退回 fail-closed(null) | 库损坏 → load null(fail-closed 由 UploadGate 兜)", async () => {
   await (() => {
@@ -230,7 +230,7 @@ describe("openUploadLimitStore(sqlite)", () => {
     expect(s.load("k")).toBeNull();
     s.close();
   })();
-});
+}, 10000);
 
   it("times 列坏 JSON → 保住 blockedUntil | 并发多实例写同一键 → 状态合法(无半截 JSON)", async () => {
   await (() => {
@@ -256,7 +256,7 @@ describe("openUploadLimitStore(sqlite)", () => {
     expect(st!.times.every((t) => Number.isFinite(t))).toBe(true);
     f.close();
   })();
-});
+}, 10000);
 
   it("T8 单行表结构 → 自动迁移为按键分行,冷却不丢", () => {
     const db = p();

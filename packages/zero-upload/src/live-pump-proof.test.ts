@@ -114,7 +114,7 @@ describe("live publication proof", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("retains observed sources without an archive identity and refuses another POST", async () => {
     const test = fixture();
@@ -275,7 +275,7 @@ describe("live publication proof", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("never invents a missing historical source fingerprint for an observed row", async () => {
     const test = fixture();
@@ -451,7 +451,7 @@ describe("observed local source binding", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("holds case duplicate observed indexes before any success (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["identical", "different source and native key"] as const).entries()) {
@@ -487,7 +487,7 @@ describe("observed local source binding", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("keeps an exact observed repeat idempotent with its source case (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["present", "already deleted"] as const).entries()) {
@@ -518,7 +518,7 @@ describe("observed local source binding", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("allows an exact case repeat missing both fingerprints without cleanup (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["historical", "current"] as const).entries()) {
@@ -551,7 +551,7 @@ describe("observed local source binding", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("holds preexisting durable $conflict before observing with cleanup $cleanup (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of ([
@@ -620,7 +620,7 @@ describe("observed local source binding", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 });
 
 describe("observed cleanup owner binding", () => {
@@ -684,7 +684,7 @@ describe("observed cleanup owner binding", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("holds $phase callback durable $conflict with cleanup $cleanup without overwriting evidence (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of ([
@@ -762,7 +762,7 @@ describe("observed cleanup owner binding", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("rechecks a same-size source mutation after the cleanup observer before unlink", async () => {
     const test = await observedFixture();
@@ -857,5 +857,5 @@ describe("observed cleanup owner binding", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 });

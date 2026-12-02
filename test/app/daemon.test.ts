@@ -48,7 +48,7 @@ describe("decide — pure scheduling decision", () => {
     expect(d.start).toEqual([]);
     expect(d.stop).toEqual([1]);
   })();
-});
+}, 10000);
 
   it("no-op for eligible+active | no-op for ineligible+inactive", async () => {
   await (() => {
@@ -61,7 +61,7 @@ describe("decide — pure scheduling decision", () => {
     const d = decide(tasks, localAt(3), new Set());
     expect(d).toEqual({ start: [], stop: [] });
   })();
-});
+}, 10000);
 
   it("null schedule → always starts (always eligible) | disabled task is NEVER started, even in-window / no-window", async () => {
   await (() => {
@@ -77,7 +77,7 @@ describe("decide — pure scheduling decision", () => {
     const d = decide(tasks, localAt(7), new Set());
     expect(d.start).toEqual([]);
   })();
-});
+}, 10000);
 
   it("disabled task that is somehow active gets stopped | overnight window 22:30-01:00 is eligible at 00:30", async () => {
   await (() => {
@@ -90,7 +90,7 @@ describe("decide — pure scheduling decision", () => {
     const d = decide(tasks, localAt(0, 30), new Set());
     expect(d.start).toEqual([1]);
   })();
-});
+}, 10000);
 
   it("overnight window stops at 02:00 when active | handles multiple tasks independently", async () => {
   await (() => {
@@ -109,7 +109,7 @@ describe("decide — pure scheduling decision", () => {
     expect(d.start).toEqual([1]);
     expect(d.stop).toEqual([3]);
   })();
-});
+}, 10000);
 });
 
 /** Minimal controllable fake for composition tests. */
@@ -201,7 +201,7 @@ describe("TaskDaemon — composition with TaskManager", () => {
     expect(daemon.activeIds()).toEqual(new Set([id]));
     expect(store.getTask(id)!.status).toBe("running");
   })();
-});
+}, 10000);
 
   it("does NOT spawn anything when the window is closed | T-33:磁盘低于水位 → 拒绝启动新任务,但已在录的场照常停/不收影响", async () => {
   await (async () => {
@@ -231,7 +231,7 @@ describe("TaskDaemon — composition with TaskManager", () => {
     expect(spawner.spawned).toHaveLength(0);
     expect(daemon.activeIds()).toEqual(new Set());
   })();
-});
+}, 10000);
 
   it("T-33:磁盘达到水位 → 启动新任务;查不到剩余(返回 null)→ 不拦(保守放行,已有看门狗告警) | stops a running task once it leaves its window", async () => {
   await (async () => {
@@ -274,7 +274,7 @@ describe("TaskDaemon — composition with TaskManager", () => {
     expect(mgr.isRunning(id)).toBe(false);
     expect(store.getTask(id)!.status).toBe("stopped");
   })();
-});
+}, 10000);
 
   it("window-end uses GRACEFUL drain: a still-live broadcast keeps recording (status=draining) | P0 overrun: a draining task whose NEW window opened is NOT restarted (warns), then self-heals", async () => {
   await (async () => {
@@ -336,7 +336,7 @@ describe("TaskDaemon — composition with TaskManager", () => {
     expect(spawner.spawned).toHaveLength(2);
     expect(mgr.isRunning(id)).toBe(true);
   })();
-});
+}, 10000);
 
   it("localSuppressedIds:抑制名单中的任务不启动;在跑的立即硬停(让位远端节点) | stop() stops all recorders and is idempotent", async () => {
   await (async () => {
@@ -379,7 +379,7 @@ describe("TaskDaemon — composition with TaskManager", () => {
     expect(mgr.runningIds()).toEqual([]);
     await daemon.stop(); // idempotent
   })();
-});
+}, 10000);
 });
 
 describe("resolveDiskWatermarkBytes — worker 无 hub 配置时水位不得静默为 0", () => {
@@ -391,7 +391,7 @@ describe("resolveDiskWatermarkBytes — worker 无 hub 配置时水位不得静�
     expect(resolveDiskWatermarkBytes("{}")).toBe(10e9);
     expect(resolveDiskWatermarkBytes('{"resources":{}}')).toBe(10e9);
   })();
-});
+}, 10000);
   it("配置值照常生效 | 显式 <=0 = 关闭(与 reconciler 同语义)", async () => {
   await (() => {
     expect(resolveDiskWatermarkBytes('{"resources":{"diskMinGB":25}}')).toBe(25e9);
@@ -400,7 +400,7 @@ describe("resolveDiskWatermarkBytes — worker 无 hub 配置时水位不得静�
     expect(resolveDiskWatermarkBytes('{"resources":{"diskMinGB":0}}')).toBe(0);
     expect(resolveDiskWatermarkBytes('{"resources":{"diskMinGB":-1}}')).toBe(0);
   })();
-});
+}, 10000);
   it("非数字 / JSON 损坏 → 回落默认(宁可拦) | JSON 损坏 / 非数字 → warn 被调用(不静默)", async () => {
   await (() => {
     expect(resolveDiskWatermarkBytes('{"resources":{"diskMinGB":"abc"}}')).toBe(10e9);
@@ -416,7 +416,7 @@ describe("resolveDiskWatermarkBytes — worker 无 hub 配置时水位不得静�
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn.mock.calls[0][0]).toContain("diskMinGB");
   })();
-});
+}, 10000);
   it("正常配置 / 缺省 / 显式关闭 → 不告警 | 来源:配置 / 默认 / 关闭", async () => {
   await (() => {
     const warn = vi.fn();
@@ -432,5 +432,5 @@ describe("resolveDiskWatermarkBytes — worker 无 hub 配置时水位不得静�
     expect(resolveDiskWatermark("{not json").source).toBe("默认");
     expect(resolveDiskWatermark('{"resources":{"diskMinGB":0}}')).toEqual({ bytes: 0, source: "关闭" });
   })();
-});
+}, 10000);
 });

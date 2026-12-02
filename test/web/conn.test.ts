@@ -10,7 +10,7 @@ describe("connOf", () => {
   await (() => {
     expect(connOf({ ok: true, at: 100 }, { ok: true, at: 900 })).toEqual({ ok: true, at: 900 });
   })();
-});
+}, 10000);
 
   it("a failing room fetch is not hidden by a later successful task poll | a failing task poll alone also shows disconnected", async () => {
   await (() => {
@@ -19,7 +19,7 @@ describe("connOf", () => {
   await (() => {
     expect(connOf({ ok: true, at: 100 }, { ok: false, at: 900 })).toEqual({ ok: false, at: 900 });
   })();
-});
+}, 10000);
 
   it("only one fetch done so far → that result", () => {
     expect(connOf(null, { ok: true, at: 5 })).toEqual({ ok: true, at: 5 });

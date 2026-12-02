@@ -35,7 +35,7 @@ describe("normalizeLiveUploadSnapshot", () => {
     expect(r?.parts).toHaveLength(1);
     expect(r?.events).toHaveLength(1);
   })();
-});
+}, 10000);
 
   it("caps and sorts events, caps parts | returns null for a bad root and never throws", async () => {
   await (() => {
@@ -51,7 +51,7 @@ describe("normalizeLiveUploadSnapshot", () => {
     expect(normalizeLiveUploadSnapshot({ ...GOOD, schemaVersion: 2 })).toBeNull();
     expect(normalizeLiveUploadSnapshot({ ...GOOD, state: "weird" })).toBeNull();
   })();
-});
+}, 10000);
 
   it("caps report copies more tightly", () => {
     const r = capLiveUploadSnapshot(GOOD);

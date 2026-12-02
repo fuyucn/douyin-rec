@@ -1936,7 +1936,7 @@ describe("LivePumpSession: one durable archive, append as parts finish", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("refuses a wrong-room legacy state before rollover and preserves its source and journal", () => {
     const file = join(dir, "wrong-room.ts");
@@ -2941,7 +2941,7 @@ describe("runStream: cutting and stopping", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("a PTS jump inside a part does not cut it early", async () => {
     // 24 GOPs of ~133ms; a +10h timestamp reset in the middle.

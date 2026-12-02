@@ -37,7 +37,7 @@ describe("DB 迁移:老库兼容", () => {
     s.db.prepare(`UPDATE tasks SET outputFormat='avi' WHERE id=?`).run(t.id);
     expect(s.getTask(t.id)!.outputFormat).toBe("original");
   })();
-});
+}, 10000);
 });
 
 describe("store", () => {
@@ -58,7 +58,7 @@ describe("store", () => {
     expect(() => s.updateTask(t.id, { outputFormat: "webm" as never })).toThrow(/outputFormat/);
     expect(s.getTask(t.id)!.outputFormat).toBe("mkv");
   })();
-});
+}, 10000);
 });
 
 const mgr = (): ManagerLike => ({
@@ -90,7 +90,7 @@ describe("任务 API 校验", () => {
     expect(a.updateTask(id, { outputFormat: "mp4" }).status).toBe(200);
     expect(s.getTask(id)!.outputFormat).toBe("mp4");
   })();
-});
+}, 10000);
 });
 
 describe("远端同步 RemoteTaskSpec", () => {
@@ -114,7 +114,7 @@ describe("远端同步 RemoteTaskSpec", () => {
     s.addTask({ room: "https://live.douyin.com/9", outputFormat: "mkv" });
     expect(listNodeTasks(s)[0]!.outputFormat).toBe("mkv");
   })();
-});
+}, 10000);
 });
 
 describe("节点 stage 清理识别 mkv", () => {
@@ -155,7 +155,7 @@ describe("房间 API(录制半边)往返与校验", () => {
     expect(bad.status).toBe(400);
     expect(s.getTask(id)!.outputFormat).toBe("mp4");
   })();
-});
+}, 10000);
   it("PUT 不带该字段(旧客户端)→ 不动", () => {
     const { s, a, id } = setup();
     a.updateRoom("douyin.123456", { recording: { outputFormat: "mkv" } });

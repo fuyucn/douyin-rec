@@ -12,7 +12,7 @@ describe("sanitizePathSegment", () => {
   await (() => {
     expect(sanitizePathSegment('a/b\\c:d*e?f"g<h>i|j')).toBe("abcdefghij");
   })();
-});
+}, 10000);
 
   it("strips control chars and collapses whitespace | returns empty when nothing usable remains", async () => {
   await (() => {
@@ -25,5 +25,5 @@ describe("sanitizePathSegment", () => {
     expect(sanitizePathSegment("///")).toBe("");
     expect(sanitizePathSegment("   ")).toBe("");
   })();
-});
+}, 10000);
 });

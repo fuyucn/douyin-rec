@@ -11,7 +11,7 @@ describe("zeroDiskRuleError — zero-disk is a rolling sub-mode", () => {
   await (() => {
     expect(zeroDiskRuleError(true, { ...RULE, enabled: false })).toBeNull();
   })();
-});
+}, 10000);
   it("allows exactly one side node (issue #331) | non-rolling / burning / multi-node / no-node are rejected with an accurate reason", async () => {
   await (() => {
     expect(zeroDiskRuleError(true, { ...RULE, workers: ["vps1"] })).toBeNull();
@@ -26,7 +26,7 @@ describe("zeroDiskRuleError — zero-disk is a rolling sub-mode", () => {
     expect(zeroDiskRuleError(true, { ...RULE, workers: [] })).toContain("恰好勾选一个节点");
     expect(zeroDiskRuleError(true, { ...RULE, workers: undefined })).toContain("恰好勾选一个节点");
   })();
-});
+}, 10000);
   it("a task without a rule is left alone (manual/debug compatibility)", () => {
     expect(zeroDiskRuleError(true, null)).toBeNull();
     expect(zeroDiskRuleError(false, RULE)).toBeNull();

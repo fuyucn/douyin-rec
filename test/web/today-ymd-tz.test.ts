@@ -12,7 +12,7 @@ describe("todayYmdInTz", () => {
   await (() => {
     expect(todayYmdInTz("Asia/Shanghai", new Date("2026-09-12T14:00:00Z"))).toBe("2026-09-12");
   })();
-});
+}, 10000);
   it("模拟浏览器时区为美西,serverTz 仍决定结果", () => {
     const prev = process.env.TZ;
     process.env.TZ = "America/Los_Angeles";

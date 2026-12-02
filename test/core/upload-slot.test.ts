@@ -36,7 +36,7 @@ describe("upload slot", () => {
     expect(await c.acquire("queue", 10)).toBe(true);
     a.close(); b.close(); c.close();
   })();
-});
+}, 10000);
 
   /** A fake clock whose sleeps advance it, so waiting code can actually reach its deadline. */
   function fakeClock(t = 0) {
@@ -81,7 +81,7 @@ describe("upload slot", () => {
     expect(await b.acquire("queue", 1)).toBe(false);
     a.close(); b.close();
   })();
-});
+}, 10000);
 
   it("touch only refreshes our own slot; a holder that lost the row cannot release someone else's | does not silently bypass a failed legacy-path database migration", async () => {
   await (async () => {
@@ -101,7 +101,7 @@ describe("upload slot", () => {
     writeFileSync(parent, "not a directory");
     expect(() => openUploadSlot(join(parent, "proc-queue.db"), { log: () => {} })).toThrow();
   })();
-});
+}, 10000);
 
   it("does not silently bypass a failed canonical database migration | serialises concurrent attempts inside one process to at most `concurrency`", async () => {
   await (() => {
@@ -117,7 +117,7 @@ describe("upload slot", () => {
     expect(got.filter(Boolean)[0]!.index).toBe(0);
     for (const s of slots) s.close();
   })();
-});
+}, 10000);
 
   it("two processes racing for the last slot grant it to exactly one", async () => {
     const p = dbPath();

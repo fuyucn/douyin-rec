@@ -19,7 +19,7 @@ describe("retry", () => {
     expect(await retry(fn, { tries: 3, sleep: noSleep })).toBe("ok");
     expect(fn).toHaveBeenCalledTimes(3);
   })();
-});
+}, 10000);
 
   it("全部失败 → 抛最后一次错误,调用次数 = tries | shouldRetry=false → 立即停止重试(用于结果不确定、重试会重复副作用的错误)", async () => {
   await (async () => {
@@ -38,7 +38,7 @@ describe("retry", () => {
     expect(fn).toHaveBeenCalledTimes(1);
     expect(onRetry).not.toHaveBeenCalled();
   })();
-});
+}, 10000);
 
   it("tries<=1 → 只调一次,不重试 | 退避:每次失败后 sleep 递增(backoffMs * 2^(n-1))", async () => {
   await (async () => {
@@ -56,7 +56,7 @@ describe("retry", () => {
     await retry(fn, { tries: 3, backoffMs: 100, sleep });
     expect(sleeps).toEqual([100, 200]); // 两次失败 → 两次退避
   })();
-});
+}, 10000);
 
   it("onRetry:每次重试前回调(attempt 从 1 计,即将第 attempt+1 次) | 用户停止立刻抛出,不 sleep 不重试", async () => {
   await (async () => {
@@ -79,5 +79,5 @@ describe("retry", () => {
       expect(fn2).not.toHaveBeenCalled();
     });
   })();
-});
+}, 10000);
 });

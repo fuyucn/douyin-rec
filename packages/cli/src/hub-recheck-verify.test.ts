@@ -46,7 +46,7 @@ describe("recheckNeedsManual(护栏)", () => {
     expect(r.verdict).toBe("skip");
     expect(r.why).toContain("非核验失败");
   })();
-});
+}, 10000);
 
   it("护栏①:非 needs_manual 状态 → skip | 护栏②:无 bv → skip(未建稿,无从核验)", async () => {
   await (async () => {
@@ -68,7 +68,7 @@ describe("recheckNeedsManual(护栏)", () => {
     expect(r.verdict).toBe("skip");
     expect(r.why).toContain("无 bv");
   })();
-});
+}, 10000);
 
   it("护栏②:无 plain 基线 → skip(期望值算不出来) | 护栏③:第一次查不一致、重查后一致 → flip-to-done(与 verifyUploaded 同口径)", async () => {
   await (async () => {
@@ -91,7 +91,7 @@ describe("recheckNeedsManual(护栏)", () => {
     expect(r.verdict).toBe("flip-to-done");
     expect(n).toBe(2);
   })();
-});
+}, 10000);
 
   it("护栏③:重查到底仍不符 → still-mismatch(是真问题,保持 needs_manual) | 查不到实际分P数(null)→ unknown(不翻,留人工)", async () => {
   await (async () => {
@@ -115,7 +115,7 @@ describe("recheckNeedsManual(护栏)", () => {
     const [r] = await recheckNeedsManual(["k"], deps);
     expect(r.verdict).toBe("unknown");
   })();
-});
+}, 10000);
 
   it("danmu/livechat 组计入期望(与 pipeline 的 on 口径一致)", async () => {
     const deps: RecheckDeps = {

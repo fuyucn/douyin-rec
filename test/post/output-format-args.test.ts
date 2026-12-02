@@ -20,7 +20,7 @@ describe("buildRemuxArgs", () => {
     expect(a).not.toContain("+faststart");
     expect(a.slice(-3)).toEqual(["-c", "copy", "/out/a.mkv"]);
   })();
-});
+}, 10000);
 });
 
 describe("buildBurnArgs", () => {
@@ -38,7 +38,7 @@ describe("buildBurnArgs", () => {
     expect(a).toContain("aac");
     expect(a[a.length - 1]).toBe("/s/p_danmu.mkv");
   })();
-});
+}, 10000);
 });
 
 describe("split 沿用输入容器", () => {
@@ -56,7 +56,7 @@ describe("split 沿用输入容器", () => {
     const out = await splitToSizeLimit("/s/x.mp4", 100, { statSize: () => 250, probeDuration: async () => 300, run: async () => {} });
     expect(out[0]).toBe("/s/x_part0.mp4");
   })();
-});
+}, 10000);
 });
 
 describe("groupSessions 识别 mkv/mp4 分段,且不吃自己的产物", () => {
@@ -72,7 +72,7 @@ describe("groupSessions 识别 mkv/mp4 分段,且不吃自己的产物", () => {
     const g = groupSessions([`${B}_002.mkv`, `${B}_000.mkv`, `${B}_001.mp4`], { nodeFormats });
     expect(g[B].ts).toEqual([`${B}_000.mkv`, `${B}_002.mkv`]);
   })();
-});
+}, 10000);
   it("无声明(默认 / stage 目录 / 合并模式)一个 mp4/mkv 都不收,即使带段号 | 合并/烧录产物不当分段:_danmu/_livechat、无时间戳的 {主播}_{日期}.mkv、同会话已有 ts 的 {base}.mkv", async () => {
   await (() => {
     expect(groupSessions([`${B}_000.mkv`, `${B}_001.mp4`])).toEqual({});
@@ -87,7 +87,7 @@ describe("groupSessions 识别 mkv/mp4 分段,且不吃自己的产物", () => {
     expect(Object.keys(g)).toEqual([B]);
     expect(g[B].ts).toEqual([`${B}_000.ts`]);
   })();
-});
+}, 10000);
   it("录制目录只有 {base}.mp4/.mkv(无段号单文件)且无声明 → 分组为空(与 base 一致) | 切分产物 {base}_part0.mp4 不当分段:同目录有原生分段 / 单独存在均不收", async () => {
   await (() => {
     expect(groupSessions([`${B}.mp4`])).toEqual({});
@@ -98,7 +98,7 @@ describe("groupSessions 识别 mkv/mp4 分段,且不吃自己的产物", () => {
     expect(withNative[B].ts).toEqual([`${B}_000.ts`]);
     expect(groupSessions([`${B}_part0.mp4`, `${B}_part1.mp4`])).toEqual({});
   })();
-});
+}, 10000);
   it("buildRemuxArgs 带 fmt(节点侧写临时文件):mkv 显式 -f matroska 且无 mp4 专属参数;mp4 保留时基/faststart + -f mp4 | 默认 original 对照:仅原生分段 + 合并产物时结果与 base 逐字一致", async () => {
   await (() => {
     const mkv = buildRemuxArgs("/in/a.ts", "/out/a.mkv.drec-remux", "mkv");
@@ -113,5 +113,5 @@ describe("groupSessions 识别 mkv/mp4 分段,且不吃自己的产物", () => {
     expect(g[B].ts).toEqual([`${B}_000.ts`, `${B}_001.ts`]);
     expect(g[B].xml).toBe(`${B}.xml`);
   })();
-});
+}, 10000);
 });

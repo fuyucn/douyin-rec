@@ -17,7 +17,7 @@ describe("normalizeNodeResultFile(issue #2 phase 白名单唯一真理)", () => 
     const r = normalizeNodeResultFile({ phase: "started", ok: false, atMs: 12 });
     expect(r).toEqual({ phase: "started", ok: false, bv: undefined, products: undefined, error: undefined, atMs: 12 });
   })();
-});
+}, 10000);
 
   it("四个合法 phase 都能往返;非法 / 缺 phase → null(绝不当成权威结果) | 向后兼容:老结果文件(无新字段、仅 ok/products)仍解析(裁剪而非丢弃)", async () => {
   await (() => {
@@ -33,7 +33,7 @@ describe("normalizeNodeResultFile(issue #2 phase 白名单唯一真理)", () => 
     expect(r?.products).toEqual(["/a.mp4"]);
     expect(r?.atMs).toBe(0); // 缺省 0,不报错
   })();
-});
+}, 10000);
 
   it("非对象 / null / 字段类型错误 → 安全归一(null 或裁剪到 undefined)", () => {
     expect(normalizeNodeResultFile(null)).toBeNull();
@@ -55,7 +55,7 @@ describe("normalizeNodeResultFile 的可选 step(plan 038,issue #204)", () => {
       expect(normalizeNodeResultFile({ phase: "uploading", ok: false, step, atMs: 1 })?.step).toBe(step);
     }
   })();
-});
+}, 10000);
   it("旧 bundle 的结果文件(无 step)照常解析,step 缺省为 undefined | 非法 step 被丢弃,但不影响 phase 的判定(不会让整份结果变 null)", async () => {
   await (() => {
     const r = normalizeNodeResultFile({ phase: "uploading", ok: false, bv: "BV1x", atMs: 5 });
@@ -67,7 +67,7 @@ describe("normalizeNodeResultFile 的可选 step(plan 038,issue #204)", () => {
     expect(r?.phase).toBe("uploading");
     expect(r?.step).toBeUndefined();
   })();
-});
+}, 10000);
 
   it("seasonState is optional and invalid values are dropped without invalidating the result", () => {
     for (const seasonState of ["pending", "done", "failed"] as const) {

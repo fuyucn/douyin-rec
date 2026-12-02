@@ -18,7 +18,7 @@ describe("roomMethodKind — the one delivery-mode projection used by the rooms 
       processing: { enabled: false, pipeline: { upload: { mode: "rolling" } } } as RoomDTO["processing"],
     }))).toBe("rolling");
   })();
-});
+}, 10000);
 
   it("live upload wins over any processing mode | falls back through rolling > upload > archive", async () => {
   await (() => {
@@ -41,7 +41,7 @@ describe("roomMethodKind — the one delivery-mode projection used by the rooms 
       processing: { pipeline: { upload: { mode: "stage" } } } as RoomDTO["processing"],
     }))).toBe("archive");
   })();
-});
+}, 10000);
   it("rule-only / task-only rooms have no delivery mode | honors authoritative legacy rolling even without a processing rule", async () => {
   await (() => {
     expect(roomMethodKind(room({ recording: null, processing: null }))).toBe("none");
@@ -51,7 +51,7 @@ describe("roomMethodKind — the one delivery-mode projection used by the rooms 
     expect(roomMethodKind(room({ recording: { rollingEffective: true } as RoomDTO["recording"], processing: null }))).toBe("rolling");
     expect(roomMethodKind(room({ recording: { rollingEffective: true } as RoomDTO["recording"], processing: { pipeline: {} } as RoomDTO["processing"] }))).toBe("rolling");
   })();
-});
+}, 10000);
 
   it("prefers authoritative legacy rolling over an upload-mode rule, and never overrides explicit stage or unknown modes | treats empty/whitespace modes as unconfigured for legacy rolling, matching core normalizeUploadMode", async () => {
   await (() => {
@@ -67,7 +67,7 @@ describe("roomMethodKind — the one delivery-mode projection used by the rooms 
     expect(roomMethodKind(room({ recording: { rollingEffective: false } as RoomDTO["recording"], processing: { pipeline: { upload: { mode: "" } } } as unknown as RoomDTO["processing"] }))).toBe("archive");
     expect(roomMethodKind(room({ recording: { rollingEffective: false } as RoomDTO["recording"], processing: { pipeline: { upload: { mode: "  " } } } as unknown as RoomDTO["processing"] }))).toBe("archive");
   })();
-});
+}, 10000);
 
   it("ignores a false or absent effective flag for ordinary archive/none | every mode-card hint exists in both dictionaries (hints are read via t(m.hint), not literal t())", async () => {
   await (() => {
@@ -81,5 +81,5 @@ describe("roomMethodKind — the one delivery-mode projection used by the rooms 
       expect(dict.match(new RegExp(`\\b${key}\\s*:`, "g")) ?? [], `${key} must exist in zh + en`).toHaveLength(2);
     }
   })();
-});
+}, 10000);
 });

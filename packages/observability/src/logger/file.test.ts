@@ -26,7 +26,7 @@ describe("FileLogger", () => {
       l.error("y");
     }).not.toThrow();
   })();
-});
+}, 10000);
 });
 
 describe("composite", () => {

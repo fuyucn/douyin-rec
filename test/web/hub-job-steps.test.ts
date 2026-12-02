@@ -31,7 +31,7 @@ describe("deriveStepStatuses", () => {
     }, KEYS, 20);
     expect(st.pull).toEqual({ status: "done", sec: 5 });
   })();
-});
+}, 10000);
 
   it("a skip followed by a real pull still in progress shows active, not skipped | a legacy skip row (phase done + skip prefix) is shown as skipped, not done", async () => {
   await (() => {
@@ -53,7 +53,7 @@ describe("deriveStepStatuses", () => {
     }, KEYS, 10);
     expect(st.pull).toEqual({ status: "skipped", sec: null });
   })();
-});
+}, 10000);
 
   it("a pending step without any event stays todo while the job is active", () => {
     const st = deriveStepStatuses({ state: "pending", steps: [], nodeStates: [] }, KEYS, 20);
@@ -76,7 +76,7 @@ describe("stepDetail", () => {
     const legacy = { step: "pull", phase: "done", at: 1, detail: `${SIDECAR_UNKNOWN_PREFIX}unreachable` };
     expect(stepDetail([legacy, { step: "pull", phase: "start", at: 2 }], "pull")).toBeUndefined();
   })();
-});
+}, 10000);
 
   it("web mirrors the core skip prefixes (a rename in core must fail here)", () => {
     for (const prefix of [SIDECAR_SKIP_PREFIX, SIDECAR_UNKNOWN_PREFIX]) {

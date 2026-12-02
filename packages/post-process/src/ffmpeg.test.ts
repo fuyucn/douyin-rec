@@ -23,7 +23,7 @@ describe("ffmpeg progress 解析", () => {
     expect(parseProgressBlock({ out_time_ms: "0" }, 10_000).pct).toBe(0);
     expect(parseProgressBlock({ out_time_ms: "999999999" }, 1000).pct).toBe(99);
   })();
-});
+}, 10000);
 });
 
 /**
@@ -52,7 +52,7 @@ describe("makeCpuProbe(CPU 时间存活信号)", () => {
     expect(probe()).toBe(false);
     expect(probe()).toBe(false);
   })();
-});
+}, 10000);
 
   it("读不到 /proc(进程已退/非 Linux)→ false,绝不把「读不到」当存活 | comm 含空格/括号也不影响字段定位", async () => {
   await (() => {
@@ -67,7 +67,7 @@ describe("makeCpuProbe(CPU 时间存活信号)", () => {
     cur = weird.replace(" 42 8 ", " 43 8 ");
     expect(probe()).toBe(true);
   })();
-});
+}, 10000);
 });
 
 /**

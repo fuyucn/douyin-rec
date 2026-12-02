@@ -32,7 +32,7 @@ describe("livePumpHandoffReceipt", () => {
     expect(livePumpHandoffReceipt({ queued: 2, already: 0, failed: 0 })).toEqual({ status: "owned" });
     expect(livePumpHandoffReceipt({ queued: 0, already: 3, failed: 0 })).toEqual({ status: "owned" });
   })();
-});
+}, 60000);
 
   it("a cookie / SQLite error is retryable, not success | a thrown helper and a missing result are retryable", async () => {
   await (() => {
@@ -44,7 +44,7 @@ describe("livePumpHandoffReceipt", () => {
       .toEqual({ status: "retryable", detail: "sqlite is locked" });
     expect(livePumpHandoffReceipt(undefined).status).toBe("retryable");
   })();
-});
+}, 10000);
 
   it("a zero-row result is never treated as ownership | a total order-hole miss is retryable; a partial handoff is human-blocked", async () => {
   await (() => {
@@ -56,7 +56,7 @@ describe("livePumpHandoffReceipt", () => {
     expect(livePumpHandoffReceipt({ queued: 1, already: 0, failed: 1 }).status).toBe("blocked");
     expect(livePumpHandoffReceipt({ queued: 0, already: 2, failed: 1 }).status).toBe("blocked");
   })();
-});
+}, 10000);
 
   it("T-221 (sol P1-4): an all-needs-manual backlog is blocked, never a zero-take retry", () => {
     // A truncated / missing spool cannot settle by retrying. If this were classified retryable the

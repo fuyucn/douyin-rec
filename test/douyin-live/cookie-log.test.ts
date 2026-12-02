@@ -18,7 +18,7 @@ describe("取流错误消息不携带登录串 (issue #425)", () => {
     const src = read("packages/douyin-live/src/stream/douyin_api.js");
     expect(src).not.toMatch(/console\.error\(opts\)/);
   })();
-});
+}, 10000);
 
   it("loadBalancer 的日志出口对登录串字段脱敏", () => {
     const src = read("packages/douyin-live/src/stream/loadBalancer/loadBalancer.js");

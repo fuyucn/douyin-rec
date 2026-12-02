@@ -9,7 +9,7 @@ describe("child identity (plan 038 T07)", () => {
   await (() => {
     expect(isSameChild({ pid: 42, startedAt: "t1" }, { pid: 42, startedAt: "t1", cmdline: "biliup" })).toBe(true);
   })();
-});
+}, 10000);
   it("missing process or record -> false (callers must go uncertain)", () => {
     expect(isSameChild({ pid: 42, startedAt: "t1" }, null)).toBe(false);
     expect(isSameChild({ pid: null, startedAt: null }, { pid: 42, startedAt: "t1", cmdline: "" })).toBe(false);

@@ -65,7 +65,7 @@ describe("tryQueueUpload", () => {
     expect(await tryQueueUpload(args(rolling.t, QUEUE), ["biliup-queue"])).toBeNull();
     expect(rolling.t.enqueue).not.toHaveBeenCalled();
   })();
-});
+}, 10000);
 
   it("unknown duration (no no-draft proof possible) stays blocking | queue: plan pinned to the winner, prep enqueued once, ledger state unchanged", async () => {
   await (async () => {
@@ -82,7 +82,7 @@ describe("tryQueueUpload", () => {
     expect(n.jobs.map((j) => j.kind)).toEqual(["upload-prep"]);
     expect(n.jobs[0]!.inputs).toEqual(["/n/rec/a.ts", "/n/rec/b.ts"]);
   })();
-});
+}, 10000);
 
   it("records an already-existing node receipt during the initial advance | the v1 queue log keeps its original byte-for-byte shape", async () => {
   await (async () => {
@@ -109,7 +109,7 @@ describe("tryQueueUpload", () => {
     const plan = JSON.parse(a.ledger.getUploadPlan(KEY)!);
     expect(logs).toContain(`节点侧上传进入队列: node=n1 prep=${plan.prepJobId} biliup=${plan.biliupJobId}`);
   })();
-});
+}, 10000);
 
   it("partChain opts in only when the node advertises upload-part; otherwise the old v1 plan is used | qualified whole-order parts carry the explicitly selected observation policy (absent stays null)", async () => {
   await (async () => {
@@ -134,7 +134,7 @@ describe("tryQueueUpload", () => {
     expect(await tryQueueUpload(b, caps)).toEqual({ state: "syncing" });
     expect(JSON.parse(b.ledger.getUploadPlan(KEY)!).partProof).toMatchObject({ observationPolicy: null });
   })();
-});
+}, 10000);
 
   it("tryNodeSideUpload: once a plan exists no blocking upload is ever started", async () => {
     const worker = node();
@@ -191,5 +191,5 @@ describe("queueUploadInput", () => {
     expect(i.prep.stem).toBe("主播-喵_2026-10-17");
     expect(i.meta.title).toBe("主播🌟.喵_2026-10-17");
   })();
-});
+}, 10000);
 });

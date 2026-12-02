@@ -24,7 +24,7 @@ describe("原子落盘临时名(issue #149)", () => {
     expect(isAtomicTempName(`.${BASE}_000.ts`)).toBe(false);
     expect(isAtomicTempName(".part.ts")).toBe(false);
   })();
-});
+}, 10000);
 
   it("groupSessions:原生容器 .part 临时名不被认领,正常分段分组不变 | groupSessions:只有临时名 → 不产生会话", async () => {
   await (() => {
@@ -36,7 +36,7 @@ describe("原子落盘临时名(issue #149)", () => {
   await (() => {
     expect(groupSessions([`.${BASE}_000.part.ts`, `.${BASE}.part.flv`])).toEqual({});
   })();
-});
+}, 10000);
 
   it("stage 残留原生容器临时名:不被认领,未认领门禁不误报 | 未认领门禁仍有效:正常分段缺边车的 mkv 照常报", async () => {
   await (() => {
@@ -55,5 +55,5 @@ describe("原子落盘临时名(issue #149)", () => {
     writeFileSync(join(dir, `${BASE}.mkv`), "x");
     expect(unclaimedStageSegments(dir, [`${BASE}.mkv`])).toEqual([`${BASE}.mkv`]);
   })();
-});
+}, 10000);
 });

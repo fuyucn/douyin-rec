@@ -73,7 +73,7 @@ describe("planSurvivorRemux:派什么", () => {
     expect(p.jobs).toHaveLength(0);
     expect(p.notes).toEqual([]);
   })();
-});
+}, 10000);
 
   it("节点源只删 → stage 副本仍派;stage 只清 scratch(stageSourceAfterMerge)→ 节点源仍派、stage 不派 | 只转容器与所选格式不一致的源分段,不转三分 P / xml / 已是目标容器的文件", async () => {
   await (() => {
@@ -97,7 +97,7 @@ describe("planSurvivorRemux:派什么", () => {
     // 目标容器按所选格式
     for (const { job } of p.jobs) expect(job.outputs![0].endsWith(".mkv")).toBe(true);
   })();
-});
+}, 10000);
 
   it("边车只在 params、绝不进 inputs;replaceInputs 只含视频;jobId 与字段自洽 | stage 副本缺会话边车 → 跳过并标注(不派)", async () => {
   await (() => {
@@ -122,7 +122,7 @@ describe("planSurvivorRemux:派什么", () => {
     expect(p.jobs).toHaveLength(0);
     expect(p.notes.some((n) => n.includes("stage 副本缺会话边车"))).toBe(true);
   })();
-});
+}, 10000);
 
   it("节点源缺边车(inventory 无 sessionJsonPath)→ 该节点跳过并标注 | 相对路径 / 边车位置与分段不同目录 → 跳过(不信任)", async () => {
   await (() => {
@@ -134,7 +134,7 @@ describe("planSurvivorRemux:派什么", () => {
     expect(plan({ members: members(rec({ tsFiles: ["rel/a.ts"] })) }).jobs).toHaveLength(0);
     expect(plan({ members: members(rec({ sessionJsonPath: "/elsewhere/x.session.json" })) }).jobs).toHaveLength(0);
   })();
-});
+}, 10000);
 
   it("边车位置与分段不一致 → 跳过并标注(区别于缺失) | 边录边传的成员不碰;节点侧上传(stagePulled=false)不派 stage 副本", async () => {
   await (() => {
@@ -147,7 +147,7 @@ describe("planSurvivorRemux:派什么", () => {
     expect(plan({ members: members(rec({ rolling: { bv: "BV9" } })), stageSub, cleanup: { stageAfterDone: false } }).jobs.filter((j) => j.target === "node-1")).toHaveLength(0);
     expect(plan({ stageSub, stagePulled: false }).jobs.some((j) => j.target === STAGE_TARGET)).toBe(false);
   })();
-});
+}, 10000);
 
   it("本机未注入通道 → stage 副本跳过并标注,节点源照派 | 多节点同名 stage 副本只算一份", async () => {
   await (() => {
@@ -162,7 +162,7 @@ describe("planSurvivorRemux:派什么", () => {
     const p = plan({ members: ms, stageSub });
     expect(p.jobs.filter((j) => j.target === STAGE_TARGET)).toHaveLength(1);
   })();
-});
+}, 10000);
 });
 
 describe("dispatchSurvivorRemux:派发与记账", () => {
@@ -202,7 +202,7 @@ describe("dispatchSurvivorRemux:派发与记账", () => {
     await run({ plan: plan(), ledger, transports: t });
     expect(enq).toHaveBeenCalledTimes(1);
   })();
-});
+}, 10000);
 
   it("旧节点(未知命令 → ProcUnsupported)→ done 不变、标注一次、不抛 | 其它入队失败(不可达等)→ 标注、不抛、不改 job 终态;留在 open 集合并告警一次(MAJOR-3)", async () => {
   await (async () => {
@@ -234,7 +234,7 @@ describe("dispatchSurvivorRemux:派发与记账", () => {
     expect(events[0]).toMatchObject({ kind: "error", stage: "同步" });
     expect(ledger.get(KEY)!.state).toBe("done");
   })();
-});
+}, 10000);
 
   it("stale 回执 → 以 nextGeneration 重发恰一次;重发的 jobId/generation 用新代 | 重发后仍 stale → 终结为 rejected 并标注,不再发(恰好 2 次入队)", async () => {
   await (async () => {
@@ -255,7 +255,7 @@ describe("dispatchSurvivorRemux:派发与记账", () => {
     expect(enq).toHaveBeenCalledTimes(2);
     expect(fu!.items.every((i) => i.state === "rejected")).toBe(true);
   })();
-});
+}, 10000);
 
   it("rejected 只标注不重试 | 分批:超过 ENQUEUE_CHUNK 的 job 拆成多次入队(base64 走 argv)", async () => {
   await (async () => {
@@ -272,7 +272,7 @@ describe("dispatchSurvivorRemux:派发与记账", () => {
     expect(enq).toHaveBeenCalledTimes(2);
     expect(enq.mock.calls[0][0].jobs).toHaveLength(ENQUEUE_CHUNK);
   })();
-});
+}, 10000);
 
   it("空计划也认领(不再反复重算);节点已不在 hub 配置 → 标注", async () => {
     const ledger = freshLedger();
@@ -338,7 +338,7 @@ describe("入队瞬时失败的退避重入队(MAJOR-3)", () => {
     expect(events).toHaveLength(2);
     expect(ledger.get(KEY)!.state).toBe("done");
   })();
-});
+}, 10000);
 
   it("重试时节点变成不支持(回滚)→ 终结为 rolled-back,不再重试、不告警", async () => {
     let n = 0;
@@ -405,7 +405,7 @@ describe("pollFollowups:对账轮询回执", () => {
     await poll(T0 + 60_000);
     expect(events).toHaveLength(1);
   })();
-});
+}, 10000);
 
   it("执行者存活(leaseAlive)→ 清掉「无执行者」起点,之后再断也从头计时 | 回执查询报错(队列状态未知)→ 本轮跳过:不写 missing、不告警,下轮继续(issue #470)", async () => {
   await (async () => {
@@ -439,7 +439,7 @@ describe("pollFollowups:对账轮询回执", () => {
     expect(events).toHaveLength(0);
     expect(ps).toHaveBeenCalledTimes(2); // keeps polling on later rounds
   })();
-});
+}, 10000);
 
   it("节点回滚(_proc-status 未知命令 → ProcUnsupported):标注、停止轮询、job 状态不变、不进 needs_manual | 未知 jobId 缺席 → 终结为 missing 并标注(不告警、不重派)", async () => {
   await (async () => {
@@ -467,7 +467,7 @@ describe("pollFollowups:对账轮询回执", () => {
     expect(fu.notes.some((n) => n.includes("回执缺席"))).toBe(true);
     expect(fu.open).toBe(false);
   })();
-});
+}, 10000);
 
   it("节点任务 failed / uncertain → 终结并标注(节点 runner 已自行告警),job 状态不变 | 暂时不可达 → 本轮跳过、仍开放,下轮继续", async () => {
   await (async () => {
@@ -495,7 +495,7 @@ describe("pollFollowups:对账轮询回执", () => {
     await pollFollowups({ ledger: s.ledger, transports: s.transports, now: () => T0 });
     expect(parseFollowups(s.ledger.getFollowups(KEY))!.open).toBe(false);
   })();
-});
+}, 10000);
 
   it("已全部终结的场不再被轮询(open=false 不进 listOpenFollowups) | stage 目标走本机通道回执", async () => {
   await (async () => {
@@ -518,7 +518,7 @@ describe("pollFollowups:对账轮询回执", () => {
     expect(stageProcStatus).toHaveBeenCalledTimes(1);
     expect(parseFollowups(ledger.getFollowups(KEY))!.open).toBe(false);
   })();
-});
+}, 10000);
 });
 
 describe("SyncLedger.followups 列:迁移与闸门", () => {
@@ -551,5 +551,5 @@ describe("SyncLedger.followups 列:迁移与闸门", () => {
     expect(existsSync(tmpdir())).toBe(true);
     mkdirSync(tmpdir(), { recursive: true });
   })();
-});
+}, 10000);
 });

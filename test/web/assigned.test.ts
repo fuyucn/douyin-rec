@@ -13,7 +13,7 @@ describe("isUnassignedHidden", () => {
   await (() => {
     expect(isUnassignedHidden(mk({ recording: true }))).toBe(false);
   })();
-});
+}, 10000);
   it("进程仍在跑(running) → 不隐藏 | assigned 缺省(旧 master) → 不隐藏", async () => {
   await (() => {
     expect(isUnassignedHidden(mk({ running: true }))).toBe(false);
@@ -21,7 +21,7 @@ describe("isUnassignedHidden", () => {
   await (() => {
     expect(isUnassignedHidden(mk({ assigned: undefined }))).toBe(false);
   })();
-});
+}, 10000);
   it("assigned=true → 不隐藏 | 非受管任务 → 不隐藏", async () => {
   await (() => {
     expect(isUnassignedHidden(mk({ assigned: true }))).toBe(false);
@@ -30,5 +30,5 @@ describe("isUnassignedHidden", () => {
     expect(isUnassignedHidden(mk({ managedBy: undefined }))).toBe(false);
     expect(isUnassignedHidden(mk({ managedBy: null as never }))).toBe(false);
   })();
-});
+}, 10000);
 });

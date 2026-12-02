@@ -11,7 +11,7 @@ describe("zeroDiskUploadCookie", () => {
     expect(zeroDiskUploadCookie({}, "/root/config/biliup/cookies.json"))
       .toBe("/root/config/biliup/cookies.json");
   })();
-});
+}, 10000);
 
   it("ignores an empty BILIUP_COOKIE", () => {
     expect(zeroDiskUploadCookie({ BILIUP_COOKIE: "  " }, "/root/config/biliup/cookies.json"))

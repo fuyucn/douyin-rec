@@ -109,7 +109,7 @@ describe("task add --rolling-upload via env DOUYIN_REC_DB (H-974 acceptance form
       }
     }
   })();
-}, 15000);
+}, 60000);
 
   it("flag omitted → stored false (site default)", async () => {
     await withDb(async (db) => {

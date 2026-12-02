@@ -154,7 +154,7 @@ describe("fresh versioned Hub enrollment", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("persists exact IDs and replayable jobs before enqueue, then pins original enrollment subjects", async () => {
     const env = fixture();
@@ -354,7 +354,7 @@ describe("same-journal full native receipt revisions", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("accepts shuffled complete membership by ID, never by response position", async () => {
     const env = fixture(2, POLICY);
@@ -393,7 +393,7 @@ describe("same-journal full native receipt revisions", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("same revision and full payload is idempotent; stale or conflicting full payload holds", async () => {
     const env = fixture(1, POLICY);
@@ -495,7 +495,7 @@ describe("atomic qualified Hub completion", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("rolls back BV, parts, events and node bookkeeping after an injected completion failure", async () => {
     const env = fixture(2, POLICY);

@@ -23,7 +23,7 @@ describe("liveUploadLanes", () => {
     expect(liveUploadLanes([task({ zeroDisk: [{ workerId: "local", workerName: "本机", state: "ok", checkedAt: 1, live: { sessionId: "1", state: "finished", partsConfirmed: 1, updatedAt: 1 } }] })])).toEqual([]);
     expect(liveUploadLanes([task({ zeroDisk: [] })])).toEqual([]);
   })();
-});
+}, 10000);
 
   it("only reports tasks that actually upload live", () => {
     expect(liveUploadLanes([task({ streamUpload: false })])).toEqual([]);

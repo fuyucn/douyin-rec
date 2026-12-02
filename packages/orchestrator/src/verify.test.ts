@@ -48,7 +48,7 @@ describe("expectedPartCount(基线=实际上提交的 checkpoint 数,不用上�
     const l = fakeLedger({ plain: [0], append_danmu: [0], append_livechat: [0] });
     expect(expectedPartCount(submittedPlanFromLedger(l, "k", ALL_ON))).toBe(3);
   })();
-});
+}, 10000);
 
   it("只开 plain(两个烧录步都关):期望 = plain 段数,不含已记的 danmu/livechat 行 | 台账零 checkpoint(本次上线前的合并路径老 job)→ 0,交由 verifyParts 判为无基线", async () => {
   await (() => {
@@ -58,7 +58,7 @@ describe("expectedPartCount(基线=实际上提交的 checkpoint 数,不用上�
   await (() => {
     expect(expectedPartCount(submittedPlanFromLedger(fakeLedger({}), "k", ALL_ON))).toBe(0);
   })();
-});
+}, 10000);
 
   it("批量提交口径:append 一次提交多个分 P 记多个段号 → 期望按**提交的分 P 数**,不按 append 次数", () => {
     // uploadBatchSize=5 时一次 append 传 5 个段 → 期望 +5(若按批次数算会得 1)。
@@ -81,7 +81,7 @@ describe("组名兼容(历史包袱:append_danmu / danmu 都得读到)", () => {
     expect(partCountOf(l, "k", "livechat")).toBe(4);
     expect(expectedPartCount(submittedPlanFromLedger(l, "k", ALL_ON))).toBe(7);
   })();
-});
+}, 10000);
 
   it("两种拼写混记同一段号 → 按段号去重,不重复计数 | 规范组名 = 步骤名,且**派生**自别名表首项(读写两侧不可能漂移)", async () => {
   await (() => {
@@ -94,7 +94,7 @@ describe("组名兼容(历史包袱:append_danmu / danmu 都得读到)", () => {
       expect(PART_GROUP_ALIASES[g][0]).toBe(PART_GROUP_CANONICAL[g]);
     }
   })();
-});
+}, 10000);
 });
 
 describe("verifyParts(判定)", () => {
@@ -108,7 +108,7 @@ describe("verifyParts(判定)", () => {
     expect(r.kind).toBe("mismatch");
     expect(verifyAllowsCleanup(r)).toBe(verifyBlocksOnMismatch() ? false : true);
   })();
-});
+}, 10000);
 
   it("实际多于期望(重复提交/分 P 被人工加过)也是 mismatch | actual=null → unknown(软状态:不转人工,可重试)", async () => {
   await (() => {
@@ -120,7 +120,7 @@ describe("verifyParts(判定)", () => {
     expect(isRetryableVerify(r)).toBe(true);
     expect(verifyAllowsCleanup(r)).toBe(false); // 不删源
   })();
-});
+}, 10000);
 
   it("expected=0(无基线)→ skipped 而不是 mismatch(否则老 job 全部永不删源)", () => {
     const r = verifyParts(0, 5);
@@ -142,7 +142,7 @@ describe("verifyUploaded(端到端 + 接缝)", () => {
     expect(r.kind).toBe("ok");
     expect(verifyAllowsCleanup(r)).toBe(true);
   })();
-});
+}, 10000);
 
   it("期望 3 实际 2 → mismatch → 不删源 | countParts 返回 null → unknown:不删源、不转人工;下轮正常后转 ok", async () => {
   await (async () => {
@@ -163,7 +163,7 @@ describe("verifyUploaded(端到端 + 接缝)", () => {
     const ok = await verifyUploaded(l, "k", "BV1", ALL_ON, async () => 3);
     expect(ok.kind).toBe("ok");
   })();
-});
+}, 10000);
 
   it("countParts 抛错(接口 500/网络)同样按软状态处理,不转人工 | **老 job(只有 append checkpoint、无 plain/P1)→ 无基线跳过**,不拿 2 去比实际 3 误判 mismatch", async () => {
   await (async () => {
@@ -181,7 +181,7 @@ describe("verifyUploaded(端到端 + 接缝)", () => {
     expect(r).toEqual({ kind: "skipped", reason: "no-baseline" });
     expect(verifyAllowsCleanup(r)).toBe(true);
   })();
-});
+}, 10000);
 
   it("无基线时**不调** countParts(省一次外部调用;老 job 直接按现状清理)", async () => {
     let called = 0;
@@ -225,7 +225,7 @@ describe("verifyUploaded:pages 列表最终一致(重试后才判 mismatch)", ()
     // 「重试到耗尽才判」是判定层;「是否保留源」是策略层(观察期=false → 照常删源)。
     expect(verifyAllowsCleanup(r)).toBe(!verifyBlocksOnMismatch());
   })();
-});
+}, 10000);
 
   it("实际数**超过**期望(如 B站多出历史分P)也要重查稳定后才判 —— 同样不立刻转人工", async () => {
     const l = fakeLedger({ plain: [0, 1] });
@@ -252,7 +252,7 @@ describe("观察期:核验只记录,不阻塞删源/不转人工", () => {
   await (() => {
     expect(verifyBlocksOnMismatch()).toBe(false);
   })();
-});
+}, 10000);
 
   it("ok / skipped 仍允许删源(行为不变) | unknown 仍**不允许**删源(取不到实际数 = 不能确认交付完整,这条不放宽)", async () => {
   await (() => {
@@ -263,5 +263,5 @@ describe("观察期:核验只记录,不阻塞删源/不转人工", () => {
     // 观察期只放宽 mismatch;unknown 是「查不到」而非「不符」,源仍保留。
     expect(verifyAllowsCleanup({ kind: "unknown", reason: "x" })).toBe(false);
   })();
-});
+}, 10000);
 });

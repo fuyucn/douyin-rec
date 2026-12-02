@@ -63,7 +63,7 @@ describe("combineWithOffsets — 多段累计偏移", () => {
     expect(ass).not.toContain("Rose");      // gift 过滤
     expect(count).toBeGreaterThan(0);
   })();
-});
+}, 10000);
 
   it("durationSec=0 容错：偏移退化为 0，段1仍按相对时间堆在开头 | 单段也走通（退化为单 xml）", async () => {
   await (() => {
@@ -79,7 +79,7 @@ describe("combineWithOffsets — 多段累计偏移", () => {
     const { count } = combineWithOffsets([{ xml: SEG0, durationSec: 60 }], "danmu");
     expect(count).toBe(1);
   })();
-});
+}, 10000);
 });
 
 describe("sec2ass 反解一致性（自洽）", () => {

@@ -46,7 +46,7 @@ describe("room log sources and node-owned task identity (#399)", () => {
     expect(roomLogSources(room(rule({ workers: [] })), [...workers, workers[1]], true).map((s) => s.id)).toEqual(["local", "worker:a", "worker:b"]);
     expect(roomLogSources(room(rule({ requires: ["danmu:douyin"] })), workers, true).map((s) => s.id)).toEqual(["local", "worker:a"]);
   })();
-});
+}, 10000);
   it("does not query remote endpoints on a worker, without a rule, or with a disabled rule | represents no nodes, missing local tasks and dangling assignments explicitly", async () => {
   await (() => {
     for (const sources of [roomLogSources(room(rule()), workers, false), roomLogSources(room(), workers, true), roomLogSources(room(rule({ enabled: false })), workers, true)]) {
@@ -61,7 +61,7 @@ describe("room log sources and node-owned task identity (#399)", () => {
     expect(api.getTaskLogs).not.toHaveBeenCalled();
     expect(api.getNodeTasks).not.toHaveBeenCalled();
   })();
-});
+}, 10000);
   it("matches both platform and room slug, never a master task ID or a friendly name | skips ambiguous / absent node tasks rather than picking the first", async () => {
   await (() => {
     const unrelated = [
@@ -78,7 +78,7 @@ describe("room log sources and node-owned task identity (#399)", () => {
     expect((await read([remote("a"), remote("b")], api)).map((r) => r.status)).toEqual(["ambiguous", "noTask"]);
     expect(api.getNodeTaskLogs).not.toHaveBeenCalled();
   })();
-});
+}, 10000);
   it("reads logs by each node's own matched ID with a bounded tail", async () => {
     const api = client();
     await read([local, remote("a")], api);
@@ -111,7 +111,7 @@ describe("independent allSettled room log reader", () => {
     expect(rows.find((r) => r.source.id === "worker:a")).toMatchObject({ status: "unavailable", error: "SSH connection refused" });
     expect(rows.filter((r) => r.status === "ready")).toHaveLength(2);
   })();
-});
+}, 10000);
   it("keeps worker logs when the local reader fails | distinguishes an old/unsupported node: case (table cases)", async () => {
   await (async () => {
     const api = client();
@@ -138,7 +138,7 @@ describe("independent allSettled room log reader", () => {
       }
     }
   })();
-});
+}, 60000);
   it("distinguishes logs endpoint old-node errors, explicit unreachability and successful empty logs | settles rejected log requests and clears previous successful lines on a later failure", async () => {
   await (async () => {
     const api = client();
@@ -158,7 +158,7 @@ describe("independent allSettled room log reader", () => {
     expect(published.map((r) => r.status)).toEqual(["ready", "unavailable"]);
     expect(published[1].lines).toEqual([]);
   })();
-});
+}, 10000);
   it("does not overlap a slow source, but allows healthy sources to refresh | discards old replies across A -> B -> A room switching and prevents refresh after cleanup", async () => {
   await (async () => {
     const api = client();
@@ -193,7 +193,7 @@ describe("independent allSettled room log reader", () => {
     expect(api.getTaskLogs).toHaveBeenCalledTimes(1);
     expect(published).toEqual(["B", "new A"]);
   })();
-});
+}, 10000);
   it("bounds even unexpectedly large responses", async () => {
     const api = client();
     api.getTaskLogs = vi.fn(async () => ({ lines: Array.from({ length: 800 }, (_, i) => String(i)) }));
@@ -226,7 +226,7 @@ describe("room log merge, filter and caps", () => {
       }
     }
   })();
-});
+}, 60000);
   it("groups the whole mixed tail, preserving source order rather than concatenating a fake chronology | shares a strict global grouped limit fairly and keeps the newest lines of each source", async () => {
   await (() => {
     const rows = [result(local, ["2026-11-21T01:00:03Z last", "stack trace"]), result(remote("a"), ["2026-11-21T01:00:01Z first"])];
@@ -243,7 +243,7 @@ describe("room log merge, filter and caps", () => {
     expect(mergeRoomLogs(rows, null, 0).entries).toEqual([]);
     expect(mergeRoomLogs(rows, null, -2).entries).toEqual([]);
   })();
-});
+}, 10000);
   it("filters before ordering and capping; a missing source produces no lines | never exceeds the hard cap and handles non-finite limits", async () => {
   await (() => {
     const rows = [result(local, ["no clock"]), result(remote("a"), ["2026-11-21T01:00:01Z first", "2026-11-21T01:00:02Z second"])];
@@ -258,5 +258,5 @@ describe("room log merge, filter and caps", () => {
     expect(mergeRoomLogs(rows, null, 900).entries).toHaveLength(500);
     expect(mergeRoomLogs(rows, null, 1.9).entries).toHaveLength(1);
   })();
-});
+}, 10000);
 });

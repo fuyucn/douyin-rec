@@ -39,7 +39,7 @@ describe("SyncLedger 失败处置计划(failureClass / nextAttemptAt)", () => {
     expect(ledger.dueForRetry(9999)).toEqual([]);
     ledger.close();
   })();
-});
+}, 10000);
 
   it("人工分类带时间戳会被归一化成 NULL(直接断言落库值) | 即使手工写入了更早到期的人工/未分类行,limit 也不会被它们占住", async () => {
   await (() => {
@@ -75,7 +75,7 @@ describe("SyncLedger 失败处置计划(failureClass / nextAttemptAt)", () => {
     expect(ledger.dueForRetry(1000, 1).map((r) => r.streamKey)).toEqual(["legal"]);
     ledger.close();
   })();
-});
+}, 10000);
 
   it("resume-append + retrying 是可调度组合;收口与失败的状态对计划的影响各不相同 | dueForRetry 只取到期且可自动重试的行,并按 nextAttemptAt 升序截断", async () => {
   await (() => {
@@ -110,7 +110,7 @@ describe("SyncLedger 失败处置计划(failureClass / nextAttemptAt)", () => {
     expect(ledger.dueForRetry(20, 1).map((r) => r.streamKey)).toEqual(["b"]);
     ledger.close();
   })();
-});
+}, 10000);
 
   it("verify-manual 不写 nextAttemptAt → 永不进自动队列", () => {
     const p = path();

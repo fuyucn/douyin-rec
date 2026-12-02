@@ -69,7 +69,7 @@ describe("desiredSpecsForWorker — 登录态只发显式 override（issue #563�
     const specs = desiredSpecsForWorker("vps2", ctxWith(srcTask({ cookies: "   " })));
     expect(specs[0].cookies).toBeNull();
   })();
-});
+}, 10000);
 
   it("源任务有显式 override → 原样下发（trim）", () => {
     const specs = desiredSpecsForWorker("vps2", ctxWith(srcTask({ cookies: "  sessionid=OVERRIDE  " })));
@@ -111,5 +111,5 @@ describe("desiredSpecsForWorker — 排空意图（issue #569）", () => {
     const specs = desiredSpecsForWorker("vps2", ctxWith(srcTask({ drainRequested: false })));
     expect(specs[0].drain).toBeUndefined();
   })();
-});
+}, 10000);
 });

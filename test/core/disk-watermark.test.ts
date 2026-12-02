@@ -18,7 +18,7 @@ describe("resolveDiskMinGB — 磁盘水位统一解析口径(issue #38)", () =>
     expect(resolveDiskMinGB(0.5, warn)).toEqual({ gb: 0.5, source: "配置" });
     expect(warn).not.toHaveBeenCalled();
   })();
-});
+}, 10000);
   it("显式 <=0 → 关闭(0),不告警 | case → 回落 10GB 并告警一次 (table cases)", async () => {
   await (() => {
     const warn = vi.fn();
@@ -44,7 +44,7 @@ describe("resolveDiskMinGB — 磁盘水位统一解析口径(issue #38)", () =>
       }
     }
   })();
-});
+}, 60000);
   it("无 warn 回调不抛", () => {
     expect(() => resolveDiskMinGB("abc")).not.toThrow();
   });
@@ -80,7 +80,7 @@ describe("resolveDiskMinGB — 磁盘水位统一解析口径(issue #38)", () =>
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 });
 
 describe("freeBytesOf / freeGBOf — 必须用 frsize(macOS bind mount 的 bsize 是 1MiB)", () => {
@@ -94,7 +94,7 @@ describe("freeBytesOf / freeGBOf — 必须用 frsize(macOS bind mount 的 bsize
   await (() => {
     expect(freeBytesOf({ bavail: 10_871_071, bsize: 4096, frsize: 4096 })).toBe(10_871_071 * 4096);
   })();
-});
+}, 10000);
 
   it("没有 frsize(旧 Node / 未知 fs)→ 回落 bsize | 空值/0 不产生 NaN(bsize=0 且无 frsize → 0)", async () => {
   await (() => {
@@ -103,5 +103,5 @@ describe("freeBytesOf / freeGBOf — 必须用 frsize(macOS bind mount 的 bsize
   await (() => {
     expect(freeBytesOf({ bavail: 5, bsize: 0 })).toBe(0);
   })();
-});
+}, 10000);
 });

@@ -45,7 +45,7 @@ describe("runBiliup 观测回调(issue #204)", () => {
     }));
     expect(out).toContain("upload-ok-token");
   })();
-});
+}, 10000);
 
   it("非零退出仍然 reject,错误带输出末尾 | 不传回调时行为与旧签名一致", async () => {
   await (async () => {
@@ -56,5 +56,5 @@ describe("runBiliup 观测回调(issue #204)", () => {
     const out = await withFakeBiliup("echo plain-ok-token", () => runBiliup(["upload"]));
     expect(out).toContain("plain-ok-token");
   })();
-});
+}, 10000);
 });

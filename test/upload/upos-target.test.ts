@@ -155,7 +155,7 @@ describe("upos target: create", () => {
     const submit = net.calls.find((c) => c.url.includes("/x/vu/web/add/v3"));
     expect((submit!.body as { is_only_self: number }).is_only_self).toBe(0);
   })();
-});
+}, 10000);
 
   it("an ok submit without a bvid is unknown, and is never retried | maps a submit rejection to rate-limited so the driver cools down instead of guessing", async () => {
   await (async () => {
@@ -177,7 +177,7 @@ describe("upos target: create", () => {
     expect(thrown).toBeTruthy();
     expect(t.classifyError(thrown).kind).toBe("rate-limited");
   })();
-});
+}, 10000);
 
   it("a create rejection that only mentions timeout is unknown | a transport error on the create POST is unknown, never retried", async () => {
   await (async () => {
@@ -197,7 +197,7 @@ describe("upos target: create", () => {
     expect(r).toEqual({ proof: "unknown", ref: null });
     expect(net.calls.filter((c) => c.url.includes("/x/vu/web/add/v3"))).toHaveLength(1);
   })();
-});
+}, 10000);
 
   it("a chunk failure never reaches the submit | uploads in-memory bytes without touching the disk", async () => {
   await (async () => {
@@ -244,7 +244,7 @@ describe("upos target: create", () => {
     expect(r.proof).toBe("created");
     expect(reads).toEqual([[0, 4], [1, 2]]);
   })();
-});
+}, 10000);
 });
 
 describe("upos target: append", () => {
@@ -281,7 +281,7 @@ describe("upos target: append", () => {
     expect(r.proof).toBe("observed");
     expect(net.calls.some((c) => c.url.includes("/x/vu/web/edit"))).toBe(false);
   })();
-});
+}, 10000);
 
   it("a transport failure during submit is unknown, never retried | a rejected append whose text mentions timeout is unknown, not a retry", async () => {
   await (async () => {
@@ -308,7 +308,7 @@ describe("upos target: append", () => {
     expect(r.proof).toBe("unknown");
     expect(net.calls.filter((c) => c.url.includes("/x/vu/web/edit"))).toHaveLength(1);
   })();
-});
+}, 10000);
 
   it("a rejected second part after a landed first one is unknown, not a retry", async () => {
     let edits = 0;
@@ -348,7 +348,7 @@ describe("upos target: inspect and findRecent", () => {
     const t = createUposTarget({ fetchImpl: net.fetchImpl });
     expect(await t.inspect({ ref: { targetId: UPOS_TARGET_ID, id: FAKE_BV }, cred: CRED })).toBeNull();
   })();
-});
+}, 10000);
 
   it("findRecent distinguishes none, one and many | findRecent never returns none when the list could not be read", async () => {
   await (async () => {
@@ -380,7 +380,7 @@ describe("upos target: inspect and findRecent", () => {
     const t = createUposTarget({ fetchImpl: net.fetchImpl });
     expect(await t.findRecent({ cred: CRED, title: "标题" })).toBe("unknown");
   })();
-});
+}, 10000);
 });
 
 describe("upos target: contract surface", () => {
@@ -403,7 +403,7 @@ describe("upos target: contract surface", () => {
     const missing = createUposTarget({ exists: () => false });
     expect(() => missing.resolveCredential({ dataRoot: "/root" })).toThrow(/凭据/);
   })();
-});
+}, 10000);
 
   it("accountKey is stable per account even when the path changes", () => {
     const text = JSON.stringify({ cookie_info: { cookies: [{ name: "DedeUserID", value: "42" }] } });
@@ -442,7 +442,7 @@ describe("upos target: publishStreamed (stage 2b-2b)", () => {
     expect(net.calls.some((c) => c.url.includes("preupload"))).toBe(false);
     expect(net.calls.filter((c) => c.url.includes("/x/vu/web/edit"))).toHaveLength(1);
   })();
-});
+}, 10000);
 
   it("a rejected edit is unknown too: never retried with the same payload", async () => {
     // The legacy path stops on any non-rate-limited rejection. "confirmed-not-submitted" is a

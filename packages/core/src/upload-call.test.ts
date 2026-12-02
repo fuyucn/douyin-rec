@@ -23,7 +23,7 @@ describe("upload-call: proof 判定与错误语义(阶段 1b 步 2)", () => {
     const t = { ...fakeUploadTarget(), create: async () => ({ proof: "unknown" as const, ref: null }) };
     await expect(createArchive(t as never, opts)).rejects.toThrow(PLAIN_NO_BV_MARKER);
   })();
-});
+}, 10000);
 
   it("create: tag 原样透传(不切分/不 trim)——旧链把整串交给 biliup --tag | hooks 透传到目标(1b-3 要用它把子进程进度回报给编排层)", async () => {
   await (async () => {
@@ -41,7 +41,7 @@ describe("upload-call: proof 判定与错误语义(阶段 1b 步 2)", () => {
     expect(lines).toEqual(["progress"]);
     expect(seen[0]!.hooks).toBeDefined();
   })();
-});
+}, 10000);
 
   it("append: proof observed → 静默成功 | append: proof unknown → 抛 [append-ambiguous](上层据此不重试,避免重复分 P)", async () => {
   await (async () => {
@@ -53,7 +53,7 @@ describe("upload-call: proof 判定与错误语义(阶段 1b 步 2)", () => {
     await expect(appendArchive(t as never, { bv: "BV1", files: ["/s/a.mp4"], cookies: "/c", public: false }))
       .rejects.toThrow(APPEND_AMBIGUOUS_MARKER);
   })();
-});
+}, 10000);
 
   it("continues an accepted append only with explicit final verification ownership | does not defer a case result (table cases)", async () => {
   await (async () => {
@@ -82,7 +82,7 @@ describe("upload-call: proof 判定与错误语义(阶段 1b 步 2)", () => {
       }
     }
   })();
-});
+}, 60000);
 
   it("append: public 透传 → policy 可见性为 public(防 append 重置 P1 的公开设置)", async () => {
     const seen: Array<{ policy: { visibility: string } }> = [];

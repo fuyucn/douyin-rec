@@ -12,5 +12,5 @@ describe("resolveUploadOwner (plan 046 PR7)", () => {
     expect(resolveUploadOwner({ ruleEnabled: false, boundBySourceTask: true, boundByRoomKey: true })).toBe("node");
     expect(resolveUploadOwner({ ruleEnabled: true, boundBySourceTask: false, boundByRoomKey: false })).toBe("node");
   })();
-});
+}, 10000);
 });

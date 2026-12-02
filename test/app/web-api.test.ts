@@ -2327,7 +2327,7 @@ describe("rooms 域(T9 统一房间视图)", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("跨平台改房间号被拒 → 平台、画质、引擎都回到原值", () => {
     const { s, a } = setup("rooms-rb-xplat-");

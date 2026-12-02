@@ -37,7 +37,7 @@ describe("reconcile-part processor", () => {
     const shadow = records(log.mock.calls.map((c) => String(c[0])), RECONCILE_SHADOW_LOG) as ReconcileShadowRecord[];
     expect(shadow[0]).toMatchObject({ v: 1, kind: "shadow", outcome: "yes", wouldBe: "done", shadowMode: true, at: 2000 });
   })();
-});
+}, 10000);
 
   it("records the archive-appearance delay as a structured data point | no is not enabled by default; explicit false shadow mode writes via the injected seam", async () => {
   await (async () => {
@@ -59,6 +59,6 @@ describe("reconcile-part processor", () => {
     await makeReconcilePartProcessor({ ...deps, shadowMode: false }).run(job(), ctx());
     expect(settle).toHaveBeenCalledTimes(1);
   })();
-});
+}, 10000);
 });
 

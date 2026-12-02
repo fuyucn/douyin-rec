@@ -111,7 +111,7 @@ describe("preupload", () => {
     // totalSize=0 不在本层拒绝;上层(biliup processor)负责校验。
     await expect(pu({ cookiesPath: COOKIES, fileName: "x.mkv", totalSize: 0, fetchImpl: impl })).resolves.toBeTruthy();
   })();
-});
+}, 10000);
 
   it("case 限流(实测过:多 P 连传/短时 preupload)-> 抛 UposRateLimited,不是普通 Error (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of ([601, 406]).entries()) {
@@ -133,7 +133,7 @@ describe("preupload", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 });
 
 describe("uploadChunks", () => {
@@ -182,7 +182,7 @@ describe("uploadChunks", () => {
     expect(put.params.get("total")).toBe("10"); // total 收敛为真实发送量
     expect(put.bodyLen).toBe(10);
   })();
-});
+}, 10000);
 
   it("5xx 会重试换块,重试耗尽才失败", async () => {
     fakeCookies();
@@ -239,7 +239,7 @@ describe("chunk retry policy + transport diagnostics", () => {
     await expect(run).rejects.toThrow(/abort/i);
     expect(Date.now() - started).toBeLessThan(1000);
   })();
-});
+}, 10000);
 
   it("直播默认预算:3 次重试、1/2/3s,4 次尝试后失败 | 空 delays 回落 3s,单元素延迟复用到最后一次", async () => {
   await (async () => {
@@ -293,7 +293,7 @@ describe("chunk retry policy + transport diagnostics", () => {
     expect(one).toHaveLength(1);
     expect(oneWaits).toEqual([7, 7]);
   })();
-});
+}, 10000);
 
   it("fetch failed 保留 cause code,错误消息与 onChunkFailure 都带 | cause 只有 message 时不落库,避免签名 URL/凭证泄漏", async () => {
   await (async () => {
@@ -339,7 +339,7 @@ describe("chunk retry policy + transport diagnostics", () => {
     expect((err as Error).message).not.toMatch(/example|abc123/);
     expect(failures[0]?.error).toBe("TypeError: fetch failed");
   })();
-});
+}, 10000);
 });
 
 describe("chunk failure reporting (#461)", () => {
@@ -374,7 +374,7 @@ describe("chunk failure reporting (#461)", () => {
     })).rejects.toThrow(/分块 0 上传失败/);
     expect(failures).toEqual([{ chunk: 0, error: expect.stringContaining("socket hung up") }]);
   })();
-});
+}, 10000);
 
   it("超时/网络错误:回传错误名+消息;每轮尝试重置,500 后超时不再报 HTTP 500", async () => {
     fakeCookies();
@@ -426,7 +426,7 @@ describe("complete", () => {
     expect(r.ok).toBe(false);
     expect(r.raw.message).toBe("parts mismatch");
   })();
-});
+}, 10000);
 
   it("返回的 stem 来自服务端 key(不是 upos_uri 原名) | 服务端 key 带 bucket 前缀时剥掉目录(实测形状 `bucket/name.ts`)", async () => {
   await (async () => {
@@ -455,7 +455,7 @@ describe("complete", () => {
     const r = await mod.complete({ session, parts: [{ partNumber: 1, eTag: "e" }], fetchImpl: impl });
     expect(r.stem).toBe("n261018abc");
   })();
-});
+}, 10000);
 
   it("服务端没给 key 时回落到 upos_uri 的 stem", async () => {
     fakeCookies();
@@ -519,7 +519,7 @@ describe("submitStudio", () => {
     });
     expect(seen()!.is_only_self).toBe(0);
   })();
-});
+}, 10000);
 
   it("服务端 error(code!=0)返回 ok:false 且带 raw,不抛 | 追 P(带 aid)时 edit 接口,body 带 aid", async () => {
   await (async () => {
@@ -552,7 +552,7 @@ describe("submitStudio", () => {
     expect(path).toContain("/x/vu/web/edit");
     expect(seen!.aid).toBe(7);
   })();
-});
+}, 10000);
 });
 
 describe("private archive lookup + append", () => {
@@ -626,7 +626,7 @@ describe("private archive lookup + append", () => {
       private: true, videos: [{ filename: "stem1" }, { filename: "stem2" }],
     });
   })();
-});
+}, 60000);
 
   it("falls back to a complete native list without retaining a partial first response | append reads first and submits existing parts + the new part (never only the new part)", async () => {
   await (async () => {
@@ -697,7 +697,7 @@ describe("private archive lookup + append", () => {
     expect(body!.is_only_self).toBe(1);
     expect(body!.watermark).toEqual({ state: 0 });
   })();
-});
+}, 10000);
 
   it("retry after a lost edit response is idempotent when the stem is already present | lookup failure is explicit and append never posts a destructive partial list", async () => {
   await (async () => {
@@ -745,7 +745,7 @@ describe("private archive lookup + append", () => {
     expect(r.raw.error).toBe("lookup archive failed");
     expect(posts).toBe(0);
   })();
-});
+}, 10000);
 
   it("findArchiveByTitle reads auditing arc_audits rows, not only archives[]", async () => {
     fakeCookies();

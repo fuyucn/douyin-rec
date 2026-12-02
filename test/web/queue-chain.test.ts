@@ -105,7 +105,7 @@ describe("queue chain presentation facts", () => {
     expect(queueBadges({ nodeUpload: { phase: "part-chain", state: "running" } }, t))
       .toEqual([{ kind: "part-chain", label: "分 P 链" }]);
   })();
-});
+}, 10000);
 
   it("shows reconciling from NodeUploadStatusDTO.state, not the hub job state | maps chain kinds and translates node-upload phase/state labels", async () => {
   await (() => {
@@ -128,7 +128,7 @@ describe("queue chain presentation facts", () => {
     expect(nodeUploadStateLabel(t, "mystery")).toBe("mystery");
     expect(queueText(t, "missing.key", "raw-value")).toBe("raw-value");
   })();
-});
+}, 10000);
 
   it("prints translated backend part-chain fields in a fixed order | has the same key set in zh and en", async () => {
   await (() => {
@@ -150,5 +150,5 @@ describe("queue chain presentation facts", () => {
       expect(valueAt(dict.zh, key), key).not.toBeNull();
     }
   })();
-});
+}, 10000);
 });

@@ -45,7 +45,7 @@ describe("mapUploadOutcome", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("done with a BV remains unverified until qualified observation; done without a BV needs a human", () => {
     expect(mapUploadOutcome(biliup({ state: "done", bv: BV }))).toEqual({
@@ -79,7 +79,7 @@ describe("mapUploadOutcome", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("prep failure, blocked prep and rejected/stale enqueues need a human; in-progress phases do nothing", () => {
     expect(mapUploadOutcome({ phase: "prep-failed", state: "failed", error: "x" })).toMatchObject({ action: "needs_manual", reason: expect.stringContaining("recover-order --prep") });
@@ -249,7 +249,7 @@ describe("queue completion never touches recordings", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("accepts an all-valid dispatch replay without changing persisted coverage", () => {
     const l = uploadingLedger();
@@ -466,7 +466,7 @@ describe("node receipt journal CAS", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("rejects a conflicting existing BV written case without changing the journal (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["before read", "before CAS"]).entries()) {
@@ -493,7 +493,7 @@ describe("node receipt journal CAS", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("accepts lost-ACK readback only for an exact current plan, BV and receipt: case (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["exact", "changed plan", "changed BV", "missing BV", "changed receipt"]).entries()) {
@@ -531,7 +531,7 @@ describe("node receipt journal CAS", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("retains the persisted node timestamp on a timestamp-less same-state replay and rejects a later stale snapshot", () => {
     const { ledger, plan, nodeReceipt } = fixture();

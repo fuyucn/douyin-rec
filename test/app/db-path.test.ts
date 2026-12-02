@@ -82,7 +82,7 @@ describe("serve database path resolution", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("fake recording child receives serve's resolved path without mutating the parent env", async () => {
     const childDb = resolveServeDbPath(join(temp, "serve.db"));

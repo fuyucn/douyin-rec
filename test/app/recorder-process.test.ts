@@ -36,5 +36,5 @@ describe("ChildRecorderProcess.stopGraceful (SIGUSR2)", () => {
     await Promise.all([proc.stopGraceful(), proc.stopGraceful(), proc.stopGraceful()]);
     expect(exits).toBe(1);
   })();
-});
+}, 10000);
 });

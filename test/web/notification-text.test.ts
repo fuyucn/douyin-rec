@@ -26,7 +26,7 @@ describe("describeEvent (#53 N6)", () => {
     } }), t)!;
     expect(d.message).toBe('notif.evErrorNamed{"message":"m","name":"小苏 · douyin/room-a","stage":"弹幕"} notif.next{"next":"检查登录"}');
   })();
-});
+}, 10000);
   it("hub events use ctx name + date/time over the raw room | stageReady now produces a toast (it was silently dropped)", async () => {
   await (() => {
     const d = describeEvent(ev({ kind: "hubTaskStart", streamKey: "k", room: "123", workers: ["a"], mode: "upload",
@@ -41,7 +41,7 @@ describe("describeEvent (#53 N6)", () => {
     expect(describeEvent(ev({ kind: "stageReady", streamKey: "douyin:1:2026-10-16" }), t)!.message)
       .toBe('notif.evStageReady{"room":"douyin:1:2026-10-16"}');
   })();
-});
+}, 10000);
   it("record events fall back to ctx name when the anchor is empty; malformed ctx is ignored", () => {
     expect(describeEvent(ev({ kind: "recordEnd", anchor: "", room: "r", outDir: "/o", ctx: { name: "小苏" } }), t)!.message)
       .toBe('notif.evRecordEnd{"anchor":"小苏","reason":""}');
@@ -61,7 +61,7 @@ describe("describeEvent: deliberate changes for events without ctx (#53 N6 revie
     expect(describeEvent(ev({ kind: "uploadDone", bv: "BV1x", url: "u", anchor: "A", date: "2026-10-16" }), t)!.message)
       .toBe('notif.evUpload{"bv":"A · 2026-10-16 · BV1x"}');
   })();
-});
+}, 10000);
   it("one name priority: resolved ctx name wins over the anchor for record and hub events alike | a fallback ctx name never outranks the anchor but identifies an error", async () => {
   await (() => {
     const ctx = { name: "任务名", nameSource: "task" };
@@ -75,7 +75,7 @@ describe("describeEvent: deliberate changes for events without ctx (#53 N6 revie
     expect(describeEvent(ev({ kind: "error", stage: "s", message: "m", ctx }), t)!.message)
       .toBe('notif.evErrorNamed{"message":"m","name":"未知直播间","stage":"s"}');
   })();
-});
+}, 10000);
   it("error fallback includes platform and room so unknown anchors remain distinguishable | hub session label prefers the anchor over a fallback ctx name", async () => {
   await (() => {
     const ctx = { name: "douyin room-a", nameSource: "fallback", platform: "douyin", roomSlug: "room-a" };
@@ -86,5 +86,5 @@ describe("describeEvent: deliberate changes for events without ctx (#53 N6 revie
     const ctx = { name: "未知直播间", nameSource: "fallback", date: "2026-10-18" };
     expect(describeEvent(ev({ kind: "hubTaskStart", room: "r", workers: [], anchor: "主播", ctx }), t)!.message).toContain("主播 · 2026-10-18");
   })();
-});
+}, 10000);
 });

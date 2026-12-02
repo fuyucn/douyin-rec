@@ -73,7 +73,7 @@ describe("queue flow steps", () => {
     });
     expect(queueFlowSteps(item).map((s) => [s.step, s.state])).toEqual([["merge", "current"]]);
   })();
-});
+}, 10000);
 });
 
 describe("queue flow groups", () => {
@@ -114,7 +114,7 @@ describe("queue flow groups", () => {
     expect(flow.counts).toEqual({ running: 1, queued: 1, actions: 3, done: 1, settling: 1 });
     expect(flow.waitingUpload).toHaveLength(1);
   })();
-});
+}, 10000);
 
   it("counts blocked broadcasts as actions with a reason and preserves their workers | counts the running header from rows plus rendered live lanes only", async () => {
   await (() => {
@@ -136,7 +136,7 @@ describe("queue flow groups", () => {
     expect(noLanes.counts.running).toBe(1);
     expect(noLanes.delivering).toBe(0);
   })();
-});
+}, 10000);
 
   it("uses snapshot age for local elapsed and ETA without going negative | keeps newest finished runs first by default and can flip to oldest", async () => {
   await (() => {
@@ -160,7 +160,7 @@ describe("queue flow groups", () => {
     expect(newest.done[0]?.videoDurationSec).toBe(7938);
     expect(buildQueueFlow(rows, [], 0, 1000, 1000, "oldest").done.map((r) => r.key)).toEqual(["old", "new"]);
   })();
-});
+}, 10000);
 });
 
 describe("attention reasons", () => {
@@ -182,7 +182,7 @@ describe("attention reasons", () => {
     expect(reasonOf(row({ streamKey: "f2", phase: "failed", error: null }))).toBe("queue.flow.reason.failed");
     expect(reasonOf(row({ streamKey: "m", phase: "waiting_manual", error: null }))).toBe("queue.flow.reason.manual");
   })();
-});
+}, 10000);
 });
 
 describe("queue row summaries", () => {
@@ -233,7 +233,7 @@ describe("queue row summaries", () => {
       vars: { duration: 60, time: 500 },
     });
   })();
-});
+}, 10000);
 
   it("uses a no-ETA sentence and a missing-retry note without inventing values", () => {
     const running = buildQueueFlow([

@@ -35,7 +35,7 @@ describe("archive lookup across all states (plan 038 T07)", () => {
     });
     expect(await findRecentArchive("c", "same title", 3600, { run, now: () => NOW, trustNo: true })).toBe("yes");
   })();
-});
+}, 10000);
 
   it("same title but different duration -> unknown; no same title -> no with explicit trust | a title rewritten by the server (emoji / full-width dropped) is unknown, never no", async () => {
   await (async () => {
@@ -56,7 +56,7 @@ describe("archive lookup across all states (plan 038 T07)", () => {
     expect(await findRecentArchive("c", "主播B_2026-10-18", 3600, { run, now: () => NOW, trustNo: true })).toBe("no");
     expect(await findRecentArchive("c", stored, 3600, { run, now: () => NOW, trustNo: true })).toBe("yes");
   })();
-});
+}, 10000);
 
   it("a stale loose-only title is still unknown when trustNo is enabled | looseTitleKey keeps letters and digits only, NFKC and case-folded", async () => {
   await (async () => {
@@ -72,7 +72,7 @@ describe("archive lookup across all states (plan 038 T07)", () => {
     expect(looseTitleKey("Ａｂ\u{1F338} 1.2")).toBe("ab12");
     expect(looseTitleKey("\u{1F338}\u{1F338}")).toBe("");
   })();
-});
+}, 10000);
 
   it("union de-duplicates; rows with an invalid BVID are dropped; bad JSON -> null | durationMatches uses max(60s, 2%)", async () => {
   await (async () => {
@@ -87,7 +87,7 @@ describe("archive lookup across all states (plan 038 T07)", () => {
     expect(durationMatches({ bv: "x", title: "t", durationSec: 100 }, 120)).toBe(true);
     expect(durationMatches({ bv: "x", title: "t", durationSec: 100 }, 200)).toBe(false);
   })();
-});
+}, 10000);
 });
 
 describe("real biliup output (issue #507)", () => {
@@ -122,7 +122,7 @@ describe("real biliup output (issue #507)", () => {
     expect(await findRecentArchive("c", title, 3600, { run: fullJson, now: () => NOW, trustNo: true, log: quiet })).toBe("yes");
     expect(fullJson.mock.calls.filter((call) => call[0][0] === "show")).toHaveLength(0);
   })();
-});
+}, 10000);
 
   it("list ctime is outside the window and show has no ctime -> unknown (field-wise fallback keeps stale evidence) | parses show output with a log prefix and tolerates missing optional fields", async () => {
   await (async () => {
@@ -139,7 +139,7 @@ describe("real biliup output (issue #507)", () => {
     expect(parseArchiveShow(logLine("show") + "\n" + JSON.stringify({ archive: { bvid: matchingBv, title } }))).toMatchObject({ bv: matchingBv, title });
     expect(parseArchiveShow("no json here")).toBeNull();
   })();
-});
+}, 10000);
 
   it("finds a real-format archive by exact title, duration and creation window | real-format absence is no with trustNo=true, unknown by default with an explicit proof log", async () => {
   await (async () => {
@@ -159,7 +159,7 @@ describe("real biliup output (issue #507)", () => {
     expect(log).toHaveBeenCalledWith("proof would be: no(未启用)");
     expect(run.mock.calls.filter((call) => call[0][0] === "show")).toHaveLength(0);
   })();
-});
+}, 10000);
 
   it("an exact title outside the window, mismatched duration or stale creation time stays unknown | logs unrecognized list output and show failures instead of silently returning unknown", async () => {
   await (async () => {
@@ -194,7 +194,7 @@ describe("real biliup output (issue #507)", () => {
     })).toBe("unknown");
     expect(showLog).toHaveBeenCalledWith(expect.stringContaining("show failed"));
   })();
-});
+}, 10000);
 
   it("deduplicates repeated BVIDs, bounds show calls and keeps titles with spaces | a trailing extra column is tolerated; the first three fields are the hit", async () => {
   await (async () => {
@@ -225,7 +225,7 @@ describe("real biliup output (issue #507)", () => {
       : realList([line]));
     expect(await findRecentArchive("c", title, 3600, { run, now: () => NOW })).toBe("yes");
   })();
-});
+}, 10000);
 
   it("empty and log-only output are known empty lists; unrecognizable text is logged | show output with a mismatched BVID or title is not positive proof", async () => {
   await (async () => {
@@ -242,5 +242,5 @@ describe("real biliup output (issue #507)", () => {
       : realList([listLine(matchingBv, title, "开放浏览")]));
     expect(await findRecentArchive("c", title, 3600, { run: mismatched, now: () => NOW, log: quiet })).toBe("unknown");
   })();
-});
+}, 10000);
 });

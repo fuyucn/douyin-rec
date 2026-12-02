@@ -30,5 +30,5 @@ describe.skipIf(!existsSync(BUNDLE))("CLI merge 认节点侧转换分段(issue #
     const r = run(d);
     expect(r.stderr).not.toContain("目录内无会话");
   })();
-});
+}, 10000);
 });

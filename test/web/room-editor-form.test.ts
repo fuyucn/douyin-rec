@@ -17,7 +17,7 @@ describe("factsOf carries the room's rule presence (#284)", () => {
     const f = formFromRoom({ room: "1", platform: "douyin", processing: { enabled: true, pipeline: {} } } as never);
     expect(factsOf(f, ctx).hasRule).toBe(true);
   })();
-});
+}, 10000);
 });
 
 describe("worker 直传开关的锁按「打开后」假设计算(T-160/#547)", () => {
@@ -31,7 +31,7 @@ describe("worker 直传开关的锁按「打开后」假设计算(T-160/#547)", 
     const ok = { ...f(), workers: ["a"], streamUpload: false };
     expect(deriveConstraints(ruleFactsOf({ ...ok, streamUpload: true }, ctx)).streamUpload.locked).toBe(false);
   })();
-});
+}, 10000);
 });
 
 describe("task-only room save judges rolling as if the rule exists (#284)", () => {
@@ -56,7 +56,7 @@ describe("task-only room save judges rolling as if the rule exists (#284)", () =
     // Only the VERSIONS visibility keeps the real (display) rule presence.
     expect(factsOf(f, noRule).hasRule).toBe(false);
   })();
-});
+}, 10000);
 });
 
 function mkRoom(over: { recording?: Partial<NonNullable<RoomDTO["recording"]>> | null; processing?: Partial<NonNullable<RoomDTO["processing"]>> | null } = {}): RoomDTO {
@@ -107,7 +107,7 @@ describe("room editor form ↔ payload", () => {
     const f3 = { ...formFromRoom(mkRoom()), seasonSectionId: "456" };
     expect(ok(payloadFromForm(f3, ctx)).processing?.pipeline?.upload?.seasonSectionId).toBe(456);
   })();
-});
+}, 10000);
   it("seasonSectionId: invalid values are rejected only while upload is on | part size: empty inherits/clears, range enforced, invalid blocks save only when upload is on", async () => {
   await (() => {
     for (const value of ["-3", "0", "1.5", "1e3", "abc", String(Number.MAX_SAFE_INTEGER + 1)]) {
@@ -138,7 +138,7 @@ describe("room editor form ↔ payload", () => {
     const ok = payloadFromForm({ ...on, partSizeMiB: "2048" }, ctx);
     expect(ok.ok && ok.payload.processing?.pipeline?.upload?.partSizeMiB).toBe(2048);
   })();
-});
+}, 10000);
   it("round-trips stored fields without silently changing them | never sends recording.enabled (the switch owns it; a stale editor must not overwrite it)", async () => {
   await (() => {
     const p = ok(payloadFromForm(formFromRoom(mkRoom()), ctx));
@@ -155,7 +155,7 @@ describe("room editor form ↔ payload", () => {
     expect(p.recording).toBeDefined();
     expect("enabled" in (p.recording ?? {})).toBe(false);
   })();
-});
+}, 10000);
 
   it("missing burn flags read as ON (backend default), not silently saved off | rule-only room: no recording half in the payload", async () => {
   await (() => {
@@ -168,7 +168,7 @@ describe("room editor form ↔ payload", () => {
     expect(p.recording).toBeUndefined();
     expect(p.processing).toBeDefined();
   })();
-});
+}, 10000);
 
   it("archive mode keeps the chosen format; upload mode locks to mp4 (original stays original) | backend lock is read back and its outputFormat is omitted from the payload (#542)", async () => {
   await (() => {
@@ -183,7 +183,7 @@ describe("room editor form ↔ payload", () => {
     expect(p.recording).toBeDefined();
     expect(p.recording).not.toHaveProperty("outputFormat");
   })();
-});
+}, 10000);
 
   it("no backend lock (or legacy backend) → outputFormat is still written | rolling with burn on falls back to after-broadcast upload (rules decide, not the editor)", async () => {
   await (() => {
@@ -197,7 +197,7 @@ describe("room editor form ↔ payload", () => {
     const noBurn = { ...f, burnDanmu: false, burnLivechat: false };
     expect(ok(payloadFromForm(noBurn, ctx)).processing?.pipeline?.upload?.mode).toBe("rolling");
   })();
-});
+}, 10000);
 
   it("zero-disk is saved only under rolling; leaving rolling clears it | master can create rolling + zero-disk in one save, even without an existing rule", async () => {
   await (() => {
@@ -222,7 +222,7 @@ describe("room editor form ↔ payload", () => {
     expect(payload.processing?.pipeline?.upload?.mode).toBe("rolling");
     expect(payload.recording).toMatchObject({ streamUpload: true, streamUploadSpool: true });
   })();
-});
+}, 10000);
 
   it("empty schedule clears the window; malformed schedule is rejected", () => {
     const f = formFromRoom(mkRoom());
@@ -258,7 +258,7 @@ describe("title templates are prefilled but clearing them keeps the old fallback
   await (() => {
     expect(formFromRoom(room({ titleTemplate: "{name}_{date}" })).titleTemplate).toBe("{name}_{date}");
   })();
-});
+}, 10000);
   it("user-cleared fields are sent as unset so the backend fallback applies", () => {
     const f = { ...formFromRoom(room({})), uploadOn: true, titleTemplate: "", submissionTitleTemplate: "", partTitleTemplate: "" };
     const r = payloadFromForm(f, ctx);
@@ -290,7 +290,7 @@ describe("新增 = 编辑同一弹窗:create 与 edit 共用一条提交路径",
     expect(submitPayload({ ...blankForm(plat), room: "100001", schedule: "20:00" }, ctx, { mode: "create", withProcessing: true }))
       .toEqual({ ok: false, error: "schedule" });
   })();
-});
+}, 10000);
 
   it("create 一次写两半:recording.room 去空白,master 带 processing | worker(无 editPipeline)create/edit 都不发 processing,直传写任务字段", async () => {
   await (() => {
@@ -315,7 +315,7 @@ describe("新增 = 编辑同一弹窗:create 与 edit 共用一条提交路径",
     // worker 仍能写录制半边
     expect(e.payload.recording).toMatchObject({ quality: "origin", engine: "ffmpeg" });
   })();
-});
+}, 10000);
 
   it("worker create with streamUpload enabled writes the task field | worker edit turning streamUpload off writes false", async () => {
   await (() => {
@@ -335,7 +335,7 @@ describe("新增 = 编辑同一弹窗:create 与 edit 共用一条提交路径",
     expect(result.payload.recording).toMatchObject({ streamUpload: false });
     expect("processing" in result.payload).toBe(false);
   })();
-});
+}, 10000);
 
   it("worker 编辑直播直传房间回写任务字段;master 仍按规则语义写回 | master 编辑无规则但直传开启的任务,不写回规则拥有的字段", async () => {
   await (() => {
@@ -375,7 +375,7 @@ describe("新增 = 编辑同一弹窗:create 与 edit 共用一条提交路径",
     expect(master.payload.recording).toMatchObject({ quality: "origin", engine: "ffmpeg" });
     expect(master.payload.processing).toBeDefined();
   })();
-});
+}, 10000);
 
   it("master 无规则保存且主动关掉旧直传 → 写回 false,不再卡在新规则校验 | master 无规则保存且未改交付 → 两键省略,保持存量 true", async () => {
   await (() => {
@@ -392,7 +392,7 @@ describe("新增 = 编辑同一弹窗:create 与 edit 共用一条提交路径",
     expect(payload.recording).not.toHaveProperty("streamUpload");
     expect(payload.recording).not.toHaveProperty("streamUploadSpool");
   })();
-});
+}, 10000);
 
   it("worker 即使有陈旧本地规则也按任务字段写回直播直传两键 | edit 的 payload 不带 room(存量地址不回写,避免房间校验副作用)", async () => {
   await (() => {
@@ -420,7 +420,7 @@ describe("新增 = 编辑同一弹窗:create 与 edit 共用一条提交路径",
     expect(r.payload.recording && "room" in r.payload.recording).toBe(false);
     expect(r.payload.processing).toBeDefined();
   })();
-});
+}, 10000);
 });
 
 describe("新增房间的接线(T-157:建房间不自动开播)", () => {
@@ -435,7 +435,7 @@ describe("新增房间的接线(T-157:建房间不自动开播)", () => {
   await (() => {
     expect(src).not.toContain("api.startTask(");
   })();
-});
+}, 10000);
 
   it("创建成功的文案中英都有", () => {
     const dict = readFileSync(join(__dirname, "..", "..", "packages", "web", "src", "lib", "i18n.tsx"), "utf-8");

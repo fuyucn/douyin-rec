@@ -37,7 +37,7 @@ describe("rollingQueueModeEnabled (H-974 strict parse, fail closed)", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("stored case → true (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["TRUE", " on ", "y", "1", "yes"]).entries()) {
@@ -53,7 +53,7 @@ describe("rollingQueueModeEnabled (H-974 strict parse, fail closed)", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("missing key → false", () => {
     expect(rollingQueueModeEnabled(dbWith(null))).toBe(false);

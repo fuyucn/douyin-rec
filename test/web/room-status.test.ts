@@ -30,7 +30,7 @@ describe("roomStatus", () => {
     expect(remote.kind).toBe("recording");
     expect(remote.phase?.kind).toBe("draining");
   })();
-});
+}, 10000);
 
   it("recording faults surface as attention even while a run is processing | every non-terminal run state is processing (incl. retrying)", async () => {
   await (() => {
@@ -42,7 +42,7 @@ describe("roomStatus", () => {
       expect(roomStatus(room(), task(), run(s)).kind).toBe("processing");
     }
   })();
-});
+}, 10000);
 
   it("failed / needs_manual latest run → attention; done → waiting | needs_manual that is benign (stage close-out / user stop) is NOT attention", async () => {
   await (() => {
@@ -59,7 +59,7 @@ describe("roomStatus", () => {
     expect(roomStatus(room(), task(), m(null)).kind).toBe("attention");
     expect(roomStatus(room(), task(), run("needs_manual")).kind).toBe("attention");
   })();
-});
+}, 10000);
 
   it("a disabled task keeps showing its in-flight run (processing is independent of the switch) | a switched-off room with a stale failed run is paused, not attention", async () => {
   await (() => {
@@ -69,7 +69,7 @@ describe("roomStatus", () => {
     expect(roomStatus(room(), task({ enabled: false }), run("needs_manual")).kind).toBe("paused");
     expect(roomStatus(room(false), task(), run("failed")).kind).toBe("paused");
   })();
-});
+}, 10000);
 
   it("paused: rule disabled, task disabled, or no task at all | enabled and idle (no rule yet) → waiting", async () => {
   await (() => {
@@ -80,7 +80,7 @@ describe("roomStatus", () => {
   await (() => {
     expect(roomStatus(room(null), task({ running: true, recording: false }), null).kind).toBe("waiting");
   })();
-});
+}, 10000);
 });
 
 describe("sortByStatus", () => {
@@ -99,7 +99,7 @@ describe("lastRunHint (status-line suffix)", () => {
   await (() => {
     expect(lastRunHint({ state: "done", bv: "BV1x", updatedAt: 1 })).toEqual({ kind: "bv" });
   })();
-});
+}, 10000);
   it("faults are named: failed, or needs_manual without a benign phase (legacy rows included) | benign endings stay silent: stage close-out, user stop, plain done", async () => {
   await (() => {
     expect(lastRunHint(run("failed"))).toEqual({ kind: "state", state: "failed" });
@@ -111,5 +111,5 @@ describe("lastRunHint (status-line suffix)", () => {
     expect(lastRunHint({ ...run("needs_manual"), manualPhase: "stopped" })).toBeNull();
     expect(lastRunHint(run("done"))).toBeNull();
   })();
-});
+}, 10000);
 });

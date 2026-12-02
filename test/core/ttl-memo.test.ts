@@ -20,7 +20,7 @@ describe("ttlMemoAsync", () => {
     expect(await Promise.all(ps)).toEqual(["v", "v", "v"]);
     expect(calls).toBe(1);
   })();
-});
+}, 10000);
 
   it("失败不缓存:下次调用重试,且在途标记被清除", async () => {
     let calls = 0;

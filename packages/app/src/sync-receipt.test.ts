@@ -41,7 +41,7 @@ describe("sync receipt: expected version", () => {
     expect(desiredFingerprint([spec({ segmentSec: 900 })])).not.toBe(base);
     expect(desiredFingerprint([spec({ cookies: "sid=1" })])).not.toBe(base);
   })();
-});
+}, 10000);
 
   it("first content → 1, identical content stays, changed content +1 | versions are independent per worker", async () => {
   await (() => {
@@ -57,7 +57,7 @@ describe("sync receipt: expected version", () => {
     expect(recordExpectedVersion(s, "b", [spec()])).toBe(1);
     expect(recordExpectedVersion(s, "a", [spec({ danmu: 0 })])).toBe(2);
   })();
-});
+}, 10000);
 
   it("corrupt persisted state degrades to a fresh version | nextExpectedVersion keeps the version on equal content", async () => {
   await (() => {
@@ -73,7 +73,7 @@ describe("sync receipt: expected version", () => {
     expect(again.changed).toBe(false);
     expect(again.state.version).toBe(1);
   })();
-});
+}, 10000);
 });
 
 describe("sync receipt: error and status", () => {
@@ -96,7 +96,7 @@ describe("sync receipt: error and status", () => {
       syncError: "boom",
     });
   })();
-});
+}, 10000);
 
   it("omits master fields when the worker was never synced", () => {
     const status: WorkerStatus = { id: "w", ok: true };

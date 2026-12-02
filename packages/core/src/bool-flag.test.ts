@@ -15,7 +15,7 @@ describe("parseBoolFlag", () => {
       expect(parseBoolFlag(v, false), v).toBe(false);
     }
   })();
-});
+}, 10000);
 
   it("recognises the on vocabulary | keeps the historical meaning of unknown values (on)", async () => {
   await (() => {
@@ -30,7 +30,7 @@ describe("parseBoolFlag", () => {
       expect(parseBoolFlag(v, false), v).toBe(true);
     }
   })();
-});
+}, 10000);
 });
 
 // H-974: strict parser for the upload switches. Unknown values must be an explicit failure
@@ -50,7 +50,7 @@ describe("parseStrictBoolFlag", () => {
       expect(parseStrictBoolFlag("--rolling-upload", v, true), v).toEqual({ ok: true, value: false });
     }
   })();
-});
+}, 10000);
 
   it("recognises the on vocabulary, ignoring case and surrounding whitespace | fails on unknown values with the exact error text", async () => {
   await (() => {
@@ -66,7 +66,7 @@ describe("parseStrictBoolFlag", () => {
       });
     }
   })();
-});
+}, 10000);
 
   it("quotes the raw value as typed (not trimmed, original case) | failure results carry no value key", async () => {
   await (() => {
@@ -80,7 +80,7 @@ describe("parseStrictBoolFlag", () => {
     expect("value" in r).toBe(false);
     if (!r.ok) expect(r.error).toBeTypeOf("string");
   })();
-});
+}, 10000);
 
   it("error message names the flag", () => {
     const r = parseStrictBoolFlag("--stream-upload", "maybe", false);

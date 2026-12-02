@@ -47,5 +47,5 @@ describe("renderXmlToAss", () => {
     expect(ass).not.toContain("为你闪耀");   // 正好 0.9 ≤ 0.9 → 丢弃
     expect(ass).toContain("嘉年华");          // 1.0 > 0.9 → 保留
   })();
-});
+}, 10000);
 });

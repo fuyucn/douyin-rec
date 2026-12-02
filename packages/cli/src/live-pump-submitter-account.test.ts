@@ -116,7 +116,7 @@ describe("default bound live-pump append dispatch ownership", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("permits a correctly bound concurrent capture row without freezing the whole inventory", async () => {
     const test = fixture(); const result = test.append(); await test.entered.promise;

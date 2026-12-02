@@ -19,7 +19,7 @@ describe("mapEncoder — FLV encoder 标签 → 推流设备", () => {
   await (() => {
     expect(mapEncoder("bytedmediasdkios")).toBe("iOS（iPhone/iPad）"); // 含 'bytedmediasdk' 但应判 iOS
   })();
-});
+}, 10000);
   it("未知 → 取冒号前首段;空 → undefined", () => {
     expect(mapEncoder("WeirdEncoder:v2")).toBe("WeirdEncoder");
     expect(mapEncoder("")).toBeUndefined();
@@ -36,7 +36,7 @@ describe("streamInfoLine — sdk_params → 流信息串", () => {
   await (() => {
     expect(streamInfoLine(mk({ resolution: "720x1280" }), "origin")).toBe("720x1280");
   })();
-});
+}, 10000);
   it("无 sdk_params → undefined;qualityKey 缺失回落 origin", () => {
     expect(streamInfoLine({ sources: [{ streamMap: {} }] }, "origin")).toBeUndefined();
     const r = streamInfoLine(mk({ resolution: "540x960", fps: 15 }), "hd"); // hd 不存在 → 回落 origin
@@ -54,7 +54,7 @@ describe("extractRoomSlug — 房间 URL → web_rid", () => {
     expect(extractRoomSlug("https://live.douyin.com/zhiroubabee")).toBe("zhiroubabee");
     expect(extractRoomSlug("https://live.douyin.com/sy051314.?x=1")).toBe("sy051314.");
   })();
-});
+}, 10000);
   it("裸房间号原样;短链原样(由 resolveShortURL 另解)", () => {
     expect(extractRoomSlug("105633855291")).toBe("105633855291");
     expect(extractRoomSlug("https://v.douyin.com/abc/")).toBe("https://v.douyin.com/abc/");

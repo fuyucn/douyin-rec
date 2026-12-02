@@ -41,7 +41,7 @@ describe("compact room indicator facts", () => {
     expect(kinds(null, null)).toEqual([]);
     expect(kinds({}, null)).toEqual([]);
   })();
-});
+}, 10000);
 
   it("uses recording danmu, never requested burn output, as the capture flag | keeps upload enablement separate from direct and batch transport", async () => {
   await (() => {
@@ -54,7 +54,7 @@ describe("compact room indicator facts", () => {
     expect(kinds(null, { pipeline: { upload: { mode: "rolling" } } })).toEqual(expect.arrayContaining(["segment", "bilibili"]));
     expect(kinds(null, { pipeline: { upload: { mode: "upload" } } })).toEqual(["merge", "bilibili"]);
   })();
-});
+}, 10000);
 
   it("represents authoritative legacy rolling and follows the projected method for Bilibili | does not override explicit stage or unknown modes with a stale effective field", async () => {
   await (() => {
@@ -67,7 +67,7 @@ describe("compact room indicator facts", () => {
     expect(kinds({ rollingEffective: true } as Record<string, unknown>, { pipeline: { upload: { mode: "stage" } } })).toEqual(["archive"]);
     expect(kinds({ rollingEffective: true } as Record<string, unknown>, { pipeline: { upload: { mode: "future" } } })).toEqual([]);
   })();
-});
+}, 10000);
 
   it("keeps legacy rolling when the raw mode is empty or whitespace | marks the delivery route for after-close upload, but Bilibili only when upload is enabled", async () => {
   await (() => {
@@ -89,7 +89,7 @@ describe("compact room indicator facts", () => {
     expect(paused.map(indicator => indicator.kind)).toEqual(["node"]);
     expect(paused.find(indicator => indicator.kind === "node")?.detailKeys).toContain("room.pausedRule");
   })();
-});
+}, 10000);
 
   it("explains merged output for default and explicit merge, without mislabeling split or node delivery | keeps the Bilibili mark when only recording is paused, and deduplicates the paused hint", async () => {
   await (() => {
@@ -124,7 +124,7 @@ describe("compact room indicator facts", () => {
     expect(recordingOnly.map(indicator => indicator.kind)).toEqual(["segment", "bilibili"]);
     expect(recordingOnly.find(indicator => indicator.kind === "bilibili")?.detailKeys).toContain("room.pausedRule");
   })();
-});
+}, 10000);
 
   it("describes a paused recording without hiding the enabled upload rule | keeps direct upload configured when only the recorder is paused", async () => {
   await (() => {
@@ -156,7 +156,7 @@ describe("compact room indicator facts", () => {
       expect(kinds({ ...recording, enabled }, { ...processing, enabled: false })).toEqual(["zero-disk"]);
     }
   })();
-});
+}, 10000);
 
   it("shows the effective local fallback for legacy, current and missing spool settings | does not mark a paused rule as upload enabled", async () => {
   await (() => {
@@ -174,7 +174,7 @@ describe("compact room indicator facts", () => {
     expect(kinds(null, { enabled: false, pipeline: { upload: { mode: "rolling" } } })).not.toContain("bilibili");
     expect(kinds(null, { enabled: false, pipeline: { upload: { mode: "upload" } } })).not.toContain("bilibili");
   })();
-});
+}, 10000);
 
   it("supports legacy archive rules without guessing unknown future modes | uses unique stable identities when capture and transport coexist", async () => {
   await (() => {
@@ -185,5 +185,5 @@ describe("compact room indicator facts", () => {
     const indicators = roomModeIndicators(source({ danmu: 1, streamUpload: true }, { pipeline: { upload: { mode: "rolling" } } }));
     expect(new Set(indicators.map(indicator => indicator.id)).size).toBe(indicators.length);
   })();
-});
+}, 10000);
 });

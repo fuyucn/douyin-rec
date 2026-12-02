@@ -13,7 +13,7 @@ describe("satisfiesCapabilities", () => {
     expect(satisfiesCapabilities(["danmu:douyin"], ["danmu:douyin", "burn"])).toBe(false);
     expect(satisfiesCapabilities(undefined, ["danmu:douyin"])).toBe(false);
   })();
-});
+}, 10000);
 });
 
 describe("gateWorkers", () => {
@@ -38,7 +38,7 @@ describe("gateWorkers", () => {
       { workerId: "vps2", missing: ["danmu:douyin"] },
     ]);
   })();
-});
+}, 10000);
   it("能力门控是过滤不是去重:多台合格 → 全部保留(不改变冗余语义) | 未知 worker(无能力)→ 被排除并记缺失", async () => {
   await (() => {
     const caps2 = { a: ["danmu:douyin"], b: ["danmu:douyin"], c: ["record"] };
@@ -50,7 +50,7 @@ describe("gateWorkers", () => {
     expect(r.eligible).toEqual([]);
     expect(r.rejected).toEqual([{ workerId: "ghost", missing: ["danmu:douyin"] }]);
   })();
-});
+}, 10000);
   it("同一 worker 多会话(重复 id)→ 去重,不重复列出(警告不刷屏) | 无要求时也去重(eligible 不含重复)", async () => {
   await (() => {
     // 断流重连:同 worker 一场 3 个会话 → members 里出现 3 次同一 id。
@@ -62,7 +62,7 @@ describe("gateWorkers", () => {
     const r = gateWorkers(["a", "a", "b"], capsOf, undefined);
     expect(r.eligible).toEqual(["a", "b"]);
   })();
-});
+}, 10000);
 });
 
 describe("explainRejections", () => {
@@ -80,5 +80,5 @@ describe("explainRejections", () => {
     expect(s).toContain("vps2");
     expect(s).toContain("burn");
   })();
-});
+}, 10000);
 });

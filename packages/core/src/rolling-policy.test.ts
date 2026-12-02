@@ -22,7 +22,7 @@ describe("normalizeUploadMode / isUploadingMode", () => {
     expect(isUploadingMode(undefined)).toBe(false);
     expect(isUploadingMode("stage-only")).toBe(false);
   })();
-});
+}, 10000);
 });
 
 describe("resolveRollingPolicy — 唯一判定(规则优先级 / 旧开关迁移 / 单节点闸门)", () => {
@@ -35,7 +35,7 @@ describe("resolveRollingPolicy — 唯一判定(规则优先级 / 旧开关迁�
     expect(resolveRollingPolicy({ steps: NB, mode: "rolling", workers: [] }, true)).toEqual({ effective: false, reason: "multi-node" });
     expect(resolveRollingPolicy({ steps: NB, mode: "rolling", workers: ["a", "b"] }, false).effective).toBe(false);
   })();
-});
+}, 10000);
   it("规则显式 stage → 压过旧开关(旧开关不得绕过规则去上传) | 旧开关 true 的迁移:无规则(单机任务)≡ rolling", async () => {
   await (() => {
     expect(resolveRollingPolicy({ steps: NB, mode: "stage", workers: ["a"] }, true)).toEqual({ effective: false, reason: "rule-stage" });
@@ -45,7 +45,7 @@ describe("resolveRollingPolicy — 唯一判定(规则优先级 / 旧开关迁�
     expect(resolveRollingPolicy(null, true)).toEqual({ effective: true, reason: "legacy-task-flag" });
     expect(resolveRollingPolicy(undefined, true).effective).toBe(true);
   })();
-});
+}, 10000);
   it("旧开关 true 的迁移:规则存在但未配 mode / mode=upload ≡ rolling(与改前行为一致),仍过单节点闸门 | 旧开关 false 且规则不是 rolling → 不生效", async () => {
   await (() => {
     expect(resolveRollingPolicy({ steps: NB, workers: ["a"] }, true).effective).toBe(true);
@@ -57,7 +57,7 @@ describe("resolveRollingPolicy — 唯一判定(规则优先级 / 旧开关迁�
     expect(resolveRollingPolicy(null, false)).toEqual({ effective: false, reason: "not-requested" });
     expect(resolveRollingPolicy({ steps: NB, mode: "upload", workers: ["a"] }, false)).toEqual({ effective: false, reason: "not-requested" });
   })();
-});
+}, 10000);
   it("无规则时 workers 无意义(单机恒单节点)", () => {
     expect(resolveRollingPolicy(null, true).effective).toBe(true);
   });
@@ -74,7 +74,7 @@ describe("resolveRollingPolicy — 规则停用视为关闭(issue #40 返工)", 
     expect(resolveRollingPolicy({ steps: NB, enabled: true, mode: "rolling", workers: ["a"] }, false).effective).toBe(true);
     expect(resolveRollingPolicy({ steps: NB, mode: "rolling", workers: ["a"] }, false).effective).toBe(true);
   })();
-});
+}, 10000);
 });
 
 
@@ -93,7 +93,7 @@ describe("burnFlags / pipelineBurns — 烧录开关唯一口径(issue #48)", ()
     expect(pipelineBurns({ burnLivechat: false })).toBe(true);
     expect(pipelineBurns({ burnDanmu: false, burnLivechat: false })).toBe(false);
   })();
-});
+}, 10000);
 });
 
 describe("resolveRollingPolicy — rolling × 烧录 × 节点数 矩阵(issue #48)", () => {
@@ -126,7 +126,7 @@ describe("resolveRollingPolicy — rolling × 烧录 × 节点数 矩阵(issue #
     expect(resolveRollingPolicy({ mode: "upload", workers: ["a"] }, true)).toEqual({ effective: false, reason: "needs-burn" });
     expect(resolveRollingPolicy({ workers: ["a"], steps: { burnDanmu: true, burnLivechat: false } }, true).reason).toBe("needs-burn");
   })();
-});
+}, 10000);
   it("未请求 rolling 时烧录不改变原因:stage → rule-stage;旧开关 false → not-requested;停用 → rule-disabled | 无规则(单机任务,无后处理管线)不涉及烧录:旧开关 true 仍 legacy-task-flag 生效", async () => {
   await (() => {
     expect(resolveRollingPolicy({ mode: "stage", workers: ["a"] }, true).reason).toBe("rule-stage");
@@ -136,7 +136,7 @@ describe("resolveRollingPolicy — rolling × 烧录 × 节点数 矩阵(issue #
   await (() => {
     expect(resolveRollingPolicy(null, true)).toEqual({ effective: true, reason: "legacy-task-flag" });
   })();
-});
+}, 10000);
   it("rollingReasonText 覆盖所有 reason,needs-burn 文案点明互斥原因", () => {
     for (const r of ["rule-rolling", "legacy-task-flag", "rule-disabled", "rule-stage", "not-requested", "needs-burn", "multi-node"] as const) {
       expect(rollingReasonText(r).length).toBeGreaterThan(0);

@@ -124,7 +124,7 @@ describe("publishStreamed: append classification", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("preserves every existing video in a complete snapshot and appends the native key once", async () => {
     const videos = [

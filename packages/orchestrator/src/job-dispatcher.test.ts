@@ -57,7 +57,7 @@ describe("JobDispatcher", () => {
     await d.drain();
     expect(d.pending).toBe(0);
   })();
-});
+}, 10000);
 
   it("maxConcurrent=1 → 严格串行(与旧行为一致) | 同 key 在活动期间重复 enqueue → 只执行一次", async () => {
   await (async () => {
@@ -84,7 +84,7 @@ describe("JobDispatcher", () => {
     g.resolve();
     await d.drain();
   })();
-});
+}, 10000);
 
   it("settle(失败也算)后 key 出活动集合 → 下一轮可合法重试(dedup 不压重试) | 单场抛错不影响其余场完成,且不静默(drain 正常返回)", async () => {
   await (async () => {
@@ -106,7 +106,7 @@ describe("JobDispatcher", () => {
     await expect(d.drain()).resolves.toBeUndefined();
     expect(ok).toHaveBeenCalledTimes(2);
   })();
-});
+}, 10000);
 
   it("drain 后 active 集合清空 | drain 在空闲时立即返回(不会挂死)", async () => {
   await (async () => {
@@ -123,7 +123,7 @@ describe("JobDispatcher", () => {
     const d = new JobDispatcher({ log: () => {} });
     await expect(d.drain()).resolves.toBeUndefined();
   })();
-});
+}, 10000);
 
   it("非法并发值(0/负/NaN)→ 夹到 1(串行),不出现「零并发死锁」或无限并发 | run 同步抛错(非 promise)也不炸 drain", async () => {
   await (() => {
@@ -138,7 +138,7 @@ describe("JobDispatcher", () => {
     d.enqueue("a", (() => { throw new Error("sync boom"); }) as unknown as () => Promise<void>);
     await expect(d.drain()).resolves.toBeUndefined();
   })();
-});
+}, 10000);
 
   it("dispatch 返回本项 settle 的 promise:只等自己派发的,不等别人的在飞任务 | dispatch 命中活动去重 → 立即 resolve(本轮不必等那一场)", async () => {
   await (async () => {
@@ -160,5 +160,5 @@ describe("JobDispatcher", () => {
     gate.resolve();
     await d.drain();
   })();
-});
+}, 10000);
 });

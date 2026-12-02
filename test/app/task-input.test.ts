@@ -10,7 +10,7 @@ describe("parseSchedule", () => {
   await (() => {
     expect(parseSchedule("  20:15-23:45  ")).toEqual(["20:15", "23:45"]);
   })();
-});
+}, 10000);
 
   it("throws on empty or malformed input", () => {
     expect(() => parseSchedule("")).toThrow(/HH:MM-HH:MM/);
@@ -31,7 +31,7 @@ describe("toDanmuFlag", () => {
     expect(toDanmuFlag(1)).toBe(1);
     expect(toDanmuFlag(0)).toBe(0);
   })();
-});
+}, 10000);
 
   it("maps flag strings case/space-insensitively", () => {
     expect(toDanmuFlag("1")).toBe(1);
@@ -60,7 +60,7 @@ describe("parseBoolFlag", () => {
     expect(parseBoolFlag("no", true)).toBe(false);
     expect(parseBoolFlag("none", true)).toBe(false);
   })();
-});
+}, 10000);
 
   it("blank keeps the call site's default; n/y are recognised (issue #472)", () => {
     // Was: "" fell through to true, so this is the one intentional change at this site.

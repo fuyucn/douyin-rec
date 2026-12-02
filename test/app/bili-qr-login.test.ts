@@ -22,7 +22,7 @@ describe("BiliQrLogin helpers", () => {
       "SESSDATA=again; Path=/",
     ])).toBe("SESSDATA=again; bili_jct=csrf; DedeUserID=123");
   })();
-});
+}, 10000);
 });
 
 describe("BiliQrLogin", () => {

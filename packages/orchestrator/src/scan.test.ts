@@ -53,7 +53,7 @@ describe("scanRecordings", () => {
     expect(b).toHaveLength(1);
     expect(b[0].members[0].rec.roomSlug).toBe("555");
   })();
-});
+}, 10000);
 
   it("issue #336: an old anchor-name dir that merely looks like a room dir keeps its task mapping (mapping beats the suffix) | totalBytes = 本场所有 .ts 的字节数之和(issue #25 ①);无 ts 的会话不上报", async () => {
   await (async () => {
@@ -78,7 +78,7 @@ describe("scanRecordings", () => {
     const noTs = rs.find((r) => r.tsFiles.length === 0);
     if (noTs) expect(noTs.totalBytes).toBeUndefined();
   })();
-});
+}, 10000);
 
   it("issue #87:无 ts 的会话优先用 sidecar 的绝对起止时间戳(不靠文件名反解) | issue #320: the session sidecar's live id reaches the recording; absent stays absent", async () => {
   await (async () => {
@@ -107,7 +107,7 @@ describe("scanRecordings", () => {
       .filter((r) => r.roomSlug === "555").sort((a, b) => a.sessionBase.localeCompare(b.sessionBase));
     expect(rs.map((r) => r.liveSessionId)).toEqual(["live-1", undefined]);
   })();
-});
+}, 10000);
 
   it("issue #87:老 sidecar 无时间戳字段 → 回退文件名解析(向后兼容) | issue #87:有 ts 的会话仍用 ffprobe 的起止时间(sidecar 不覆盖,零回归)", async () => {
   await (async () => {
@@ -136,7 +136,7 @@ describe("scanRecordings", () => {
     expect(rec.startMs).toBe(probeStart);
     expect(rec.endMs).toBe(probeStart + 10_000);
   })();
-});
+}, 10000);
 
   it("issue #87:sidecar startMs 非法(0/秒级/字符串)→ 回退文件名解析 | 未命中 taskRooms 时 fallback 使用目录名作 roomSlug", async () => {
   await (async () => {
@@ -168,7 +168,7 @@ describe("scanRecordings", () => {
     expect(recordings).toHaveLength(1);
     expect(recordings[0].roomSlug).toBe("主播A"); // directory name as fallback
   })();
-});
+}, 10000);
 
   it("弹幕源 .xml 是可选的:不存在时不挂 xmlPath(避免 pull 一个不存在文件而整场失败) | danmuCount:数 <d>/<gift>/<member>;仅表头的空 xml → 0", async () => {
   await (async () => {
@@ -199,7 +199,7 @@ describe("scanRecordings", () => {
     const r = await scanRecordings(root, {}, async () => ({ durationSec: 60, startMs: 1, endMs: 2 }));
     expect(r[0].danmuCount).toBe(4); // 2 d + 1 gift + 1 member
   })();
-});
+}, 10000);
 
   it("danmuCount:仅表头(只有样式表,无消息)→ 0 | danmuCount:无 xml → 0", async () => {
   await (async () => {
@@ -222,7 +222,7 @@ describe("scanRecordings", () => {
     const r = await scanRecordings(root, {}, async () => ({ durationSec: 60, startMs: 1, endMs: 2 }));
     expect(r[0].danmuCount).toBe(0);
   })();
-});
+}, 10000);
 
   it("recordings 目录不存在时返回空数组（不抛异常） | 多主播多会话各自独立返回", async () => {
   await (async () => {
@@ -250,7 +250,7 @@ describe("scanRecordings", () => {
     const slugs = recordings.map((r) => r.roomSlug).sort();
     expect(slugs).toEqual(["111", "222"]);
   })();
-});
+}, 10000);
 
   it("issue #143:边车存在时填 sessionJsonPath(随 pull 进 stage);缺失则不填(老录像/旧行为)", async () => {
     const root = mkdtempSync(join(tmpdir(), "scan-"));
@@ -315,7 +315,7 @@ describe("scanRecordings", () => {
     const recordings = await scanRecordings(root, {}, async () => ({ durationSec: 0, startMs: 0, endMs: 0 }));
     expect(recordings).toHaveLength(0);
   })();
-});
+}, 10000);
 
   it("#57 R1:完整透传边传进度(含 uploading 意图);非法形状/旧文件缺字段按缺省 | #57 R1:无 ts、无 bv 但留有建稿意图 → 仍产出(主控才能转人工)", async () => {
   await (async () => {
@@ -346,7 +346,7 @@ describe("scanRecordings", () => {
     expect(recs).toHaveLength(1);
     expect(recs[0].rolling?.uploading?.kind).toBe("create");
   })();
-});
+}, 10000);
 });
 
 describe("scanRollingSessions(F1:边录边传实时进度,只读 sidecar)", () => {
@@ -376,7 +376,7 @@ describe("scanRollingSessions(F1:边录边传实时进度,只读 sidecar)", () =
     mk(root, "A", "A_lock", { segments, confirmed: [0], bv: "BV1", startMs: 1 });
     expect(scanRollingSessions(root, active)[0]!.lockedBytes).toBe(350);
   })();
-});
+}, 10000);
 
   it("同房间旧会话(已收口、无未决项)不纳入;只认在录房间的最新会话 | 房间不在录 + 无未决项 → 不纳入;不在录但有 ambiguous / uploading → 纳入(收播后仍需关注)", async () => {
   await (() => {
@@ -395,7 +395,7 @@ describe("scanRollingSessions(F1:边录边传实时进度,只读 sidecar)", () =
     expect(r.find((s) => s.sessionBase === "B_amb")).toMatchObject({ ambiguous: 1, recording: false, bv: "BV2" });
     expect(r.find((s) => s.sessionBase === "C_up")).toMatchObject({ uploading: { index: 0, kind: "create" }, bv: undefined });
   })();
-});
+}, 10000);
 
   it("损坏 sidecar / 无房间身份 → 跳过,绝不抛;目录不存在 → [] | 同 roomSlug 不同平台互不误判在录", async () => {
   await (() => {
@@ -411,7 +411,7 @@ describe("scanRollingSessions(F1:边录边传实时进度,只读 sidecar)", () =
     mk(root, "A", "A_bili", { segments: seg(1), confirmed: [0], startMs: 5 }, { roomSlug: "777", platform: "bilibili" });
     expect(scanRollingSessions(root, [{ platform: "douyin", roomSlug: "777" }])).toEqual([]);
   })();
-});
+}, 10000);
 });
 
 describe("scanInventory (unclaimed converted segments, detection only)", () => {
@@ -469,7 +469,7 @@ describe("scanInventory (unclaimed converted segments, detection only)", () => {
     // The claimed mp4 is still probed by scanRecordings: the fake really records calls.
     expect(calls.some((f) => f.endsWith("A_2026-06-27_09-00-00_000.mp4"))).toBe(true);
   })();
-});
+}, 10000);
 
   it("reports orphans with sidecar shape, stamp source, room and segmentSec; claimed mp4 is not reported | sidecar startMs wins regardless of process time zone", async () => {
   await (async () => {
@@ -513,7 +513,7 @@ describe("scanInventory (unclaimed converted segments, detection only)", () => {
       expect(hit.stampSource).toBe("sidecar");
     }
   })();
-});
+}, 10000);
 
   it("infers no room when siblings disagree | caps the list by path and counts the rest; empty tree → [] and 0", async () => {
   await (() => {
@@ -538,7 +538,7 @@ describe("scanInventory (unclaimed converted segments, detection only)", () => {
     const empty = scanUnclaimedSegments(mkdtempSync(join(tmpdir(), "scan-inv-")));
     expect(empty).toEqual({ unclaimedSegments: [], unclaimedTruncated: 0 });
   })();
-});
+}, 10000);
 
   it.skipIf(process.getuid?.() === 0)("skips an unreadable anchor dir without losing other anchors' orphans", () => {
     const root = mkdtempSync(join(tmpdir(), "scan-inv-"));
@@ -621,7 +621,7 @@ describe("scanRecordings stable rolling session boundaries (issue #292)", () => 
     const next = { ...recs[0]!, sessionBase: "next", startMs: recs[0]!.endMs + 21 * 60_000, endMs: recs[0]!.endMs + 51 * 60_000 };
     expect(clusterBroadcasts([{ workerId: "w", recordings: [recs[0]!, next] }])).toHaveLength(1);
   })();
-});
+}, 10000);
 
   it("non-rolling sessions keep the pure ffprobe start (no sidecar override)", async () => {
     const { root, dir } = setup();
@@ -643,7 +643,7 @@ describe("rollingOwnerActive (issue #309)", () => {
   await (() => {
     expect(rollingOwnerActive({ ownerPid: 42, updatedAt: now - 60_000 }, now, alive)).toBe(true);
   })();
-});
+}, 10000);
   it("closed session, dead owner, or a long-quiet sidecar is not active", () => {
     expect(rollingOwnerActive({ ownerPid: 42, closedAt: now, updatedAt: now }, now, alive)).toBe(false);
     expect(rollingOwnerActive({ ownerPid: 42, updatedAt: now }, now, dead)).toBe(false);

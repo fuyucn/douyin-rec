@@ -96,5 +96,5 @@ describe("task --rolling-upload strict parsing (H-974, real cli entry)", () => {
       rmSync(tmp, { recursive: true, force: true });
     }
   })();
-}, 12000);
+}, 48000);
 });

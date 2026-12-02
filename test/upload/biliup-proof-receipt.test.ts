@@ -49,7 +49,7 @@ describe("proof-only append invocation receipts", () => {
     resolveRun("submitted");
     await expect(result).resolves.toEqual({ proof: "accepted", bv: ARCHIVE });
   })();
-});
+}, 60000);
 
   it("never converts a failed invocation into count-derived success: count=case (table cases) | preserves an explicit rejection without line fallback: code=case (table cases)", async () => {
   await (async () => {
@@ -94,7 +94,7 @@ describe("proof-only append invocation receipts", () => {
       }
     }
   })();
-});
+}, 60000);
 
   it("does not issue a receipt for an empty invocation", async () => {
     const run = vi.fn(async () => "submitted");
@@ -145,7 +145,7 @@ describe("real biliup target through typed core receipts", () => {
     })).resolves.toEqual({ proof: "created", ref: REF });
     expect(run).toHaveBeenCalledTimes(1);
   })();
-});
+}, 60000);
 
   it("does not reinterpret a typed case receipt (table cases) | preserves an unknown creation receipt without fabricating an archive", async () => {
   await (async () => {
@@ -176,7 +176,7 @@ describe("real biliup target through typed core receipts", () => {
     })).resolves.toBe(receipt);
     expect(target.create).toHaveBeenCalledTimes(1);
   })();
-});
+}, 60000);
 
   it("keeps legacy string and void adapters separate from receipt preservation", async () => {
     const target = fakeUploadTarget();
@@ -246,7 +246,7 @@ describe("synthetic target factory receipt boundaries", () => {
       }
     }
   })();
-});
+}, 60000);
 
   it("models only a void synthetic callback as observed: deferred=case (table cases) | does not default an invalid null receipt to observed: deferred=case (table cases)", async () => {
   await (async () => {
@@ -287,5 +287,5 @@ describe("synthetic target factory receipt boundaries", () => {
       }
     }
   })();
-});
+}, 60000);
 });

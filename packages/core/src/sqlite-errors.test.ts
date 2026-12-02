@@ -31,7 +31,7 @@ describe("sqliteBaseCode", () => {
     expect(sqliteBaseCode({ errcode: "10" })).toBeUndefined();
     expect(sqliteBaseCode(null)).toBeUndefined();
   })();
-});
+}, 10000);
 });
 
 describe("sqliteErrorText", () => {
@@ -58,7 +58,7 @@ describe("classifySqliteError", () => {
     expect(classifySqliteError(sqliteError(11, "database disk image is malformed"))).toBe("corrupt");
     expect(classifySqliteError(sqliteError(26, "file is not a database"))).toBe("corrupt");
   })();
-});
+}, 10000);
 
   it("其它 SQLite 错误（约束/语法等）不算 IO | 只有文案时按原文归类（某些路径没有 errcode）", async () => {
   await (() => {
@@ -74,7 +74,7 @@ describe("classifySqliteError", () => {
     expect(classifySqliteError(new Error("database disk image is malformed"))).toBe("corrupt");
     expect(classifySqliteError(new Error("别的问题"))).toBe("other");
   })();
-});
+}, 10000);
 
   it("isSqliteIoError 只认 IO（corrupt/locked 必须是 false）", () => {
     expect(isSqliteIoError(sqliteError(10, "disk I/O error"))).toBe(true);
@@ -109,7 +109,7 @@ describe("文件系统层错误与存在性判定", () => {
     expect(classifySqliteError(new Error("attempt to write a readonly database"))).toBe("io");
     expect(classifySqliteError(new Error("config is readonly, ignored"))).toBe("other");
   })();
-});
+}, 10000);
 
   it("dbPathMissing：ENOENT/ENOTDIR = 不存在；存在 = false；其它 stat 失败上抛", () => {
     const fs = require("node:fs") as typeof import("node:fs");

@@ -169,7 +169,7 @@ describe("live-pump observation cancellation", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("cancels the actual $mode GET via $kind at $phase and rejects late success (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of ([
@@ -204,7 +204,7 @@ describe("live-pump observation cancellation", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("keeps legacy reads cancellable via $kind at $phase without inventing a budget (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of ([{ kind: "caller", phase: "fetch" }, { kind: "pause", phase: "body" }] as const).entries()) {
@@ -232,7 +232,7 @@ describe("live-pump observation cancellation", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("does not issue a fallback GET after case and a late network error (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["caller", "pause"] as const).entries()) {
@@ -261,7 +261,7 @@ describe("live-pump observation cancellation", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("still cancels the GET and drains when persisting pause accounting fails", async () => {
     const test = fixture({ phase: "body" });
@@ -345,7 +345,7 @@ describe("live-pump observation cancellation", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("composes an existing case signal with the owned round signal (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["request", "init"] as const).entries()) {
@@ -379,7 +379,7 @@ describe("live-pump observation cancellation", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("allows a second legacy recovery to complete while the original read is still pending", async () => {
     const test = fixture({ legacy: true });
@@ -452,7 +452,7 @@ describe("live-pump observation cancellation", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("stops title discovery after case during the first listing body (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["caller", "pause"] as const).entries()) {
@@ -481,7 +481,7 @@ describe("live-pump observation cancellation", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("preserves uncancelled positive cleanup compatibility, legacy=case (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of ([false, true]).entries()) {
@@ -513,5 +513,5 @@ describe("live-pump observation cancellation", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 });

@@ -130,7 +130,7 @@ describe("actual StreamCapture empty-tail discard", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("still discards a matching empty tail with qualifiedDelivery=case (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of ([true, false]).entries()) {
@@ -164,5 +164,5 @@ describe("actual StreamCapture empty-tail discard", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 });

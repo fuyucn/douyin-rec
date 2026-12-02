@@ -13,7 +13,7 @@ describe("submissionBaseKey", () => {
     expect(submissionBaseKey(BASE)).toBe(BASE);
     expect(submissionBaseKey("douyin:123:2026-10-24_0130")).toBe("douyin:123:2026-10-24_0130");
   })();
-});
+}, 10000);
 
   it("keeps a broadcast-time suffix and strips only the submission suffix", () => {
     expect(submissionBaseKey(`${BASE}_0130-2`)).toBe(`${BASE}_0130`);
@@ -28,7 +28,7 @@ describe("nextSubmissionNo", () => {
   await (() => {
     expect(nextSubmissionNo(BASE, [`${BASE}-1`, `${BASE}-7`, `${BASE}-3`])).toBe(8);
   })();
-});
+}, 10000);
 
   it("ignores other rooms, other dates, and the bare base key", () => {
     expect(nextSubmissionNo(BASE, [
@@ -52,7 +52,7 @@ describe("runNowKey", () => {
       newSubmission: true,
     })).toBe(`${BASE}-5`);
   })();
-});
+}, 10000);
 });
 
 describe("shouldToastRunError", () => {
@@ -65,5 +65,5 @@ describe("shouldToastRunError", () => {
     expect(shouldToastRunError({ forceable: false, force: true })).toBe(true);
     expect(shouldToastRunError({ forceable: true, force: true })).toBe(true);
   })();
-});
+}, 10000);
 });

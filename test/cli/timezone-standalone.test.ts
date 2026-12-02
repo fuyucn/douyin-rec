@@ -44,7 +44,7 @@ describe.skipIf(!existsSync(BUNDLE))("独立 CLI 入口应用设置时区(issue 
     new TaskStore(db).db.close();
     expect(runMerge({ DOUYIN_REC_DB: db, TZ: "America/Los_Angeles" })).toBe("Asia/Shanghai");
   })();
-});
+}, 10000);
   it("库不存在(自定义库路径启动的子进程找不到库)→ 保留继承的有效 TZ,不覆盖成默认(issue #158) | 隐藏命令带数据根:按 <dataRoot>/db 的时区,不读默认库路径(issue #158)", async () => {
   await (() => {
     const d = mkdtempSync(join(tmpdir(), "cli-tz-nodb-"));
@@ -60,5 +60,5 @@ describe.skipIf(!existsSync(BUNDLE))("独立 CLI 入口应用设置时区(issue 
     const tz = runCli(() => ["_disk", root], { TZ: "America/Los_Angeles" }, ["DOUYIN_REC_DB", "DOUYIN_REC_ROOT"]);
     expect(tz).toBe("Asia/Tokyo");
   })();
-});
+}, 10000);
 });

@@ -12,7 +12,7 @@ describe("isUploadPendingResult", () => {
     expect(isUploadPendingResult({ ok: false, error: "not resubmitting: spool is missing" })).toBe(false);
     expect(isUploadPendingResult({ ok: false, error: "preupload failed" })).toBe(false);
   })();
-});
+}, 10000);
 
   it("never treats a successful run as pending", () => {
     expect(isUploadPendingResult({ ok: true, uploadPending: false })).toBe(false);

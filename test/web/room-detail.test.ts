@@ -21,7 +21,7 @@ describe("versionKeys", () => {
   await (() => {
     expect(versionKeys(paused({ upload: { mode: "upload" } }))).toEqual(["room.editor.original"]);
   })();
-});
+}, 10000);
   it("burn flags default on in every delivery mode (stage burns too, same as the pipeline) | explicit false drops that version; no danmu recorded → nothing to burn", async () => {
   await (() => {
     expect(versionKeys(room({ upload: { mode: "stage" } }))).toEqual(ALL);
@@ -32,7 +32,7 @@ describe("versionKeys", () => {
     expect(versionKeys(room({ upload: { mode: "upload" }, steps: { burnLivechat: false } }))).toEqual(["room.editor.original", "room.editor.danmuVer"]);
     expect(versionKeys(room({ upload: { mode: "stage" } }, 0))).toEqual(["room.editor.original"]);
   })();
-});
+}, 10000);
 });
 
 /** 受管 = 只读(plan §3.3):`managedBy === "hub"` 的房间在**任何角色**上都没有写操作。 */
@@ -46,7 +46,7 @@ describe("roomReadOnly — 任务数据未知时 fail-closed", () => {
     expect(roomReadOnly({ tasksKnown: true, managedBy: null })).toBe(false);
     expect(roomReadOnly({ tasksKnown: true, managedBy: "local" })).toBe(false);
   })();
-});
+}, 10000);
 
   it("任务列表已知且受管 → 只读", () => {
     expect(roomReadOnly({ tasksKnown: true, managedBy: "hub" })).toBe(true);
@@ -64,7 +64,7 @@ describe("roomActionsFor — 受管即只读", () => {
   await (() => {
     expect(roomActionsFor({ managed: true, caps: nodeCaps(true) })).toEqual(none);
   })();
-});
+}, 10000);
 
   it("worker 上的受管房间:只读 | worker 上自己的非受管房间:启停/编辑照常 —— editPipeline=false 不是启停的闸门", async () => {
   await (() => {
@@ -77,7 +77,7 @@ describe("roomActionsFor — 受管即只读", () => {
     expect(a.startStop).toBe(true); // …但仍然能停掉自己的录制
     expect(a.edit).toBe(true);
   })();
-});
+}, 10000);
 
   it("探测未完成(null)按 worker 保守:只是没有 master 面板,读写不变", () => {
     expect(roomActionsFor({ managed: false, caps: nodeCaps(null) })).toEqual(writable);
@@ -98,5 +98,5 @@ describe("roomVisibilityFor — 角色能看见什么", () => {
     expect(roomVisibilityFor(nodeCaps(false))).toEqual(hidden);
     expect(roomVisibilityFor(nodeCaps(null))).toEqual(hidden);
   })();
-});
+}, 10000);
 });

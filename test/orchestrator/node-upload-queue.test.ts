@@ -63,7 +63,7 @@ describe("ensureUploadPlan", () => {
     ensureUploadPlan(l, KEY, "n1", input());
     expect(() => ensureUploadPlan(l, KEY, "n2", input())).toThrow(/pinned to node n1/);
   })();
-});
+}, 10000);
 
   it("throws when the ledger has no row, or the stored plan is malformed | an old sync_jobs table gains uploadPlan; old rows read as null and can claim", async () => {
   await (() => {
@@ -84,7 +84,7 @@ describe("ensureUploadPlan", () => {
     expect(l.getUploadPlan(KEY)).toBeNull();
     expect(ensureUploadPlan(l, KEY, "n1", input()).generation).toBe(1);
   })();
-});
+}, 10000);
 });
 
 describe("advanceUpload", () => {
@@ -109,7 +109,7 @@ describe("advanceUpload", () => {
     expect(node.jobs.size).toBe(1);
     expect(node.calls).toHaveLength(1);
   })();
-});
+}, 10000);
 
   it("re-entry after a rejected-before-accept timeout enqueues the same job id | waits while prep runs, reports prep failure, and blocks when a done receipt has no outputs", async () => {
   await (async () => {
@@ -133,7 +133,7 @@ describe("advanceUpload", () => {
     expect(await advanceUpload(node, plan, opts)).toMatchObject({ phase: "blocked" });
     expect(node.jobs.has(plan.biliupJobId)).toBe(false);
   })();
-});
+}, 10000);
 
   it("after prep is done, enqueues biliup bound to the prep outputs, then reports its receipt | refuses to plan without expectedDurationSec, and needs enqueue/status channels", async () => {
   await (async () => {
@@ -163,7 +163,7 @@ describe("advanceUpload", () => {
     const noEnqueue = { id: "x", procStatus: async () => [] } as unknown as Transport;
     await expect(advanceUpload(noEnqueue, plan, opts)).rejects.toBeInstanceOf(ProcUnsupported);
   })();
-});
+}, 10000);
 
   it("a plan reloaded from the ledger (master restart) carries everything needed to finish the order", async () => {
     const l = fresh();

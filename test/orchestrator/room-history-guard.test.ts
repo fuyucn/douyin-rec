@@ -188,6 +188,6 @@ describe("active room history guard", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
 });

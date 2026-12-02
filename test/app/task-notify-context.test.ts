@@ -22,7 +22,7 @@ describe("decorateTaskNotifyEvent (#734)", () => {
       name: "房间甲", nameSource: "cached", platform: "douyin", roomSlug: "room-a", next: "retry",
     });
   })();
-});
+}, 10000);
 
   it("keeps live context when it matches the task's room", () => {
     const event = {

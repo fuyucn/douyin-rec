@@ -23,7 +23,7 @@ describe("reportStreamUploadLedgerResult(issue #428)", () => {
     expect(io_.log).toHaveBeenCalledWith("[直播直传] 台账已记录: BV1(已是终态,未覆盖)");
     expect(io_.notify).not.toHaveBeenCalled();
   })();
-});
+}, 10000);
 
   it("失败:保留日志,且走告警通道(文案与日志一致) | notify 抛错被吞(收尾不能因告警通道故障而失败)", async () => {
   await (async () => {
@@ -39,5 +39,5 @@ describe("reportStreamUploadLedgerResult(issue #428)", () => {
     await expect(reportStreamUploadLedgerResult({ ok: false, error: "x" }, io_)).resolves.toBeUndefined();
     expect(io_.log).toHaveBeenCalledTimes(1);
   })();
-});
+}, 10000);
 });

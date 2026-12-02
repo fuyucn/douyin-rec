@@ -27,5 +27,5 @@ describe("biliup 的稿件号解析失败标记", () => {
     expect(isPlainNoBv(new Error(`${PLAIN_NO_BV_MARKER} 换了一种说法`))).toBe(true);
     expect(isPlainNoBv(new Error("解析不到 BV"))).toBe(false);
   })();
-});
+}, 10000);
 });

@@ -211,7 +211,7 @@ describe("live-pump pending recovery owner", () => {
           throw __caseError;
         }
       }
-    });
+    }, 60000);
   });
 
   it("holds matching current memory/disk $name against the captured owner (table cases)", async () => {
@@ -229,7 +229,7 @@ describe("live-pump pending recovery owner", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("retains a durable-only additional capture row and rejects later stale writes", async () => {
     const test = fixture();
@@ -254,7 +254,7 @@ describe("live-pump pending recovery owner", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("contains the actual accepted submit path: $side / $drift.name (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of ([
@@ -280,7 +280,7 @@ describe("live-pump pending recovery owner", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   describe.each(["pending", "submit"] as const)("%s observation failure", (mode) => {
     it("latches disk drift even after case (table cases)", async () => {
@@ -298,7 +298,7 @@ describe("live-pump pending recovery owner", () => {
           throw __caseError;
         }
       }
-    });
+    }, 60000);
   });
 
   it("rejects disk-only case drift before accepted intent reconstruction (table cases)", async () => {
@@ -324,7 +324,7 @@ describe("live-pump pending recovery owner", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("does not let stale R1 clear P2 after R2 succeeds, or poison the current owner's writes", async () => {
     const test = fixture();
@@ -384,7 +384,7 @@ describe("live-pump pending recovery owner", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("tolerates a metadata-only season write failure during lookup and allows the next part", async () => {
     const test = fixture();

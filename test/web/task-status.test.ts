@@ -36,7 +36,7 @@ describe("taskPhase(运行态派生唯一口径)", () => {
       recordingWorkers: [w("n1", "recording")],
     })).textKey).toBe("badge.disabled");
   })();
-});
+}, 10000);
 
   it("收尾优先于在录:硬停收尾 > 排空 > 在录 | 远端有节点在录 → 带出节点名;本地在录才用 recording", async () => {
   await (() => {
@@ -50,7 +50,7 @@ describe("taskPhase(运行态派生唯一口径)", () => {
     expect(r.recordingNodes).toEqual(["n1"]);
     expect(taskPhase(mk({ running: true, recording: true })).textKey).toBe("badge.recording");
   })();
-});
+}, 10000);
 
   it("远端全不在录 → 等待开播;有 unavailable → 独立档位「离线」(不是等待) | 远端在录优先于本地 error 与本地 running:双录时某节点报错不该顶掉「在录」", async () => {
   await (() => {
@@ -64,7 +64,7 @@ describe("taskPhase(运行态派生唯一口径)", () => {
     expect(taskPhase(mk({ status: "error", running: true, recordingWorkers: [w("n1", "recording")] })).kind).toBe("recording");
     expect(taskPhase(mk({ status: "error", running: true, recordingWorkers: [w("n1", "not_recording")] })).textKey).toBe("badge.workersIdle");
   })();
-});
+}, 10000);
 
   it("本地在跑但没拿到流 → 等待开播;running=false + status=running(服务刚重启)→ 待命 | 无远端信息:错误 → 错误;其余 → 待命", async () => {
   await (() => {
@@ -75,7 +75,7 @@ describe("taskPhase(运行态派生唯一口径)", () => {
     expect(taskPhase(mk({ status: "error" })).textKey).toBe("badge.error");
     expect(taskPhase(mk({})).textKey).toBe("badge.idle");
   })();
-});
+}, 10000);
 
   it("配色/脉冲:录制中绿脉冲、等待灰脉冲、离线红静止(离线不能被显示成等待)", () => {
     expect(PHASE_STYLE.recording).toMatchObject({ tone: "badge-success", pulse: true });

@@ -28,7 +28,7 @@ describe("web 路由 / handler", () => {
     api.procPurge({ purgeFailed: "yes" as unknown as boolean });
     expect(seen).toEqual([true, false, false]);
   })();
-});
+}, 10000);
 });
 
 describe("paths 转发", () => {

@@ -16,7 +16,7 @@ describe("gaps sidecar", () => {
     expect(readGaps(p)?.totalGapSec).toBe(5);
     expect(readGaps(p)?.roomSlug).toBe("465721793855");   // Bug A:权威 slug 随 gaps 走
   })();
-});
+}, 10000);
   it("缺失/损坏 → null", () => {
     expect(readGaps("/no/such.json")).toBeNull();
   });

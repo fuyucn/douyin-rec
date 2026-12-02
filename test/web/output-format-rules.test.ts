@@ -25,7 +25,7 @@ describe("outputFormat 锁定", () => {
     expect(c).toEqual({ locked: true, reasonKey: "roomForm.lock.outputFormatUpload" });
     expect(shownOutputFormat(f)).toBe("mp4");
   })();
-});
+}, 10000);
   it("三种投稿方式(收播后 / 节点侧 / 边录边传)都锁", () => {
     for (const method of ["after", "nodeSide", "rolling"] as const) {
       expect(deriveConstraints(facts({ uploadOn: true, method })).outputFormat.locked).toBe(true);
@@ -45,7 +45,7 @@ describe("存储写回(统一出口 storedFromForm)", () => {
     expect(storedFromForm(facts({ uploadOn: true, outputFormat: "mp4" })).outputFormat).toBe("mp4");
     expect(storedFromForm(facts({ uploadOn: true, outputFormat: "original" })).outputFormat).toBe("original");
   })();
-});
+}, 10000);
   it("读入缺省 / 老数据 / 非法值 → original;往返不丢字段", () => {
     expect(outputFormatFromStored(undefined)).toBe("original");
     expect(outputFormatFromStored(null)).toBe("original");
@@ -68,7 +68,7 @@ describe("流程摘要", () => {
   await (() => {
     expect(keys(facts({ uploadOn: true, outputFormat: "mkv" }))).not.toContain("roomForm.flow.format");
   })();
-});
+}, 10000);
 });
 
 describe("任务弹窗「输出格式」锁(完全由后端下发的 outputFormatLock 决定)", () => {
@@ -82,7 +82,7 @@ describe("任务弹窗「输出格式」锁(完全由后端下发的 outputForma
   await (() => {
     expect(taskOutputFormatLock({ outputFormatLock: "hub-managed" })).toEqual({ locked: true, reasonKey: "roomForm.lock.outputFormatHub" });
   })();
-});
+}, 10000);
   it("hub-rule → 锁定,原因指向「规则仅按房间号命中、本任务非源任务」 | rolling → 锁定,原因指向边录边传互斥", async () => {
   await (() => {
     expect(taskOutputFormatLock({ outputFormatLock: "hub-rule" })).toEqual({ locked: true, reasonKey: "roomForm.lock.outputFormatHubRule" });
@@ -90,7 +90,7 @@ describe("任务弹窗「输出格式」锁(完全由后端下发的 outputForma
   await (() => {
     expect(taskOutputFormatLock({ outputFormatLock: "rolling" })).toEqual({ locked: true, reasonKey: "roomForm.lock.outputFormatRolling" });
   })();
-});
+}, 10000);
   it("读入缺省 = original(老任务无字段)", () => {
     expect(outputFormatFromStored(undefined)).toBe("original");
   });

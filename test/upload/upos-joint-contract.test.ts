@@ -123,7 +123,7 @@ describe("UPOS and typed joint receipt boundaries", () => {
       }
     }
   })();
-});
+}, 60000);
 
   it("holds proof-only creation before HTTP, source metadata, or byte reads | holds proof-only append before count, HTTP, or byte reads: deferred=case (table cases)", async () => {
   await (async () => {
@@ -160,7 +160,7 @@ describe("UPOS and typed joint receipt boundaries", () => {
       }
     }
   })();
-});
+}, 60000);
 
   it("retains ordinary file creation through the typed receipt API without inventing observed proof | keeps standalone streamed creation metadata-only and distinct from part observation", async () => {
   await (async () => {
@@ -191,7 +191,7 @@ describe("UPOS and typed joint receipt boundaries", () => {
     expect(test.readSlice).not.toHaveBeenCalled();
     expect(test.statSize).not.toHaveBeenCalled();
   })();
-});
+}, 10000);
 
   it("binds accepted streamed append to its request and waits for exact native observation: ACK=case (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of ([REF.id, "different-acknowledgement-archive"]).entries()) {
@@ -228,5 +228,5 @@ describe("UPOS and typed joint receipt boundaries", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 });

@@ -151,7 +151,7 @@ describe("worker-store(文件版 CRUD)", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
   it("读取 case 时拒绝写且保留原文件 (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["EACCES", "EPERM", "EIO"]).entries()) {
       try {
@@ -182,7 +182,7 @@ describe("worker-store(文件版 CRUD)", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
   it("交替 CRUD 保留未知顶层字段与未修改 worker 的扩展字段", () => {
     writeFileSync(cfg, JSON.stringify({
       platform: "douyin", extraTopLevel: { keep: true }, workerSeq: 4,

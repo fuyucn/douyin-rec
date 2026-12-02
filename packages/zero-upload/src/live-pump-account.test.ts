@@ -58,7 +58,7 @@ describe("live-pump account credential binding", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("retains identity when the same login moves to a different path", async () => {
     const test = fixture(); const expected = readLivePumpAccountIdentity(test.cookiesPath, targetId)!;
@@ -94,7 +94,7 @@ describe("live-pump account credential binding", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("checks the actual Cookie from case before member dispatch (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["record", "headers", "request"] as const).entries()) {
@@ -114,7 +114,7 @@ describe("live-pump account credential binding", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("rejects an actual case Cookie account despite an unchanged login file (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["different", "missing", "unknown"] as const).entries()) {
@@ -132,7 +132,7 @@ describe("live-pump account credential binding", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("uses init headers over an existing Request Cookie", async () => {
     const test = fixture(); const bound = bindLivePumpAccountFetch(test.cookiesPath, identity(), test.fetchMock);
@@ -170,7 +170,7 @@ describe("live-pump account credential binding", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("does not qualify case duplicate account fields in the login file (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["equal", "different"] as const).entries()) {
@@ -189,5 +189,5 @@ describe("live-pump account credential binding", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 });

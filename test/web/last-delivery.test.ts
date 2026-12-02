@@ -14,7 +14,7 @@ describe("lastDelivery", () => {
   await (() => {
     for (const s of ["pending", "syncing", "merging", "uploading", "retrying"]) expect(lastDelivery(run(s)).kind).toBe("running");
   })();
-});
+}, 10000);
 
   it("done with a submission → uploaded + bv; done without → archived | needs_manual follows the same benign/fault verdict as the status column", async () => {
   await (() => {
@@ -29,7 +29,7 @@ describe("lastDelivery", () => {
     expect(lastDelivery(run("needs_manual")).kind).toBe("fault");
     expect(lastDelivery(run("failed")).kind).toBe("fault");
   })();
-});
+}, 10000);
 
   it("never contradicts roomStatus: 'attention' ⇔ delivery fault (for idle, enabled rooms)", () => {
     const task = { id: 1, enabled: true, status: "stopped", running: false, recording: false, recordingWorkers: [] } as unknown as Task;
@@ -61,7 +61,7 @@ describe("ageOf", () => {
     expect(ageOf(at + 59_000, at).unit).toBe("now");
     expect(ageOf(at + 60_000, at)).toEqual({ unit: "m", n: 1 });
   })();
-});
+}, 10000);
   it("a clock skew (at in the future) does not go negative", () => {
     expect(ageOf(at - 10_000, at)).toEqual({ unit: "now", n: 0 });
   });

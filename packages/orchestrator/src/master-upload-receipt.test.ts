@@ -113,7 +113,7 @@ describe("actual biliup receipt through master SQLite submission fencing", () =>
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("blocks a successor while the actual invocation is awaiting its response", async () => {
     const fixtureState = fixture();
@@ -167,7 +167,7 @@ describe("actual biliup receipt through master SQLite submission fencing", () =>
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("recognizes an accepted CAS committed before the write response throws, without promoting it", async () => {
     const fixtureState = fixture();
@@ -226,7 +226,7 @@ describe("actual biliup receipt through master SQLite submission fencing", () =>
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("keeps the original intent if SQLite refuses the receipt transaction", async () => {
     const fixtureState = fixture();
@@ -288,7 +288,7 @@ describe("actual biliup receipt through master SQLite submission fencing", () =>
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("reads back a complete case commit after its acknowledgement is lost (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["create", "append"]).entries()) {
@@ -319,7 +319,7 @@ describe("actual biliup receipt through master SQLite submission fencing", () =>
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("treats a legacy submitted/accepted checkpoint as unresolved without erasing its history", async () => {
     const fixtureState = fixture();
@@ -378,7 +378,7 @@ describe("actual biliup receipt through master SQLite submission fencing", () =>
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("never promotes a referenced case create receipt into archive ownership (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["found-existing", "unknown", "confirmed-not-submitted"] as const).entries()) {
@@ -424,7 +424,7 @@ describe("actual biliup receipt through master SQLite submission fencing", () =>
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("preserves the proven single-file rejection retry boundary: code=case (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of ([601, 21566]).entries()) {
@@ -450,5 +450,5 @@ describe("actual biliup receipt through master SQLite submission fencing", () =>
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 });

@@ -18,7 +18,7 @@ describe("zeroDiskXmlPath (issue #329)", () => {
     const b = zeroDiskXmlPath("/out", "123", Date.UTC(2026, 9, 21, 2, 3, 4), tz);
     expect(b).not.toBe(a);
   })();
-});
+}, 10000);
 
   it("builds time-first live spool names with collision suffixes", () => {
     const tz = "Asia/Shanghai";

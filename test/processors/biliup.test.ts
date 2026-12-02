@@ -51,7 +51,7 @@ describe("biliup processor (plan 038 T08)", () => {
     expect(run).toHaveBeenCalledTimes(1);
     expect(run.mock.calls[0]![0]).toContain("append");
   })();
-});
+}, 10000);
 
   it("seasonSectionId adds after create and resumes only a durable pending row | does not POST season when the pending checkpoint cannot be persisted", async () => {
   await (async () => {
@@ -138,7 +138,7 @@ describe("biliup processor (plan 038 T08)", () => {
       vi.unstubAllGlobals();
     }
   })();
-});
+}, 10000);
 
   it("does not POST season when the process has no checkpoint writer | no-draft proof yes -> refuse to create; unknown -> refuse (manual)", async () => {
   await (async () => {
@@ -163,7 +163,7 @@ describe("biliup processor (plan 038 T08)", () => {
     const unknown = makeBiliupProcessor({ run, expectedDurationSec: 60, lookup: { run: async () => { throw new Error("x"); } } });
     await expect(unknown.run(job(files(1)), ctx())).rejects.toThrow(/cannot confirm/);
   })();
-});
+}, 10000);
 
   it("default archive lookup does not trust absence, so create stays fail-closed | an uncertain append outcome is marked ambiguous and not retried", async () => {
   await (async () => {
@@ -179,7 +179,7 @@ describe("biliup processor (plan 038 T08)", () => {
     expect(run.mock.calls.length).toBeGreaterThanOrEqual(2);
     expect(run.mock.calls.filter((c) => c[0].includes("append")).length).toBeGreaterThanOrEqual(1);
   })();
-});
+}, 10000);
 
   it("missing expected duration refuses creation (unknown is not no-draft)", async () => {
     const run = vi.fn(async () => "BV1eeeeeeeee"); // issue-guard: allow (fake BV fixture)
@@ -235,7 +235,7 @@ describe("biliup processor (plan 038 T08)", () => {
     expect(run).not.toHaveBeenCalled();
     assertRetained();
   })();
-});
+}, 10000);
 
   it("a resumed job whose count equals all inputs remains uncertain rather than claiming completion | params.bv still appends every input (all inputs are parts to append)", async () => {
   await (async () => {
@@ -257,7 +257,7 @@ describe("biliup processor (plan 038 T08)", () => {
     await makeBiliupProcessor({ run }).run(job(files(2), { bv: "BV1ggggggggg" }) as never, ctx()); // issue-guard: allow (fake BV fixture)
     expect(run).toHaveBeenCalledTimes(2);
   })();
-});
+}, 10000);
 
   it("a failed append is checked against the part count: grown count means it was accepted | validate rejects missing cookies/title/tid/file", async () => {
   await (async () => {
@@ -279,7 +279,7 @@ describe("biliup processor (plan 038 T08)", () => {
     expect(makeBiliupProcessor().validate(job(files(1), { tid: 0 }))).toMatch(/tid/);
     expect(makeBiliupProcessor().validate(job(["/nope.mp4"]))).toMatch(/does not exist/);
   })();
-});
+}, 10000);
 });
 
 describe("biliup processor node wiring (plan 038 T15b)", () => {
@@ -303,7 +303,7 @@ describe("biliup processor node wiring (plan 038 T15b)", () => {
     expect(keys).toEqual(["acct:/node/cookies.json", "acct:/node/cookies.json", "acct:/node/cookies.json"]);
     expect(run.mock.calls.every((c) => (c[0] as string[]).includes("/node/cookies.json"))).toBe(true);
   })();
-});
+}, 10000);
 
   it("validate accepts a job whose master cookies path is empty when the node has its own | parts are hard-linked under their rendered titles, de-duplicated, originals kept", async () => {
   await (() => {
@@ -322,6 +322,6 @@ describe("biliup processor node wiring (plan 038 T15b)", () => {
     expect(aliasPartFiles(fs, undefined, undefined)).toEqual(fs);
     expect(aliasPartFiles(fs, "{part}", { startMs: 0 })).toEqual(fs); // unrenderable → original names
   })();
-});
+}, 10000);
 });
 

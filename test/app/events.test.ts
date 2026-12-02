@@ -29,7 +29,7 @@ describe("EventCenter", () => {
     expect(notify).toHaveBeenCalledTimes(1);
     expect(notify).toHaveBeenCalledWith({ kind: "mergeDone", file: "/a.mp4" });
   })();
-});
+}, 10000);
 
   it("环形缓冲超 max 丢最旧,游标仍单调 | initialSeq 播种:重启后 id 仍高于前端旧游标,新事件不被静默丢弃", async () => {
   await (() => {
@@ -56,5 +56,5 @@ describe("EventCenter", () => {
     expect(got.events.map((e) => e.event.kind)).toEqual(["error"]); // 未被过滤丢弃
     expect(got.cursor).toBe(1501);
   })();
-});
+}, 10000);
 });

@@ -35,7 +35,7 @@ describe("parseZeroDiskDelivery — strict, no defaults", () => {
       if (!r.ok) expect(r.error).toContain("private");
     }
   })();
-});
+}, 10000);
   it("rejects a missing / mistyped tid, tag, meta, version and unknown account | optional text fields may be absent", async () => {
   await (() => {
     expect(parseZeroDiskDelivery({ ...GOOD, meta: { ...GOOD.meta, tid: 0 } }).ok).toBe(false);
@@ -54,7 +54,7 @@ describe("parseZeroDiskDelivery — strict, no defaults", () => {
     const r = parseZeroDiskDelivery({ v: 1, meta: { tid: 21, tag: "x", private: true }, accountKey: "bilibili:1" });
     expect(r.ok).toBe(true);
   })();
-});
+}, 10000);
   it("partSizeMiB is optional; an out-of-range value is dropped instead of refusing the delivery | seasonSectionId is optional; a bad value is dropped instead of refusing the delivery", async () => {
   await (() => {
     const good = parseZeroDiskDelivery({ ...GOOD, meta: { ...GOOD.meta, partSizeMiB: 2048 } });
@@ -78,7 +78,7 @@ describe("parseZeroDiskDelivery — strict, no defaults", () => {
     expect(absent.ok).toBe(true);
     if (absent.ok) expect(absent.value.meta.seasonSectionId).toBeUndefined();
   })();
-});
+}, 10000);
 });
 
 describe("account verdict", () => {
@@ -91,7 +91,7 @@ describe("account verdict", () => {
     expect(v?.code).toBe("account_mismatch");
     expect(v?.message).not.toContain("bilibili:");
   })();
-});
+}, 10000);
   it("an unidentifiable account on either side cannot be verified", () => {
     expect(zeroDiskAccountVerdict("bilibili:1", "bilibili:unknown")?.code).toBe("account_unknown");
     expect(zeroDiskAccountVerdict("bilibili:unknown", "bilibili:1")?.code).toBe("account_unknown");
@@ -115,7 +115,7 @@ describe("receipt / status / report normalizers", () => {
     expect(normalizeZeroDiskStatus({ ...st, state: "weird" })).toBeNull();
     expect(normalizeZeroDiskStatus({ ...st, code: "weird" })?.code).toBeUndefined();
   })();
-});
+}, 10000);
   it("report drops bad entries instead of failing the whole poll", () => {
     const r = normalizeZeroDiskReport({ v: 1, receipts: [receipt, { nope: 1 }], status: [null] });
     expect(r?.receipts).toHaveLength(1);
@@ -137,7 +137,7 @@ describe("zero-disk receipt ledger key (issue #324)", () => {
     expect(e.streamKey).toBe("douyin:1:2026-10-19_1200-zd");
     expect(e.startMs).toBe(base.atMs);
   })();
-});
+}, 10000);
   it("startMs survives the receipt round trip and stays optional", () => {
     const r = { ...base, streamKey: "k", startMs: 42 };
     expect(normalizeZeroDiskReceipt(r)).toEqual({ ...r });

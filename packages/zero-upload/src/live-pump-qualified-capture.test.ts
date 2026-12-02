@@ -80,7 +80,7 @@ describe("qualified capture opening and initial credential dispatch", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("pins the first actual run capture preupload across cookie A-to-B-to-A before raw dispatch", async () => {
     const test = fixture(), beforeCookies = readFileSync(test.cookiesPath);

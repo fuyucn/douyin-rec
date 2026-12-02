@@ -23,7 +23,7 @@ describe("classifyRetryableFailure", () => {
     expect(classifyRetryableFailure(new Error("missing-cookies")).code).toBe("not-found");
     expect(classifyRetryableFailure(new Error("permission pending"))).toEqual({ kind: "transient", code: "unknown", retry: true, countsAsFailure: true });
   })();
-});
+}, 10000);
 
   it("keeps a transient HTTP 403 page body retryable while structured forbidden codes stay deterministic", () => {
     expect(classifyRetryableFailure(new Error("HTTP 403 Forbidden: temporary gateway body"))).toEqual({ kind: "transient", code: "unknown", retry: true, countsAsFailure: true });

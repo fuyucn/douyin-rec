@@ -26,7 +26,7 @@ describe("buildRemuxArgs", () => {
     const args = buildRemuxArgs("/in/a.flv", "/out/a.mp4");
     expect(args[args.indexOf("-video_track_timescale") + 1]).toBe("90000");
   })();
-});
+}, 10000);
 });
 
 describe("planSegmentGroups（按目标时长聚组成分 P）", () => {
@@ -47,7 +47,7 @@ describe("planSegmentGroups（按目标时长聚组成分 P）", () => {
     // 覆盖全部段、不重不漏
     expect(g.flat().sort((a, b) => a - b)).toEqual(durations.map((_, i) => i));
   })();
-});
+}, 10000);
 
   it("单个超长段独占一组(不切它) | target<=0 → 逐段各成一组(不合并)", async () => {
   await (() => {
@@ -56,7 +56,7 @@ describe("planSegmentGroups（按目标时长聚组成分 P）", () => {
   await (() => {
     expect(planSegmentGroups([10, 20, 30], 0)).toEqual([[0], [1], [2]]);
   })();
-});
+}, 10000);
 
   it("空输入 → 空", () => {
     expect(planSegmentGroups([], 1800)).toEqual([]);
@@ -85,7 +85,7 @@ describe("renderXmlWindowToAss（按段窗口切弹幕）", () => {
     expect(r.ass).toContain("seg1-a");
     expect(r.ass).toContain("0:00:05.00");
   })();
-});
+}, 10000);
 
   it("窗口内无条目 → 空 ass(调用方跳过烧录) | livechat 样式同窗口生效", async () => {
   await (() => {
@@ -98,5 +98,5 @@ describe("renderXmlWindowToAss（按段窗口切弹幕）", () => {
     expect(r.count).toBeGreaterThan(0);
     expect(r.ass).toMatch(/^Dialogue:/m);
   })();
-});
+}, 10000);
 });

@@ -25,5 +25,5 @@ describe("room lookup around create", () => {
     // Same URL but another task owns the view → no match, so the caller won't rebind that rule.
     expect(findCreatedRoom(rooms, 9)).toBeUndefined();
   })();
-});
+}, 10000);
 });

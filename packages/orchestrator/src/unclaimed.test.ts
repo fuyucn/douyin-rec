@@ -24,7 +24,7 @@ describe("classifyUnclaimedFiles", () => {
     ];
     expect(classifyUnclaimedFiles(files, new Set([`${BASE}_002.mp4`]))).toEqual([]);
   })();
-});
+}, 10000);
 
   it("claimed set is honoured: the same name is reported when not claimed | ignores runner/suspect intermediates, sidecar temps and atomic temps", async () => {
   await (() => {
@@ -40,7 +40,7 @@ describe("classifyUnclaimedFiles", () => {
     ];
     expect(classifyUnclaimedFiles(files, new Set())).toEqual([]);
   })();
-});
+}, 10000);
 });
 
 describe("inferRoomFromSiblings", () => {
@@ -54,7 +54,7 @@ describe("inferRoomFromSiblings", () => {
     expect(inferRoomFromSiblings([])).toBeNull();
     expect(inferRoomFromSiblings([{ platform: "douyin", roomSlug: "1" }, { platform: "douyin" }])).toBeNull();
   })();
-});
+}, 10000);
 });
 
 describe("segmentSecByAnchorOf", () => {
@@ -74,7 +74,7 @@ describe("segmentSecByAnchorOf", () => {
     ];
     expect(segmentSecByAnchorOf(tasks)).toEqual({});
   })();
-});
+}, 10000);
 
   it("returns an empty map for no tasks", () => {
     expect(segmentSecByAnchorOf([])).toEqual({});

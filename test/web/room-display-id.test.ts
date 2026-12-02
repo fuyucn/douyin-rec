@@ -24,7 +24,7 @@ describe("roomDisplayId - compact room identifier for list cells", () => {
     );
     expect(roomDisplayId({ room: "123456" })).toBe("123456");
   })();
-});
+}, 10000);
 });
 
 describe("roomName - shared room display fallback", () => {

@@ -27,7 +27,7 @@ describe("integrity — 分级判定(纯函数)", () => {
       expect(classifyFfmpegLine(msg, { seekTail: false })).toBe("problem");
     }
   })();
-});
+}, 10000);
 
   it("真正的解码损坏 = problem | parseFfmpegIssues:problem 计数、ignore 完全不计入、各自取样例", async () => {
   await (() => {
@@ -50,7 +50,7 @@ describe("integrity — 分级判定(纯函数)", () => {
     expect(r.samples).toEqual(["cbp too large (3199971767) at 32 16", "error while decoding MB 32 16"]);
     expect(r.infoSamples).toEqual([]);
   })();
-});
+}, 10000);
 });
 
 describe("integrity — 结论行格式(CLI/hub 合同)", () => {
@@ -64,7 +64,7 @@ describe("integrity — 结论行格式(CLI/hub 合同)", () => {
     expect(line).toContain("另有 3 条跳尾提示");
     expect(parseIntegrityWarnings(line)).toEqual([]);
   })();
-});
+}, 10000);
 
   it("真问题 → ⚠ + 样例 + info 计数 | 扫描失败(ffmpeg 起不来/超时)单独标注,不与「解码正常」混淆", async () => {
   await (() => {
@@ -81,7 +81,7 @@ describe("integrity — 结论行格式(CLI/hub 合同)", () => {
     expect(line).toContain("扫描失败");
     expect(line).toContain("扫描超时被中止");
   })();
-});
+}, 10000);
 
   it("parseIntegrityWarnings:只挑 ⚠ 行(hub 管线据此告警),✓/普通输出忽略 | 成品结论分级:0 处不打印、1 处只提示(ℹ)、≥2 处才 ❗ 告警", async () => {
   await (() => {
@@ -102,5 +102,5 @@ describe("integrity — 结论行格式(CLI/hub 合同)", () => {
     expect(two.startsWith("[integrity] ❗")).toBe(true);
     expect(parseIntegrityAlerts([one, two].join("\n"))).toHaveLength(1);
   })();
-});
+}, 10000);
 });

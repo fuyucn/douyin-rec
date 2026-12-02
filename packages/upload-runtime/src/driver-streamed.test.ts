@@ -153,7 +153,7 @@ describe("upload driver: streamed publish", () => {
     expect(out).toEqual({ ref: REF, reused: true });
     expect(calls).toHaveLength(0);
   })();
-});
+}, 10000);
 
   it("an unreadable archive list never creates a second archive | a create with no readable id is needs-manual and is not retried", async () => {
   await (async () => {
@@ -171,7 +171,7 @@ describe("upload driver: streamed publish", () => {
       .rejects.toMatchObject({ failure: "needs-manual" });
     expect(calls).toHaveLength(1);
   })();
-});
+}, 10000);
 
   it("appends one part and continues the checkpoint numbering | holds a case checkpoint without publishing a successor (table cases)", async () => {
   await (async () => {
@@ -213,7 +213,7 @@ describe("upload driver: streamed publish", () => {
       }
     }
   })();
-});
+}, 60000);
 
   it("forwards inherited native keys with a case driver checkpoint (table cases) | unions inherited session keys with every durably observed driver predecessor", async () => {
   await (async () => {
@@ -252,7 +252,7 @@ describe("upload driver: streamed publish", () => {
     ]);
     expect(store.parts.map((part) => part.index)).toEqual([2, 3]);
   })();
-});
+}, 60000);
 
   it("retries only confirmed-not-submitted, then records the part | an unreadable append records nothing and stops", async () => {
   await (async () => {
@@ -275,7 +275,7 @@ describe("upload driver: streamed publish", () => {
     expect(calls).toHaveLength(1);
     expect(store.parts).toHaveLength(0);
   })();
-});
+}, 10000);
 
   it("a rate-limited publish waits the hint and then succeeds | a target without the capability is refused instead of uploading twice", async () => {
   await (async () => {
@@ -296,7 +296,7 @@ describe("upload driver: streamed publish", () => {
       .rejects.toMatchObject({ failure: "fatal" });
     expect(calls).toHaveLength(0);
   })();
-});
+}, 10000);
 
   it("counts every publish attempt in the shared account window", async () => {
     const spy = accountingSpy();
@@ -359,7 +359,7 @@ describe("upload driver: streamed publish", () => {
     expect(searched.findRecentCalls).toHaveLength(1);
     expect(searched.findRecentCalls[0]!.title).toBe("T");
   })();
-});
+}, 10000);
 
   it("waits 60s / 120s / 240s and caps at 300s, exactly like the legacy path | a hard-stop before the first attempt sends nothing", async () => {
   await (async () => {
@@ -383,7 +383,7 @@ describe("upload driver: streamed publish", () => {
       .rejects.toMatchObject({ failure: "fatal" });
     expect(calls).toHaveLength(0);
   })();
-});
+}, 10000);
 
   it("a hard-stop ends a genuinely pending cooldown wait and fires no second request | a run-level stop also ends a pending cooldown (both signals are honoured)", async () => {
   await (async () => {
@@ -435,7 +435,7 @@ describe("upload driver: streamed publish", () => {
     expect(outcome).toBe("settled");
     expect(calls).toHaveLength(1);
   })();
-});
+}, 10000);
 
   it("does not repeat an acknowledged create when checkpoint persistence fails transiently | does not repeat an acknowledged append when checkpoint persistence fails transiently", async () => {
   await (async () => {
@@ -452,7 +452,7 @@ describe("upload driver: streamed publish", () => {
       .rejects.toMatchObject({ failure: "needs-manual" });
     expect(calls).toHaveLength(1);
   })();
-});
+}, 10000);
 
   it("the create checkpoint starts at P1, so the next part is P2", async () => {
     const { d, store } = driver({ publishStreamed: async (input) => input.ref

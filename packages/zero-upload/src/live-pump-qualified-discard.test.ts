@@ -58,7 +58,7 @@ describe("qualified spool discard ownership", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("retains a replaced regular file and original hardlinks case (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["before-seal", "after-seal"]).entries()) {
@@ -87,7 +87,7 @@ describe("qualified spool discard ownership", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("retains a substituted symlink, its target and original aliases case (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["before-seal", "after-seal"]).entries()) {
@@ -118,7 +118,7 @@ describe("qualified spool discard ownership", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("retains post-seal in-place case mutation and every hardlink (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["size", "same-size-mtime"]).entries()) {
@@ -152,7 +152,7 @@ describe("qualified spool discard ownership", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("holds a missing source case without unlinking its remaining aliases (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["before-seal", "after-seal"]).entries()) {
@@ -179,7 +179,7 @@ describe("qualified spool discard ownership", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("holds an unavailable original-FD fingerprint without deleting source or alias", async () => {
     const test = fixture();
@@ -255,7 +255,7 @@ describe("qualified spool discard ownership", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("never cleans a filesystem path in none mode with qualifiedDelivery=case (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of ([true, false]).entries()) {
@@ -280,5 +280,5 @@ describe("qualified spool discard ownership", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 });

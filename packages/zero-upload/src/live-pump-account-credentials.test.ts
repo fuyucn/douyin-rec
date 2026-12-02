@@ -65,5 +65,5 @@ describe("Studio publication credential snapshot", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 });

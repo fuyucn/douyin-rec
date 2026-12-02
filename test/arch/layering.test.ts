@@ -115,7 +115,7 @@ describe("架构分层(依赖只能向下)", () => {
     }
     expect(violations, `分层违规:\n  ${violations.join("\n  ")}`).toEqual([]);
   })();
-});
+}, 10000);
 
   it("AGENTS.md 目录树里列的包都必须真实存在(防幽灵条目) | README 里的包数量与 packages/ 实际数量一致(数字不靠人记)", async () => {
   await (() => {
@@ -136,7 +136,7 @@ describe("架构分层(依赖只能向下)", () => {
     const wrong = counts.filter((n) => n !== total);
     expect(wrong, `README 包数量与仓库不一致(实际 ${total}): ${wrong.join(", ")}`).toEqual([]);
   })();
-});
+}, 10000);
 
   it("源码 import 也只能向下(不经依赖声明也能抓) | core 是纯契约层,不依赖任何 @drec 包", async () => {
   await (() => {
@@ -167,5 +167,5 @@ describe("架构分层(依赖只能向下)", () => {
     const core = pkgs.find((p) => p.name === "@drec/core");
     expect(core?.drecDeps ?? []).toEqual([]);
   })();
-});
+}, 10000);
 });

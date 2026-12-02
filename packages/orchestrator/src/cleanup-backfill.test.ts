@@ -54,7 +54,7 @@ describe("cleanupBackfillDue:**不再**因「clean_source 缺失」补跑(2026-1
     l.syncNodeState("douyin:test:2026-10-11", "clean_source", "failed", { error: "磁盘满" });
     expect(due(l)).toContain("clean_source");
   })();
-});
+}, 10000);
 
   it("clean_verify=pending(旧版遗留软状态)→ 不再补跑(issue #92:核验改旁路,据它补跑会反复重入且无法收敛)", () => {
     const l = new SyncLedger(":memory:");
@@ -83,7 +83,7 @@ describe("cleanupBackfillDue:分段模式不补跑 / 合并模式上限 3(issue 
     expect(due(failed(3))).toBeNull();
     expect(due(failed(9))).toBeNull();
   })();
-});
+}, 10000);
 });
 
 describe("count-only finalization retains sources without native member identity", () => {
@@ -158,7 +158,7 @@ describe("count-only finalization retains sources without native member identity
     expect(result.cleaned).toBe(0);
     expect(result.state).toBe("needs_manual");
   })();
-});
+}, 10000);
 
   it("an excess count cannot authorize cleanup or a new readback", async () => {
     const result = await finalizeWith(5, 1);

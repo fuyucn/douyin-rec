@@ -50,7 +50,7 @@ describe("runNowConflict", () => {
     expect(await runNowConflict({ ledger: l, transports: new Map() }, BASE,
       { force: true, targetKey: sibling, ignoreBusyKeys: [sibling] })).toBeNull();
   })();
-});
+}, 10000);
 
   it("a BV on the base key blocks the -N submission too, and force passes with a log | a BV on a -N row blocks the base key", async () => {
   await (async () => {
@@ -67,7 +67,7 @@ describe("runNowConflict", () => {
     order(l, `${BASE}-1`, false); l.setBv(`${BASE}-1`, "BV1bbbbbbbbb"); // issue-guard: allow (fake BV fixture)
     expect(await runNowConflict({ ledger: l, transports: new Map() }, BASE, { force: false })).toMatch(/-1 already has BV/);
   })();
-});
+}, 10000);
 
   it("force cannot bypass legacy upload history without a durable journal | another broadcast's BV does not interfere", async () => {
   await (async () => {
@@ -85,7 +85,7 @@ describe("runNowConflict", () => {
     order(l, "douyin:1:2026-10-16", false); l.setBv("douyin:1:2026-10-16", "BV1ccccccccc"); // issue-guard: allow (fake BV fixture)
     expect(await runNowConflict({ ledger: l, transports: new Map() }, BASE, { force: false })).toBeNull();
   })();
-});
+}, 10000);
 
   it("pending, running and uncertain queue rows block; failed and cancelled do not | a v2 part-chain plan blocks on its upload-part rows, not on the empty biliup id", async () => {
   await (async () => {
@@ -113,7 +113,7 @@ describe("runNowConflict", () => {
       expect(seen[0]).toEqual([`prep:${BASE}`, `part:${BASE}:1`, `part:${BASE}:2`]);
     }
   })();
-});
+}, 10000);
 
   it("an unreadable node (unreachable, unsupported, missing, no plan) blocks instead of passing | force refuses an unknown queue state and logs why", async () => {
   await (async () => {
@@ -137,7 +137,7 @@ describe("runNowConflict", () => {
       .toMatch(/rerun blocked:.*queue state unknown/i);
     expect(log).toHaveBeenCalledOnce();
   })();
-});
+}, 10000);
 });
 
 describe("same-day derived `_HHMM` keys share the base key's guard (issue #292)", () => {
@@ -165,7 +165,7 @@ describe("same-day derived `_HHMM` keys share the base key's guard (issue #292)"
     expect(await runNowConflict({ ledger: l, transports: new Map() }, `${BASE}_0130`,
       { force: true, self: { startMs: t0 + 90 * 60_000, endMs: t0 + 3 * HOUR } })).toBeNull();
   })();
-});
+}, 10000);
 
   it("the same applies to the rerun path (`_HHMM-N`'s base key) and in the other direction | boundary: gap 30 min is the same broadcast (blocked), 31 min is a new one (allowed)", async () => {
   await (async () => {
@@ -186,7 +186,7 @@ describe("same-day derived `_HHMM` keys share the base key's guard (issue #292)"
       expect(msg === null, `gap ${gapMin}`).toBe(!blocked);
     }
   })();
-});
+}, 10000);
 
   it("unknown spans fail closed: a same-day sibling with a BV and no recorded span blocks | a different day is never a sibling", async () => {
   await (async () => {
@@ -201,5 +201,5 @@ describe("same-day derived `_HHMM` keys share the base key's guard (issue #292)"
     expect(await runNowConflict({ ledger: l, transports: new Map() }, `${BASE}_0130`,
       { force: false, self: { startMs: t0, endMs: t0 + HOUR } })).toBeNull();
   })();
-});
+}, 10000);
 });

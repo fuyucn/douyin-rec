@@ -35,7 +35,7 @@ describe("parseNodeUploadConfig", () => {
     expect(parseNodeUploadConfig({ mode: "queue" }).mode).toBe("queue");
     for (const mode of ["Queue", "queued", true, 1, ""]) expect(parseNodeUploadConfig({ mode }).mode).toBe("blocking");
   })();
-});
+}, 10000);
 
   it("falls back per field for bad or too-small numbers and keeps good ones | partChain is an explicit boolean opt-in and defaults off", async () => {
   await (() => {
@@ -49,7 +49,7 @@ describe("parseNodeUploadConfig", () => {
     expect(parseNodeUploadConfig({ partChain: true }).partChain).toBe(true);
     for (const v of ["true", 1, {}, null]) expect(parseNodeUploadConfig({ partChain: v }).partChain).toBe(false);
   })();
-});
+}, 10000);
 
   it("observationPolicy is copied only from a complete valid selection; anything else stays null | warns when a selected policy is invalid or the queue path can never observe", async () => {
   await (() => {
@@ -75,7 +75,7 @@ describe("parseNodeUploadConfig", () => {
     parseNodeUploadConfig({ mode: "queue", partChain: true }, (m) => warnings.push(m));
     expect(warnings.join(" ")).toMatch(/never observed\/done/i);
   })();
-});
+}, 10000);
 });
 
 describe("decideUploadMode", () => {
@@ -92,7 +92,7 @@ describe("decideUploadMode", () => {
     // An unconfirmed rolling count still blocks, slot or not: an unknown must never be treated as none.
     expect(decideUploadMode({ ...ok, capabilities: [QUEUE_CAPABILITY, SLOT_CAPABILITY], rollingEnabledCount: null })).toMatchObject({ mode: "blocking", reason: expect.stringMatching(/could not confirm/) });
   })();
-});
+}, 10000);
 
   it("stays blocking: case (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of ([
@@ -117,7 +117,7 @@ describe("decideUploadMode", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 });
 
 describe("rollingEnabledCount (T13b)", () => {
@@ -138,7 +138,7 @@ describe("rollingEnabledCount (T13b)", () => {
     expect(await rollingEnabledCount(withTasks([{ rollingUpload: true }]))).toBe(1);
     expect(await rollingEnabledCount(withTasks([]))).toBe(0);
   })();
-});
+}, 10000);
 
   it("unknown (null) without a channel, on failure, or when the DTO has no rolling fields | feeds the gate: rolling present -> blocking, absent -> queue allowed", async () => {
   await (async () => {
@@ -153,7 +153,7 @@ describe("rollingEnabledCount (T13b)", () => {
     expect((await gate([{ rollingEffective: true, rollingUpload: true }])).mode).toBe("blocking");
     expect((await gate([{ rollingEffective: false, rollingUpload: false }])).mode).toBe("queue");
   })();
-});
+}, 10000);
 });
 
 describe("canFallbackToBlocking", () => {
@@ -193,7 +193,7 @@ describe("canFallbackToBlocking", () => {
       }
     }
   })();
-});
+}, 60000);
 
   it("a node whose queue db cannot be read is unknown (refused), not an empty queue (issue #470) | treats an unreachable node, an old bundle and a missing channel as unknown (refused)", async () => {
   await (async () => {
@@ -211,7 +211,7 @@ describe("canFallbackToBlocking", () => {
     expect(await canFallbackToBlocking(t(async () => { throw new ProcUnsupported(); }), ["j1"])).toMatchObject({ ok: false });
     expect(await canFallbackToBlocking({ id: "n1" } as Transport, ["j1"])).toMatchObject({ ok: false });
   })();
-});
+}, 10000);
 });
 
 describe("createUploadQueuePoller", () => {
@@ -266,7 +266,7 @@ describe("createUploadQueuePoller", () => {
     await s.poller.poll();
     expect(s.notify).toHaveBeenCalledTimes(2);
   })();
-});
+}, 10000);
 
   it("an old node bundle (ProcUnsupported) alerts immediately; other orders still get polled | an order pinned to a node missing from the hub config is skipped without state change", async () => {
   await (async () => {
@@ -281,7 +281,7 @@ describe("createUploadQueuePoller", () => {
     expect(s.seen).toEqual([]);
     expect(s.ledger.get(KEY)!.state).toBe("uploading");
   })();
-});
+}, 10000);
 
   it("skips a malformed persisted plan instead of throwing | terminal ledger states are not polled", async () => {
   await (async () => {
@@ -296,7 +296,7 @@ describe("createUploadQueuePoller", () => {
     await s.poller.poll();
     expect(s.seen).toEqual([]);
   })();
-});
+}, 10000);
 });
 
 describe("Reconciler with queue-managed orders", () => {

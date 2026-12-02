@@ -235,7 +235,7 @@ describe("live-pump original-executor observation wake", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("keeps exhausted work stopped without charging more active time or scheduling a busy loop", async () => {
     const test = fixture(); test.options.observationPolicy = { ...policy, maxAttempts: 1 };

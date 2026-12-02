@@ -100,7 +100,7 @@ describe("合并路径产物容器", () => {
     expect(cmds().find((c) => c.includes(" merge "))).not.toContain("--format");
     deps.ledger.close();
   })();
-});
+}, 10000);
 
   it("存档 + mkv:merge 带 --format mkv,合并片 / danmu / livechat 全是 .mkv,无 mp4 并存 | 投稿(upload)即使选了 mkv 也强制 mp4:merge 不带 --format,上传的是 .mp4", async () => {
   await (async () => {
@@ -134,7 +134,7 @@ describe("合并路径产物容器", () => {
     }
     deps.ledger.close();
   })();
-});
+}, 10000);
 });
 
 describe("分段路径产物容器(mergeSegments=false,存档)", () => {
@@ -177,7 +177,7 @@ describe("分段路径产物容器(mergeSegments=false,存档)", () => {
     expect(h.burnOuts.every((p) => p.endsWith(".mkv"))).toBe(true);
     h.deps.ledger.close();
   })();
-});
+}, 10000);
 
   it("投稿(upload)+ mkv:强制 mp4,分 P 上传的都是 .mp4", async () => {
     const h = segDeps({ outputFormat: "mkv", uploadMode: "upload" });
@@ -218,7 +218,7 @@ describe("session-plan 按容器推导", () => {
     expect(p.danmuMp4).toBe(`${d}/新名_danmu.mkv`);
     rmSync(d, { recursive: true });
   })();
-});
+}, 10000);
   it("segWorkPath / deriveSegmentPlan:按生效容器;换格式后旧容器残留不当分 P", () => {
     expect(segWorkPath("/s", 3)).toBe("/s/.work/003.mp4");
     expect(segWorkPath("/s", 3, "mkv")).toBe("/s/.work/003.mkv");

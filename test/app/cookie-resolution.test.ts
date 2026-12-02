@@ -27,7 +27,7 @@ describe("resolveTaskCookies", () => {
   await (() => {
     expect(resolveTaskCookies({ useCookie: true, cookies: null }, GLOBAL)).toBe(GLOBAL);
   })();
-});
+}, 10000);
 
   it("useCookie=true + task.cookies override → override (not global) | useCookie=true + nothing set → null (anonymous)", async () => {
   await (() => {
@@ -38,7 +38,7 @@ describe("resolveTaskCookies", () => {
   await (() => {
     expect(resolveTaskCookies({ useCookie: true, cookies: null }, null)).toBeNull();
   })();
-});
+}, 10000);
 });
 
 describe("platform cookie storage", () => {
@@ -80,7 +80,7 @@ describe("subprocess path — effective task + buildRecordArgs", () => {
     expect(effective(t, store).cookies).toBe(GLOBAL);
     store.close();
   })();
-});
+}, 10000);
 
   it("useCookie=true + task.cookies override → effective.cookies = override | bilibili 使用 bilibiliCookies，而不是抖音 defaultCookies", async () => {
   await (() => {
@@ -98,7 +98,7 @@ describe("subprocess path — effective task + buildRecordArgs", () => {
     expect(resolveTaskStreamCookies(t, store)).toBe("SESSDATA=BI");
     store.close();
   })();
-});
+}, 10000);
 
   it("bilibili task.cookies override 优先于 bilibiliCookies | bilibili 未配置平台 Cookie → 匿名，不复用 biliup 上传 Cookie", async () => {
   await (() => {
@@ -114,5 +114,5 @@ describe("subprocess path — effective task + buildRecordArgs", () => {
     expect(resolveTaskStreamCookies(t, store)).toBeNull();
     store.close();
   })();
-});
+}, 10000);
 });

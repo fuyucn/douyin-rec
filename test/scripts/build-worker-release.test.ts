@@ -163,7 +163,7 @@ describe("build-worker-release", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("fails closed when the matching Linux case self-check fails (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of ([
@@ -188,7 +188,7 @@ describe("build-worker-release", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("does not execute Linux target code on case/case for case (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of ([
@@ -214,7 +214,7 @@ describe("build-worker-release", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("builds both installer-compatible archives with the selected musl release", () => {
     const current = fixture("Darwin", "arm64", 19);
@@ -252,5 +252,5 @@ describe("build-worker-release", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 });

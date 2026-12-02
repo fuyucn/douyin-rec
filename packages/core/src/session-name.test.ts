@@ -33,7 +33,7 @@ describe("sessionBaseOf(宽松)", () => {
   await (() => {
     expect(sessionBaseOf(`${STAMP}-part003.TS`)).toBe(STAMP);
   })();
-});
+}, 10000);
 
   it("短裸数字(<3 位)不是段号,不误剥 | 附属扩展名 .ass/.mkv/.webm 也剥", async () => {
   await (() => {
@@ -45,7 +45,7 @@ describe("sessionBaseOf(宽松)", () => {
     expect(sessionBaseOf(`${STAMP}_000.mkv`)).toBe(STAMP);
     expect(sessionBaseOf(`${STAMP}.webm`)).toBe(STAMP);
   })();
-});
+}, 10000);
 });
 
 describe("stripSegmentSuffix", () => {
@@ -63,7 +63,7 @@ describe("stripSegmentSuffix", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 });
 
 describe("stampedSessionBaseOf(锚定时间戳)", () => {
@@ -96,7 +96,7 @@ describe("stampedSessionBaseOf(锚定时间戳)", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 });
 
 describe("segmentIndexOf", () => {
@@ -114,5 +114,5 @@ describe("segmentIndexOf", () => {
   await (() => {
     expect(segmentIndexOf(`/x/${STAMP}_PART010.ts`)).toBe(10);
   })();
-});
+}, 10000);
 });

@@ -88,7 +88,7 @@ describe("biliup target: argv 与旧链逐字一致（golden 期望值）", () =
     });
     expect(calls[0]).toEqual(EXPECTED_APPEND);
   })();
-});
+}, 10000);
 
   it("公开投稿不带 is-only-self，其余与私有一致", async () => {
     const { calls, run } = capture();
@@ -133,7 +133,7 @@ describe("biliup target: proof 与旧链的重试语义", () => {
     expect(n).toBe(2);
     expect(r.proof).toBe("created");
   })();
-});
+}, 10000);
 
   it("does not retry an ambiguous create across lines when proof-only is required | 上传完成但解析不到稿件号 → proof=unknown，不猜第二个稿件", async () => {
   await (async () => {
@@ -156,7 +156,7 @@ describe("biliup target: proof 与旧链的重试语义", () => {
     const r = await target.create({ cred: CRED, title: "t", files: [{ path: X1 }], policy: POLICY });
     expect(r).toEqual({ proof: "unknown", ref: null });
   })();
-});
+}, 10000);
 
   it("append 撞不确定标记（分 P 数读不回）→ proof=unknown，不抛出 | does not retry an ambiguous append across lines when proof-only is required", async () => {
   await (async () => {
@@ -194,7 +194,7 @@ describe("biliup target: proof 与旧链的重试语义", () => {
     })).resolves.toEqual({ proof: "unknown" });
     expect(calls).toBe(1);
   })();
-});
+}, 10000);
 
   it("限流错误照旧抛出（交由 Gate 冷却），且分类为 rate-limited | reports accepted rather than observed when final readback owns verification", async () => {
   await (async () => {
@@ -230,7 +230,7 @@ describe("biliup target: proof 与旧链的重试语义", () => {
     expect(calls).toHaveLength(1);
     expect(reads).toBe(1);
   })();
-});
+}, 10000);
 
   it("keeps immediate verification as the default | does not report accepted after a lost submission response", async () => {
   await (async () => {
@@ -253,7 +253,7 @@ describe("biliup target: proof 与旧链的重试语义", () => {
     })).resolves.toEqual({ proof: "unknown" });
     expect(calls).toBe(1);
   })();
-});
+}, 10000);
 });
 
 describe("biliup target: 错误分类顺序", () => {
@@ -270,7 +270,7 @@ describe("biliup target: 错误分类顺序", () => {
     expect(target.classifyError(new Error("read ECONNRESET")).kind).toBe("transient");
     expect(target.classifyError(new Error("unexpected something")).kind).toBe("permanent");
   })();
-});
+}, 10000);
 });
 
 describe("biliup target: 凭据优先级与账号键", () => {
@@ -292,7 +292,7 @@ describe("biliup target: 凭据优先级与账号键", () => {
     const target = createBiliupFileTarget({ exists: () => false, env: () => undefined });
     expect(() => target.resolveCredential({ dataRoot: "/data" })).toThrow(/凭据不存在/);
   })();
-});
+}, 10000);
 
   it("同一账号换凭据路径仍是同一个 accountKey（按 DedeUserID 分键） | 读文件抛异常也退回路径哈希：accountKey 不把文件系统错误丢给调用方", async () => {
   await (() => {
@@ -312,7 +312,7 @@ describe("biliup target: 凭据优先级与账号键", () => {
     expect(() => target.accountKey(CRED)).not.toThrow();
     expect(target.accountKey(CRED)).toBe(target.accountKey({ ...CRED }));
   })();
-});
+}, 10000);
 
   it("环境变量为空串/纯空格时按未设置处理，回落到数据根默认 | 读不到账号 ID 时退回路径哈希，仍然稳定但可区分", async () => {
   await (() => {
@@ -323,7 +323,7 @@ describe("biliup target: 凭据优先级与账号键", () => {
     const target = createBiliupFileTarget({ exists: () => true, readText: () => null });
     expect(target.accountKey(CRED)).toBe(target.accountKey({ ...CRED }));
   })();
-});
+}, 10000);
 
   it("inspect 查不到分 P 数返回 null；查得到时不编造可见性 | 阶段 1a 不留建稿前去重的猜测：findRecent 恒 unknown", async () => {
   await (async () => {
@@ -338,5 +338,5 @@ describe("biliup target: 凭据优先级与账号键", () => {
     const target = createBiliupFileTarget({ exists: () => true });
     expect(await target.findRecent({ cred: CRED, title: "t" })).toBe("unknown");
   })();
-});
+}, 10000);
 });

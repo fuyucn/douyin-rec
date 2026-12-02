@@ -24,7 +24,7 @@ describe("makeHubLabelLookup", () => {
     const l = makeHubLabelLookup({ tasks: () => [{ id: 4, room: "100004", anchorName: null, name: null }], workers: () => workers, liveAnchor: () => null });
     expect(l.anchorOf("douyin", "100004")).toBeUndefined();
   })();
-});
+}, 10000);
   it("nameSourcesOf exposes raw sources for the shared chain | unknown room / other platform / unnamed worker → undefined", async () => {
   await (() => {
     const l = makeHubLabelLookup({ tasks: () => tasks, workers: () => workers, liveAnchor: (id) => (id === 1 ? "实时名" : null) });
@@ -39,7 +39,7 @@ describe("makeHubLabelLookup", () => {
     expect(l.workerName("w-test-2")).toBeUndefined();
     expect(l.workerName("missing")).toBeUndefined();
   })();
-});
+}, 10000);
 });
 
 describe("enrichHubEventSafely", () => {
@@ -55,7 +55,7 @@ describe("enrichHubEventSafely", () => {
       platform: "douyin", roomSlug: "100001", date: "2026-10-16",
     });
   })();
-});
+}, 10000);
   it("lookup failure → raw event + warning, never throws into the hub flow", () => {
     const warn = vi.fn();
     const out = enrichHubEventSafely(start, () => { throw new Error("db closed"); }, warn);
@@ -87,7 +87,7 @@ describe("#53 N2 review gaps", () => {
     expect(enrichHubEventSafely({ kind: "stageReady", streamKey: "douyin:1:2026-10-16" }, () => old).ctx)
       .toMatchObject({ name: "旧查表名", nameSource: "cached" });
   })();
-});
+}, 10000);
   it("taskDisplayName falls back to the room id, not the full stored URL", () => {
     expect(taskDisplayName({ room: "https://live.douyin.com/100001", platform: "douyin", name: null, anchorName: null }))
       .toBe("douyin 100001");

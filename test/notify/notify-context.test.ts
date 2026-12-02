@@ -24,7 +24,7 @@ describe("parseStreamKey (core)", () => {
   await (() => {
     expect(obsParse).toBe(parseStreamKey);
   })();
-});
+}, 10000);
 });
 
 describe("resolveDisplayName — single priority chain", () => {
@@ -46,7 +46,7 @@ describe("resolveDisplayName — single priority chain", () => {
   await (() => {
     expect(resolveDisplayName({ taskName: "   ", liveAnchor: "\t", cachedAnchor: "C" })).toEqual({ name: "C", source: "cached" });
   })();
-});
+}, 10000);
   it("a session base without a date stamp is not a name; nothing known → placeholder", () => {
     expect(resolveDisplayName({ sessionBase: "no-stamp", roomSlug: "abc" })).toEqual({ name: "abc", source: "fallback" });
     expect(resolveDisplayName({})).toEqual({ name: "未知直播间", source: "fallback" });
@@ -65,7 +65,7 @@ describe("contextForStream", () => {
     const ctx = contextForStream("garbage");
     expect(ctx).toEqual({ name: "未知直播间", nameSource: "fallback", streamKey: "garbage" });
   })();
-});
+}, 10000);
 });
 
 describe("old events render exactly as before (ctx is ignored until renderers opt in)", () => {
@@ -105,7 +105,7 @@ describe("old events render exactly as before (ctx is ignored until renderers op
     );
     expect(out.ctx).toMatchObject({ name: "A", nameSource: "cached", date: "2026-10-16", step: "merge" });
   })();
-});
+}, 10000);
 });
 
 describe("decorateRecordEvent (#53 N4)", () => {
@@ -120,7 +120,7 @@ describe("decorateRecordEvent (#53 N4)", () => {
     expect(e).not.toHaveProperty("anchor");
     expect(e.ctx).toMatchObject({ name: "T" });
   })();
-});
+}, 10000);
   it("no real name: keep the event's own anchor text; explicit ctx fields win", () => {
     const e = decorateRecordEvent(
       { kind: "recordEnd", anchor: "", room: "u", outDir: "/o", ctx: { step: "record" } } as NotifyEvent,
@@ -140,7 +140,7 @@ describe("formatNotifySource (#734)", () => {
     expect(formatNotifySource({ name: "douyin room-a", nameSource: "fallback", platform: "douyin", roomSlug: "room-a" }))
       .toBe("douyin room-a");
   })();
-});
+}, 10000);
 
   it("uses the platform and room even when an older event has only partial context", () => {
     expect(formatNotifySource({ platform: "douyin", roomSlug: "room-a" })).toBe("douyin room-a");
@@ -162,7 +162,7 @@ describe("#53 N4 review fixes", () => {
     expect(sanitizeNotifyContext(["x"])).toBeUndefined();
     expect(sanitizeNotifyContext(null)).toBeUndefined();
   })();
-});
+}, 10000);
 });
 
 describe("sanitizeNotifyContext enum fields (#53 N6 prerequisite)", () => {

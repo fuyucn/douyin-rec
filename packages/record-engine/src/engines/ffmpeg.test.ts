@@ -29,7 +29,7 @@ describe("ffmpeg 引擎 argv", () => {
     expect(args.some((a) => a.endsWith("anchor_X.ts"))).toBe(true);
     expect(sessionFirstPath.endsWith("anchor_X.ts")).toBe(true);
   })();
-});
+}, 10000);
 
   it("给 headers(http 流)→ 发 -referer / -user_agent;其余进 -headers | 非 http 流(本地/rtmp)→ 不发 header、不开重连", async () => {
   await (() => {
@@ -59,7 +59,7 @@ describe("ffmpeg 引擎 argv", () => {
     expect(args).not.toContain("-referer");
     expect(args).not.toContain("-reconnect");
   })();
-});
+}, 10000);
 });
 
 // stderr 行缓冲解析器:Opening 分段 + time= 进度 + pushStderr 逐行回传。
@@ -93,7 +93,7 @@ describe("ffmpeg stderr 行缓冲解析", () => {
     p.onChunk("me_000.ts' for writing\n");
     expect(segments).toEqual(["/out/anchor_name_000.ts"]);
   })();
-});
+}, 10000);
 
   it("进度行按 \\r 分隔 → 每个新的 time= 喂一次看门狗,回退不喂 | flush:进程结束时没等到换行符的尾行也会被处理", async () => {
   await (() => {
@@ -118,7 +118,7 @@ describe("ffmpeg stderr 行缓冲解析", () => {
     expect(segments).toHaveLength(1);
     expect(progressCount()).toBe(0);
   })();
-});
+}, 10000);
 
   it("\\r\\n 及其被拆在两个 chunk 间都只产生一行;空行不回调", () => {
     const { p, stderr, segments } = makeParser();

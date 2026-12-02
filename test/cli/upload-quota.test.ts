@@ -40,7 +40,7 @@ describe("runWithUploadQuota (issue #596)", () => {
     expect(events).toEqual(["gate", "slot", "upload", "rate-limit", "release"]);
     expect(gate.recordRateLimit).toHaveBeenCalledWith("bilibili:acct");
   })();
-});
+}, 10000);
 
   it("槽位等待超时 → 拒绝上传，绝不无锁提交 | 槽位库不可用（null）→ 仍过账号配额，不因槽位故障挡住上传", async () => {
   await (async () => {
@@ -57,5 +57,5 @@ describe("runWithUploadQuota (issue #596)", () => {
     });
     expect(events).toEqual(["gate", "upload"]);
   })();
-});
+}, 10000);
 });

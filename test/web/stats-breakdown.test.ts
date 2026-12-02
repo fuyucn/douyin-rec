@@ -15,7 +15,7 @@ describe("breakdownShape", () => {
     expect(shape.kind).toBe("single");
     expect(shape.kind === "single" && shape.item).toEqual({ label: "original", count: 12 });
   })();
-});
+}, 10000);
 
   it("two or more categories → bars", () => {
     const items = [{ label: "a", count: 3 }, { label: "b", count: 1 }];

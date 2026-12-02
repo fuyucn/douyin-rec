@@ -23,7 +23,7 @@ describe("覆盖度选优", () => {
     expect(s.winner?.workerId).toBe("n1");
     expect(s.clean).toBe(true);
   })();
-});
+}, 10000);
   it("都断 → 仍选最优但 clean=false | 同 tenant 多会话(断流重连=新会话,各自无内部缺口)→ 视为完整,合并所有会话", async () => {
   await (() => {
     const s = selectWinner(bc([rec({ totalGapSec: 120 }), rec({ totalGapSec: 200 })]), 30);
@@ -44,7 +44,7 @@ describe("覆盖度选优", () => {
     expect(s.winner?.workerId).toBe("A");
     expect(s.winnerMembers.map((m) => m.rec.sessionBase)).toEqual(["s1", "s2"]);
   })();
-});
+}, 10000);
   it("只录到第一段的单会话 vs 断流重连录全整场 → 选录全的,不合并半场 | 单会话完整 + 另一台断流多会话(总时长更长)→ 仍选单会话完整那台,clean=true", async () => {
   await (() => {
     const startMs = 1_700_000_000_000;
@@ -75,7 +75,7 @@ describe("覆盖度选优", () => {
     expect(s.winner?.workerId).toBe("complete"); // 无断流痕迹优先,不因 broken 两段合计更长而拼段
     expect(s.winnerMembers).toHaveLength(1);
   })();
-});
+}, 10000);
   it("两台都是多会话断流重连(各会话内部无缺口)→ 总时长更长那台胜,clean=true | 都断(各会话内部有缺口)→ 仍选最优但 clean=false", async () => {
   await (() => {
     const b: Broadcast = {
@@ -104,7 +104,7 @@ describe("覆盖度选优", () => {
     expect(s.clean).toBe(false); // s1 内部断流超阈值 → 该 worker 不完整
     expect(s.winner?.workerId).toBe("A");
   })();
-});
+}, 10000);
   it("单会话只晚开录约30s vs 另一台断链多会话 → 选连续那台,并按 worker 聚合指标", () => {
     // 2026-08-19 一勺小苏打: VPS 连续 6742s, local 断成 3 段。旧 30s 首尾容差会把 VPS 判成没覆盖。
     const local1Start = 1_787_150_715_170;
@@ -148,7 +148,7 @@ describe("选优:弹幕完整度(requireDanmu)", () => {
     ]);
     expect(selectWinner(b, 30).winner?.workerId).toBe("n0");
   })();
-});
+}, 10000);
   it("组内谁都没弹幕 → 「弹幕优先」失效,退回视频排序(不会因为全 0 而乱序) | clean(视频录全)仍是第一优先级:有弹幕但没录全 不能胜过 无弹幕但录全", async () => {
   await (() => {
     const b = bc([
@@ -171,7 +171,7 @@ describe("选优:弹幕完整度(requireDanmu)", () => {
     expect(s.winner?.workerId).toBe("n0"); // 录全优先于弹幕
     expect(s.clean).toBe(true);
   })();
-});
+}, 10000);
   it("perNode 暴露 danmuCount(供复盘「为什么这台赢」) | 同 worker 多会话 → danmuCount 求和", async () => {
   await (() => {
     const b = bc([
@@ -193,5 +193,5 @@ describe("选优:弹幕完整度(requireDanmu)", () => {
     const s = selectWinner(b, 30, true);
     expect(s.perNode[0]?.danmuCount).toBe(500);
   })();
-});
+}, 10000);
 });

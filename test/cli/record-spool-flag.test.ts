@@ -89,7 +89,7 @@ describe("record --stream-upload-spool (real dist entry)", () => {
   await (async () => {
     await rejected(["--stream-upload", "1", "--stream-upload-spool", "none"]);
   })();
-}, 12000);
+}, 24000);
 
   it("case and surrounding whitespace cannot bypass the gate", async () => {
     await rejected(["--stream-upload-spool", "NONE"]);

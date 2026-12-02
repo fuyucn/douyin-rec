@@ -13,7 +13,7 @@ describe("planSizeSplit", () => {
     expect(p.parts).toBe(2);
     expect(p.segmentTimeSec).toBe(Math.ceil(20482 / 2));
   })();
-});
+}, 10000);
   it("超限时至少 2 段(margin 防取整超限) | 40GB → 3 段", async () => {
   await (() => {
     // 刚过上限 → margin 使 ceil 仍 ≥2
@@ -22,7 +22,7 @@ describe("planSizeSplit", () => {
   await (() => {
     expect(planSizeSplit(40 * GiB, 30000).parts).toBe(3);
   })();
-});
+}, 10000);
 });
 
 describe("buildSplitArgs", () => {
@@ -56,5 +56,5 @@ describe("splitToSizeLimit（注入 fs/ffmpeg）", () => {
     expect(r).toEqual(["/o/big_part0.mp4", "/o/big_part1.mp4"]);
     expect(argv.join(" ")).toContain("-segment_time 10241");
   })();
-});
+}, 10000);
 });

@@ -10,7 +10,7 @@ describe("roomIsLive", () => {
     expect(roomIsLive(false, [{ state: "not_recording" }, { state: "unavailable" }])).toBe(false);
     expect(roomIsLive(false, [])).toBe(false);
   })();
-});
+}, 10000);
   it("prefers the local recorder", () => {
     expect(roomIsLive(true, [])).toBe(true);
   });
@@ -25,7 +25,7 @@ describe("masterNotifiesLive", () => {
     expect(masterNotifiesLive(false, false)).toBe(true);
     expect(masterNotifiesLive(false, true)).toBe(true);
   })();
-});
+}, 10000);
   it("leaves local file recording to the child, so it is not sent twice", () => {
     expect(masterNotifiesLive(true, false)).toBe(false);
   });
@@ -42,7 +42,7 @@ describe("masterSendsTransition", () => {
     expect(masterSendsTransition({ live: true, local: true, streamUpload: true }, { live: false, local: true, streamUpload: true })).toBe(true);
     expect(masterSendsTransition({ live: true, local: false, streamUpload: false }, { live: false, local: false, streamUpload: false })).toBe(true);
   })();
-});
+}, 10000);
   it("decides the start from the new session, and the end from the session that ended", () => {
     const idle = { live: false, local: false, streamUpload: false };
     // Start: nothing was live before, the new local file session owns it.

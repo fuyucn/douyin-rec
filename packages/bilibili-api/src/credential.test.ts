@@ -13,7 +13,7 @@ describe("账号键(唯一真理)", () => {
     expect(biliAccountKey("  ")).toBe("bilibili:unknown");
     expect(biliAccountKey()).toBe("bilibili:unknown");
   })();
-});
+}, 10000);
   it("从 cookies.json 解析(两种结构) | 坏 JSON / 无该 cookie / 空 → unknown,不抛", async () => {
   await (() => {
     const a = JSON.stringify({ cookie_info: { cookies: [{ name: "SESSDATA", value: "x" }, { name: "DedeUserID", value: "999" }] } });
@@ -26,7 +26,7 @@ describe("账号键(唯一真理)", () => {
     expect(biliAccountKeyFromCookiesJson(null)).toBe("bilibili:unknown");
     expect(biliAccountKeyFromCookiesJson(JSON.stringify({ cookies: [{ name: "SESSDATA", value: "x" }] }))).toBe("bilibili:unknown");
   })();
-});
+}, 10000);
 });
 
 describe("Cookie 头 / CSRF(登录态解析)", () => {
@@ -39,5 +39,5 @@ describe("Cookie 头 / CSRF(登录态解析)", () => {
     expect(biliupCsrf({ cookies: [{ name: "bili_jct", value: " abc " }] })).toBe("abc");
     expect(biliupCsrf({ cookies: [{ name: "SESSDATA", value: "x" }] })).toBeNull();
   })();
-});
+}, 10000);
 });

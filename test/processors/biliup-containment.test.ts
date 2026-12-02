@@ -94,7 +94,7 @@ describe("node biliup uncertain containment", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("a throwing counter and explicit params archive cannot bypass persisted-row hold", async () => {
     const test = fixture();
@@ -130,7 +130,7 @@ describe("node biliup uncertain containment", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("zero-dispatch explicit append can yield a busy slot without inventing an uncertain submission", async () => {
     const test = fixture();
@@ -210,7 +210,7 @@ describe("node biliup uncertain containment", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("create ACK survives a throwing slot release before any append can start", async () => {
     const test = fixture();
@@ -265,7 +265,7 @@ describe("node biliup uncertain containment", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("lost lease blocks BV repair after a durable create checkpoint without losing known facts", async () => {
     const test = fixture();

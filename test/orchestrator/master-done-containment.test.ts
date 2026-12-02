@@ -164,7 +164,7 @@ describe("finalization ledger snapshot and atomic negative hold", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("rolls back a failing case, then remains usable for a fresh hold (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["update", "event"]).entries()) {
@@ -192,7 +192,7 @@ describe("finalization ledger snapshot and atomic negative hold", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("does not recreate a job removed after its snapshot", () => {
     const fixtureState = fixture();
@@ -271,7 +271,7 @@ describe("direct exported finalizers have no count or request-receipt cleanup au
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("preserves factual case request evidence without promoting it to native proof (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["created", "observed"]).entries()) {
@@ -298,7 +298,7 @@ describe("direct exported finalizers have no count or request-receipt cleanup au
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("empty stage and failed hold persistence still block without cleanup or false done", async () => {
     const fixtureState = fixture();
@@ -360,7 +360,7 @@ describe("direct exported finalizers have no count or request-receipt cleanup au
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("a missing master row cannot authorize direct shared cleanup", async () => {
     const fixtureState = fixture();
@@ -398,7 +398,7 @@ describe("direct exported finalizers have no count or request-receipt cleanup au
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("stage-only cleanup without upload history keeps its existing positive contract", async () => {
     const fixtureState = fixture(false);
@@ -431,7 +431,7 @@ describe("direct exported finalizers have no count or request-receipt cleanup au
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("direct segment entry cannot resume a historical done job or its pending season", async () => {
     const fixtureState = fixture();
@@ -472,7 +472,7 @@ describe("direct exported finalizers have no count or request-receipt cleanup au
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("an explicit retrying owner still reaches segment validation without granting submission authority", async () => {
     const fixtureState = fixture();

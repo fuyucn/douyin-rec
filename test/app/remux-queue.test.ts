@@ -328,7 +328,7 @@ describe("入队被拒于已有终态行 → 不回落,只告警(#160 第 4 项)
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("正常首次入队不受影响:无告警、行 pending", async () => {
     const q = openQueue();

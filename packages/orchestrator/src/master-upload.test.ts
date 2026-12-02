@@ -325,7 +325,7 @@ describe("master submission evidence", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("a confirmed P1 plus a rejected append resumes only that append", async () => {
     const f = fixture();

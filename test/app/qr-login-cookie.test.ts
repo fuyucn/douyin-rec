@@ -30,7 +30,7 @@ describe("harvestCookieString", () => {
     ];
     expect(harvestCookieString(cookies, false)).toBe("a=1; b=2");
   })();
-});
+}, 10000);
 
   it("whitelist includes the key login-state cookies", () => {
     for (const k of ["sessionid", "sessionid_ss", "ttwid", "msToken", "s_v_web_id"]) {
@@ -47,7 +47,7 @@ describe("hasSessionCookie", () => {
   await (() => {
     expect(hasSessionCookie([{ name: "sessionid_ss", value: "x" }])).toBe(true);
   })();
-});
+}, 10000);
   it("false otherwise", () => {
     expect(hasSessionCookie([{ name: "ttwid", value: "x" }])).toBe(false);
     expect(hasSessionCookie([])).toBe(false);

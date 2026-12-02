@@ -23,7 +23,7 @@ describe("redactLogLine(日志脱敏)", () => {
     expect(out).not.toContain("42");
     expect(out).not.toContain("long");
   })();
-});
+}, 10000);
 
   it("带引号的 cookie 串也遮;cookie=(单数)同样处理 | 正常日志不动(不误伤)", async () => {
   await (() => {
@@ -35,7 +35,7 @@ describe("redactLogLine(日志脱敏)", () => {
     expect(redactLogLine(line)).toBe(line);
     expect(redactLogLine("")).toBe("");
   })();
-});
+}, 10000);
 
   it("批量保序", () => {
     expect(redactLogLines(["a", "cookies: x=y", "b"])).toEqual(["a", "cookies: <redacted>", "b"]);

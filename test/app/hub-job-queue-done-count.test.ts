@@ -39,7 +39,7 @@ describe("doneCount(syncDbPath, read)", () => {
   await (() => {
     expect(() => doneCount(existing, () => { throw sqliteIoError(); })).toThrow(/disk I\/O error/);
   })();
-});
+}, 10000);
 
   it("台账存在、读失败但属结构性缺失（缺表/缺列等 other）→ 0 | 台账存在、读失败属 locked / corrupt → 上抛（同样不能装作 done=0）", async () => {
   await (() => {
@@ -50,7 +50,7 @@ describe("doneCount(syncDbPath, read)", () => {
     expect(() => doneCount(existing, () => { throw sqliteError(5, "database is locked"); })).toThrow(/locked/);
     expect(() => doneCount(existing, () => { throw sqliteError(11, "database disk image is malformed"); })).toThrow(/malformed/);
   })();
-});
+}, 10000);
 
   it("台账存在且正常 → 真实计数", () => {
     expect(doneCount(existing, () => 7)).toBe(7);

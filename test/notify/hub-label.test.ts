@@ -18,7 +18,7 @@ describe("parseStreamKey", () => {
     expect(parseStreamKey("hello")).toBeNull();
     expect(parseStreamKey("douyin:1")).toBeNull();
   })();
-});
+}, 10000);
 });
 
 describe("enrichHubEvent + formatMessage", () => {
@@ -36,7 +36,7 @@ describe("enrichHubEvent + formatMessage", () => {
     expect(msg).toContain("2026-10-16");
     expect(msg).toContain("w1");
   })();
-});
+}, 10000);
   it("un-enriched legacy event keeps the old wording | stageReady / uploadDone carry anchor and date; non-hub uploadDone untouched", async () => {
   await (() => {
     expect(formatMessage(start)).toBe("📋 Hub 任务开始：100001（1 个节点：w-test-1）· 上传");
@@ -49,7 +49,7 @@ describe("enrichHubEvent + formatMessage", () => {
     const plain: NotifyEvent = { kind: "uploadDone", bv: "BV1x", url: "u" };
     expect(enrichHubEvent(plain, lookup)).toBe(plain);
   })();
-});
+}, 10000);
   it("error messages get embedded stream keys rewritten | embedded keys: prefixed keys still rewritten; URLs and glued digits left alone", async () => {
   await (() => {
     const e = enrichHubEvent({ kind: "error", stage: "同步", message: "douyin:100001:2026-10-16 上传重试 3 次仍失败" }, lookup);
@@ -61,5 +61,5 @@ describe("enrichHubEvent + formatMessage", () => {
     expect(humanizeStreamKeys("http://host:8080/x:2026-10-16", lookup)).toBe("http://host:8080/x:2026-10-16");
     expect(humanizeStreamKeys("douyin:100001:2026-10-16_21300", lookup)).toBe("主播A · 2026-10-16_21300");
   })();
-});
+}, 10000);
 });

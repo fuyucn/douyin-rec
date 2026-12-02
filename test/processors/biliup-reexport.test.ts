@@ -14,7 +14,7 @@ describe("biliup re-export surface (plan 038 T05)", () => {
     expect(app.readBiliupCookieHeader.length).toBe(0);
     expect(proc.readBiliupCookieHeader.length).toBe(1);
   })();
-});
+}, 10000);
 });
 
 describe("@drec/zero-upload re-export (零落盘拆包)", () => {
@@ -36,5 +36,5 @@ describe("@drec/zero-upload re-export (零落盘拆包)", () => {
       expect((proc as Record<string, unknown>)[name]).toBe((zero as Record<string, unknown>)[name]);
     }
   })();
-});
+}, 10000);
 });

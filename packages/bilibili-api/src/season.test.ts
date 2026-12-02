@@ -75,7 +75,7 @@ describe("addArchiveToSeason", () => {
     const r = await addArchiveToSeason({ cookiesPath: loginFile(), sectionId: 123, aid: 456, fetchImpl });
     expect(r).toMatchObject({ status: "already", sectionId: 123, aid: 456 });
   })();
-});
+}, 10000);
 
   it("treats a lost add response as success when the section already lists the archive | reports a definite API rejection without retrying", async () => {
   await (async () => {
@@ -113,7 +113,7 @@ describe("addArchiveToSeason", () => {
     expect(r).toMatchObject({ status: "failed", retryable: false });
     expect(posts).toBe(1);
   })();
-});
+}, 10000);
 
   it("does not retry a definite rejection returned with HTTP 4xx | does not retry a non-JSON HTTP 4xx rejection", async () => {
   await (async () => {
@@ -151,7 +151,7 @@ describe("addArchiveToSeason", () => {
     expect(r).toMatchObject({ status: "failed", retryable: false });
     expect(posts).toBe(1);
   })();
-});
+}, 10000);
 
   it("keeps HTTP 429 throttling retryable so a later run can add the archive | keeps a 403 login answer retryable", async () => {
   await (async () => {
@@ -192,7 +192,7 @@ describe("addArchiveToSeason", () => {
     expect(r).toMatchObject({ status: "failed", retryable: true });
     expect(posts).toBe(2);
   })();
-});
+}, 10000);
 
   it("does not re-POST when a lost response cannot be reconciled against the section | resume checks membership before POSTing and skips an already-applied add", async () => {
   await (async () => {
@@ -227,7 +227,7 @@ describe("addArchiveToSeason", () => {
     expect(r).toMatchObject({ status: "already", sectionId: 123, aid: 456 });
     expect(posts).toBe(0);
   })();
-});
+}, 10000);
 
   it("resume does not POST when the preflight membership check is unavailable | skips when the section id is off, and fails safely without a complete login", async () => {
   await (async () => {
@@ -254,7 +254,7 @@ describe("addArchiveToSeason", () => {
     const r = await addArchiveToSeason({ cookiesPath: p, sectionId: 123 });
     expect(r).toMatchObject({ status: "failed", retryable: true });
   })();
-});
+}, 10000);
 
   it("keeps retryable failures pending and terminal rejections failed", () => {
     expect(seasonCheckpointState({ status: "added", sectionId: 1, aid: 1, cid: 2, title: "t" })).toBe("done");

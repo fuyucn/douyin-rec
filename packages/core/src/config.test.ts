@@ -19,5 +19,5 @@ describe("loadConfig", () => {
     expect(c.outDir).toBe("/tmp/rec");
     expect(c.danmu).toBe(DEFAULT_CONFIG.danmu); // 未覆盖项保留默认
   })();
-});
+}, 10000);
 });

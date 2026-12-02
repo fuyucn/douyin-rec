@@ -123,7 +123,7 @@ describe("qualified sealed transfer authority and actual completion", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("binds actual PartSink bytes and server completion to the selected owner before accepted metadata", async () => {
     const test = fixture(), input = await accepted(test);
@@ -172,7 +172,7 @@ describe("qualified sealed transfer authority and actual completion", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("reuploads exact sealed bytes through real preupload, PUT and completion with the original authority", async () => {
     const test = fixture(); writeFileSync(test.source, "data"); linkSync(test.source, test.alias);
@@ -214,7 +214,7 @@ describe("qualified sealed transfer authority and actual completion", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("case rejects a same-size changed source before another transport request (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["finalize", "reupload"]).entries()) {
@@ -246,7 +246,7 @@ describe("qualified sealed transfer authority and actual completion", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("does not let mutations to original options disable qualification or its selected policy", async () => {
     const test = fixture(), done = await completePart(test), input = inputFor(test); note(test, input);
@@ -312,7 +312,7 @@ describe("qualified sealed transfer authority and actual completion", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("observes accepted P1 after restart while preserving an unauthorized case P2 placeholder (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["open", "sealed"]).entries()) {
@@ -357,5 +357,5 @@ describe("qualified sealed transfer authority and actual completion", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 });

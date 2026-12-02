@@ -26,7 +26,7 @@ describe("SyncLedger", () => {
     expect(l.get("k2")?.startMs).toBe(222);
     l.close();
   })();
-});
+}, 10000);
   it("listKeys 返回 streamKey/startMs/updatedAt 对象(供同日多场 key 去重) | 已 done 的作业不被 upsertPending 重置", async () => {
   await (() => {
     const l = fresh();
@@ -49,7 +49,7 @@ describe("SyncLedger", () => {
     expect(l.get("k1")?.bv).toBe("BVxxx");
     l.close();
   })();
-});
+}, 10000);
   it("setState 写状态 + 错误 | setBvAndSeasonState writes the upload BV and season intent together", async () => {
   await (() => {
     const l = fresh();
@@ -67,7 +67,7 @@ describe("SyncLedger", () => {
     expect(l.get("k1")?.seasonState).toBe("pending");
     l.close();
   })();
-});
+}, 10000);
   it("状态转换自动记入 sync_job_events(时间线可复盘:每步起点=事件时刻) | listRecent 按 updatedAt 倒序返回最近 N 个 job", async () => {
   await (() => {
     const l = fresh();
@@ -93,7 +93,7 @@ describe("SyncLedger", () => {
     expect(rows[0].streamKey).toBe("b");
     l.close();
   })();
-});
+}, 10000);
   it("recordCandidates 落库 + 标记 winner + 幂等覆盖（选优可复盘）", () => {
     const l = fresh();
     const cands = [
@@ -173,7 +173,7 @@ describe("ledger 列迁移 tenant→worker(幂等 RENAME COLUMN)", () => {
     expect(l.getEvents("k1").length).toBe(before);
     l.close();
   })();
-});
+}, 10000);
 
   it("setBv 只落 bv 列,不改 state、不产生新事件 | isStepDone:最新事件为 done → true;只有 start → false;无该 step → false", async () => {
   await (() => {
@@ -197,7 +197,7 @@ describe("ledger 列迁移 tenant→worker(幂等 RENAME COLUMN)", () => {
     expect(l.isStepDone("k1", "append_livechat")).toBe(false); // 无该 step
     l.close();
   })();
-});
+}, 10000);
 
   it("isStepDone:同 step 再次 start(续跑重入)→ 最新为 start → false", () => {
     const l = fresh();
@@ -256,7 +256,7 @@ describe("sweepStale 崩溃恢复", () => {
     expect(l.get("douyin:2:2026-08-11")?.state).toBe("merging");
     l.close();
   })();
-});
+}, 10000);
 
   it("节点已 failed 但 job 仍是 merging(无 running 节点)→ 整场标 failed,reconciler 可重入 | 僵尸 job 但该场正在本进程手动重跑 → 不标 failed(避免打断 retryNode)", async () => {
   await (() => {
@@ -300,7 +300,7 @@ describe("sweepStale 崩溃恢复", () => {
     expect(l.get("douyin:4:2026-08-11")?.state).toBe("merging");
     l.close();
   })();
-});
+}, 10000);
 
   it("needs_manual 的 running 节点不被 sweep 改写 | resetActiveNodes 把 blocked/running 拨回 pending 并清 error", async () => {
   await (() => {
@@ -340,7 +340,7 @@ describe("sweepStale 崩溃恢复", () => {
     expect(l.getNodeState("douyin:6:2026-08-11", "upload_plain")?.state).toBe("done");
     l.close();
   })();
-});
+}, 10000);
 });
 
 describe("backfillNodeStates", () => {
@@ -423,7 +423,7 @@ describe("migration validates every expected column (issue #478)", () => {
     }
     check.close();
   })();
-});
+}, 10000);
 
   it("simulated ALTER failure (danmuCount cannot be added) → open throws, naming the table and column", () => {
     const p = join(mkdtempSync(join(tmpdir(), "led-478-broken-")), "j.db");

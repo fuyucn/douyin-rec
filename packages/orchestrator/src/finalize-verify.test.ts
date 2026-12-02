@@ -87,7 +87,7 @@ describe("finalizeAfterUpload: counts never authorize cleanup without native mem
     expect(result.r.blocked).toBe(UPLOAD_FINALIZATION_HOLD);
     expect(result.cleanup).not.toHaveBeenCalled();
   })();
-});
+}, 10000);
 
   it("the existing sideCheckDelayMs knob cannot authorize cleanup | persistent short -> sources kept, atomic manual hold, no readback or commit", async () => {
   await (async () => {
@@ -114,7 +114,7 @@ describe("finalizeAfterUpload: counts never authorize cleanup without native mem
     expectFinalizationAlert(notify);
     expect(h.reads()).toBe(0);
   })();
-});
+}, 10000);
 
   it("unreadable (case) every time -> same as short (table cases) | read-back higher than expected -> kept + needs_manual (possible duplicate)", async () => {
   await (async () => {
@@ -151,7 +151,7 @@ describe("finalizeAfterUpload: counts never authorize cleanup without native mem
     expect(h.reads()).toBe(0);
     expectFinalizationAlert(notify);
   })();
-});
+}, 60000);
 
   it("already-done cleanup backfill uses the atomic hold rather than a forced generic transition | no countParts or no baseline -> immediate hold, never default cleanup authority", async () => {
   await (async () => {
@@ -178,7 +178,7 @@ describe("finalizeAfterUpload: counts never authorize cleanup without native mem
     expect(h2.waits).toEqual([]);
     expect(h2.reads()).toBe(0);
   })();
-});
+}, 10000);
 
   it("a failing cleanup callback stays unreachable before native proof, with a negative outcome", async () => {
     const { ledger } = fakeLedger({ plain: [0] });

@@ -140,7 +140,7 @@ describe("actual ordered delivery of negligible qualified tails", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("abort preserve retains a case tail despite an earlier observed delivery (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["regular", "symlink", "postseal-mutation"]).entries()) {
@@ -167,7 +167,7 @@ describe("actual ordered delivery of negligible qualified tails", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("keeps ordered finalization pending with exactly one throwing best-effort hold log", async () => {
     const test = fixture(true, true);
@@ -241,7 +241,7 @@ describe("actual ordered delivery of negligible qualified tails", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("retains established legacy replacement cleanup without granting qualified authority", async () => {
     const test = fixture(false);

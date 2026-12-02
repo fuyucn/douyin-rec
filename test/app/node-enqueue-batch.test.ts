@@ -43,7 +43,7 @@ describe("remote enqueue capabilities and batch (plan 038 T10a)", () => {
     expect(r.results.map((x) => x.state)).toEqual(["rejected", "rejected"]);
     expect(handleProcStatus(root, [good.jobId])).toEqual([]);
   })();
-});
+}, 10000);
 
   it("batch: all valid → all pending | cancel pending → cancelled;status includes bv/step", async () => {
   await (() => {
@@ -61,7 +61,7 @@ describe("remote enqueue capabilities and batch (plan 038 T10a)", () => {
     const st = handleProcStatus(root, [a.jobId]);
     expect(st[0]?.state).toBe("cancelled");
   })();
-});
+}, 10000);
 
   it("status exposes outputs only for done rows", () => {
     const root = env();

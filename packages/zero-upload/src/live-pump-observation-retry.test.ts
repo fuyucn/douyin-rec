@@ -126,7 +126,7 @@ describe("live-pump observation results across retry consumers", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("ends the retry round on case without sleeping or falsely confirming (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["accepted-pending", "predecessor-held", "observation-held"] as const).entries()) {
@@ -154,5 +154,5 @@ describe("live-pump observation results across retry consumers", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 });

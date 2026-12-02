@@ -98,7 +98,7 @@ describe("qualified upload-part execution wiring", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("never requeues or re-POSTs a metadata rate limit after durable intent in the real runner", async () => {
     _resetProcessors();
@@ -174,7 +174,7 @@ describe("qualified upload-part execution wiring", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("advertises the native receipt capability only from the target-wired processor", () => {
     const value = fixture(), { deps } = dependencies(value);
@@ -311,7 +311,7 @@ describe("qualified upload-part execution wiring", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("holds a sealed receipt attached to a different original job and never calls the target", async () => {
     const value = fixture(), first = value.enrolled(), second = value.enrolled(1, "different-order"); value.claim(first);

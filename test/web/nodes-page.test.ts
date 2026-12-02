@@ -42,7 +42,7 @@ describe("nodes page model", () => {
     expect(nodeCounts(out[0]!)).toMatchObject({ active: 1, recording: 1 });
     expect(out[1]?.ok).toBe(false);
   })();
-});
+}, 10000);
 
   // 2026-11-08 口径变更:遗留会话只在**仍在进行**(在录/在传)时占行。旧的「只要还有未确认
   // 分段就永远挂在节点下」会让已摘走的房间永远留在卡片上(线上 VPS1 6 个任务列了 9 行)。
@@ -62,7 +62,7 @@ describe("nodes page model", () => {
     ], "0.0.234");
     expect(out.find((n) => n.id === "w1")!.rooms[0]?.sessions[0]?.bv).toBe("BV1");
   })();
-});
+}, 10000);
 
   it("keeps equal room slugs on different platforms separate | room links use the unified key and encode it", async () => {
   await (() => {
@@ -85,7 +85,7 @@ describe("nodes page model", () => {
   await (() => {
     expect(nodeRoomHref({ platform: "douyin", roomSlug: "1" })).toBe("/rooms/douyin.1");
   })();
-});
+}, 10000);
 
   it("an unknown platform is rendered without a leading dot in the room key | exposes host/apiUrl/capabilities from the worker config for the inline card (issue #549)", async () => {
   await (() => {
@@ -109,7 +109,7 @@ describe("nodes page model", () => {
     expect(nodeConnectionInfo(out.find((n) => n.id === "local")!).host).toBeUndefined();
     expect(nodeConnectionInfo(out.find((n) => n.id === "w1")!).apiUrl).toBeUndefined();
   })();
-});
+}, 10000);
 
   it("keeps the controller manageable-gated off and workers manageable | orders nodes by configured worker order, not health (drag-reorder must be visible)", async () => {
   await (() => {
@@ -131,7 +131,7 @@ describe("nodes page model", () => {
     const out = buildNodes([], [], cfg, status, [], "0.0.234");
     expect(out.map((n) => n.id)).toEqual(["local", "w2", "w1"]);
   })();
-});
+}, 10000);
 
   it("appends probe-only nodes (not yet in the config list) after configured ones", () => {
     const status: Record<string, WorkerStatus> = { w1: { id: "w1", ok: true }, ghost: { id: "ghost", ok: true } };

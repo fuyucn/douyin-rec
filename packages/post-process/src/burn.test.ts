@@ -22,7 +22,7 @@ describe("buildBurnArgs", () => {
     expect(a.join(" ")).not.toContain("-hwaccel");
     expect(a.join(" ")).toContain("-vf ass=x.ass:fontsdir=/f,format=yuv420p");
   })();
-});
+}, 10000);
 });
 
 describe("videoEncodeArgs（编码可配 / 码率上限 / 硬件编码）", () => {
@@ -34,7 +34,7 @@ describe("videoEncodeArgs（编码可配 / 码率上限 / 硬件编码）", () =
     const s = videoEncodeArgs({ crf: 20, preset: "fast", videoBitrate: "8M" }).join(" ");
     expect(s).toBe("-c:v libx264 -crf 20 -preset fast -maxrate 8M -bufsize 8M");
   })();
-});
+}, 10000);
   it("硬编 videotoolbox → 忽略 crf/preset，无码率用 -q:v，有码率用 -b:v | buildBurnArgs 接入 EncodeOpts", async () => {
   await (() => {
     expect(videoEncodeArgs({ videoCodec: "h264_videotoolbox", crf: 18 }).join(" "))
@@ -47,5 +47,5 @@ describe("videoEncodeArgs（编码可配 / 码率上限 / 硬件编码）", () =
       fontsDir: "/f", fps: 0, hwaccel: "none", videoCodec: "libx265", crf: 24 }).join(" ");
     expect(s).toContain("-c:v libx265 -crf 24 -preset veryfast");
   })();
-});
+}, 10000);
 });

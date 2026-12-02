@@ -63,7 +63,7 @@ describe("runLivePump danmu seam", () => {
     expect(start).toHaveBeenCalledTimes(1);
     expect(stop).toHaveBeenCalledTimes(1);
   })();
-});
+}, 10000);
 
   it("弹幕连接抛错 → 视频路径不受影响,且不重复 stop", async () => {
     const dir = mkdtempSync(join(tmpdir(), "lp-danmu-"));

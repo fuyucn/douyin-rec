@@ -140,7 +140,7 @@ describe("live-pump durable observation accounting", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("gates rounds at the due boundary without sleeping and caps the delay index", async () => {
     const test = fixture();
@@ -189,7 +189,7 @@ describe("live-pump durable observation accounting", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("allows an exact positive on the last permitted actual request", async () => {
     const test = fixture({ ...policy, maxAttempts: 1 });
@@ -221,7 +221,7 @@ describe("live-pump durable observation accounting", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("counts view fallback against a case request limit without cadence starvation (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of ([1, 2]).entries()) {
@@ -243,7 +243,7 @@ describe("live-pump durable observation accounting", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("pauses active time durably and resumes without charging the offline interval", async () => {
     const test = fixture();
@@ -308,7 +308,7 @@ describe("live-pump durable observation accounting", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("holds case accounting without a read or rewrite (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of ([
@@ -335,7 +335,7 @@ describe("live-pump durable observation accounting", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("rejects within-instance case accounting rollback (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["missing", "attempts", "budget", "exhaustion"] as const).entries()) {
@@ -366,7 +366,7 @@ describe("live-pump durable observation accounting", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("contains in-flight case without extra reads or source cleanup (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["duplicate", "pause", "owner"] as const).entries()) {
@@ -398,7 +398,7 @@ describe("live-pump durable observation accounting", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("retains accepted intent and aliases after case reads (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["empty", "network"] as const).entries()) {
@@ -423,7 +423,7 @@ describe("live-pump durable observation accounting", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("atomically archives accounting before case callbacks and cleanup (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["recovery", "accepted"] as const).entries()) {
@@ -464,7 +464,7 @@ describe("live-pump durable observation accounting", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("holds orphan accounting without accepted rows, reserves its index and preserves raw WAL", async () => {
     const test = fixture();

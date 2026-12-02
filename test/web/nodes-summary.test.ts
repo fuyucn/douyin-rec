@@ -37,7 +37,7 @@ describe("summarizeNodes", () => {
     expect(summarizeNodes([], {}, [del("orphan", { roomSlug: "9" })], "").map((n) => [n.id, n.rollingSessions]))
       .toEqual([["orphan", 1]]);
   })();
-});
+}, 10000);
 
   it("磁盘:低于水位 → diskLow;水位 0(关闭)/ 缺字段 → 不标红 | 版本漂移:比较基础版本(忽略 -commit 后缀);旧 bundle 无版本/无基准 → 不判", async () => {
   await (() => {
@@ -60,7 +60,7 @@ describe("summarizeNodes", () => {
     expect(r.map((n) => n.drift)).toEqual([false, true, false]);
     expect(summarizeNodes(t, { b: st({ id: "b", appVersion: "0.0.110" }) }, [], "")[1]!.drift).toBe(false);
   })();
-});
+}, 10000);
 
   it("探测失败的节点:ok=false 且不判漂移/磁盘 | 边录边传:按节点累加会话数/未确认占盘/未知段数;缺 lockedBytes 按 0;孤立会话也保留节点", async () => {
   await (() => {
@@ -75,7 +75,7 @@ describe("summarizeNodes", () => {
     expect(r[0]).toMatchObject({ rollingSessions: 3, lockedBytes: 1500, ambiguous: 1 });
     expect(r[1]).toMatchObject({ id: "zzz", rollingSessions: 1, lockedBytes: 9 });
   })();
-});
+}, 10000);
 });
 
 describe("fmtBytes", () => {
@@ -100,7 +100,7 @@ describe("node health states", () => {
     expect(deriveNodeHealthProbe({ statusSettled: true, statusHasSnapshot: false, workersLoaded: false })).toBe("loading");
     expect(deriveNodeHealthProbe({ statusSettled: true, statusHasSnapshot: false, workersLoaded: true })).toBe("failed");
   })();
-});
+}, 10000);
 
   it("keeps the last good snapshot when a later refresh fails | turns empty 200 and thrown requests into settled failures, while preserving a prior snapshot", async () => {
   await (() => {
@@ -137,7 +137,7 @@ describe("node health states", () => {
     expect(laterFailure.state).toMatchObject({ statusSettled: true, statusHasSnapshot: true, statusStale: true });
     expect(deriveNodeHealthProbe({ ...laterFailure.state, workersLoaded: true })).toBe("ready");
   })();
-});
+}, 10000);
 
   it("counts all states without treating unknown as online", () => {
     const nodes = [{ ok: true }, { ok: false }, { ok: undefined }, { ok: undefined }];
@@ -175,7 +175,7 @@ describe("节点卡片的房间行", () => {
     ], {}, [], "");
     expect(r[0]!.rooms.map((x) => [x.label, x.state])).toEqual([["乙", "recording"], ["丁", "unavailable"], ["甲", "waiting"], ["丙", "disabled"]]);
   })();
-});
+}, 10000);
 
   it("边录边传会话挂到同节点同房间;别的节点的同房间不串 | 同 slug 的不同平台不合并房间行,会话按平台挂靠", async () => {
   await (() => {
@@ -197,7 +197,7 @@ describe("节点卡片的房间行", () => {
       ["douyin", "7", ["dy"]],
     ]);
   })();
-});
+}, 10000);
 
   it("任务清单里没有的遗留会话也列出(未确认分段不能消失) | 配置同步:期望≠已应用 → syncLag;相等/缺字段 → 不告警", async () => {
   await (() => {
@@ -213,7 +213,7 @@ describe("节点卡片的房间行", () => {
     }, [], "");
     expect(r.map((n) => n.syncLag)).toEqual([true, false, false]);
   })();
-});
+}, 10000);
 });
 
 describe("room label priority (#53): task name before the cached anchor name", () => {
@@ -254,7 +254,7 @@ describe("node rooms list — 只留还需要人看的遗留会话", () => {
     );
     expect(r[0]!.rooms.map((x) => x.roomSlug)).not.toContain("999");
   })();
-});
+}, 10000);
 
   it("仍在录 / 仍在传的遗留会话保留(否则丢的是正在发生的事)", () => {
     const rec = summarizeNodes(

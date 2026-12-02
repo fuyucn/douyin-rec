@@ -33,7 +33,7 @@ describe("zeroDiskView", () => {
       expect(hits.length, `${name} must be defined in zh and en`).toBe(2);
     }
   })();
-});
+}, 10000);
   it("old node, unreachable node and a blocked push each have their own state and carry the reason | running / finished carry the confirmed part count; a dead process is a warning, not 'running'", async () => {
   await (() => {
     expect(zeroDiskView(dto({ state: "unsupported", reason: "too old" }))).toMatchObject({ key: "room.zeroDisk.unsupported", tone: "error", detail: "too old" });
@@ -47,7 +47,7 @@ describe("zeroDiskView", () => {
     expect(zeroDiskView(dto({ run: "failed", message: "boom" }))).toMatchObject({ tone: "error", detail: "boom" });
     expect(zeroDiskView(dto())).toMatchObject({ key: "room.zeroDisk.idle", tone: "muted" });
   })();
-});
+}, 10000);
 });
 
 describe("zeroDiskNeedsAttention / room status", () => {
@@ -103,7 +103,7 @@ describe("liveUploadView", () => {
     expect(v.state).toBe("finished");
     expect(v.parts).toHaveLength(1);
   })();
-});
+}, 10000);
   it("unknown/old node has no parts but stays valid", () => {
     const v = liveUploadView(summary);
     expect(v.parts).toEqual([]);

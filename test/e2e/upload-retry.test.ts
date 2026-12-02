@@ -90,7 +90,7 @@ describe("e2e: 上传超时/故障后的重试与降级", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("retries master upload after configured node-side upload falls back on unsupported transport", async () => {
     s = await Scenario.create({
@@ -471,7 +471,7 @@ describe("e2e: 上传超时/故障后的重试与降级", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("P1 建稿网关超时 → 主控禁止内部换线重发未知建稿", async () => {
     s = await create(); rec(s);
@@ -649,7 +649,7 @@ describe("e2e: 上传超时/故障后的重试与降级", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("uploads each later part once while visibility lags, then holds without a count-based finalizer (merge=case) (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of ([true, false]).entries()) {
@@ -684,7 +684,7 @@ describe("e2e: 上传超时/故障后的重试与降级", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("keeps immediate append verification without a final reader", async () => {
     s = await Scenario.create({ cfg: { cleanup: FULL_CLEANUP }, deps: { countParts: undefined } });

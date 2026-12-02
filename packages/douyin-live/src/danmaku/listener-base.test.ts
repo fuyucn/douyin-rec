@@ -36,7 +36,7 @@ describe("弹幕监听共享基类 ListenerDanmuSource", () => {
     }
     await expect(new NullLiveId().stop()).resolves.toBeUndefined();
   })();
-});
+}, 10000);
 
   it("ControlMessage(action=3) → 转成 onStreamEndHint 提示(不是收播结论)", async () => {
     // 假 client:start 后立刻触发 open + control(action=3),模拟平台宣告本场结束。

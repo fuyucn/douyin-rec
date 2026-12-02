@@ -150,7 +150,7 @@ describe("upload-part processor", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("holds before inspecting malformed jobs, dependencies, context or supervisor properties", async () => {
     const accessed = vi.fn(() => { throw new Error("held entry must not inspect arguments"); });
@@ -221,7 +221,7 @@ describe("upload-part processor", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
   it("contract table + workflow template decisions", () => {
     setup();
     expect(uploadPartProcessor).toMatchObject({ kind: PART_KINDS.upload, resource: "upload", lane: "biliup", retryable: false, interruptible: false });

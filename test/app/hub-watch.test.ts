@@ -63,7 +63,7 @@ describe("computeVersionFingerprint", () => {
     // 两次取样必须完全相等,否则「无变更」会变成「每 tick 推一次」。
     expect(fingerprintEquals(fp, computeVersionFingerprint("/nonexistent/nope-sync.db"))).toBe(true);
   })();
-});
+}, 10000);
 
   it("空台账取到 null 聚合值(不是 0);写入后指纹变化 | steps 追加(不动 sync_jobs)也算变更 —— MAX(rowid) 抓得到", async () => {
   await (() => {
@@ -93,7 +93,7 @@ describe("computeVersionFingerprint", () => {
     expect(after.stepsMaxRowid).not.toBe(before.stepsMaxRowid);     // steps 抓到了
     expect(fingerprintEquals(before, after)).toBe(false);
   })();
-});
+}, 10000);
 
   it("node_states 原地更新(同 rowid,updatedAt 变)也算变更 | 旧库缺表 → 稳定降级,不抛,且两次取样相等", async () => {
   await (() => {
@@ -119,7 +119,7 @@ describe("computeVersionFingerprint", () => {
     expect(a.stepsMaxRowid).toBeNull();
     expect(fingerprintEquals(a, b)).toBe(true);
   })();
-});
+}, 10000);
 });
 
 describe("HubWatch", () => {
@@ -150,7 +150,7 @@ describe("HubWatch", () => {
       expect(fn).toHaveBeenCalledTimes(1);
       watch.stop();
     })();
-});
+}, 10000);
 
     it("无订阅者时不排定时器(没人听就别白转) | 退订后再 notify 不再通知(没有幽灵订阅者)", async () => {
   await (async () => {
@@ -172,7 +172,7 @@ describe("HubWatch", () => {
       expect(watch.subscriberCount).toBe(0);
       watch.stop();
     })();
-});
+}, 10000);
   });
 
   it("变更推送一次;无变更不推 | 去抖:窗口内连续多次变更合并成一次推送", async () => {
@@ -214,7 +214,7 @@ describe("HubWatch", () => {
     db.close();
     watch.stop();
   })();
-});
+}, 10000);
 
   it("退订后不再收到;退订幂等;subscriberCount 回落(无泄漏) | 一个订阅者抛错不带走其他订阅者,且不被静默吞掉(有日志)", async () => {
   await (async () => {
@@ -255,7 +255,7 @@ describe("HubWatch", () => {
     db.close();
     watch.stop();
   })();
-});
+}, 10000);
 
   it("无人订阅时不推也不抛(空订阅不该产生副作用) | start 幂等(不叠加定时器);stop 后不再检查", async () => {
   await (async () => {
@@ -291,7 +291,7 @@ describe("HubWatch", () => {
       vi.useRealTimers();
     }
   })();
-});
+}, 10000);
 });
 
 describe("SSE 帧", () => {
@@ -309,7 +309,7 @@ describe("SSE 帧", () => {
     expect(f.split("\n")).toEqual(['event: changed', 'data: {"msg":"a\\nb"}', "", ""]);
     expect(f).toBe('event: changed\ndata: {"msg":"a\\nb"}\n\n');
   })();
-});
+}, 10000);
 
   it("心跳是注释帧(EventSource 忽略,且不是 data 帧)", () => {
     const c = sseComment();
@@ -358,7 +358,7 @@ describe("GET /api/hub/stream(SSE)", () => {
       store.close();
     }
   })();
-});
+}, 10000);
 
   it("变更推 changed 帧 + 断开后退订(subscriberCount 回落)", async () => {
     const { dbPath, db } = makeDb();

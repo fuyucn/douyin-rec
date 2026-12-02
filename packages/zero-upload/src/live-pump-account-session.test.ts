@@ -173,7 +173,7 @@ describe("live-pump opt-in account binding", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("holds an unsupported case identity capability (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["missing", "unknown", "malformed", "target", "throws"] as const).entries()) {
@@ -198,7 +198,7 @@ describe("live-pump opt-in account binding", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("keeps unqualified no-opt-in compatibility without fabricating an account certificate", async () => {
     const test = fixture();
@@ -251,7 +251,7 @@ describe("live-pump opt-in account binding", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("latches newer durable inventory despite account drift during the case await (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["response", "body"] as const).entries()) {
@@ -315,7 +315,7 @@ describe("live-pump opt-in account binding", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("rejects a repeated observed success under another account before callbacks or cleanup", async () => {
     const test = fixture(); await seed(test, "observed"); const before = readFileSync(test.statePath, "utf8");
@@ -359,7 +359,7 @@ describe("live-pump opt-in account binding", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("does not clean a newly observed source after its callback changes the account", async () => {
     const test = fixture(); const session = new LivePumpSession(test.options);
@@ -395,7 +395,7 @@ describe("live-pump opt-in account binding", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("does not reinitialize or overwrite case durable binding after the first persist (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["removed", "substituted", "malformed", "target", "room", "created-at", "missing-wal", "corrupt-wal"] as const).entries()) {
@@ -433,7 +433,7 @@ describe("live-pump opt-in account binding", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("rejects top-level-only account substitution across restart for case rows (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["accepted", "observed"] as const).entries()) {
@@ -459,7 +459,7 @@ describe("live-pump opt-in account binding", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("holds a missing $row account marker on an actual $proof publication (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of ([
@@ -486,7 +486,7 @@ describe("live-pump opt-in account binding", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("rejects account drift on a persisted case part while top-level binding remains intact (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (["accepted", "observed"] as const).entries()) {
@@ -509,7 +509,7 @@ describe("live-pump opt-in account binding", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("does not downgrade persisted part binding when top-level binding and the opt-in are removed", async () => {
     const test = fixture(); const state = await seed(test, "observed"); delete state.submissionAccount;

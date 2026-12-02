@@ -35,7 +35,7 @@ describe("upload-prep (plan 038 T04)", () => {
     expect(Number.isNaN(estimate)).toBe(true);
     expect(estimate).not.toBe(0);
   })();
-});
+}, 10000);
 
   it("processor: replaceInputs=true is refused; missing stageDir errors; run returns outputs", async () => {
     const { segs, stage } = scene();

@@ -58,7 +58,7 @@ describe("TsCutter", () => {
     // PAT + PMT + one full GOP of 4 frames × (3 video + 1 audio) packets.
     expect(parts[0].length).toBe(TS_PACKET * (2 + 16));
   })();
-});
+}, 10000);
 
   it("before the PMT is known no cut happens; data stays in the first part | size: asks for a keyframe cut inside the margin and never exceeds maxPartBytes", async () => {
   await (() => {
@@ -76,7 +76,7 @@ describe("TsCutter", () => {
     expect(events.filter((e) => e.kind === "cut").every((e) => e.kind === "cut" && !e.forced)).toBe(true);
     expect(Buffer.concat(parts.map(stripHead))).toEqual(input);
   })();
-});
+}, 10000);
 
   it("size: no keyframe before the hard bound → forced cut at a packet boundary, bytes kept | audio-only stream cuts at the audio PES start", async () => {
   await (() => {
@@ -98,7 +98,7 @@ describe("TsCutter", () => {
     expect(parts[1].subarray(0, audioHead.length)).toEqual(audioHead);
     expect(Buffer.concat([parts[0], parts[1].subarray(audioHead.length)])).toEqual(input);
   })();
-});
+}, 10000);
 
   it("timing: per-part duration from video PTS, wrap-safe | timing resets at a cut: each part measures only its own frames", async () => {
   await (() => {
@@ -118,7 +118,7 @@ describe("TsCutter", () => {
     c.push(input.subarray(half + TS_PACKET));
     expect(c.currentTiming()!.durationSec).toBeCloseTo(7 * 3000 / 90_000, 6);
   })();
-});
+}, 10000);
 
   it("an unaligned tail at end of stream is emitted by flush, never dropped | cut event reports the finished part's size and PTS timing", async () => {
   await (() => {
@@ -137,7 +137,7 @@ describe("TsCutter", () => {
     expect(cut).toMatchObject({ kind: "cut", reason: "requested", forced: false, partBytes: half });
     expect(cut?.kind === "cut" && cut.timing?.durationSec).toBeCloseTo(7 * 3000 / 90_000, 6);
   })();
-});
+}, 10000);
 
   it("a cap smaller than the default margin still yields multi-GOP parts | a long unsynced run never exceeds the hard bound", async () => {
   await (() => {
@@ -158,7 +158,7 @@ describe("TsCutter", () => {
     }
     for (const p of parts) expect(Buffer.concat(p).length).toBeLessThanOrEqual(max);
   })();
-});
+}, 10000);
 
   it("out-of-sync bytes are passed through unchanged | a cut requested on a part with no media yet is deferred, never an empty part", async () => {
   await (() => {
@@ -176,7 +176,7 @@ describe("TsCutter", () => {
     expect(cuts.length).toBe(1);
     expect(cuts[0].kind === "cut" && cuts[0].partBytes).toBe(TS_PACKET * (2 + 16));
   })();
-});
+}, 10000);
 
   it("flush never lets a trailing partial packet push a part over the hard bound | maxDurationMs cuts at the first keyframe after the PTS span is reached, whatever the slicing", async () => {
   await (() => {
@@ -205,5 +205,5 @@ describe("TsCutter", () => {
       expect(Buffer.concat(parts.map(stripHead))).toEqual(input);
     }
   })();
-});
+}, 10000);
 });

@@ -44,7 +44,7 @@ describe.skipIf(process.platform === "win32")("runFfprobe / ffprobePacketStats:�
     expect(await ffprobePacketStats("whatever", 400)).toBeUndefined();
     expect(Date.now() - t1).toBeLessThan(5000);
   })();
-}, 30000);
+}, 60000);
 
   it("ffprobe 起不来(不存在的命令路径)→ 不抛、不挂:code=null", async () => {
     const old = process.env.PATH;

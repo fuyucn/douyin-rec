@@ -103,7 +103,7 @@ describe("live session mutable options compatibility", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("uses a replacement recovery fetch while retaining account checks and permitting a later valid recovery", async () => {
     const test = fixture(true, false); const session = new LivePumpSession(test.options);

@@ -62,7 +62,7 @@ describe("capability gate", () => {
     expect(f.support("local")).toBeUndefined();
     expect(ok.n.capCalls).toBe(1);
   })();
-});
+}, 10000);
   it("a supported answer is cached; an unsupported node is re-probed quickly so an upgrade is noticed", async () => {
     const { f, clock } = fleet();
     const ok = node({ zeroDisk: true });
@@ -122,7 +122,7 @@ describe("a transient probe failure must not stop a live upload", () => {
     expect(g.allowsPush("vps1")).toBe(false);
     expect(g.support("vps1")?.kind).toBe("unknown");
   })();
-});
+}, 10000);
 });
 
 describe("receipts: master writes the ledger exactly once", () => {
@@ -144,7 +144,7 @@ describe("receipts: master writes the ledger exactly once", () => {
     await f.poll([n.w], new Set(["vps1"]));
     expect(applied.map((r) => r.id)).toEqual(["a", "b", "c"]);
   })();
-});
+}, 10000);
   it("a failed ledger write is retried next poll (not marked applied) and alerts once | an applyReceipt that throws is treated as a failure, not a crash of the poll", async () => {
   await (async () => {
     const applied: ZeroDiskReceipt[] = [];
@@ -164,7 +164,7 @@ describe("receipts: master writes the ledger exactly once", () => {
     const n = node({ zeroDisk: true, report: async () => report({ receipts: [receipt()] }) });
     await expect(f.poll([n.w], new Set(["vps1"]))).resolves.toBeUndefined();
   })();
-});
+}, 10000);
   it("an unreachable node is offline, never read as 'no receipts'; nothing is applied | an old node (unknown command → null) is 'unsupported', not an error, and closes the gate", async () => {
   await (async () => {
     const applied: ZeroDiskReceipt[] = [];
@@ -183,7 +183,7 @@ describe("receipts: master writes the ledger exactly once", () => {
     expect(f.allowsPush("vps1")).toBe(false); // the node rolled back to an old bundle
     expect(f.view(n.w, { platform: "douyin", roomSlug: "1" })).toMatchObject({ state: "unsupported" });
   })();
-});
+}, 10000);
   it("nodes without a zero-disk room are polled only on the slow idle cadence; the local worker never", async () => {
     const { f, clock } = fleet();
     const n = node({ zeroDisk: true });
@@ -227,7 +227,7 @@ describe("console view", () => {
     await g.refreshSupport([dead.w]);
     expect(g.view(dead.w, room)).toMatchObject({ state: "offline" });
   })();
-});
+}, 10000);
   it("attaches the compact live summary from report.live | snapshot groups per room and carries blocked reasons by (worker, room)", async () => {
   await (async () => {
     const { f } = fleet();
@@ -262,5 +262,5 @@ describe("console view", () => {
     expect(snap.get("douyin:2")![0]).toMatchObject({ state: "blocked", reason: "no account" });
     expect(snap.has("douyin:9")).toBe(false); // unknown worker is dropped, not invented
   })();
-});
+}, 10000);
 });

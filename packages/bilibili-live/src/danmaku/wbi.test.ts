@@ -18,7 +18,7 @@ describe("wbi", () => {
     // bilibili 官方 demo 对这组 key 的期望输出。
     expect(getMixinKey(imgKey, subKey)).toBe("ea1db124af3c7062474693fa704f4ff8");
   })();
-});
+}, 10000);
 
   it("encWbi 注入固定 wts → 确定性 w_rid | encWbi 过滤特殊字符 !'()*", async () => {
   await (() => {
@@ -40,5 +40,5 @@ describe("wbi", () => {
     // 特殊字符被去除后再编码:abcdef
     expect(q).toContain("k=abcdef");
   })();
-});
+}, 10000);
 });

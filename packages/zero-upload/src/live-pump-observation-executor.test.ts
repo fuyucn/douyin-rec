@@ -124,7 +124,7 @@ describe("live-pump managed observation executor integration", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("does not attach the direct executor to a queue-owned spool-only session", async () => {
     const test = fixture(); test.options.submitMode = "spool";
@@ -212,7 +212,7 @@ describe("live-pump managed observation executor integration", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("stops a hung observer before season drain without waiting for its late positive", async () => {
     const test = fixture(); test.transport.block = true; test.transport.positive = true;

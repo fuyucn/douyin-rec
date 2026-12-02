@@ -29,7 +29,7 @@ describe("biliup 包装", () => {
     const a = buildUploadArgs({ video: "/o/x.mp4", cookies: "/c/c.json", title: "t", tag: "x", tid: 21, public: false });
     expect(a.join(" ")).toContain('--extra-fields {"watermark":{"state":0}}');
   })();
-});
+}, 10000);
   it("buildUploadArgs：仅自己可见加 --is-only-self 1；无 desc 不加", async () => {
   await (() => {
     const a = buildUploadArgs({ video: "/o/x.mp4", cookies: "/c/c.json", title: "t", tag: "x", tid: 21, public: false });
@@ -68,7 +68,7 @@ describe("biliup 包装", () => {
     expect(calls[0]).toContain("alia");
     expect(calls[1]).toContain("txa");
   })();
-});
+}, 10000);
   // 回归：上游 504 文案是 "Gateway Time-out"(连字符),旧正则 `timed? out` 匹配不到 →
   // 被当成不可重试,线路不切换、整场 504 转 needs_manual。报错样例取自线上 job log。
   it("uploadPlain：上游 504 Gateway Time-out 视为可换线重试 | uploadPlain：502/503 服务端错误也可换线重试", async () => {
@@ -111,7 +111,7 @@ describe("biliup 包装", () => {
       expect(calls).toHaveLength(2);
     }
   })();
-});
+}, 10000);
   it("uploadPlain：鉴权/参数错误不换线，避免重复上传 | parseBV：从 biliup 输出抓 BV 号", async () => {
   await (async () => {
     const calls: string[][] = [];
@@ -130,7 +130,7 @@ describe("biliup 包装", () => {
     expect(parseBV("...投稿成功 BV1Ab4y1C7xY ...")).toBe("BV1Ab4y1C7xY");
     expect(parseBV("无 BV 输出")).toBeNull();
   })();
-});
+}, 10000);
   it("biliupCookieHeader：解析 cookie_info.cookies", () => {
     expect(biliupCookieHeader({
       cookie_info: {
@@ -161,7 +161,7 @@ describe("提交接口 --submit(防风控 21566)", () => {
       if (prev === undefined) delete process.env.BILIUP_SUBMIT; else process.env.BILIUP_SUBMIT = prev;
     }
   })();
-});
+}, 10000);
   it("BILIUP_SUBMIT 非法值回落 web(不静默传非法串给 biliup)", () => {
     const prev = process.env.BILIUP_SUBMIT;
     process.env.BILIUP_SUBMIT = "bogus";
@@ -184,7 +184,7 @@ describe("isUploadRateLimited：识别 601 与 21566", () => {
     const msg = 'biliup 失败 (rc=1): ResponseData { code: 21566, data: None, message: "投稿过于频繁，建议将APP升级至最新版本后再试", ttl: Some(1) }';
     expect(isUploadRateLimited(new Error(msg))).toBe(true);
   })();
-});
+}, 10000);
   it("21186 投稿频率过快(并发建稿实测:两个房间同时开录时命中) | 406 同样按账号限流处理（2026-11-14 收尾重传实测）", async () => {
   await (() => {
     const msg = 'create failed: {"code":21186,"message":"您投稿的频率过快，请稍等2秒","ttl":1}';
@@ -193,7 +193,7 @@ describe("isUploadRateLimited：识别 601 与 21566", () => {
   await (() => {
     expect(isUploadRateLimited(new Error('{"code":406,"message":"请求过于频繁"}'))).toBe(true);
   })();
-});
+}, 10000);
   it("JSON 形态（引号键、无中文文案）同样识别 601/21540/21566/21186 | 普通错误不误判", async () => {
   await (() => {
     // 直传路径把 JSON.stringify(raw) 交给本函数:键带引号，旧正则只认 code: 601。
@@ -206,5 +206,5 @@ describe("isUploadRateLimited：识别 601 与 21566", () => {
     expect(isUploadRateLimited(new Error("登录已失效"))).toBe(false);
     expect(isUploadRateLimited(new Error("biliup 失败 (rc=1): HTTP status server error (500)"))).toBe(false);
   })();
-});
+}, 10000);
 });

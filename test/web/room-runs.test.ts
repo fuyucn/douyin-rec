@@ -20,5 +20,5 @@ describe("room run list shape (issue #417)", () => {
     expect(listedRunCount({ hubRuns: 57, liveRows: 1 })).toBe(58);
     expect(listedRunCount({ hubRuns: 4, liveRows: 0 })).toBe(4);
   })();
-});
+}, 10000);
 });

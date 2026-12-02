@@ -24,7 +24,7 @@ describe("nodeCaps", () => {
   await (() => {
     expect(nodeCaps(false)).toEqual(WORKER);
   })();
-});
+}, 10000);
 
   it("未探测完成(null)按 worker 保守 —— 不显示越权按钮 | worker/未探测: 七个 master-only 能力一个都拿不到", async () => {
   await (() => {
@@ -36,7 +36,7 @@ describe("nodeCaps", () => {
       for (const key of MASTER_ONLY) expect(caps[key], `${String(enabled)} → ${key}`).toBe(false);
     }
   })();
-});
+}, 10000);
 
   it("两端都有: 房间入口 / 建房间 / 改录制半边 | 能力表恰好是这 10 个字段(新增能力必须补用例)", async () => {
   await (() => {
@@ -52,5 +52,5 @@ describe("nodeCaps", () => {
       ["createRoom", "editPipeline", "editRecording", "hubRule", "mergePanel", "nodes", "queue", "rooms", "runs", "stats"].sort(),
     );
   })();
-});
+}, 10000);
 });

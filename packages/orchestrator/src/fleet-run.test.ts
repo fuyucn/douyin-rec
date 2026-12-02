@@ -33,7 +33,7 @@ describe("runOverFleet", () => {
     expect(request).not.toHaveBeenCalled();
     expect(ssh).not.toHaveBeenCalled();
   })();
-});
+}, 10000);
 
   it("cached non-zero exit rejects like ssh would | stale cache → request over the connection, data root first", async () => {
   await (async () => {
@@ -47,7 +47,7 @@ describe("runOverFleet", () => {
     expect(request).toHaveBeenCalledWith("n1", "proc-status", ["/r", "abc"], 1000);
     expect(ssh).not.toHaveBeenCalled();
   })();
-});
+}, 10000);
 
   it("request failure or a refusal → ssh | command failure from the agent rejects (does not silently retry over ssh)", async () => {
   await (async () => {
@@ -66,7 +66,7 @@ describe("runOverFleet", () => {
     await expect(out).rejects.toThrow(/bad/);
     expect(ssh).not.toHaveBeenCalled();
   })();
-});
+}, 10000);
 
   it("command not routable (not connected / not advertised) → ssh", async () => {
     expect(await call(fakeLink({ supports: () => false }), "tasks").out).toBe("ssh\n");
@@ -91,5 +91,5 @@ describe("cachedRoomDone", () => {
     expect(cachedRoomDone(link(null, []), "n1", "c")).toBeNull();
     expect(cachedRoomDone(null, "n1", "c")).toBeNull();
   })();
-});
+}, 10000);
 });

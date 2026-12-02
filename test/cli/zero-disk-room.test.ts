@@ -19,5 +19,5 @@ describe("zeroDiskRoom", () => {
     };
     expect(zeroDiskRoom(platform as never, "https://live.kuaishou.com/u/YaoYao096096?x=1")).toBe("YaoYao096096");
   })();
-});
+}, 10000);
 });

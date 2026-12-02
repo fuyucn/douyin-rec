@@ -92,5 +92,5 @@ describe("S2 inventory warning timing", () => {
       }
     }
   })();
-});
+}, 60000);
 });

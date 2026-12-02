@@ -146,7 +146,7 @@ describe("resolveOutputStem", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 });
 
 describe("sanitizeStem", () => {

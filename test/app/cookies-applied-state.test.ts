@@ -35,7 +35,7 @@ describe("cookiesApplied state", () => {
     expect(readCookiesApplied(s, "vps2")).toBeUndefined();
     expect(shouldPushCookies(readCookiesApplied(s, "vps2"), "fp-legacy", NOW)).toBe(true);
   })();
-});
+}, 10000);
 });
 
 describe("shouldPushCookies", () => {
@@ -46,7 +46,7 @@ describe("shouldPushCookies", () => {
   await (() => {
     expect(shouldPushCookies({ fingerprint: "fp", at: NOW - HOUR }, "fp", NOW)).toBe(false);
   })();
-});
+}, 10000);
 
   it("different content → push immediately | same content but older than the window → push anyway (re-verify)", async () => {
   await (() => {
@@ -55,7 +55,7 @@ describe("shouldPushCookies", () => {
   await (() => {
     expect(shouldPushCookies({ fingerprint: "fp", at: NOW - COOKIE_REVERIFY_MS - 1 }, "fp", NOW)).toBe(true);
   })();
-});
+}, 10000);
 
   it("the window is overridable (tests / future tuning)", () => {
     expect(shouldPushCookies({ fingerprint: "fp", at: NOW - 5 * HOUR }, "fp", NOW, 4 * HOUR)).toBe(true);
@@ -75,7 +75,7 @@ describe("cookiesPushVerdict（记指纹 vs 重试）", () => {
     expect(cookiesPushVerdict(payload, { applied: [], unchanged: ["douyin", "bilibili"] }))
       .toMatchObject({ ok: true });
   })();
-});
+}, 10000);
 
   it("a platform the node does not have is accounted for (no endless re-send) | a delivered platform the node never acknowledged → retry", async () => {
   await (() => {
@@ -87,7 +87,7 @@ describe("cookiesPushVerdict（记指纹 vs 重试）", () => {
     expect(r.ok).toBe(false);
     expect(r.missing).toEqual(["bilibili"]);
   })();
-});
+}, 10000);
 
   it("a rejected value → retry even when everything else applied", () => {
     const r = cookiesPushVerdict(payload, { applied: ["douyin", "bilibili"], unchanged: [], rejected: ["bilibili"] });

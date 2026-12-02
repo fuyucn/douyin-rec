@@ -15,7 +15,7 @@ describe("classifyUploadOutcome", () => {
     expect(classifyUploadOutcome({}).class).toBe("verify-manual");
     expect(classifyUploadOutcome({ intentCommitted: undefined, bv: null }).code).toBe("intent-unknown");
   })();
-});
+}, 10000);
 
   it("错误本身带用户停止标记 → 即便调用方没传 userStop 也不重试 | 错误本身带 append-ambiguous 标记 → 即便有 BV+逐P确认也不续跑", async () => {
   await (() => {
@@ -30,7 +30,7 @@ describe("classifyUploadOutcome", () => {
     expect(p.class).toBe("verify-manual");
     expect(p.code).toBe("ambiguous");
   })();
-});
+}, 10000);
 
   it("限流 → 安全重试,但**不消耗重试次数** | 凭据过期 → 转人工(修账号),不重试", async () => {
   await (() => {
@@ -46,7 +46,7 @@ describe("classifyUploadOutcome", () => {
     expect(p.retryable).toBe(false);
     expect(p.code).toBe("login-expired");
   })();
-});
+}, 10000);
 
   it("已建稿 + 逐P确认齐全 → 幂等续跑(只补未提交分P) | 已建稿但逐P证据不完整 → 只读核验,不重传(BV 不是 append 幂等键)", async () => {
   await (() => {
@@ -59,7 +59,7 @@ describe("classifyUploadOutcome", () => {
     expect(p.class).toBe("verify-manual");
     expect(p.code).toBe("bv-unconfirmed");
   })();
-});
+}, 10000);
 
   it("意图已落盘但没拿到 BV → 只读核验(重发会造第二个稿) | 错误带 uncertain 回执标记(pending 未确认)→ 只读核验,不自动重发", async () => {
   await (() => {
@@ -74,7 +74,7 @@ describe("classifyUploadOutcome", () => {
     expect(p.code).toBe("ambiguous");
     expect(p.retryable).toBe(false);
   })();
-});
+}, 10000);
 
   it("append-ambiguous 永远不自动重发 | 用户停止 → 不自动复活(优先级最高)", async () => {
   await (() => {
@@ -87,5 +87,5 @@ describe("classifyUploadOutcome", () => {
     expect(p.class).toBe("verify-manual");
     expect(p.code).toBe("user-stop");
   })();
-});
+}, 10000);
 });

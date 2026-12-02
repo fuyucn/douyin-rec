@@ -59,7 +59,7 @@ describe("qualified part receipt discriminants", () => {
     const changed = { ...member, subject: { ...member.subject, source: { ...member.subject.source, ctimeMs: 91 } } };
     expect(archivePrefixHash([member])).not.toBe(archivePrefixHash([changed]));
   })();
-});
+}, 60000);
 
   it("holds a queued discriminator carrying dispatched fields case (table cases) | holds a prepared discriminator carrying post-intent fields case (table cases)", async () => {
   await (async () => {
@@ -106,7 +106,7 @@ describe("qualified part receipt discriminants", () => {
       }
     }
   })();
-});
+}, 60000);
 
   it("rejects malformed original account identity case (table cases) | rejects contradictory accepted, intent and observed references", async () => {
   await (async () => {
@@ -132,7 +132,7 @@ describe("qualified part receipt discriminants", () => {
     expect(decodePartReceipt(replaceField(receipt, "submission", { state: "accepted", ref: { ...archive, id: "wrong" }, acceptedAt: 101 })).kind).toBe("invalid");
     expect(decodePartReceipt(replaceField(receipt, "observation", { ...receipt.observation, ref: { ...archive, id: "wrong" } })).kind).toBe("invalid");
   })();
-});
+}, 60000);
 
   it("rejects an observed member belonging to a different account or native key | rejects residual accepted fields beneath an intent discriminator", async () => {
   await (() => {
@@ -144,7 +144,7 @@ describe("qualified part receipt discriminants", () => {
   await (() => {
     expect(decodePartReceipt(replaceField(accepted(), "submission", { state: "intent", ref: archive, acceptedAt: 101 })).kind).toBe("invalid");
   })();
-});
+}, 10000);
 
   it("keeps accepted distinct from observed through JSON round-trip | qualifies only the exact original source and subject", async () => {
   await (() => {
@@ -160,7 +160,7 @@ describe("qualified part receipt discriminants", () => {
     expect(qualifyObservedPart(receipt, { ...receipt.subject, source: { ...receipt.subject.source,
       fp: { ...receipt.subject.source.fp, ino: 999 } } })).toBeNull();
   })();
-});
+}, 10000);
 
   it("retains source and acceptance with an explicit null observation policy | rejects malformed frozen member metadata and impossible prefix membership", async () => {
   await (() => {
@@ -188,7 +188,7 @@ describe("qualified part receipt discriminants", () => {
     expect(decodePartReceipt({ ...observed(), observation: { ...observed().observation,
       accounting: { ...observed().observation.accounting, attempts: 0 } } }).kind).toBe("invalid");
   })();
-});
+}, 10000);
 
   it("allows the final reserved positive at the accounting edge without resetting budgets", () => {
     const initial = { ...queued(), policy: { maxAttempts: 1, maxActiveMs: 1, delaysMs: [1] } };

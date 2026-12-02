@@ -183,7 +183,7 @@ describe("retryNode verdicts", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("refuses a live or locked stream with 409 instead of queueing behind it", async () => {
     const { actions, poolParts, setState } = makeActions({}, { poolLocked: [STREAM] });

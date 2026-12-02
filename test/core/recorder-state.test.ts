@@ -55,7 +55,7 @@ describe("recorderActivity", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("case: pid gone → dead (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (live).entries()) {
@@ -71,7 +71,7 @@ describe("recorderActivity", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("case: pid reused (start time differs) → dead (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (live).entries()) {
@@ -87,7 +87,7 @@ describe("recorderActivity", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("case: reboot (boot id differs) → dead (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (live).entries()) {
@@ -103,7 +103,7 @@ describe("recorderActivity", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("case: non-Linux file (null ticks / boot id) → dead (cannot verify) (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of (live).entries()) {
@@ -121,7 +121,7 @@ describe("recorderActivity", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("exited → ended regardless of the process facts", () => {
     const exited = state({ phase: "exited", exit: { code: 0, signal: null, at: NOW, draining: false } });

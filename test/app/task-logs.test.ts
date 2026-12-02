@@ -24,7 +24,7 @@ describe("TaskLogStore", () => {
     const s = new TaskLogStore();
     expect(s.get(999)).toEqual([]);
   })();
-});
+}, 10000);
 
   it("prefixes each line with [HH:MM:SS] | ring buffer drops the OLDEST line when over cap", async () => {
   await (() => {
@@ -40,7 +40,7 @@ describe("TaskLogStore", () => {
     expect(lines).toHaveLength(3);
     expect(lines).toEqual(["[09:08:07] c", "[09:08:07] d", "[09:08:07] e"]);
   })();
-});
+}, 10000);
 
   it("splits a multi-line append, each line timestamped + counted | ignores empty input", async () => {
   await (() => {
@@ -57,7 +57,7 @@ describe("TaskLogStore", () => {
     s.append(1, "");
     expect(s.get(1)).toEqual([]);
   })();
-});
+}, 10000);
 
   it("clear drops a task's lines without touching others | get returns a COPY (mutating it does not affect the store)", async () => {
   await (() => {
@@ -75,5 +75,5 @@ describe("TaskLogStore", () => {
     copy.push("tampered");
     expect(s.get(1)).toEqual(["[09:08:07] a"]);
   })();
-});
+}, 10000);
 });

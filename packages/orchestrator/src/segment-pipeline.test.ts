@@ -39,7 +39,7 @@ describe("sessionWindowOffsets：弹幕窗口按会话分开累计", () => {
     expect(off(s2, 3601)).toEqual({ startSec: 3601, endSec: 7202 });
     expect(off(s2, 2848)).toEqual({ startSec: 7202, endSec: 10050 });
   })();
-});
+}, 10000);
 
   it("交错出现(会话A→B→A):各会话各自独立计数,不串台", () => {
     const off = sessionWindowOffsets();
@@ -62,7 +62,7 @@ describe("splitGroupsBySession：分 P 不跨会话", () => {
     expect(splitGroupsBySession([[2, 3]], xml)).toEqual([[2], [3]]);
     expect(splitGroupsBySession([[0, 1, 2, 3, 4]], xml)).toEqual([[0, 1, 2], [3, 4]]);
   })();
-});
+}, 10000);
 
   it("无 xml 的段(空串)自成一档,不与有 xml 的段混组 | 空计划 → 空", async () => {
   await (() => {
@@ -72,7 +72,7 @@ describe("splitGroupsBySession：分 P 不跨会话", () => {
   await (() => {
     expect(splitGroupsBySession([], () => "a")).toEqual([]);
   })();
-});
+}, 10000);
 });
 
 describe("planPartXmlDerivation：派生 per-分P 弹幕 xml 的命名/窗口/探测失败", () => {
@@ -103,7 +103,7 @@ describe("planPartXmlDerivation：派生 per-分P 弹幕 xml 的命名/窗口/�
       ok: true,
     });
   })();
-});
+}, 10000);
 
   it("会话内任一时长探测失败 → 该会话全部分P标记 ok=false(整会话跳过派生) | 未传 probeFailedSessions → 默认全部 ok=true", async () => {
   await (() => {
@@ -123,7 +123,7 @@ describe("planPartXmlDerivation：派生 per-分P 弹幕 xml 的命名/窗口/�
     ]);
     expect(plans[0].ok).toBe(true);
   })();
-});
+}, 10000);
 });
 
 describe("runSegmentPipeline season checkpoint", () => {
@@ -230,7 +230,7 @@ describe("partsForUpload：别名恢复 + 真缺失分开报(绝不静默少传)
     expect(r.missing).toEqual([p2]); // 下标错位的风险由调用方处理,不由这里静默吞掉
     expect(lines.join("\n")).toContain("缺失且无可恢复别名");
   })();
-});
+}, 10000);
 
   it("空路径(该场未烧录)不算缺失,也不触发 fail-closed", () => {
     const dir = mkdtempSync(join(tmpdir(), "seg-parts-empty-"));

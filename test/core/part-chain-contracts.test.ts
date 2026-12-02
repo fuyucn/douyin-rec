@@ -56,7 +56,7 @@ describe("part-chain contract", () => {
     }
     expect(() => assertJobInvariants(partJob("remux", { params: {} }), allowed)).not.toThrow();
   })();
-});
+}, 10000);
 
   it("params.sidecarPath must be the canonical sidecar of ctx.file (no caller-chosen path) | rejects orderKey/seq on cleanup rows so cleanup can run beside later uploads", async () => {
   await (() => {
@@ -99,7 +99,7 @@ describe("part-chain contract", () => {
     expect(() => assertJobInvariants(partJob(PART_KINDS.upload, { orderKey: "same-broadcast", seq: 1 }), allowed))
       .not.toThrow();
   })();
-});
+}, 10000);
 
   it("new states are frozen and every transition edge is reason-gated", () => {
     const states: JobState[] = ["pending", "running", "done", "failed", "uncertain", "cancelled", "skipped", "reconciling"];

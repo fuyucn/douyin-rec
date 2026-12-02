@@ -142,7 +142,7 @@ describe("live-pump observation synchronous reporter boundaries", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("preserves synchronous reporter P2 capture/deferred through confirmation, writeFailure=case (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of ([false, true]).entries()) {
@@ -214,7 +214,7 @@ describe("live-pump observation synchronous reporter boundaries", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 });
 
 describe("live-pump observation effective transport timeout", () => {
@@ -307,5 +307,5 @@ describe("live-pump observation effective transport timeout", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 });

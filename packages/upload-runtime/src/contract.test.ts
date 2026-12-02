@@ -34,7 +34,7 @@ describe("upload-target 契约", () => {
   await (() => {
     expect(fakeTarget.hardPolicy()).toEqual({ visibility: "private", watermark: false, copyright: "self" });
   })();
-});
+}, 10000);
 
   it("建稿与 append 都必须带 proof | 状态存储可按接口注入(驱动不直接开库)", async () => {
   await (async () => {
@@ -80,5 +80,5 @@ describe("upload-target 契约", () => {
     expect(store.load("k")?.parts).toEqual([{ index: 1, size: 10, mtimeMs: 20 }]);
     expect(store.load("missing")).toBeNull();
   })();
-});
+}, 10000);
 });

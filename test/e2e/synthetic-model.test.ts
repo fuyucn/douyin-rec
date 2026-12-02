@@ -67,7 +67,7 @@ describe("explicit synthetic exact-member observation, not production qualificat
       }
     }
   })();
-});
+}, 60000);
 
   it("retains acceptance when archive readback is case (table cases) | does not observe case member evidence (table cases)", async () => {
   await (async () => {
@@ -130,7 +130,7 @@ describe("explicit synthetic exact-member observation, not production qualificat
       }
     }
   })();
-});
+}, 60000);
 
   it("does not reuse old same-name members as evidence for a new invocation | retains dropped acceptance even when old names and offered counts match", async () => {
   await (async () => {
@@ -157,7 +157,7 @@ describe("explicit synthetic exact-member observation, not production qualificat
     expect(state.countParts).not.toHaveBeenCalled();
     expect(state.fake.calls.filter((call) => call.op === "append")).toMatchObject([{ outcome: "dropped" }]);
   })();
-});
+}, 10000);
 
   it("does not observe a partially applied accepted request | does not shrink expected membership when the wrapper pops files in place", async () => {
   await (async () => {
@@ -184,7 +184,7 @@ describe("explicit synthetic exact-member observation, not production qualificat
     expect(readback).not.toHaveBeenCalled();
     expect(state.countParts).not.toHaveBeenCalled();
   })();
-});
+}, 10000);
 
   it("does not observe a fabricated acceptance without a real synthetic invocation | does not read positive membership after an actually applied lost response", async () => {
   await (async () => {
@@ -206,7 +206,7 @@ describe("explicit synthetic exact-member observation, not production qualificat
     expect(state.fake.calls.filter((call) => call.op === "append")).toMatchObject([{ outcome: "lost" }]);
     expect(state.countParts).not.toHaveBeenCalled();
   })();
-});
+}, 10000);
 
   it("preserves the original wrapper error without invoking the observer | retains explicit rate-limit rejection without observation or line fallback", async () => {
   await (async () => {
@@ -227,7 +227,7 @@ describe("explicit synthetic exact-member observation, not production qualificat
     expect(state.countParts).not.toHaveBeenCalled();
     expect(state.fake.calls.filter((call) => call.op === "append")).toMatchObject([{ outcome: "rejected" }]);
   })();
-});
+}, 10000);
 
   it("does not invent observation for an invalid or void wrapper output: case (table cases) | retains a wrong archive receipt rather than replacing its factual reference", async () => {
   await (async () => {
@@ -261,7 +261,7 @@ describe("explicit synthetic exact-member observation, not production qualificat
     expect(readback).not.toHaveBeenCalled();
     expect(state.countParts).not.toHaveBeenCalled();
   })();
-});
+}, 60000);
 
   it("rejects multiple applied submissions as ambiguous instead of stitching their member IDs | keeps concurrent same-name invocations separate by token and native ID", async () => {
   await (async () => {
@@ -285,5 +285,5 @@ describe("explicit synthetic exact-member observation, not production qualificat
     expect(state.fake.calls.filter((call) => call.op === "append")).toHaveLength(2);
     expect(state.countParts).not.toHaveBeenCalled();
   })();
-});
+}, 10000);
 });

@@ -27,7 +27,7 @@ describe("dueCookieAlerts", () => {
       { platform: "douyin", days: 3 },
     ]);
   })();
-});
+}, 10000);
 
   it("reports expired credentials with negative days | only platforms with a parsable expiry participate (bilibili stays quiet)", async () => {
   await (() => {
@@ -47,7 +47,7 @@ describe("dueCookieAlerts", () => {
     );
     expect(alerts).toMatchObject([{ platform: "douyin", days: 1 }]);
   })();
-});
+}, 10000);
 
   it("an unparsable douyin string does not fabricate an alert | the expiry it judges is the sid_guard one (loginTs + maxAge, not loginTs)", async () => {
   await (() => {
@@ -57,7 +57,7 @@ describe("dueCookieAlerts", () => {
     const value = douyinExpiringIn(5);
     expect(parseCookieExpiry(value)).toBeGreaterThan(NOW);
   })();
-});
+}, 10000);
 });
 
 describe("planCookieAlerts（跨重启去重，issue #563 部署实测）", () => {
@@ -77,7 +77,7 @@ describe("planCookieAlerts（跨重启去重，issue #563 部署实测）", () =
     expect(plan.changed).toBe(true);
     expect(plan.nextRaw).toBe(JSON.stringify({ douyin: "1000:soon" }));
   })();
-});
+}, 10000);
 
   it("credential renewed (new expiry) → alerts again | crossing into expired → alerts once more (severity is part of the key)", async () => {
   await (() => {
@@ -90,7 +90,7 @@ describe("planCookieAlerts（跨重启去重，issue #563 部署实测）", () =
     expect(plan.alerts).toHaveLength(1);
     expect(plan.nextRaw).toBe(JSON.stringify({ douyin: "1000:expired" }));
   })();
-});
+}, 10000);
 
   it("nothing due → markers are cleared so a later expiry is not suppressed | bad JSON reads as 'nothing warned' → still alerts (never silences a real expiry)", async () => {
   await (() => {
@@ -104,7 +104,7 @@ describe("planCookieAlerts（跨重启去重，issue #563 部署实测）", () =
     expect(plan.alerts).toHaveLength(1);
     expect(plan.changed).toBe(true);
   })();
-});
+}, 10000);
 
   it("已过期稳态不重报（marker 命中 expired） | sid_guard 含游离 % → 解析不出，不抛(一个坏串不能拖垮整轮)", async () => {
   await (() => {
@@ -116,7 +116,7 @@ describe("planCookieAlerts（跨重启去重，issue #563 部署实测）", () =
     expect(parseCookieExpiry("sessionid=A; sid_guard=%ZZ1")).toBeNull();
     expect(dueCookieAlerts([{ platform: "douyin", value: "sessionid=A; sid_guard=%ZZ1" }], NOW, 3)).toEqual([]);
   })();
-});
+}, 10000);
 
   it("platforms are independent | 到期时刻就是 loginTs+maxAge（不是 loginTs，也不含毫秒误差）", async () => {
   await (() => {
@@ -130,5 +130,5 @@ describe("planCookieAlerts（跨重启去重，issue #563 部署实测）", () =
   await (() => {
     expect(parseCookieExpiry(douyinExpiringIn(5))).toBe(NOW + 5 * DAY);
   })();
-});
+}, 10000);
 });

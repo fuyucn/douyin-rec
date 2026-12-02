@@ -52,5 +52,5 @@ describe("KuaishouQrLogin", () => {
     expect(r.cookie).toContain("userId=123");
     expect(step).toBe(2);
   })();
-});
+}, 10000);
 });

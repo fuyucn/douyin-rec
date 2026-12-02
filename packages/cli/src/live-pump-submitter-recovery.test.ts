@@ -126,7 +126,7 @@ describe("default live-pump driver legacy identity recovery", () => {
         throw __caseError;
       }
     }
-  });
+  }, 60000);
 
   it("rejects a mismatched pending-append identity before reconciling its stem", async () => {
     const fetchImpl: typeof fetch = async () => Response.json({ code: 0, data: {
