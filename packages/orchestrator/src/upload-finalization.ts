@@ -2,26 +2,8 @@ import type { NotifyEvent } from "@drec/core";
 import type { FinalizationHold, FinalizationSnapshot, SyncLedger } from "./ledger.js";
 import { MASTER_UPLOAD_STEPS } from "./master-upload.js";
 import { PART_GROUP_CANONICAL } from "./verify.js";
-import { hasPinnedPartProof, qualifyNodeUpload } from "./node-upload-proof.js";
-import type { UploadPlan } from "./node-upload-queue.js";
-import type { JobState } from "./ledger.js";
 
 export const UPLOAD_FINALIZATION_HOLD = "Upload finalization requires native member identity qualification; evidence and sources retained for manual review";
-
-/** Queue ownership never opens cleanup. Only the existing atomic ledger operation may finish it. */
-export function ownedNodeUploadState(ledger: SyncLedger, streamKey: string): { state: JobState; bv?: string } | null {
-  const row = ledger.get(streamKey);
-  if (!row?.uploadPlan) return null;
-  try {
-    const plan = JSON.parse(row.uploadPlan) as UploadPlan;
-    if (!hasPinnedPartProof(plan) || plan.orderKey !== streamKey) return null;
-    if (row.uploadJournal && qualifyNodeUpload(row.uploadPlan, row.uploadJournal)
-      && ledger.completeNodeUpload(streamKey, row.uploadPlan, row.uploadJournal)) {
-      return { state: "done", bv: ledger.get(streamKey)?.bv };
-    }
-    return row.state === "done" ? null : { state: row.state, bv: row.bv };
-  } catch { return null; }
-}
 
 const reporting = new WeakMap<SyncLedger, Set<string>>();
 

@@ -7,10 +7,7 @@ import type { PipelineDeps, PipelineCfg } from "./pipeline.js";
 import { runPipeline, CLEANUP_BACKFILL_MAX } from "./pipeline.js";
 import { blockUploadFinalization, hasUploadFinalizationHistory } from "./upload-finalization.js";
 import { pollFollowups } from "./finalize-format.js";
-import { createUploadQueuePoller, type UploadPollerOpts } from "./node-upload-poll.js";
 import { isDerivedKey, runNowConflict, sameBroadcastJobKeys } from "./run-now-guard.js";
-import { DEFAULT_NODE_UPLOAD, type NodeUploadConfig } from "./node-upload-config.js";
-import { completeFromDispatch } from "./node-upload-complete.js";
 import { clusterBroadcasts, type Broadcast } from "./identity.js";
 import type { HubBlockedBroadcastDTO, StatsSessionInput } from "@drec/core";
 import { gateWorkers, explainRejections, isWorkerAssigned, isWorkerTargeted } from "@drec/core";
@@ -90,10 +87,6 @@ export interface ReconcilerDeps {
    * → 该 worker 不参与本场。省略 → 视为所有 worker 无能力(只对写了 requires 的规则有影响)。
    */
   workerCapabilities?: (workerId: string) => string[] | undefined;
-  /** nodeUpload config (plan 038); omitted = defaults (blocking mode, nothing to poll). */
-  nodeUpload?: NodeUploadConfig;
-  /** Receives each queue-poll observation; default maps terminal queue states onto the ledger (never deletes sources). */
-  onUploadDispatch?: UploadPollerOpts["onDispatch"];
   /**
    * 实时重载(Approach A):每轮 reconcileAll 开头调用重建 transports Map。
    * 无状态 transport 重建极廉价。省略 → 用构造时的 transports(旧行为/测试)。
@@ -213,7 +206,6 @@ export class Reconciler {
    * 同一场会被派发两次(withStreamLock 只串行不 dedup → 重复投稿 P1)。
    */
   private readonly dispatcher: JobDispatcher;
-  private readonly uploadPoller: ReturnType<typeof createUploadQueuePoller>;
 
   constructor(deps: ReconcilerDeps) {
     this.platform = deps.platform;
@@ -238,10 +230,6 @@ export class Reconciler {
     this.workerCapabilities = deps.workerCapabilities;
     this.loadTransports = deps.loadTransports;
     this.cleanupBackfillThrottleMs = deps.cleanupBackfillThrottleMs ?? DEFAULT_CLEANUP_BACKFILL_THROTTLE_MS;
-    this.uploadPoller = createUploadQueuePoller({
-      ledger: this.ledger, transports: () => this.transports, notify: this.notify, log: (m) => console.info(m),
-      unreachableAlertMs: (deps.nodeUpload ?? DEFAULT_NODE_UPLOAD).unreachableAlertMs, onDispatch: deps.onUploadDispatch ?? ((k, plan, d) => completeFromDispatch(this.ledger, k, d, this.notify, plan)),
-    });
     this.dispatcher = new JobDispatcher({
       maxConcurrent: deps.maxConcurrentPipelines ?? DEFAULT_MAX_CONCURRENT_PIPELINES,
       // 热读优先:没传 getter 才用上面的静态值(T7 行为不变)。
@@ -680,21 +668,12 @@ private cleanupBackfillDue(streamKey: string, segmentMode = false): string | nul
     return [...this.blocked.values()].map((b) => ({ ...b, workers: [...b.workers] }));
   }
 
-  /** One queue-poll tick (driven by its own timer in startHub); never throws. */
-  pollUploadQueue(): Promise<void> {
-    return this.uploadPoller.poll();
-  }
-
   /** Due-only scan has its own hub timer, but shares this instance's dispatcher and stream locks. */
   async pollUploadRetries(): Promise<void> {
     const due = this.ledger.dueForRetry(Date.now(), -1);
     const ready = new Set<string>();
     for (const job of due) {
       const key = job.streamKey;
-      if (this.ledger.getUploadPlan(key) != null) {
-        this.ledger.clearFailurePlan(key);
-        continue;
-      }
       if (this.isStreamBusy(key)) {
         this.deferUploadRetry(key, undefined, false);
         continue;
@@ -761,7 +740,7 @@ private cleanupBackfillDue(streamKey: string, segmentMode = false): string | nul
 
   private planUploadRetry(key: string, error?: unknown, allowAutomaticRetry = true): boolean {
     const job = this.ledger.get(key);
-    if (job?.state !== "failed" || this.ledger.getUploadPlan(key)) return false;
+    if (job?.state !== "failed") return false;
     const identity = streamIdentity(key);
     const cfg = identity && this.resolveCfg
       ? this.resolveCfg(identity.platform, identity.roomSlug)
@@ -819,10 +798,9 @@ private cleanupBackfillDue(streamKey: string, segmentMode = false): string | nul
     }).catch(() => undefined);
     // 崩溃恢复:retrying job / running 节点超过 staleMs → 标 failed(「进程重启中断」),下一段逻辑决定重跑/人工。
     // 本进程正在跑的场(长 merge/burn/上传超过 staleMs 属正常)不误杀;重启后无活动才清理。
-    // A persisted uploadPlan means the node queue owns the upload; a restarted master has no stream lock,
-    // so the plan is the only proof that the order is still in flight.
+    // A restarted master has no stream lock; the pool lock is the only proof that a run is still active.
     this.ledger.sweepStale(this.staleMs, (streamKey) =>
-      (this.pipelineDeps.pool?.hasStreamLock(streamKey) ?? false) || this.ledger.getUploadPlan(streamKey) != null);
+      (this.pipelineDeps.pool?.hasStreamLock(streamKey) ?? false));
 
     // 第一份清单只用来确定「要等哪些场收播」;settle 期间节点可能还在写新分段,
     // 旧快照会漏尾巴 → settle 后必须再收一份权威清单,选优/合并只用新快照。
@@ -964,9 +942,16 @@ private cleanupBackfillDue(streamKey: string, segmentMode = false): string | nul
         // Skip terminal states(needs_manual 属人工决策,reconciler 不自动推进)。
         if (job?.state === "needs_manual") continue;
 
-        // Queue-managed orders are advanced by the upload poller only. Re-entering the pipeline here could
-        // start a second (blocking) upload next to a queued or half-finished one.
-        if (job && this.ledger.getUploadPlan(b.streamKey) != null) continue;
+        // The nodeUpload queue is gone. A row that still carries its plan/status is leftover evidence:
+        // never re-enter it into the blocking pipeline (that could race an old node's pending rows).
+        // Surface it once as manual work instead of leaving a non-terminal job silently stuck.
+        if (job && (job.uploadPlan != null || job.uploadStatus != null)) {
+          this.ledger.setState(b.streamKey, "needs_manual", {
+            error: "节点上传队列已移除；旧订单证据需人工核对后处理",
+          });
+          this.notify?.({ kind: "error", stage: "同步", message: `${b.streamKey} 仍有已移除的节点上传队列证据，已转人工、未自动重跑。` });
+          continue;
+        }
 
         // Periodic reconcile and the retry timer share the same persisted due-time gate.
         const planned = job?.failureClass === "safe-retry" || job?.failureClass === "resume-append";
@@ -1067,10 +1052,6 @@ private cleanupBackfillDue(streamKey: string, segmentMode = false): string | nul
             this.ledger.clearFailurePlan(b.streamKey);
             return;
           }
-          if (this.ledger.getUploadPlan(b.streamKey)) {
-            this.ledger.clearFailurePlan(b.streamKey);
-            return;
-          }
           if (this.pipelineDeps.pool?.hasStreamLock(b.streamKey)) {
             if (current.failureClass) this.deferUploadRetry(b.streamKey, "upload is still active", false);
             return;
@@ -1084,8 +1065,6 @@ private cleanupBackfillDue(streamKey: string, segmentMode = false): string | nul
             if (current.failureClass) this.stopUploadRetry(b.streamKey, "selected workers changed during retry");
             return;
           }
-          // The persisted uploadPlan is the ownership signal above. A node-side feature flag is only a
-          // preference: unsupported nodes and failed disk gates fall back to the master upload path.
           if (current.failureClass && freshCfg.uploadMode !== "upload") {
             this.stopUploadRetry(b.streamKey, "room is no longer in master upload mode");
             return;
@@ -1295,7 +1274,6 @@ private cleanupBackfillDue(streamKey: string, segmentMode = false): string | nul
       for (const sibling of siblings) {
         const job = this.ledger.get(sibling);
         if (sibling === streamKey || sibling === key) continue;
-        if (this.ledger.getUploadPlan(sibling)) continue;
         if (job?.state !== "pending" && job?.state !== "failed") continue;
         this.ledger.setState(sibling, "needs_manual", {
           error: (job.error || "same-broadcast job") + "; superseded by forced same-broadcast rerun " + key,

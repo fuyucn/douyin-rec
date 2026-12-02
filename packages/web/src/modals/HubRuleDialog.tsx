@@ -79,7 +79,6 @@ const BLANK: FormState = {
   burnLivechat: true,
   uploadOn: false,
   method: "after",
-  tsDirect: false,
   uploadPrivate: true,
   tid: "21",
   tag: "",
@@ -110,8 +109,7 @@ function fromRule(r: HubRuleDTO): FormState {
     burnDanmu: c.steps?.burnDanmu !== false,
     burnLivechat: c.steps?.burnLivechat !== false,
     mergeSegments: c.steps?.mergeSegments !== false,
-    tsDirect: c.steps?.tsDirect === true,
-    ...methodFromStored(c.upload?.mode, c.steps?.nodeSideUpload === true),
+    ...methodFromStored(c.upload?.mode),
     streamUpload: false,
     clStageSourceAfterMerge: c.cleanup?.stageSourceAfterMerge === true,
     clSourceAfterDone: c.cleanup?.sourceAfterDone === true,
@@ -260,7 +258,6 @@ export function HubRuleDialog({ open, onClose, rule, onSaved }: Props): ReactNod
       pipeline: {
         steps: {
           mergeSegments: form.mergeSegments, burnDanmu: stored.burnDanmu, burnLivechat: stored.burnLivechat,
-          nodeSideUpload: stored.nodeSideUpload, tsDirect: form.tsDirect,
         },
         cleanup: {
           stageSourceAfterMerge: form.clStageSourceAfterMerge,

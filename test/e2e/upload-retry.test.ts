@@ -92,9 +92,9 @@ describe("e2e: 上传超时/故障后的重试与降级", () => {
     }
   }, 60000);
 
-  it("retries master upload after configured node-side upload falls back on unsupported transport", async () => {
+  it("retries master upload after a rate limit", async () => {
     s = await Scenario.create({
-      cfg: { steps: { nodeSideUpload: true, burnDanmu: false, burnLivechat: false }, cleanup: FULL_CLEANUP },
+      cfg: { steps: { burnDanmu: false, burnLivechat: false }, cleanup: FULL_CLEANUP },
       deps: { pool: new ResourcePool({ minBurnFreeMemMB: 0, uploadRateLimit: 0, uploadCooldownMs: 0 }) },
     });
     rec(s);
@@ -112,42 +112,6 @@ describe("e2e: 上传超时/故障后的重试与降级", () => {
     expect(s.fake.calls.filter((call) => call.op === "upload")).toHaveLength(2);
     expect(s.fake.draftCount).toBe(1);
     expect(tsLeft(s)).toBe(3);
-  });
-
-  it("retries master upload after the node-side disk gate falls back", async () => {
-    const nodePipeline = vi.fn(async (_spec: Parameters<NonNullable<Transport["nodePipeline"]>>[0]) => {
-      throw new Error("node-side pipeline should not run below the disk threshold");
-    });
-    s = await Scenario.create({
-      cfg: {
-        diskMinGB: 10,
-        steps: { nodeSideUpload: true, burnDanmu: false, burnLivechat: false },
-        cleanup: FULL_CLEANUP,
-      },
-      wrapTransport: (base) => {
-        const transport = base as unknown as Transport;
-        transport.nodeCapabilities = async () => ({ biliup: true, cookies: true, diskFreeGB: 1, cjkFonts: false });
-        transport.nodePipeline = nodePipeline;
-        return transport;
-      },
-      deps: { pool: new ResourcePool({ minBurnFreeMemMB: 0, uploadRateLimit: 0, uploadCooldownMs: 0 }) },
-    });
-    rec(s);
-    s.fake.inject({ op: "upload", mode: "rate-limit" });
-
-    await s.reconcile();
-    const key = s.onlyKey();
-    expect(s.ledger.get(key)).toMatchObject({ state: "failed", fails: 0, failureClass: "safe-retry" });
-    expect(s.fake.calls.filter((call) => call.op === "upload")).toHaveLength(1);
-    expect(nodePipeline).not.toHaveBeenCalled();
-
-    s.ledger.setFailurePlan(key, { failureClass: "safe-retry", nextAttemptAt: 0 });
-    await s.reconciler.pollUploadRetries();
-    await vi.waitFor(() => expectSubmittedHeld(s, key, { parts: 1 }), { timeout: 4_000 });
-
-    expect(s.fake.calls.filter((call) => call.op === "upload")).toHaveLength(2);
-    expect(s.fake.draftCount).toBe(1);
-    expect(nodePipeline).not.toHaveBeenCalled();
   });
 
   it("due retry maps a -N job to its broadcast, waits through live state, then posts once", async () => {
@@ -264,42 +228,6 @@ describe("e2e: 上传超时/故障后的重试与降级", () => {
     expect(s.ledger.get(key)?.error).toContain("existing-broadcast-archive");
     expect(s.fake.calls.filter((call) => call.op === "upload")).toHaveLength(1);
     expect(tsLeft(s)).toBe(3);
-  });
-
-  it("keeps a proven master retry on the master path when node-side capability later appears", async () => {
-    let diskFreeGB = 1;
-    const nodePipeline = vi.fn(async (_spec: Parameters<NonNullable<Transport["nodePipeline"]>>[0]) => {
-      throw new Error("node-side pipeline must not take over a master retry");
-    });
-    s = await Scenario.create({
-      cfg: {
-        diskMinGB: 10,
-        steps: { nodeSideUpload: true, burnDanmu: false, burnLivechat: false },
-        cleanup: FULL_CLEANUP,
-      },
-      wrapTransport: (base) => {
-        const transport = base as unknown as Transport;
-        transport.nodeCapabilities = async () => ({ biliup: true, cookies: true, diskFreeGB, cjkFonts: false });
-        transport.nodePipeline = nodePipeline;
-        return transport;
-      },
-      deps: { pool: new ResourcePool({ minBurnFreeMemMB: 0, uploadRateLimit: 0, uploadCooldownMs: 0 }) },
-    });
-    rec(s);
-    s.fake.inject({ op: "upload", mode: "rate-limit" });
-    await s.reconcile();
-    const key = s.onlyKey();
-    expect(s.ledger.get(key)).toMatchObject({ state: "failed", failureClass: "safe-retry" });
-    expect(s.fake.calls.filter((call) => call.op === "upload")).toHaveLength(1);
-
-    diskFreeGB = 100;
-    s.ledger.setFailurePlan(key, { failureClass: "safe-retry", nextAttemptAt: 0 });
-    await s.reconciler.pollUploadRetries();
-    await vi.waitFor(() => expectSubmittedHeld(s, key, { parts: 1 }), { timeout: 4_000 });
-
-    expect(s.fake.calls.filter((call) => call.op === "upload")).toHaveLength(2);
-    expect(s.fake.draftCount).toBe(1);
-    expect(nodePipeline).not.toHaveBeenCalled();
   });
 
   it("runNow preserves an expired upload retry classification through the real pipeline", async () => {

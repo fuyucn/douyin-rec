@@ -8,7 +8,6 @@ import { addArchiveToSeasonIfConfigured } from "@drec/bilibili-api";
 import { SyncLedger } from "../../packages/orchestrator/src/ledger.js";
 import { cleanupSourcesShared, finalizeAfterUpload, finalizeOnly, type PipelineDeps } from "../../packages/orchestrator/src/pipeline.js";
 import { runSegmentPipeline } from "../../packages/orchestrator/src/segment-pipeline.js";
-import { tryNodeSideUpload } from "../../packages/orchestrator/src/node-side-upload.js";
 import { associateSeasonForJob } from "../../packages/orchestrator/src/workflow.js";
 import { blockUploadFinalization, hasUploadFinalizationHistory, UPLOAD_FINALIZATION_HOLD } from "../../packages/orchestrator/src/upload-finalization.js";
 import type { Transport } from "../../packages/orchestrator/src/transport.js";
@@ -487,14 +486,4 @@ describe("direct exported finalizers have no count or request-receipt cleanup au
     fixtureState.untouched();
   });
 
-  it("direct node-side historical done entry holds without node execution, fallback or cleanup", async () => {
-    const fixtureState = fixture();
-    const before = fixtureState.facts();
-    const result = await tryNodeSideUpload({ streamKey: KEY, cfg: fixtureState.deps.cfg,
-      winner: fixtureState.members[0]!, winnerMembers: fixtureState.members, transport: fixtureState.transport,
-      ledger: fixtureState.ledger, jlog: vi.fn(), notify: fixtureState.notify, deps: fixtureState.deps });
-    expect(result).toEqual({ state: "needs_manual", bv: ARCHIVE });
-    expect(fixtureState.facts()).toEqual(before);
-    fixtureState.untouched();
-  });
 });

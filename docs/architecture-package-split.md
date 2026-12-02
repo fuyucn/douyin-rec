@@ -42,7 +42,6 @@
 | 编排 | 选优、聚类、台账、对账、pipeline 工作流、Transport | orchestrator |
 | 后处理（纯函数） | concat / burn / ass / ffmpeg | post-process |
 | 上传执行 | biliup 封装 `uploadPlain/appendGroup/countVideoParts` | **app**（`packages/app/src/upload/biliup`） |
-| 节点侧上传执行体 | 节点内 remux→上传 | **app**（`packages/app/src/node-pipeline`，814 行） |
 | 边录边传执行体 | `RollingUploader` | **app**（`packages/app/src/rolling-upload`，647 行） |
 | 清理 | 孤儿清理 | **app**（`packages/app/src/orphan-cleanup`） |
 | hub 状态存储 | hub-store / hub-jobs / worker-store / hub-config-store | **app** |
@@ -61,7 +60,6 @@
 3. **上传执行在 app，编排在 orchestrator，靠 cli 注入粘合**
    - cli 动态导入 app 的上传函数（`packages/cli/src/cli:642`），再在 `:895-908` 注入 orchestrator 的 pipeline 依赖。
    - `biliup` 依赖 app 的路径模块（`packages/app/src/upload/biliup:5`），所以上传器无法脱离 app 单独存在。
-   - 同一功能「节点侧上传」有两半：orchestrator 的派发（`packages/orchestrator/src/node-side-upload`、`pipeline:630-645`）与 app 的执行体（`node-pipeline`），也靠 cli 的隐藏子命令连接。
    - 后果：orchestrator 只依赖 core 与 post-process（包清单 实测），却被定在 rank 4.5，只因为「看起来在 app 之上」；实际耦合都在 cli。
 4. **cli 入口 共 1712 行，其中 hub 装配占约 760 行**：`hubStarter` 从 `packages/cli/src/cli:627` 开始，到 `serve` 命令 `:1393` 之前才结束；内含传输层构造（`:1314-1358`）、资源池、对账器（`:979`）、上传接缝、任务同步 desired 计算（`:1030-1085`）。commander 入口与业务装配混在同一文件。
 5. **【历史（已修复，#54）】会话基名/分段后缀规则重复 7 份（6 个文件）**

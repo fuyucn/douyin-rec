@@ -4,13 +4,12 @@ import { Switch } from "../Switch";
 import { useT } from "../../lib/i18n";
 import type { Constraints, Lock, UploadMethod } from "../../lib/room-form-rules";
 import { previewPartTitles, previewTitle } from "../../lib/title-preview";
-import { SectionHeader, ToggleRow } from "./parts";
+import { SectionHeader } from "./parts";
 import { SeasonSectionField } from "./SeasonSectionField";
 
 export interface UploadValue {
   uploadOn: boolean;
   method: UploadMethod;
-  tsDirect: boolean;
   uploadPrivate: boolean;
   tid: string;
   tag: string;
@@ -24,7 +23,7 @@ export interface UploadValue {
 interface Props {
   value: UploadValue;
   onChange: (patch: Partial<UploadValue>) => void;
-  constraints: Pick<Constraints, "rolling" | "nodeSide" | "tsDirect">;
+  constraints: Pick<Constraints, "rolling">;
   /** 处理关闭时上传无从发生,整区禁用。 */
   procEnabled: boolean;
   /** 标题预览里的主播名。 */
@@ -33,7 +32,6 @@ interface Props {
 
 const METHODS: { id: UploadMethod; labelKey: string; hintKey: string; badge?: string }[] = [
   { id: "after", labelKey: "roomForm.method.after", hintKey: "roomForm.method.afterHint" },
-  { id: "nodeSide", labelKey: "rooms.nodeSideUpload", hintKey: "hub.ruleDialog.toggleNodeSideUploadSub", badge: "node-side-upload" },
   { id: "rolling", labelKey: "rooms.rollingUpload", hintKey: "rooms.rollingUploadHint", badge: "rolling-upload" },
 ];
 
@@ -93,7 +91,7 @@ function TemplateField({ label, hint, placeholder, value, presets, preview, onCh
 
 export function UploadSection({ value: v, onChange, constraints: c, procEnabled, anchorName }: Props): ReactNode {
   const t = useT();
-  const locks: Record<UploadMethod, Lock> = { after: { locked: false }, nodeSide: c.nodeSide, rolling: c.rolling };
+  const locks: Record<UploadMethod, Lock> = { after: { locked: false }, rolling: c.rolling };
   return (
     <section className="space-y-3">
       <SectionHeader title={t("hub.ruleDialog.uploadSection")}
@@ -108,8 +106,6 @@ export function UploadSection({ value: v, onChange, constraints: c, procEnabled,
                             onSelect={() => onChange({ method: m.id })} />
             ))}
           </div>
-          <ToggleRow nested label={t("hub.ruleDialog.toggleTsDirectLabel")} hint={t("hub.ruleDialog.toggleTsDirectSub")}
-                     checked={v.tsDirect} onChange={(x) => onChange({ tsDirect: x })} lock={c.tsDirect} />
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className="switch-row">
               <span className="flex flex-col min-w-0">

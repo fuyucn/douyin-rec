@@ -3,23 +3,12 @@ import { describe, it, expect, vi } from "vitest";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ProcessReceipt } from "@drec/core";
 import { SyncLedger } from "../../packages/orchestrator/src/ledger.js";
 import { isDerivedKey, isSameBroadcast, runNowConflict } from "../../packages/orchestrator/src/run-now-guard.js";
-import { ProcUnsupported, type Transport } from "../../packages/orchestrator/src/transport.js";
 
 const BASE = "douyin:1:2026-10-17";
 const fresh = (): SyncLedger => new SyncLedger(join(mkdtempSync(join(tmpdir(), "rng-")), "j.db"));
-const planJson = (key: string, nodeId = "n1"): string => JSON.stringify({
-  v: 1, nodeId, orderKey: key, generation: 1, prepJobId: `prep:${key}`, biliupJobId: `up:${key}`, input: {},
-});
-const partPlanJson = (key: string, nodeId = "n1"): string => JSON.stringify({
-  v: 2, mode: "part-chain", nodeId, orderKey: key, generation: 1, prepJobId: `prep:${key}`, biliupJobId: "",
-  uploadJobIds: [`part:${key}:1`, `part:${key}:2`], input: {},
-});
-const rec = (state: ProcessReceipt["state"]): ProcessReceipt => ({ jobId: "x", state, leaseAlive: true });
-const node = (procStatus: Transport["procStatus"]): Map<string, Transport> => new Map([["n1", { procStatus } as Transport]]);
-const order = (l: SyncLedger, key: string, plan = true): void => { l.upsertPending(key); if (plan) l.claimUploadPlan(key, planJson(key)); };
+const order = (l: SyncLedger, key: string): void => { l.upsertPending(key); };
 
 describe("isSameBroadcast", () => {
   it("matches the base key and numeric -N suffixes only", () => {
@@ -35,15 +24,15 @@ describe("runNowConflict", () => {
   it("allows a broadcast with no BV and no queue plan | blocks a same-broadcast sibling job even without upload evidence", async () => {
   await (async () => {
     const l = fresh();
-    order(l, BASE, false);
+    order(l, BASE);
     expect(await runNowConflict({ ledger: l, transports: new Map() }, BASE,
       { force: false, ignoreBusyKeys: [BASE] })).toBeNull();
   })();
   await (async () => {
     const l = fresh();
     const sibling = BASE + "-1";
-    order(l, BASE, false);
-    order(l, sibling, false);
+    order(l, BASE);
+    order(l, sibling);
     const msg = await runNowConflict({ ledger: l, transports: new Map() }, BASE,
       { force: false, targetKey: sibling, ignoreBusyKeys: [sibling] });
     expect(msg).toContain(BASE + " has an existing same-broadcast job that may still submit");
@@ -55,7 +44,7 @@ describe("runNowConflict", () => {
   it("a BV on the base key blocks the -N submission too, and force passes with a log | a BV on a -N row blocks the base key", async () => {
   await (async () => {
     const l = fresh();
-    order(l, BASE, false); l.setBv(BASE, "BV1aaaaaaaaa"); // issue-guard: allow (fake BV fixture)
+    order(l, BASE); l.setBv(BASE, "BV1aaaaaaaaa"); // issue-guard: allow (fake BV fixture)
     const log = vi.fn();
     const msg = await runNowConflict({ ledger: l, transports: new Map(), log }, BASE, { force: false });
     expect(msg).toMatch(/BV1aaaaaaaaa/); // issue-guard: allow (fake BV fixture)
@@ -64,15 +53,25 @@ describe("runNowConflict", () => {
   })();
   await (async () => {
     const l = fresh();
-    order(l, `${BASE}-1`, false); l.setBv(`${BASE}-1`, "BV1bbbbbbbbb"); // issue-guard: allow (fake BV fixture)
+    order(l, `${BASE}-1`); l.setBv(`${BASE}-1`, "BV1bbbbbbbbb"); // issue-guard: allow (fake BV fixture)
     expect(await runNowConflict({ ledger: l, transports: new Map() }, BASE, { force: false })).toMatch(/-1 already has BV/);
   })();
 }, 10000);
 
+  it("legacy node upload queue evidence blocks a same-broadcast rerun, even with force", async () => {
+    const l = fresh();
+    order(l, BASE);
+    l.claimUploadPlan(BASE, JSON.stringify({ nodeId: "n1", orderKey: BASE, generation: 1, prepJobId: "p", biliupJobId: "b", input: {} }));
+    const msg = await runNowConflict({ ledger: l, transports: new Map() }, `${BASE}-1`, { force: false });
+    expect(msg).toMatch(/rerun blocked:.*legacy node upload queue evidence/i);
+    expect(await runNowConflict({ ledger: l, transports: new Map() }, `${BASE}-1`, { force: true }))
+      .toMatch(/rerun blocked:.*legacy node upload queue evidence/i);
+  });
+
   it("force cannot bypass legacy upload history without a durable journal | another broadcast's BV does not interfere", async () => {
   await (async () => {
     const l = fresh();
-    order(l, BASE, false);
+    order(l, BASE);
     l.logStep(BASE, "upload_plain", "start");
 
     const ordinary = await runNowConflict({ ledger: l, transports: new Map() }, BASE, { force: false, targetKey: BASE });
@@ -82,60 +81,8 @@ describe("runNowConflict", () => {
   })();
   await (async () => {
     const l = fresh();
-    order(l, "douyin:1:2026-10-16", false); l.setBv("douyin:1:2026-10-16", "BV1ccccccccc"); // issue-guard: allow (fake BV fixture)
+    order(l, "douyin:1:2026-10-16"); l.setBv("douyin:1:2026-10-16", "BV1ccccccccc"); // issue-guard: allow (fake BV fixture)
     expect(await runNowConflict({ ledger: l, transports: new Map() }, BASE, { force: false })).toBeNull();
-  })();
-}, 10000);
-
-  it("pending, running and uncertain queue rows block; failed and cancelled do not | a v2 part-chain plan blocks on its upload-part rows, not on the empty biliup id", async () => {
-  await (async () => {
-    for (const state of ["pending", "running", "uncertain"] as const) {
-      const l = fresh(); order(l, BASE);
-      expect(await runNowConflict({ ledger: l, transports: node(async () => [rec(state)]) }, BASE, { force: false })).toMatch(state);
-    }
-    for (const state of ["failed", "cancelled"] as const) {
-      const l = fresh(); order(l, BASE);
-      expect(await runNowConflict({ ledger: l, transports: node(async () => [rec(state)]) }, BASE, { force: false })).toBeNull();
-    }
-  })();
-  await (async () => {
-    for (const state of ["pending", "running"] as const) {
-      const l = fresh(); l.upsertPending(BASE); l.claimUploadPlan(BASE, partPlanJson(BASE));
-      const seen: string[][] = [];
-      const msg = await runNowConflict({
-        ledger: l,
-        transports: node(async (ids: string[]) => {
-          seen.push(ids);
-          return ids.filter((id) => id !== "").map((jobId) => ({ jobId, state: jobId === `prep:${BASE}` ? "done" : state, leaseAlive: true }));
-        }),
-      }, BASE, { force: false });
-      expect(msg).toMatch(state);
-      expect(seen[0]).toEqual([`prep:${BASE}`, `part:${BASE}:1`, `part:${BASE}:2`]);
-    }
-  })();
-}, 10000);
-
-  it("an unreadable node (unreachable, unsupported, missing, no plan) blocks instead of passing | force refuses an unknown queue state and logs why", async () => {
-  await (async () => {
-    const cases: Array<[string, Map<string, Transport>, string?]> = [
-      ["unreachable", node(async () => { throw new Error("ssh timeout"); })],
-      ["unsupported", node(async () => { throw new ProcUnsupported("old"); })],
-      ["node gone from config", new Map()],
-      ["no status channel", new Map([["n1", {} as Transport]])],
-    ];
-    for (const [, transports] of cases) {
-      const l = fresh(); order(l, BASE);
-      expect(await runNowConflict({ ledger: l, transports }, BASE, { force: false })).toMatch(/queue|queued|unknown/i);
-    }
-    const l = fresh(); order(l, BASE, false); l.claimUploadPlan(BASE, "{not json");
-    expect(await runNowConflict({ ledger: l, transports: node(async () => []) }, BASE, { force: false })).toMatch(/cannot be read/);
-  })();
-  await (async () => {
-    const l = fresh(); order(l, BASE);
-    const log = vi.fn();
-    expect(await runNowConflict({ ledger: l, transports: node(async () => { throw new Error("x"); }), log }, BASE, { force: true }))
-      .toMatch(/rerun blocked:.*queue state unknown/i);
-    expect(log).toHaveBeenCalledOnce();
   })();
 }, 10000);
 });
@@ -145,7 +92,7 @@ describe("same-day derived `_HHMM` keys share the base key's guard (issue #292)"
   const t0 = Date.UTC(2026, 9, 17, 0, 0, 0);
   const span = (l: SyncLedger, key: string, startMs: number, endMs: number): void =>
     l.recordCandidates(key, [{ workerId: "n1", coverage: 1, durationSec: 1, startMs, endMs, totalGapSec: 0 }], "n1");
-  const withBv = (l: SyncLedger, key: string, bv: string): void => { order(l, key, false); l.setBv(key, bv); };
+  const withBv = (l: SyncLedger, key: string, bv: string): void => { order(l, key); l.setBv(key, bv); };
 
   it("isDerivedKey only matches `_HHMM` | a derived job overlapping the base broadcast is blocked by the base BV (drifted start)", async () => {
   await (() => {

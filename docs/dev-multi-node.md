@@ -1,6 +1,6 @@
 # dev 多节点 e2e 环境(issue #82:P0 设计 + P1 环境 + P4 手册骨架)
 
-目标:在一台开发机上起「1 个 controller + 2 个 worker」,让 **SshTransport / rsync / 隐藏命令 / 节点侧上传** 这些
+目标:在一台开发机上起「1 个 controller + 2 个 worker」,让 **SshTransport / rsync / 隐藏命令 / 节点能力探测** 这些
 线上才会走的代码路径,在**不碰线上三节点、不出外网、不真投稿**的前提下真跑。
 本文是设计稿 + 使用手册;场景用例(S1–S3 的自动化)由随后的 P2 PR 落地,S4 挂 #72 / #57 解锁后。
 
@@ -40,7 +40,7 @@
 
 | 方案 | 能真跑的 | 跑不到的 | 结论 |
 | --- | --- | --- | --- |
-| **local-kind**(worker 全用 `kind:"local"`,LocalTransport 进程内) | 选优/合并/上传流程 | SshTransport、`ssh <host> -- <cmd>` 单字符串拼法、rsync 拉流、隐藏命令在 ssh 非登录 shell 下的环境(PATH/TZ/无 `DOUYIN_REC_ROOT`)、失联三态(停容器=真 ssh 失败)、节点侧上传的真远端执行 | 保真度不够,生产最多的故障恰恰在 ssh 这一层(见 #27、transport-ssh 注释里的踩坑) |
+| **local-kind**(worker 全用 `kind:"local"`,LocalTransport 进程内) | 选优/合并/上传流程 | SshTransport、`ssh <host> -- <cmd>` 单字符串拼法、rsync 拉流、隐藏命令在 ssh 非登录 shell 下的环境(PATH/TZ/无 `DOUYIN_REC_ROOT`)、失联三态(停容器=真 ssh 失败)、远端录制与上传队列的真远端执行 | 保真度不够,生产最多的故障恰恰在 ssh 这一层(见 #27、transport-ssh 注释里的踩坑) |
 | **tailnet**(dev 也接 tailscale,SSH 到真实/测试 VPS) | 保真度最高 | 需要凭证与外网;一不小心 `workers[].host` 写成线上地址就会碰线上;不能用 internal 网络隔离 | 违背「绝不碰线上、绝不出外网」 |
 | **容器内 sshd + internal bridge**(采用) | 上面全部:SshTransport/rsync/隐藏命令 100% 同一代码路径;`docker stop`/`pause` = 真失联;`docker restart worker` = 真重启(S4) | 真实抖音取流/真 B 站(有意不做,见 §7) | 保真且物理隔离 |
 
@@ -56,7 +56,7 @@ SshTransport/LocalTransport 的代码路径零改动即可真跑,但**环境**�
 | 4 | **worker 要 sshd + node 双进程启动脚本** | 生产 worker 的 CMD 只有 `task serve`;SshTransport 需要同一容器里还有 sshd。sshd 会话**不继承容器 ENV**,故脚本显式 `SetEnv PATH`(node 在 `/usr/local/bin`)与 `TZ`;主机密钥持久化到数据卷(重启不变,known_hosts 不报警,S4 要用) | `dev/multi-node/dev-worker-entrypoint.sh`(生成主机密钥 → `/run/sshd` → `authorized_keys` → `sshd -t` → 起 sshd → `exec node … task serve`,不带 `--hub`) |
 
 另:**假 biliup**(`dev/multi-node/fake-biliup.js`)与 FAKE-DEV 假 cookies 是第 5 个 dev 层物件,不是必修但必需:
-- `_node-capabilities` 探测 `biliup`/`cookies`(`probeNodeCapabilities`,`packages/app/src/node-pipeline.ts`)要求 PATH 里有 `biliup` 且 `<dataRoot>/config/biliup/cookies.json` 存在,否则节点侧上传回落现状; <!-- issue-guard: allow -->
+- `_node-capabilities` 探测 `biliup`/`cookies`(`probeNodeCapabilities`,`packages/app/src/node-pipeline.ts`)要求 PATH 里有 `biliup` 且 `<dataRoot>/config/biliup/cookies.json` 存在,否则节点能力探测不可用时按不支持处理; <!-- issue-guard: allow -->
 - 假 biliup 模仿真实输出(`投稿成功 BV…`,BV 后 10 位 `[0-9A-Za-z]`,满足 `parseBV`),`-V` 可用(`checkBiliup`),
   `upload`/`append` 把文件名、关水印、仅自己可见写入 `<cookies 目录>/fake-archive.jsonl` 供场景断言「硬标准」;
 - **只认含 `FAKE-DEV` 的 cookies,否则拒绝**(防误挂真凭证);全程不联网。

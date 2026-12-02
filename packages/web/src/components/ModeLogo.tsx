@@ -12,12 +12,11 @@ import archiveUrl from "../assets/modes/archive.svg?no-inline";
 import bilibiliUrl from "../assets/modes/bilibili.svg?no-inline";
 import danmuUrl from "../assets/modes/danmu.svg?no-inline";
 import mergeUrl from "../assets/modes/merge.svg?no-inline";
-import nodeUrl from "../assets/modes/node.svg?no-inline";
 import segmentUrl from "../assets/modes/segment.svg?no-inline";
 import splitUrl from "../assets/modes/split.svg?no-inline";
 import zeroDiskUrl from "../assets/modes/zero-disk.svg?no-inline";
 
-export type ModeLogoKind = "bilibili" | "archive" | "zero-disk" | "segment" | "merge" | "node" | "split" | "danmu";
+export type ModeLogoKind = "bilibili" | "archive" | "zero-disk" | "segment" | "merge" | "split" | "danmu";
 
 const MODE_URLS: Record<ModeLogoKind, string> = {
   archive: archiveUrl,
@@ -25,7 +24,6 @@ const MODE_URLS: Record<ModeLogoKind, string> = {
   "zero-disk": zeroDiskUrl,
   segment: segmentUrl,
   merge: mergeUrl,
-  node: nodeUrl,
   split: splitUrl,
   danmu: danmuUrl,
 };

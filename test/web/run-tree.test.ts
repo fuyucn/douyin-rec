@@ -81,7 +81,7 @@ describe("pipelineTree", () => {
   })();
 }, 10000);
 
-  it("maps candidates with friendly names and marks the winner | uses the node-side chain without pull/merge for a node upload run", async () => {
+  it("maps candidates with friendly names and marks the winner", async () => {
   await (() => {
     const t = pipelineTree(job({ candidates: [
       { worker: "a", coverage: 1, durationSec: 3600, complete: true, isWinner: true },
@@ -89,11 +89,6 @@ describe("pipelineTree", () => {
     ] }), undefined, name);
     expect(t.candidates.map((c) => [c.name, c.winner])).toEqual([["n-a", true], ["n-b", false]]);
     expect(t.selectState).toBe("done");
-  })();
-  await (() => {
-    const t = pipelineTree(job({ steps: [{ step: "node_upload", phase: "start", at: 1 }] }), undefined, name);
-    expect(t.steps.map((s) => s.key)).toContain("node_upload");
-    expect(t.steps.map((s) => s.key)).not.toContain("pull");
   })();
 }, 10000);
 });

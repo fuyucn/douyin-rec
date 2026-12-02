@@ -38,7 +38,6 @@ export interface ExperimentalFeature {
 /**
  * 首批登记:
  *  - rolling-upload:边录边传(hub 规则 pipeline.upload.mode=rolling,issue #40)。
- *  - node-side-upload:节点侧上传(hub 规则 steps.nodeSideUpload;原文案里就写着「(实验)」,收归注册表)。
  *  - segment-part-xml:分段模式(steps.mergeSegments=false)按分 P 派生弹幕 xml(issue #7),仍在观察期,
  *    归入实验性 —— 它写入用户可见的稿件分 P 产物,窗口口径一旦错位会误导用户,宜带徽标提示。
  *    语义约束(用户设计,issue #7/#43):派生文件由会话总 xml 同步切片而来,**只新增、与总 xml 并存**,
@@ -55,18 +54,6 @@ export const EXPERIMENTAL_FEATURES: readonly ExperimentalFeature[] = [
     graduationKey: "experimental.rollingUpload.graduation",
     graduation: { observeHours: 48, closeTrackingIssue: true },
     trackingIssue: 40,
-    layer: "hub",
-    defaultEnabled: false,
-  },
-  {
-    id: "node-side-upload",
-    nameKey: "experimental.nodeSideUpload.name",
-    descKey: "experimental.nodeSideUpload.desc",
-    riskKey: "experimental.nodeSideUpload.risk",
-    whereKey: "experimental.nodeSideUpload.where",
-    graduationKey: "experimental.nodeSideUpload.graduation",
-    graduation: { observeHours: 48, closeTrackingIssue: false },
-    trackingIssue: null,
     layer: "hub",
     defaultEnabled: false,
   },

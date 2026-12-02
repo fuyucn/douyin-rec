@@ -68,6 +68,8 @@ const processor = (s: Seam, extra: Record<string, unknown> = {}) => makeUploadPa
   ...extra,
 });
 const proofHold = /qualified per-part observation/;
+const expectedHold = (workflow: unknown): RegExp =>
+  workflow === "whole-order" ? /whole-order upload was removed/ : proofHold;
 
 describe("upload-part processor", () => {
   it("holds workflow case at every execution entry without reading or changing legacy history (table cases)", async () => {
@@ -115,10 +117,10 @@ describe("upload-part processor", () => {
         vi.mocked(statSync).mockClear();
 
         for (const entry of [held, uploadPartProcessor]) {
-          expect(entry.validate(queued)).toMatch(proofHold);
-          await expect(entry.run(queued, context)).rejects.toThrow(proofHold);
+          expect(entry.validate(queued)).toMatch(expectedHold(workflow));
+          await expect(entry.run(queued, context)).rejects.toThrow(expectedHold(workflow));
         }
-        await expect(runOneBiliupPart(queued, context, deps, supervisor)).rejects.toThrow(proofHold);
+        await expect(runOneBiliupPart(queued, context, deps, supervisor)).rejects.toThrow(expectedHold(workflow));
 
         expect(existsSync).not.toHaveBeenCalled();
         expect(readFileSync).not.toHaveBeenCalled();

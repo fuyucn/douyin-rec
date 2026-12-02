@@ -44,7 +44,7 @@ import { appendArchiveReceipt, createArchiveReceipt, type UploadPartObservation,
 import { countVideoParts, createBiliupFileTarget, type BiliupHooks } from "./upload/biliup.js";
 import { readTcpAckedAsync, type AckSample } from "@drec/bilibili-upload";
 import { rootBiliupCookies } from "./paths.js";
-import { openNodeUploadGate, openNodeUploadSlot, resolveUploadAccountKey } from "./node-pipeline.js";
+import { openNodeUploadGate, openNodeUploadSlot, resolveUploadAccountKey } from "./node-upload-gate.js";
 
 /** One node-wide upload slot per process; null when the node store cannot be opened (no coordination). */
 let sharedSlot: UploadSlot | null | undefined;

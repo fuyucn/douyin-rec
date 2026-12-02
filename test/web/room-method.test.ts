@@ -77,7 +77,7 @@ describe("roomMethodKind — the one delivery-mode projection used by the rooms 
   })();
   await (() => {
     const dict = readFileSync(join(__dirname, "..", "..", "packages", "web", "src", "lib", "i18n.tsx"), "utf-8");
-    for (const key of ["archiveHint", "uploadHint", "mergeOneHint", "mergeSplitHint", "rollingHint", "nodeHint"]) {
+    for (const key of ["archiveHint", "uploadHint", "mergeOneHint", "mergeSplitHint", "rollingHint"]) {
       expect(dict.match(new RegExp(`\\b${key}\\s*:`, "g")) ?? [], `${key} must exist in zh + en`).toHaveLength(2);
     }
   })();

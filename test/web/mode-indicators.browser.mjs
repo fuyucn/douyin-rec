@@ -235,8 +235,6 @@ try {
   const deliveryCases = [
     { steps: {}, zh: /整场各分段合成一片/, en: /Join the whole broadcast into one file/ },
     { steps: { mergeSegments: false }, zh: /每个分段一个分 P/, en: /One part per recorded segment/ },
-    { steps: { nodeSideUpload: true, burnDanmu: false, burnLivechat: false }, zh: /不可用时回退主控.*已选合并:节点可将录像分段分组合并/, en: /fall back to master if unavailable.*Merge selected: the node may combine recorded segments into groups/ },
-    { steps: { nodeSideUpload: true, mergeSegments: false, burnDanmu: false, burnLivechat: false }, zh: /不可用时回退主控.*符合条件的分段各为一个分 P,短碎片可能被过滤/, en: /fall back to master if unavailable.*eligible segments become separate parts; short fragments may be filtered/ },
   ];
   for (const language of ["zh", "en"]) {
     const localized = await browser.newPage();

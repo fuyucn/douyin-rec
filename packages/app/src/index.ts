@@ -63,14 +63,10 @@ export type { NotifKey, NotifWebhookToggles } from "@drec/observability";
 export { upload, checkBiliup, DEFAULT_COOKIES, uploadThenAppend, uploadThenAppendGroups, uploadPlain, appendGroup, countVideoParts, buildAppendArgs, buildUploadArgs, parseBV } from "./upload/biliup.js";
 export type { UploadOpts } from "./upload/biliup.js";
 export { fetchAnchorName, resolveShortUrl } from "./anchor.js";
-// 节点侧上传(experimental,见 plans/027):_node-pipeline / _node-capabilities 的节点侧执行体。
-export {
-  runNodeSidePipeline, probeNodeCapabilities, listNodeProducts, openNodeUploadGate, openNodeUploadSlot, resolveUploadAccountKey,
-  planGroups, splitGroupsBySession, prepareNodeUploadAlias, nodeStageCleanupTargets,
-  readNodeResult, nodeResultPath,
-  abortNodeExecutor, isExecutorCmdline, nodeExecutorPidPath, readNodeExecutorPid,
-} from "./node-pipeline.js";
-export type { NodeUploadGateOpts } from "./node-pipeline.js";
+// Node-local capture/upload capabilities (zero-disk, drain, processors) and shared upload gates.
+export { probeNodeCapabilities } from "./node-capabilities.js";
+export { openNodeUploadGate, openNodeUploadSlot, resolveUploadAccountKey } from "./node-upload-gate.js";
+export type { NodeUploadGateOpts } from "./node-upload-gate.js";
 // 边录边传(T-33,见 plans/031):录制端「封口段上传 → 确认后删该段源」的执行体 + 钩子工厂。
 export { RollingUploader, makeRollingUploadHookFactory, resolveRollingUploadMeta } from "./rolling-upload.js";
 // Plan 046 PR6 (方案 A): recorder-side enqueue-only adapters and the settings switch reader.

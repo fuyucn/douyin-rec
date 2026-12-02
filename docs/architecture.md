@@ -276,7 +276,7 @@ flowchart TB
 
 ```
 现状： ResourcePool.uploadBlockedUntil / uploadTimes 只在内存 → master 重启即丢(可能立刻再打爆 B 站)
-       节点侧上传(app/node-pipeline)完全绕过 ResourcePool → 无冷却、无窗口
+       节点上传门禁绕过 ResourcePool 时必须在 core 共享上传闸门。
 
 目标： core/upload-gate.ts(共享,按账号键 'bilibili:<mid>')
         ├─ orchestrator ResourcePool 复用其语义(冷却/窗口)

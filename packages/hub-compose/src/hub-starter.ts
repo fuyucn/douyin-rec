@@ -69,8 +69,7 @@ export function createHubStarter(deps: HubStarterDeps): HubStarter {
       const {
         registerBuiltinTransports, Reconciler, SyncLedger, startHub, getTransport, recordingStatusWorkerIds,
         satisfiesCapabilities, blockedKey,
-        ResourcePool, openUploadLimitStore,
-        parseNodeUploadConfig } = await import("@drec/orchestrator");
+        ResourcePool, openUploadLimitStore } = await import("@drec/orchestrator");
       const { ffprobeVideo } = await import("@drec/post-process");
       const { handleEnqueue, handleProcStatus, handleProcCancel } = await import("@drec/app");
       const { statSync } = await import("node:fs");
@@ -388,13 +387,10 @@ export function createHubStarter(deps: HubStarterDeps): HubStarter {
         warn: opts.warn,
         onMemShortage: (message) => { opts.warn(message); opts.onEvent({ kind: "error", stage: "memory", message }); },
       });
-      // plan 038: queue-managed upload settings; absent/invalid = safe defaults (blocking, nothing polled).
-      const nodeUploadCfg = parseNodeUploadConfig((hubCfg as { nodeUpload?: unknown }).nodeUpload, opts.warn);
       const pipelineDeps = {
         transports,
         ledger,
         pool,
-        nodeUpload: nodeUploadCfg,
         // 返回 stdout+stderr(各截尾 64KB,biliup 输出可达 MB 级)→ pipeline 摘尾写进该场 job.log。
         sh: (cmd: string) => new Promise<string>((res, rej) => {
           // detached 进程组:停任务时 kill(-pid) 能带走 ffmpeg 孙进程;其它 spawn 不建组。
@@ -520,7 +516,6 @@ export function createHubStarter(deps: HubStarterDeps): HubStarter {
         timeZone: () => effectiveTimezone(opts.store),
         // 能力门控:按 worker id 取能力标签(hub.config.json 的 workers[].capabilities)。
         workerCapabilities: (id) => loadWorkers().find((w) => w.id === id)?.capabilities,
-        nodeUpload: nodeUploadCfg,
         reconnectWindowMs: hubCfg.reconnectWindowMs,
         blockedManualRounds: hubCfg.blockedManualRounds,
         loadTransports: buildTransports,
@@ -602,9 +597,7 @@ export function createHubStarter(deps: HubStarterDeps): HubStarter {
         tasks: () => opts.store.listTasks(),
         isRecording: (id: number) => opts.manager.isRecording(id),
         reconcileAll: () => reconciler.reconcileAll(),
-        pollUploadQueue: () => reconciler.pollUploadQueue(),
         pollUploadRetries: () => reconciler.pollUploadRetries(),
-        uploadQueuePollMs: nodeUploadCfg.pollMs,
         settleMs: hubCfg.settleMs ?? 90_000,
         pollMs: hubCfg.pollMs ?? 3_000,
         reconcileIntervalMs: hubCfg.reconcileIntervalMs ?? 30 * 60_000,

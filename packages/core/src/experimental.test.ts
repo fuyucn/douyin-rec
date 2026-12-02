@@ -21,12 +21,12 @@ describe("experimental 注册表", () => {
     }
   })();
 }, 10000);
-  it("首批登记 rolling-upload / node-side-upload / segment-part-xml / stream-upload | 未登记 id → undefined / false;按层过滤", async () => {
+  it("首批登记 rolling-upload / segment-part-xml / stream-upload | 未登记 id → undefined / false;按层过滤", async () => {
   await (() => {
     // 0 落盘流式直传(plans/039):层 = task(任务录制配置开关,不是 hub 规则的「上传方式」)。
     expect(getExperimentalFeature("stream-upload")?.layer).toBe("task");
     expect(isExperimental("rolling-upload")).toBe(true);
-    expect(isExperimental("node-side-upload")).toBe(true);
+    expect(isExperimental("node-side-upload")).toBe(false);
     expect(isExperimental("segment-part-xml")).toBe(true);
     expect(getExperimentalFeature("rolling-upload")?.layer).toBe("hub");
   })();

@@ -146,7 +146,7 @@ describe("room editor form ↔ payload", () => {
     // Untouched webhook field is omitted (= keep stored secret), not sent as null.
     expect(p.recording).not.toHaveProperty("webhook");
     expect(p.processing?.workers).toEqual(["vps1"]);
-    expect(p.processing?.pipeline?.steps).toMatchObject({ mergeSegments: true, burnDanmu: true, burnLivechat: false, nodeSideUpload: false });
+    expect(p.processing?.pipeline?.steps).toMatchObject({ mergeSegments: true, burnDanmu: true, burnLivechat: false });
     expect(p.processing?.pipeline?.upload).toMatchObject({ mode: "upload", private: true, tid: 171, tag: "a,b", titleTemplate: "{name}_{date}" });
     expect(p.processing?.pipeline?.cleanup).toEqual({ stageSourceAfterMerge: true, sourceAfterDone: true, stageAfterDone: true });
   })();

@@ -1,7 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { DEFAULT_DISK_MIN_GB, freeBytesOf, freeGBOf, resolveDiskMinGB } from "../../packages/core/src/disk-watermark.js";
 import { resolveDiskWatermarkBytes } from "../../packages/app/src/daemon.js";
-import { diskWatermarkGate } from "../../packages/orchestrator/src/node-side-upload.js";
 
 describe("resolveDiskMinGB — 磁盘水位统一解析口径(issue #38)", () => {
   it("缺省(undefined/null)→ 10GB,不告警 | 正常值原样生效,不告警", async () => {
@@ -67,10 +66,6 @@ describe("resolveDiskMinGB — 磁盘水位统一解析口径(issue #38)", () =>
     if (!Number.isNaN(v)) {
       const json = JSON.stringify({ resources: v === undefined ? {} : { diskMinGB: v } });
       expect(resolveDiskWatermarkBytes(json)).toBe(gb * 1e9);
-    }
-    // 上传闸门:剩余 5GB 是否被拦 ⇔ 阈值 > 5(v 缺省在闸门里 = 旧调用方未注入 = 关闭,由 reconciler/cli 先解析)
-    if (v !== undefined) {
-      expect(diskWatermarkGate(5, v as number).ok).toBe(!(gb > 5));
     }
   }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
       } catch (__caseError) {

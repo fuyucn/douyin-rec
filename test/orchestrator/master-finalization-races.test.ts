@@ -9,7 +9,6 @@ import { SyncLedger } from "../../packages/orchestrator/src/ledger.js";
 import { cleanupSourcesShared, finalizeAfterUpload, type PipelineDeps } from "../../packages/orchestrator/src/pipeline.js";
 import { createMasterArchive, appendMasterParts, prepareMasterUpload } from "../../packages/orchestrator/src/master-upload.js";
 import { buildWorkflow, ResourcePool, runWorkflowNodes } from "../../packages/orchestrator/src/workflow.js";
-import { tryNodeSideUpload } from "../../packages/orchestrator/src/node-side-upload.js";
 import { blockUploadFinalization, hasUploadFinalizationHistory, UPLOAD_FINALIZATION_HOLD } from "../../packages/orchestrator/src/upload-finalization.js";
 import type { Transport } from "../../packages/orchestrator/src/transport.js";
 
@@ -219,39 +218,6 @@ describe("finalization negatives survive operation replacement and failed persis
     expect(fixtureState.run).not.toHaveBeenCalled();
     expect(fixtureState.cleanup).not.toHaveBeenCalled();
     expect(fixtureState.nextCleanup).not.toHaveBeenCalled();
-    expect(fixtureState.rmStage).not.toHaveBeenCalled();
-    fixtureState.retained();
-  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
-      } catch (__caseError) {
-        if (__caseError instanceof Error) {
-          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
-        }
-        throw __caseError;
-      }
-    }
-  }, 60000);
-
-  it("pins the original operation across a capability await, usable=case (table cases)", async () => {
-    for (const [__caseIndex, __caseRow] of ([true, false]).entries()) {
-      try {
-        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
-        await ((async (usable) => {
-    const fixtureState = fixture();
-    let concurrent: ReturnType<typeof fixtureState.raw> | undefined;
-    fixtureState.transport.nodeCapabilities = vi.fn(async () => {
-      await Promise.resolve();
-      concurrent = fixtureState.replace();
-      return { biliup: usable, cookies: true, diskFreeGB: 100 };
-    });
-    const result = await tryNodeSideUpload({ streamKey: KEY, cfg: fixtureState.deps.cfg,
-      winner: fixtureState.members[0]!, winnerMembers: fixtureState.members, transport: fixtureState.transport,
-      ledger: fixtureState.ledger, jlog: vi.fn(), notify: vi.fn(), deps: fixtureState.deps });
-    expect(result).toEqual({ state: "needs_manual", bv: null });
-    expect(concurrent).toBeDefined();
-    expect(fixtureState.raw()).toEqual(concurrent);
-    expect(hasUploadFinalizationHistory(fixtureState.ledger, KEY)).toBe(false);
-    expect(fixtureState.run).not.toHaveBeenCalled();
-    expect(fixtureState.cleanup).not.toHaveBeenCalled();
     expect(fixtureState.rmStage).not.toHaveBeenCalled();
     fixtureState.retained();
   }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);

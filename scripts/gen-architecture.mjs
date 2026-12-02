@@ -227,7 +227,6 @@ const FLOWS = [
       ["up", "穿插上传", "P1 ∥ 烧录, append 分P", "entry"],
     ],
     edges: [["intent","sync"],["sync","nodes"],["nodes","inv"],["inv","clu"],["clu","sel"],["sel","pull"],["pull","mg"],["mg","up"]],
-    note: "experimental:不烧录的房间可走 nodeSideUpload —— winner 节点本地 remux+上传,跳过 pull(见 plans/027)",
   },
 ];
 

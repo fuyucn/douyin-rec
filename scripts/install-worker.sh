@@ -37,7 +37,7 @@ DRY_RUN=0
 START=1
 FORCE=0
 CHECK_BUSY=0
-# 节点侧上传(experimental,见 plans/027):装 biliup 二进制到 <root>/bin。默认关(worker 保持轻量)。
+# 节点上传(rolling / 直播直传):装 biliup 二进制到 <root>/bin。默认关(worker 保持轻量)。
 WITH_UPLOAD="${DREC_WITH_UPLOAD:-0}"
 
 usage() {
@@ -58,7 +58,7 @@ Options:
   --archive <path|url>    Custom worker tar.gz (development/private mirror)
   --tz <name>             Timezone (default: Asia/Shanghai)
   --no-start              Install without starting the service
-  --with-upload           Also install biliup (needed for node-side upload, experimental)
+  --with-upload           Also install biliup (needed for rolling / live upload)
   --dry-run               Validate arguments and archive without writing to the system
   --check-busy            Only check whether the running node is recording/uploading (exit 1 = busy)
   --verify-version <a> <b> Internal: exit 0 if reported version <b> matches installed <a>
@@ -591,7 +591,7 @@ if [ "$WITH_UPLOAD" -eq 1 ]; then
     install -m 0755 "$TMP/packages/base/bin/biliup" "$ROOT/bin/biliup"
     printf '==> Installed biliup from archive\n'
   else
-    printf '==> Installing biliup (node-side upload)\n'
+    printf '==> Installing biliup (rolling / live upload)\n'
     # 归档里没有 install-biliup.sh → 从 GitHub 拉(与 install-worker.sh 自身同源)。
     BILIUP_INSTALLER="$TMP/install-biliup.sh"
     if [ -n "${DREC_INSTALL_BILIUP_SH:-}" ] && [ -f "$DREC_INSTALL_BILIUP_SH" ]; then
@@ -601,9 +601,9 @@ if [ "$WITH_UPLOAD" -eq 1 ]; then
     fi
     if [ -f "$BILIUP_INSTALLER" ]; then
       BILIUP_DEST="$ROOT/bin" sh "$BILIUP_INSTALLER" "$ROOT/bin" \
-        || warn "biliup install failed; node-side upload will be unavailable on this node"
+        || warn "biliup install failed; rolling / live upload will be unavailable on this node"
     else
-      warn "could not fetch install-biliup.sh; node-side upload will be unavailable on this node"
+      warn "could not fetch install-biliup.sh; rolling / live upload will be unavailable on this node"
     fi
   fi
 fi

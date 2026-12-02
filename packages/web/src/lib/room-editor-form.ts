@@ -43,7 +43,6 @@ export interface RoomForm {
   mergeSegments: boolean;
   burnDanmu: boolean;
   burnLivechat: boolean;
-  tsDirect: boolean;
   outputFormat: OutputFormat;
   /** 后端下发的输出格式锁(TaskDTO/RoomDTO 同一判定 `nodeOutputFormatLock`;未锁/旧后端 = null,降级不锁)。 */
   outputFormatLock: OutputFormatLock | null;
@@ -135,14 +134,13 @@ export function formFromRoom(r: RoomDTO): RoomForm {
     danmu: !!rec?.danmu,
     useCookie: rec?.useCookie ?? true,
     procEnabled: r.processing?.enabled ?? true,
-    ...methodFromStored(p.upload?.mode, p.steps?.nodeSideUpload === true),
+    ...methodFromStored(p.upload?.mode),
     streamUpload: rec?.streamUpload === true,
     streamUploadSpool: true,
     // Burn defaults to ON (backend burnFlags reads `!== false`); `=== true` would silently save it off.
     mergeSegments: p.steps?.mergeSegments !== false,
     burnDanmu: p.steps?.burnDanmu !== false,
     burnLivechat: p.steps?.burnLivechat !== false,
-    tsDirect: p.steps?.tsDirect === true,
     outputFormat: outputFormatFromStored(rec?.outputFormat),
     outputFormatLock: rec?.outputFormatLock ?? null,
     uploadPrivate: p.upload?.private !== false,
@@ -260,8 +258,6 @@ export function payloadFromForm(f: RoomForm, ctx: RoomContext): PayloadResult {
             mergeSegments: f.mergeSegments,
             burnDanmu: stored.burnDanmu,
             burnLivechat: stored.burnLivechat,
-            nodeSideUpload: stored.nodeSideUpload,
-            tsDirect: f.tsDirect,
           },
           cleanup: {
             stageSourceAfterMerge: f.clStageSourceAfterMerge,

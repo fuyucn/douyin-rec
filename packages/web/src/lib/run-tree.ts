@@ -149,7 +149,7 @@ function liveRootState(states: string[]): StepState {
 }
 
 const ORDER = [
-  "pull", "node_upload", "merge", "burn_danmu", "burn_livechat", "upload_plain",
+  "pull", "merge", "burn_danmu", "burn_livechat", "upload_plain",
   "append_danmu", "append_livechat", "clean_stage_src", "clean_source", "clean_stage",
 ] as const;
 

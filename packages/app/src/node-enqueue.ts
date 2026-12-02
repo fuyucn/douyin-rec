@@ -24,13 +24,10 @@ import { effectiveHubConfig } from "./disk-gate.js";
 import { readOutputLayout, rootStageDir } from "./paths.js";
 import { TaskStore } from "./store.js";
 
-/** 第一期远端只受理的处理器 kind。 */
-/** Kinds accepted over the remote channel. upload-prep/biliup join once the node advertises them. */
+/** Kinds accepted over the remote channel: remux plus rolling's upload-part only. */
 export function remoteEnqueueKinds(capabilities: readonly string[] = []): readonly string[] {
   return [
     "remux",
-    ...(capabilities.includes("upload-prep") ? ["upload-prep"] : []),
-    ...(capabilities.includes("biliup") ? ["biliup"] : []),
     ...(capabilities.includes(PART_KINDS.upload) ? [PART_KINDS.upload] : []),
   ];
 }
@@ -164,6 +161,7 @@ export function localizeUploadPart(job: ProcessJob, existing?: ProcJobRecord | n
 
 function enrollPart(job: ProcessJob, roots: readonly string[], dataRoot: string, opts: HandleEnqueueOpts, existing?: ProcJobRecord | null): PartReceiptEnrollment | undefined {
   if (job.kind !== PART_KINDS.upload) return undefined;
+  if (job.params.partWorkflow === "whole-order") throw new Error("Node whole-order upload was removed");
   if (job.params.partReceipt !== undefined) throw new Error("Caller-supplied part proof is forbidden");
   if (job.params.partReceiptVersion !== 1 || job.params.partWorkflow !== "whole-order") {
     if (job.params.partReceiptVersion === undefined && job.params.partOrigin === undefined

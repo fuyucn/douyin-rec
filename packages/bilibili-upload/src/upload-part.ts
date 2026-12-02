@@ -42,6 +42,7 @@ export async function runOneBiliupPart(
 
 function validateQualified(job: ProcessJob): string | null {
   const raw = Object.getOwnPropertyDescriptor(job, "params")?.value as ProcessJob["params"] | undefined;
+  if (raw?.partWorkflow === "whole-order") return "Node whole-order upload was removed; source retained for manual review";
   if (raw?.partReceiptVersion !== 1 || raw.partWorkflow !== "whole-order") return UPLOAD_PART_PROOF_HOLD;
   if (raw.observationPolicy !== null && !validObservationPolicy(raw.observationPolicy))
     return "Explicit null or a valid selected observation policy is required; source retained";

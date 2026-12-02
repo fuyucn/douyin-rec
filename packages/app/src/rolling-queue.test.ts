@@ -489,9 +489,9 @@ describe("rework findings (PR6 round 1)", () => {
     expect(readSidecar()?.queueOrderKey).toBeUndefined();
   });
 
-  it("CRITICAL 2: actual provider registration wires the native target and shared gate/slot/account/cookies", async () => {
+  it("CRITICAL 2: actual provider registration wires the native target and gate/slot/account/cookies", async () => {
     const src = readFileSync(path.join(import.meta.dirname, "..", "..", "cli", "src", "providers-register.ts"), "utf-8");
-    const captures: { biliup?: UploadPartDeps; part?: UploadPartDeps } = {};
+    const captures: { part?: UploadPartDeps } = {};
     const registered = vi.fn(), openGate = vi.fn(() => ({ run: vi.fn() }));
     const slot = { index: 0, acquire: vi.fn(async () => true), release: vi.fn(), touch: vi.fn(), close: vi.fn() };
     const openSlot = vi.fn(() => slot), accountKey = vi.fn(() => "selected-account");
@@ -504,7 +504,6 @@ describe("rework findings (PR6 round 1)", () => {
       "@drec/record-engine": { ffmpegEngine: {}, mesioEngine: {} }, "node:fs": { existsSync },
       "@drec/processors": { cleanupPartProcessor: {}, reconcilePartProcessor: {}, remuxProcessor: {}, uploadPrepProcessor: {} },
       "@drec/bilibili-upload": { createUposTarget,
-        makeBiliupProcessor: (deps: UploadPartDeps) => { captures.biliup = deps; return { kind: "biliup" }; },
         makeUploadPartProcessor: (deps: UploadPartDeps) => { captures.part = deps; return makeUploadPartProcessor(deps); } },
       "@drec/app": { openNodeUploadGate: openGate, openNodeUploadSlot: openSlot,
         resolveUploadAccountKey: accountKey, rootBiliupCookies: () => cookie },
@@ -514,24 +513,24 @@ describe("rework findings (PR6 round 1)", () => {
       if (!(id in modules)) throw new Error("Unexpected provider dependency " + id);
       return modules[id];
     }, {});
-    const native = captures.part!, legacy = captures.biliup!;
+    const native = captures.part!;
     expect(native.targetFor!({} as ProcessJob)).toMatchObject({ id: "bilibili-upos", deliverPart: expect.any(Function) });
     expect(registered).toHaveBeenCalledWith(expect.objectContaining({ kind: PART_KINDS.upload, capabilities: ["upload-part-receipt-v1"] }));
-    expect(native.gate!()).toBe(legacy.gate!());
+    expect(native.gate!()).toBeDefined();
     expect(openGate).toHaveBeenCalledTimes(1);
-    expect(native.slot).toBe(legacy.slot);
+    expect(native.slot).toBeDefined();
     expect(await native.slot!.acquire("queue", 123)).toBe(true);
     expect(openSlot).toHaveBeenCalledTimes(1);
     expect(slot.acquire).toHaveBeenCalledWith("queue", 123);
     native.slot!.touch(); native.slot!.release();
     expect(slot.touch).toHaveBeenCalledOnce(); expect(slot.release).toHaveBeenCalledOnce();
-    expect(native.accountKey).toBe(accountKey); expect(legacy.accountKey).toBe(accountKey);
+    expect(native.accountKey).toBe(accountKey);
     const prior = process.env.BILIUP_COOKIE;
     try {
       process.env.BILIUP_COOKIE = cookie;
-      expect(native.localCookies!()).toBe(cookie); expect(legacy.localCookies!()).toBe(cookie);
+      expect(native.localCookies!()).toBe(cookie);
       process.env.BILIUP_COOKIE = path.join(root, "missing-cookies.json");
-      expect(native.localCookies!()).toBeNull(); expect(legacy.localCookies!()).toBeNull();
+      expect(native.localCookies!()).toBeNull();
       delete process.env.BILIUP_COOKIE;
       expect(native.localCookies!()).toBe(cookie);
     } finally { if (prior === undefined) delete process.env.BILIUP_COOKIE; else process.env.BILIUP_COOKIE = prior; }

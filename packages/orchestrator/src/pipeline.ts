@@ -1,9 +1,8 @@
 import path from "node:path";
-import { blockUploadFinalization, hasUploadFinalizationHistory, ownedNodeUploadState } from "./upload-finalization.js";
+import { blockUploadFinalization, hasUploadFinalizationHistory } from "./upload-finalization.js";
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, rmdirSync } from "node:fs";
 import type { Broadcast } from "./identity.js";
 import type { NodeRecording, Transport } from "./transport.js";
-import type { NodeUploadConfig } from "./node-upload-config.js";
 import { appendMasterParts, prepareMasterUpload, beginMasterUploadRun, markMasterFailure, bindMasterPlan, validateMasterParts, hasVerifiedMasterHistory, hasMasterUploadFailure, MASTER_UPLOAD_STEPS } from "./master-upload.js";
 import type { FinalizationSnapshot, JobState, SyncLedger } from "./ledger.js";
 import { resolveSubmissionTitle, isAtomicTempName, formatPartTitle, isJobAbort, burnFlags, pipelineBurns, effectiveStageFormat, resolveOutputStem, runWithJob, resolveJobLogPath, stageSessionDir, anchorNameOfSessionBase, type PathLayout, survivingArtifacts, throwIfAborted, closeStageReady, USER_STOP, VIDEO_EXT_ALT, SIDECAR_SKIP_PREFIX, SIDECAR_UNKNOWN_PREFIX, isSidecarSkipEvent, type BurnSteps, type NotifyEvent, type ScopedLogger } from "@drec/core";
@@ -14,8 +13,6 @@ import { humanBytes, sumBytes } from "./format.js";
 import { associateSeasonForJob, buildWorkflow, deriveStageProducts, runWorkflowNodes, ResourcePool, type StageProducts, type WorkflowNodeKey } from "./workflow.js";
 import { deriveSegmentPlan, repairStageProductsByAlias, stageProductPaths, UPLOAD_ALIAS_DIR } from "./session-plan.js";
 import { runSegmentPipeline } from "./segment-pipeline.js";
-// 节点侧上传(experimental,plans/027):全部逻辑隔离在 node-side-upload.ts,便于快速开关/回退。
-import { shouldUseNodeSideUpload, tryNodeSideUpload } from "./node-side-upload.js";
 import { canDeferAppendVerification, DEFAULT_READBACK_WINDOW_MS, PART_GROUP_CANONICAL, readbackWithDelays } from "./verify.js";
 import { launchFinalizeFormat, type FinalizeFormatDeps } from "./finalize-format.js";
 
@@ -24,13 +21,6 @@ export interface PipelineSteps {
   mergeSegments?: boolean; // 默认 true:各分段合成一片;false = 不合并,按录制分段逐段产出/上传
   burnDanmu?: boolean;     // 默认 true:烧飞屏弹幕版(分段模式下 = 逐段烧)
   burnLivechat?: boolean;  // 默认 true:烧聊天框版(分段模式下 = 逐段烧)
-  /**
-   * **(实验,缺省 false)** 节点侧上传(见 plans/027):该房间**不烧录**时,winner 节点本地
-   * remux → biliup 上传,master 只收 BV,省掉整场录像 rsync 回传。需烧录时本开关无效(回落现状)。
-   */
-  nodeSideUpload?: boolean;
-  /** `.ts` 直传(节点侧):单段独占分 P 的 `.ts` 不 remux 直接作上传物,见 HubPipelineConfig.steps.tsDirect。 */
-  tsDirect?: boolean;
 }
 
 /**
@@ -238,8 +228,6 @@ export interface PipelineCfg {
 
 export interface PipelineDeps {
   transports: Map<string, Transport>;
-  /** nodeUpload config (plan 038); omitted = blocking, the queue path is never taken. */
-  nodeUpload?: NodeUploadConfig;
   ledger: SyncLedger;
   /** 共享资源池(cpu/net 各 max=1 + 内存闸门)。缺省 → runPipeline 内部新建(测试/兼容)。 */
   pool?: ResourcePool;
@@ -932,8 +920,6 @@ async function runPipelineInner(
   jlog: (msg: string) => void,
 ): Promise<{ state: JobState; bv?: string; stageReady?: true }> {
   const { transports, ledger, notify, cfg } = deps;
-  const owned = ownedNodeUploadState(ledger, b.streamKey);
-  if (owned) return owned;
   const existing = ledger.get(b.streamKey);
   if (existing?.state === "needs_manual" && hasUploadFinalizationHistory(ledger, b.streamKey)) {
     return { state: "needs_manual", bv: existing.bv };
@@ -954,11 +940,9 @@ async function runPipelineInner(
     });
   };
   // An existing master archive must keep its original visibility policy even if a later config
-  // change makes the node-side path eligible. Bind before every resume branch, not only before
-  // the pull-to-master path.
+  // change makes a different path eligible. Bind before every resume branch, not only before pull.
   if (cfg.uploadMode === "upload" && existing?.state !== "done"
-    && (existing?.bv != null || hasMasterUploadFailure(ledger, b.streamKey)
-      || !shouldUseNodeSideUpload(cfg, burnFlags(cfg.steps)).ok)) {
+    && (existing?.bv != null || hasMasterUploadFailure(ledger, b.streamKey))) {
     beginMasterUploadRun(ledger, b.streamKey);
     bindMasterUploadPlan();
   }
@@ -1146,29 +1130,7 @@ async function runPipelineInner(
   const transport = transports.get(winner.workerId);
   if (!transport) throw new Error(`No transport for worker: ${winner.workerId}`);
 
-  // ── 节点侧上传(experimental,plans/027)──────────────────────────────────────
-  // 全部逻辑隔离在 node-side-upload.ts(含 kill switch);这里只做「是否该走」的判定 + 调用。
-  // 不满足条件(未开启/全局停用/stage 模式/需烧录) → 记明原因后继续走下面的 pull 回 master。
-  const masterUploadOwnsRetry = hasMasterUploadFailure(ledger, streamKey);
-  const nodeSide = masterUploadOwnsRetry
-    ? { ok: false as const, reason: "a previous master upload attempt owns this retry" }
-    : shouldUseNodeSideUpload(cfg, { burnDanmu, burnLivechat });
-  // earliest = 本场最早会话:开播时刻 / 直播标题 / 会话 base 的唯一口径。
-  // 节点侧上传与 pull 回 master 的常规路径共用同一取值(否则节点侧渲染会偏)。
   const earliestRec = winnerMembers.reduce((a, m) => (m.rec.startMs < a.rec.startMs ? m : a));
-  if (nodeSide.ok) {
-    const nodeResult = await tryNodeSideUpload({
-      streamKey, cfg, winner, winnerMembers, transport, ledger, jlog, notify, deps,
-      // 收尾删源按**全部在场成员**(含落败节点)—— 与常规路径的 `candidates.members` 同口径。
-      members: presentMembers,
-      earliest: earliestRec,
-      broadcastStartMs: b.startMs,
-    });
-    if (nodeResult) return nodeResult;
-  } else if (cfg.steps?.nodeSideUpload) {
-    // 只有规则显式开启却没走成时才记日志(避免默认关闭的房间刷屏)。
-    jlog(`节点侧上传已开启但本场不适用:${nodeSide.reason} → 回落 pull 回 master`);
-  }
 
   // stageSub 已在入口声明(续跑分支复用)——stageDir/<sanitized-streamKey>,隔离各场文件。
   bindMasterUploadPlan();

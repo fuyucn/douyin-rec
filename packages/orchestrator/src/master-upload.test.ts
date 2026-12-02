@@ -193,6 +193,15 @@ describe("master submission evidence", () => {
     expect(masterUploadFailurePlan(f.ledger, KEY, new Error("node upload failed: 601"))?.class).not.toBe("safe-retry");
   });
 
+  it("a leftover uploadPlan/uploadStatus without node steps is still legacy history", async () => {
+    const f = fixture();
+    f.ledger.claimUploadPlan(KEY, JSON.stringify({ nodeId: "n1", orderKey: KEY, generation: 1, prepJobId: "p", biliupJobId: "b", input: {} }));
+    prepareMasterUpload(f.ledger, KEY);
+    expect(JSON.parse(f.ledger.get(KEY)!.uploadJournal!).legacy).toBe(true);
+    await expect(createMasterArchive(f.deps, KEY, f.opts)).rejects.toThrow("legacy upload history");
+    expect(f.create).not.toHaveBeenCalled();
+  });
+
   it("node upload history without proof is treated as legacy and cannot create another archive", async () => {
     const f = fixture();
     f.ledger.logStep(KEY, "node_upload", "start");
