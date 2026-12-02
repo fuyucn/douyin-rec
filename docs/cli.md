@@ -298,7 +298,7 @@ Web 控制台顶部有**全局「抖音账号 Cookie」面板**：登录一次�
 | `--port <n>` | `7860` | 监听端口 |
 | `--db <path>` | 见上方「数据库路径解析」 | 数据库路径 |
 | `--no-schedule` | （默认开调度）| 关闭定时调度守护，仅手动启停 |
-| `--hub` | （默认关）| 启用多节点编排：hub 规则绑定源任务 → 自动下发受管任务到 worker + 收播后选优/合并/上传 |
+| `--hub` | （默认关）| 启用多节点编排：hub 规则绑定源任务 → 自动下发受管任务到 worker + 收播后选优；Hub 合并规则（含 rolling 条件不满足的回落）才拉取/合并，并按规则上传或仅存档 |
 | `--hub-config <json\|path>` | 自动读 `<root>/config/hub.config.json` | hub 全局配置（JSON 串或文件路径） |
 
 ```bash
@@ -308,7 +308,7 @@ node dist/douyin-rec.mjs task serve --port 7860 --host 127.0.0.1 # worker：仅�
 node dist/douyin-rec.mjs task serve --port 7860 --hub           # master：Web + 调度 + 多节点编排
 ```
 
-**master 模式（`--hub`）**：本机是 master，同时注册一个可选的 `local` 录制 worker；读 `hub.config.json`（workers）与 `config/hub/{platform}.{roomSlug}.json`（每房间规则）。每条规则的 `workers` 决定该房间实际在哪些节点录制：只选远端时 master 保留源任务但不本机录，选 `local` + 远端才双录。规则绑定 source task 后，master 把任务定义下发到选中 worker（远端受管任务只读）；收播后做覆盖度选优 → 拉取 → 合并/烧录 → 上传。VPS 跑普通 `task serve`（无 `--hub`），由 master 经 SSH 主动够到（隐藏命令 `_tasks` / `_apply-tasks` / `_inventory` / `_recording-status`）。详见 [multi-node-sync.md](./multi-node-sync.md)。
+**master 模式（`--hub`）**：本机是 master，同时注册一个可选的 `local` 录制 worker；读 hub 全局配置（workers）与每房间规则。每条规则的 `workers` 决定该房间实际在哪些节点录制：只选远端时 master 保留源任务但不本机录，选 `local` + 远端才双录。规则绑定 source task 后，master 把任务定义下发到选中 worker（远端受管任务只读）；收播后做覆盖度选优。仅 Hub 合并上传规则（含 rolling 条件不满足的回落）执行拉取 → 合并/烧录 → 按规则上传或仅合成存档；条件满足的节点分P上传/直播直传不拉回整场。VPS 跑普通 `task serve`（无 `--hub`），由 master 经 SSH 主动够到（隐藏命令 `_tasks` / `_apply-tasks` / `_inventory` / `_recording-status`）。详见 [multi-node-sync.md](./multi-node-sync.md)。
 
 **master → worker 的隐藏命令**（非用户可见，由 master 经 SSH 调用）：
 

@@ -108,11 +108,11 @@ export function resolveRollingPolicy(
 /** reason → 给人看的一句话(日志 / Web 共用同一份文案来源)。 */
 export function rollingReasonText(reason: RollingReason): string {
   switch (reason) {
-    case "needs-burn": return "规则开着烧录(弹幕版/互动版),与边录边传互斥(rolling 只传 plain,会丢分P);请先关闭烧录,或改用「合成并上传」";
-    case "multi-node": return "规则未恰好勾选 1 个节点,回落整场管线(防重复投稿)";
+    case "needs-burn": return "规则开着烧录(弹幕版/互动版),与节点分P上传互斥(只传 plain,会丢分P);请先关闭烧录,或改用「Hub 合并上传」";
+    case "multi-node": return "规则未恰好勾选 1 个节点,回落 Hub 合并管线(防重复投稿)";
     case "rule-disabled": return "规则已停用";
     case "rule-stage": return "规则为「只合成」";
-    case "not-requested": return "未开启边录边传";
+    case "not-requested": return "未开启节点分P上传";
     case "rule-rolling": return "规则 mode=rolling";
     case "legacy-task-flag": return "沿用旧任务开关";
   }

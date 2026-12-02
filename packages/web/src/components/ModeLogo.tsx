@@ -1,7 +1,7 @@
 /**
  * ModeLogo — small SVG marks for the room delivery modes.
  *
- * The eight standalone assets under ../assets/modes are the only geometry source; this component
+ * The seven standalone assets under ../assets/modes are the only geometry source; this component
  * references each asset's internal <g> by id. `?no-inline` keeps Vite from inlining the marks as
  * data URLs, because <use> fragments do not resolve inside them. The marks stay decorative
  * (aria-hidden): the surrounding control supplies its accessible name. `currentColor` follows the theme's
