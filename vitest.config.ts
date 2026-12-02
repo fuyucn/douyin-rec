@@ -1,12 +1,13 @@
 import { defineConfig } from "vitest/config";
-import { fileURLToPath } from "node:url";
 import { availableParallelism } from "node:os";
+import { fileURLToPath } from "node:url";
 
-const VITEST_MAX_OLD_SPACE_MB = 1024;
-// Keep CI (2 cores) at the same single worker the repo already pins, but let a
-// larger developer host use up to 4 forks. The old hard-coded 1 made the whole
-// suite serial even on an 11-core machine.
-const VITEST_MAX_WORKERS = Math.max(1, Math.min(4, availableParallelism() - 1));
+// Keep issue #756 / the repo budget bounded: one worker on low-core hosts, at most two
+// elsewhere. Each fork also gets an explicit V8 heap budget instead of the 1 GiB default.
+const VITEST_MAX_OLD_SPACE_MB = 512;
+export function vitestWorkerLimit(cpuCount: number): number {
+  return Math.min(2, Math.max(cpuCount - 1, 1));
+}
 
 // node:sqlite is a Node 24 builtin. module.builtinModules / isBuiltin only
 // recognise it WITH the "node:" prefix ("sqlite" alone is not a builtin). Vite
@@ -51,11 +52,15 @@ export default defineConfig({
     exclude: ["**/node_modules/**", "**/dist/**", "packages/web/**"],
     setupFiles: ["./test/setup.ts"],
     pool: "forks",
-    maxWorkers: VITEST_MAX_WORKERS,
     minWorkers: 1,
+    maxWorkers: vitestWorkerLimit(availableParallelism()),
+    isolate: true,
     poolOptions: {
       forks: {
-        execArgv: [`--max-old-space-size=${VITEST_MAX_OLD_SPACE_MB}`],
+        execArgv: [
+          `--max-old-space-size=${VITEST_MAX_OLD_SPACE_MB}`,
+          "--max-semi-space-size=16",
+        ],
       },
     },
   },
