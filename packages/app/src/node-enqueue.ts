@@ -161,6 +161,7 @@ export function localizeUploadPart(job: ProcessJob, existing?: ProcJobRecord | n
 
 function enrollPart(job: ProcessJob, roots: readonly string[], dataRoot: string, opts: HandleEnqueueOpts, existing?: ProcJobRecord | null): PartReceiptEnrollment | undefined {
   if (job.kind !== PART_KINDS.upload) return undefined;
+  if (job.params.partWorkflow === "whole-order") throw new Error("Node whole-order upload was removed");
   if (job.params.partReceipt !== undefined) throw new Error("Caller-supplied part proof is forbidden");
   if (job.params.partReceiptVersion !== 1 || job.params.partWorkflow !== "whole-order") {
     if (job.params.partReceiptVersion === undefined && job.params.partOrigin === undefined

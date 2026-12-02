@@ -40,6 +40,13 @@ describe("remote enqueue capabilities and batch", () => {
   })();
 }, 10000);
 
+  it("rejects a whole-order upload-part submitted by an old master", () => {
+    const root = env();
+    const legacy = { ...job(root, "upload-part", "legacy.ts"), params: { partWorkflow: "whole-order" } };
+    const r = handleEnqueue(root, { v: 1, jobs: [legacy] }, { capabilities: ["upload-part"], getProcessor: () => proc("upload-part") });
+    expect(r.results.map((x) => x.state)).toEqual(["rejected"]);
+  });
+
   it("batch: all valid upload-part rows → pending | one invalid → all rejected", async () => {
   await (() => {
     _resetProcessors();
