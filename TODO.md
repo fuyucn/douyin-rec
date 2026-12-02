@@ -15,7 +15,7 @@
 
 ## 进行中
 
-- [~] **T-256 增加本机可选快速全量测试入口（issue [#765](https://github.com/fuyucn/douyin-rec/issues/765)，2026-12-02）** — **做什么/为什么**：默认 `pnpm test` 保留 #756 的 1–2 worker 资源预算；新增 `pnpm test:fast`（75% CPU、最少 1 worker）供多核开发机跑全量。**验收**：默认 2 worker 141.58s、fast 48.87s（5,178 passed / 42 skipped，2.90x），类型/工具链类型/arch/bundle 通过；版本 0.0.448→0.0.449。**残余**：fast 的峰值 RSS 未采样，默认与 CI 不变。
+- [~] **T-256 增加本机可选快速全量测试入口（issue [#765](https://github.com/fuyucn/douyin-rec/issues/765)，2026-12-02）** — **做什么/为什么**：默认 `pnpm test` 保留 #756 的 1–2 worker 资源预算；新增 `pnpm test:fast`（75% CPU、最少 1 worker）供多核开发机跑全量。**验收**：默认 2 worker 141.58s、fast 51.54s（5,179 passed / 42 skipped，2.75x），类型/工具链类型/arch/bundle 通过；版本 0.0.448→0.0.449。**残余**：fast 的峰值 RSS 未采样，默认与 CI 不变。
 
 - [~] **T-253 Bound Vitest resources and consolidate test execution (issue [#756](https://github.com/fuyucn/douyin-rec/issues/756), 2026-11-27)** — 默认测试入口改为 1–2 个隔离 fork（低核 1，其余最多 2），每个 fork 显式限制 `--max-old-space-size=512` 与 `--max-semi-space-size=16`；保留完整文件发现、隔离和现有断言。新增资源边界测试与独立 tooling typecheck（已接入 CI），并补 `docs/testing.md`/README 说明。已 rebase 到当前 main（含 T-254 的 worker scaling），按 #756 把上限重新收回到 2；无生产代码、版本或 bundle 改动。验证记录见 PR #757。
 
