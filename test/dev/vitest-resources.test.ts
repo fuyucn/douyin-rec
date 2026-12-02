@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { getHeapStatistics } from "node:v8";
+import { readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import config, { vitestWorkerLimit } from "../../vitest.config.js";
 import { platformForRoom } from "@drec/core";
@@ -27,6 +28,14 @@ describe("Vitest resource defaults", () => {
     expect(process.execArgv).toContain("--max-old-space-size=512");
     expect(process.execArgv).toContain("--max-semi-space-size=16");
     expect(getHeapStatistics().heap_size_limit).toBeLessThan(640 * 1024 * 1024);
+  });
+
+  it("keeps the fast suite opt-in and the default entry on the bounded worker cap", () => {
+    const scripts = JSON.parse(readFileSync("package.json", "utf8")).scripts as Record<string, string>;
+    expect(scripts.test).not.toContain("--maxWorkers");
+    expect(scripts["test:fast"]).toContain("--maxWorkers=75%");
+    expect(scripts["test:fast"]).toContain("--minWorkers=1");
+    expect(scripts.test).not.toBe(scripts["test:fast"]);
   });
 
   it("preserves the complete test discovery patterns and setup", () => {
