@@ -12,34 +12,36 @@ const CURRENT_N = `${BASE}_001-2.live.ts`;
 const LEGACY = `${Date.UTC(2025, 10, 1)}_000.live.ts`; // legacy `<epochMs>_<NNN>` name
 
 describe("isLivePumpPartName", () => {
-  it("matches current, legacy and path forms, case-insensitively", () => {
+  it("matches current, legacy and path forms, case-insensitively | does not match plain segments or look-alike suffixes", async () => {
+  await (() => {
     expect(isLivePumpPartName(CURRENT)).toBe(true);
     expect(isLivePumpPartName(CURRENT_N)).toBe(true);
     expect(isLivePumpPartName(LEGACY)).toBe(true);
     expect(isLivePumpPartName(`/x/y/${CURRENT}`)).toBe(true);
     expect(isLivePumpPartName(`${BASE}_000.LIVE.TS`)).toBe(true);
-  });
-
-  it("does not match plain segments or look-alike suffixes", () => {
+  })();
+  await (() => {
     expect(isLivePumpPartName(`${BASE}_000.ts`)).toBe(false);
     expect(isLivePumpPartName(`${BASE}_000.flv`)).toBe(false);
     expect(isLivePumpPartName(`${BASE}_000.live.ts.tmp`)).toBe(false);
     expect(isLivePumpPartName(`${BASE}_000.live.xml`)).toBe(false);
     expect(isLivePumpPartName(`${BASE}_000.olive.ts`)).toBe(false);
-  });
+  })();
+});
 });
 
 describe("groupSessions ignores live-pump parts", () => {
-  it("yields no session for current and legacy live parts (with their xml)", () => {
+  it("yields no session for current and legacy live parts (with their xml) | keeps normal segments when live parts sit beside them", async () => {
+  await (() => {
     const g = groupSessions([CURRENT, CURRENT_N, LEGACY, `${BASE}_000.live.xml`]);
     expect(g).toEqual({});
-  });
-
-  it("keeps normal segments when live parts sit beside them", () => {
+  })();
+  await (() => {
     const g = groupSessions([`${BASE}_000.ts`, `${BASE}_001.ts`, CURRENT, LEGACY]);
     expect(Object.keys(g)).toEqual([BASE]);
     expect(g[BASE].ts).toEqual([`${BASE}_000.ts`, `${BASE}_001.ts`]);
-  });
+  })();
+});
 });
 
 describe("scanRecordings ignores live-pump parts", () => {
@@ -52,14 +54,15 @@ describe("scanRecordings ignores live-pump parts", () => {
     return rec;
   };
 
-  it("a dir holding only live parts + live.xml reports no recording", async () => {
+  it("a dir holding only live parts + live.xml reports no recording | mixed dir reports only the normal segment", async () => {
+  await (async () => {
     const rec = mk([CURRENT, LEGACY, `${BASE}_000.live.xml`]);
     expect(await scanRecordings(rec, {}, ffprobe)).toEqual([]);
-  });
-
-  it("mixed dir reports only the normal segment", async () => {
+  })();
+  await (async () => {
     const rec = mk([`${BASE}_000.ts`, CURRENT, LEGACY]);
     const rs = await scanRecordings(rec, {}, ffprobe);
     expect(rs.flatMap((r) => r.tsFiles.map((f) => f.split("/").pop()))).toEqual([`${BASE}_000.ts`]);
-  });
+  })();
+});
 });

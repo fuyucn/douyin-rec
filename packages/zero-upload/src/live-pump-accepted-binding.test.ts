@@ -115,7 +115,11 @@ const compatible: BindingCase[] = [
 ];
 
 describe("live-pump accepted archive binding", () => {
-  it.each(rejected)("holds $name without queries or rewriting intent, including restart", async (binding) => {
+  it("holds $name without queries or rewriting intent, including restart (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (rejected).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (binding) => {
     const test = fixture(binding);
     const durable = readFileSync(test.statePath, "utf8");
     for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -132,9 +136,21 @@ describe("live-pump accepted archive binding", () => {
         expect(sourceFingerprint(path)).toEqual(test.sourceFp);
       }
     }
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
-  it.each(compatible)("recovers $name through a real member read and retains cleanup compatibility", async (binding) => {
+  it("recovers $name through a real member read and retains cleanup compatibility (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (compatible).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (binding) => {
     const test = fixture(binding);
     expect(await test.session.recover()).toEqual({ ok: true });
     const discovery = !binding.archive.bvid && binding.archive.aid === undefined;
@@ -154,6 +170,14 @@ describe("live-pump accepted archive binding", () => {
     expect(existsSync(test.spoolPath)).toBe(false);
     expect(readFileSync(test.aliasPath, "utf8")).toBe("data");
     expect(sourceFingerprint(test.aliasPath)).toEqual(test.sourceFp);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
   it("recovers matching legacy ACK refs without inventing a missing source fingerprint or deleting the source", async () => {

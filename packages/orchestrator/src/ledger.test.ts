@@ -8,13 +8,14 @@ import { SyncLedger } from "./ledger.js";
 function fresh(): SyncLedger { return new SyncLedger(join(mkdtempSync(join(tmpdir(), "led-")), "j.db")); }
 
 describe("SyncLedger", () => {
-  it("upsertPending 首次 isNew=true，再次 false（幂等去重）", () => {
+  it("upsertPending 首次 isNew=true，再次 false（幂等去重） | upsertPending 存 startMs;旧库无 startMs 时再 upsert 回填", async () => {
+  await (() => {
     const l = fresh();
     expect(l.upsertPending("k1").isNew).toBe(true);
     expect(l.upsertPending("k1").isNew).toBe(false);
     l.close();
-  });
-  it("upsertPending 存 startMs;旧库无 startMs 时再 upsert 回填", () => {
+  })();
+  await (() => {
     const l = fresh();
     l.upsertPending("k1", 111);
     expect(l.get("k1")?.startMs).toBe(111);
@@ -24,8 +25,10 @@ describe("SyncLedger", () => {
     l.upsertPending("k2", 222);
     expect(l.get("k2")?.startMs).toBe(222);
     l.close();
-  });
-  it("listKeys 返回 streamKey/startMs/updatedAt 对象(供同日多场 key 去重)", () => {
+  })();
+});
+  it("listKeys 返回 streamKey/startMs/updatedAt 对象(供同日多场 key 去重) | 已 done 的作业不被 upsertPending 重置", async () => {
+  await (() => {
     const l = fresh();
     l.upsertPending("douyin:1:2026-08-14", 123);
     l.upsertPending("douyin:1:2026-08-14_1200");
@@ -37,23 +40,25 @@ describe("SyncLedger", () => {
     const suffixed = keys.find((k) => k.streamKey === "douyin:1:2026-08-14_1200");
     expect(suffixed?.startMs).toBeNull();
     l.close();
-  });
-  it("已 done 的作业不被 upsertPending 重置", () => {
+  })();
+  await (() => {
     const l = fresh();
     l.upsertPending("k1"); l.markDone("k1", "BVxxx");
     l.upsertPending("k1");
     expect(l.get("k1")?.state).toBe("done");
     expect(l.get("k1")?.bv).toBe("BVxxx");
     l.close();
-  });
-  it("setState 写状态 + 错误", () => {
+  })();
+});
+  it("setState 写状态 + 错误 | setBvAndSeasonState writes the upload BV and season intent together", async () => {
+  await (() => {
     const l = fresh();
     l.upsertPending("k1"); l.setState("k1", "failed", { error: "boom" });
     expect(l.get("k1")?.state).toBe("failed");
     expect(l.get("k1")?.error).toBe("boom");
     l.close();
-  });
-  it("setBvAndSeasonState writes the upload BV and season intent together", () => {
+  })();
+  await (() => {
     const l = fresh();
     const bv = ["B", "V", "atomic"].join("");
     l.upsertPending("k1");
@@ -61,8 +66,10 @@ describe("SyncLedger", () => {
     expect(l.get("k1")?.bv).toBe(bv);
     expect(l.get("k1")?.seasonState).toBe("pending");
     l.close();
-  });
-  it("状态转换自动记入 sync_job_events(时间线可复盘:每步起点=事件时刻)", () => {
+  })();
+});
+  it("状态转换自动记入 sync_job_events(时间线可复盘:每步起点=事件时刻) | listRecent 按 updatedAt 倒序返回最近 N 个 job", async () => {
+  await (() => {
     const l = fresh();
     l.upsertPending("k1");                       // → pending 事件
     l.setState("k1", "syncing");
@@ -76,8 +83,8 @@ describe("SyncLedger", () => {
     l.markFailed("k2", "boom");
     expect(l.getEvents("k2").map((e) => e.state)).toEqual(["pending", "failed"]);
     l.close();
-  });
-  it("listRecent 按 updatedAt 倒序返回最近 N 个 job", () => {
+  })();
+  await (() => {
     const l = fresh();
     l.upsertPending("a"); l.upsertPending("b"); l.upsertPending("c");
     l.setState("b", "syncing"); l.setState("b", "merging"); // b 最新
@@ -85,7 +92,8 @@ describe("SyncLedger", () => {
     expect(rows).toHaveLength(2);
     expect(rows[0].streamKey).toBe("b");
     l.close();
-  });
+  })();
+});
   it("recordCandidates 落库 + 标记 winner + 幂等覆盖（选优可复盘）", () => {
     const l = fresh();
     const cands = [
@@ -124,7 +132,8 @@ describe("logStep detail", () => {
 });
 
 describe("ledger 列迁移 tenant→worker(幂等 RENAME COLUMN)", () => {
-  it("打开旧 schema(winnerTenant/tenantId)库 → 自动改名列 + 旧值保留", () => {
+  it("打开旧 schema(winnerTenant/tenantId)库 → 自动改名列 + 旧值保留 | setOutputStem 只落一次,不改 state、已有值不覆盖", async () => {
+  await (() => {
     const dir = mkdtempSync(join(tmpdir(), "led-mig-"));
     const p = join(dir, "old.db");
     const raw = new DatabaseSync(p);
@@ -151,9 +160,8 @@ describe("ledger 列迁移 tenant→worker(幂等 RENAME COLUMN)", () => {
     const l2 = new SyncLedger(p);
     expect(l2.get("douyin:1:2026-06-28")?.winnerWorker).toBe("local");
     l2.close();
-  });
-
-  it("setOutputStem 只落一次,不改 state、已有值不覆盖", () => {
+  })();
+  await (() => {
     const l = fresh();
     l.upsertPending("k1");
     const before = l.getEvents("k1").length;
@@ -164,9 +172,11 @@ describe("ledger 列迁移 tenant→worker(幂等 RENAME COLUMN)", () => {
     expect(l.get("k1")?.outputStem).toBe("主播_2026-09-12_143005");
     expect(l.getEvents("k1").length).toBe(before);
     l.close();
-  });
+  })();
+});
 
-  it("setBv 只落 bv 列,不改 state、不产生新事件", () => {
+  it("setBv 只落 bv 列,不改 state、不产生新事件 | isStepDone:最新事件为 done → true;只有 start → false;无该 step → false", async () => {
+  await (() => {
     const l = fresh();
     l.upsertPending("k1");                 // pending
     l.setState("k1", "syncing"); l.setState("k1", "merging"); l.setState("k1", "uploading"); // uploading
@@ -176,9 +186,8 @@ describe("ledger 列迁移 tenant→worker(幂等 RENAME COLUMN)", () => {
     expect(l.get("k1")?.state).toBe("uploading"); // state 不变
     expect(l.getEvents("k1").length).toBe(before); // 不新增事件
     l.close();
-  });
-
-  it("isStepDone:最新事件为 done → true;只有 start → false;无该 step → false", () => {
+  })();
+  await (() => {
     const l = fresh();
     l.upsertPending("k1");
     l.logStep("k1", "append_danmu", "start");
@@ -187,7 +196,8 @@ describe("ledger 列迁移 tenant→worker(幂等 RENAME COLUMN)", () => {
     expect(l.isStepDone("k1", "append_danmu")).toBe(true);  // 最新 done
     expect(l.isStepDone("k1", "append_livechat")).toBe(false); // 无该 step
     l.close();
-  });
+  })();
+});
 
   it("isStepDone:同 step 再次 start(续跑重入)→ 最新为 start → false", () => {
     const l = fresh();
@@ -201,7 +211,8 @@ describe("ledger 列迁移 tenant→worker(幂等 RENAME COLUMN)", () => {
 });
 
 describe("sweepStale 崩溃恢复", () => {
-  it("running 节点过期 → 标 failed,并同步 job 级状态(防 merging 僵尸 job 卡死)", () => {
+  it("running 节点过期 → 标 failed,并同步 job 级状态(防 merging 僵尸 job 卡死) | 本进程正在跑的场(长 burn 超 staleMs)不被误杀", async () => {
+  await (() => {
     const dir = mkdtempSync(join(tmpdir(), "led-sweep-"));
     const p = join(dir, "j.db");
     const raw = new DatabaseSync(p);
@@ -223,9 +234,8 @@ describe("sweepStale 崩溃恢复", () => {
     // job 级必须同步为 failed,否则 reconciler 只认 pending/failed,僵尸 merging 永不重入。
     expect(l.get("douyin:1:2026-08-11")?.state).toBe("failed");
     l.close();
-  });
-
-  it("本进程正在跑的场(长 burn 超 staleMs)不被误杀", () => {
+  })();
+  await (() => {
     const dir = mkdtempSync(join(tmpdir(), "led-sweep-live-"));
     const p = join(dir, "j.db");
     const raw = new DatabaseSync(p);
@@ -245,9 +255,11 @@ describe("sweepStale 崩溃恢复", () => {
     expect(l.getNodeState("douyin:2:2026-08-11", "burn_livechat")?.state).toBe("running");
     expect(l.get("douyin:2:2026-08-11")?.state).toBe("merging");
     l.close();
-  });
+  })();
+});
 
-  it("节点已 failed 但 job 仍是 merging(无 running 节点)→ 整场标 failed,reconciler 可重入", () => {
+  it("节点已 failed 但 job 仍是 merging(无 running 节点)→ 整场标 failed,reconciler 可重入 | 僵尸 job 但该场正在本进程手动重跑 → 不标 failed(避免打断 retryNode)", async () => {
+  await (() => {
     const dir = mkdtempSync(join(tmpdir(), "led-sweep-zombie-"));
     const p = join(dir, "j.db");
     const raw = new DatabaseSync(p);
@@ -267,9 +279,8 @@ describe("sweepStale 崩溃恢复", () => {
     expect(l.getNodeState("douyin:3:2026-08-11", "merge")?.state).toBe("failed");
     expect(l.get("douyin:3:2026-08-11")?.state).toBe("failed");
     l.close();
-  });
-
-  it("僵尸 job 但该场正在本进程手动重跑 → 不标 failed(避免打断 retryNode)", () => {
+  })();
+  await (() => {
     const dir = mkdtempSync(join(tmpdir(), "led-sweep-zombie-live-"));
     const p = join(dir, "j.db");
     const raw = new DatabaseSync(p);
@@ -288,9 +299,11 @@ describe("sweepStale 崩溃恢复", () => {
     l.sweepStale(1000, (k) => k === "douyin:4:2026-08-11");
     expect(l.get("douyin:4:2026-08-11")?.state).toBe("merging");
     l.close();
-  });
+  })();
+});
 
-  it("needs_manual 的 running 节点不被 sweep 改写", () => {
+  it("needs_manual 的 running 节点不被 sweep 改写 | resetActiveNodes 把 blocked/running 拨回 pending 并清 error", async () => {
+  await (() => {
     const dir = mkdtempSync(join(tmpdir(), "led-sweep-stop-"));
     const p = join(dir, "j.db");
     const raw = new DatabaseSync(p);
@@ -312,9 +325,8 @@ describe("sweepStale 崩溃恢复", () => {
     expect(l.get("douyin:5:2026-08-11")?.error).toBe("用户停止");
     expect(l.getNodeState("douyin:5:2026-08-11", "merge")?.state).toBe("running");
     l.close();
-  });
-
-  it("resetActiveNodes 把 blocked/running 拨回 pending 并清 error", () => {
+  })();
+  await (() => {
     const dir = mkdtempSync(join(tmpdir(), "led-reset-"));
     const l = new SyncLedger(join(dir, "j.db"));
     l.upsertPending("douyin:6:2026-08-11");
@@ -327,7 +339,8 @@ describe("sweepStale 崩溃恢复", () => {
     expect(l.getNodeState("douyin:6:2026-08-11", "burn_danmu")?.state).toBe("pending");
     expect(l.getNodeState("douyin:6:2026-08-11", "upload_plain")?.state).toBe("done");
     l.close();
-  });
+  })();
+});
 });
 
 describe("backfillNodeStates", () => {
@@ -365,7 +378,8 @@ describe("migration validates every expected column (issue #478)", () => {
     sync_parts: ["streamKey", "groupName", "partIndex", "updatedAt"].sort(),
   };
 
-  it("old schema: migrates in place and every expected table/column is present", () => {
+  it("old schema: migrates in place and every expected table/column is present | fresh db: opens (twice) and has the full schema", async () => {
+  await (() => {
     const p = join(mkdtempSync(join(tmpdir(), "led-478-old-")), "old.db");
     const raw = new DatabaseSync(p);
     raw.exec(`CREATE TABLE sync_jobs(streamKey TEXT PRIMARY KEY, state TEXT NOT NULL,
@@ -393,9 +407,8 @@ describe("migration validates every expected column (issue #478)", () => {
     const again = new SyncLedger(p);
     expect(again.get("douyin:1:2026-06-28")?.winnerWorker).toBe("local");
     again.close();
-  });
-
-  it("fresh db: opens (twice) and has the full schema", () => {
+  })();
+  await (() => {
     const p = join(mkdtempSync(join(tmpdir(), "led-478-fresh-")), "j.db");
     const l = new SyncLedger(p);
     expect(l.upsertPending("k1").isNew).toBe(true);
@@ -409,7 +422,8 @@ describe("migration validates every expected column (issue #478)", () => {
       expect(colsOf(check, table), table).toEqual(expected);
     }
     check.close();
-  });
+  })();
+});
 
   it("simulated ALTER failure (danmuCount cannot be added) → open throws, naming the table and column", () => {
     const p = join(mkdtempSync(join(tmpdir(), "led-478-broken-")), "j.db");

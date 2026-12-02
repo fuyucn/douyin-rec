@@ -306,16 +306,26 @@ describe("master submission evidence", () => {
     });
   });
 
-  it.each(["Connection timed out", "[plain-no-bv] result unknown", "[append-ambiguous] unknown"])(
-    "%s cannot generate a second archive even on direct reentry", async (message) => {
+  it("case cannot generate a second archive even on direct reentry (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["Connection timed out", "[plain-no-bv] result unknown", "[append-ambiguous] unknown"]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (message) => {
       const f = fixture();
       f.create.mockRejectedValueOnce(new Error(message));
       await expect(createMasterArchive(f.deps, KEY, f.opts)).rejects.toThrow();
       await expect(createMasterArchive(f.deps, KEY, f.opts)).rejects.toThrow("unresolved");
       expect(f.create).toHaveBeenCalledTimes(1);
       expect(masterUploadFailurePlan(f.ledger, KEY)?.class).toBe("verify-manual");
-    },
-  );
+    }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  });
 
   it("a confirmed P1 plus a rejected append resumes only that append", async () => {
     const f = fixture();

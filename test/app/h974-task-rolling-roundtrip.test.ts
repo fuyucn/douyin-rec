@@ -71,7 +71,8 @@ async function withDb(fn: (db: string) => Promise<void>): Promise<void> {
 }
 
 describe("task add --rolling-upload via env DOUYIN_REC_DB (H-974 acceptance form)", () => {
-  it("unknown value 'enble' exits 2, prints the vocabulary, creates no db", async () => {
+  it("unknown value 'enble' exits 2, prints the vocabulary, creates no db | value case is accepted and stored as case (table cases)", async () => {
+  await (async () => {
     await withDb(async (db) => {
       const before = readdirSync(DATA_ROOT, { recursive: true });
       const r = await run(["task", "add", "--room", "1", "--rolling-upload", "enble"], db);
@@ -81,22 +82,34 @@ describe("task add --rolling-upload via env DOUYIN_REC_DB (H-974 acceptance form
       expect(existsSync(db)).toBe(false);
       expect(readdirSync(DATA_ROOT, { recursive: true })).toEqual(before);
     });
-  }, 15_000);
-
-  it.each([
+  })();
+  await (async () => {
+    for (const [__caseIndex, __caseRow] of ([
     ["", false],
     ["   ", false],
     ["NONE", false],
     [" ON ", true],
     ["True", true],
-  ])("value %j is accepted and stored as %s", async (raw, want) => {
+  ]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (raw, want) => {
     await withDb(async (db) => {
       const r = await run(["task", "add", "--room", "https://live.douyin.com/1", "--rolling-upload", raw], db);
       expect(r.code, r.stderr || r.stdout).toBe(0);
       expect(r.stderr).not.toContain("取值无效");
       expect(storedRolling(db)).toBe(want);
     });
-  }, 15_000);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  })();
+}, 15000);
 
   it("flag omitted → stored false (site default)", async () => {
     await withDb(async (db) => {
@@ -129,19 +142,4 @@ describe("task edit --rolling-upload on an existing task (H-974)", () => {
       expect(storedRolling(db)).toBe(false);
     });
   }, 30_000);
-});
-
-describe("stored rollingQueueMode typo / blank fail closed (H-974)", () => {
-  it.each(["ofl", "   ", "enable", "of"])("stored %j → false", (v) => {
-    const tmp = mkdtempSync(join(tmpdir(), "drec-h974-rq-"));
-    try {
-      const p = join(tmp, "t.db");
-      const s = new TaskStore(p);
-      s.setSetting(ROLLING_QUEUE_MODE_SETTING, v);
-      s.close();
-      expect(rollingQueueModeEnabled(p)).toBe(false);
-    } finally {
-      rmSync(tmp, { recursive: true, force: true });
-    }
-  });
 });

@@ -6,14 +6,14 @@ import { procQueueDbPath as appProcQueueDbPath } from "../../packages/app/src/pa
 import { procQueueDbPath } from "@drec/proc-queue";
 
 describe("web 路由 / handler", () => {
-  it("GET /api/proc/active、POST /api/proc/purge 命中;错误方法不命中", () => {
+  it("GET /api/proc/active、POST /api/proc/purge 命中;错误方法不命中 | 未注入依赖 → 503 显式不可用;注入后 200,purgeFailed 只认严格 true", async () => {
+  await (() => {
     expect(matchRoute("GET", "/api/proc/active")).toEqual({ name: "procActive" });
     expect(matchRoute("POST", "/api/proc/purge")).toEqual({ name: "procPurge", needsBody: true });
     expect(matchRoute("POST", "/api/proc/active")).toBeNull();
     expect(matchRoute("GET", "/api/proc/purge")).toBeNull();
-  });
-
-  it("未注入依赖 → 503 显式不可用;注入后 200,purgeFailed 只认严格 true", () => {
+  })();
+  await (() => {
     const none = buildProc({});
     expect(none.procActive().status).toBe(503);
     expect(none.procPurge({}).status).toBe(503);
@@ -27,7 +27,8 @@ describe("web 路由 / handler", () => {
     api.procPurge({});
     api.procPurge({ purgeFailed: "yes" as unknown as boolean });
     expect(seen).toEqual([true, false, false]);
-  });
+  })();
+});
 });
 
 describe("paths 转发", () => {

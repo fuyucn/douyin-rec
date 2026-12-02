@@ -25,7 +25,8 @@ const base = (dir: string) => ({
 });
 
 describe("runLivePump danmu seam", () => {
-  it("未开播 → 不连弹幕(会解析到陈旧 liveId),等待中被停止也不触发 stop", async () => {
+  it("未开播 → 不连弹幕(会解析到陈旧 liveId),等待中被停止也不触发 stop | 开播后才连一次弹幕,异常退出路径也停一次", async () => {
+  await (async () => {
     const dir = mkdtempSync(join(tmpdir(), "lp-danmu-"));
     const start = vi.fn(async () => {});
     const stop = vi.fn(async () => {});
@@ -43,9 +44,8 @@ describe("runLivePump danmu seam", () => {
     expect(res.segments).toHaveLength(0);
     expect(start).not.toHaveBeenCalled();
     expect(stop).not.toHaveBeenCalled();
-  });
-
-  it("开播后才连一次弹幕,异常退出路径也停一次", async () => {
+  })();
+  await (async () => {
     const dir = mkdtempSync(join(tmpdir(), "lp-danmu-"));
     const start = vi.fn(async () => {});
     const stop = vi.fn(async () => {});
@@ -62,7 +62,8 @@ describe("runLivePump danmu seam", () => {
     expect(calls).toBe(4);
     expect(start).toHaveBeenCalledTimes(1);
     expect(stop).toHaveBeenCalledTimes(1);
-  });
+  })();
+});
 
   it("弹幕连接抛错 → 视频路径不受影响,且不重复 stop", async () => {
     const dir = mkdtempSync(join(tmpdir(), "lp-danmu-"));

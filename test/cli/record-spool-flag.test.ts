@@ -82,13 +82,14 @@ async function rejected(args: string[]): Promise<void> {
 }
 
 describe("record --stream-upload-spool (real dist entry)", () => {
-  it("a lone none is rejected before any stream lookup", async () => {
+  it("a lone none is rejected before any stream lookup | none is rejected even when --stream-upload 1 is present", async () => {
+  await (async () => {
     await rejected(["--stream-upload-spool", "none"]);
-  }, 12_000);
-
-  it("none is rejected even when --stream-upload 1 is present", async () => {
+  })();
+  await (async () => {
     await rejected(["--stream-upload", "1", "--stream-upload-spool", "none"]);
-  }, 12_000);
+  })();
+}, 12000);
 
   it("case and surrounding whitespace cannot bypass the gate", async () => {
     await rejected(["--stream-upload-spool", "NONE"]);

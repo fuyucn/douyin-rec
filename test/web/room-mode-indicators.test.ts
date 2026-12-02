@@ -8,7 +8,8 @@ const source = (recording: unknown, processing: unknown): RoomIndicatorSource =>
 const kinds = (recording: unknown, processing: unknown): string[] => roomModeIndicators(source(recording, processing)).map(indicator => indicator.kind);
 
 describe("compact room indicator facts", () => {
-  it("resolves every dynamic label and description in both interface languages", () => {
+  it("resolves every dynamic label and description in both interface languages | does not invent archive or upload configuration for an unbound task", async () => {
+  await (() => {
     const text = readFileSync(join(__dirname, "../../packages/web/src/lib/i18n.tsx"), "utf8");
     const start = text.indexOf("=", text.indexOf("const DICT")) + 1;
     const expression = text.slice(start, text.lastIndexOf("\n};") + 3).trim().replace(/;$/, "");
@@ -35,44 +36,45 @@ describe("compact room indicator facts", () => {
         expect(value).not.toBe("");
       }
     }
-  });
-
-
-  it("does not invent archive or upload configuration for an unbound task", () => {
+  })();
+  await (() => {
     expect(kinds(null, null)).toEqual([]);
     expect(kinds({}, null)).toEqual([]);
-  });
+  })();
+});
 
-  it("uses recording danmu, never requested burn output, as the capture flag", () => {
+  it("uses recording danmu, never requested burn output, as the capture flag | keeps upload enablement separate from direct and batch transport", async () => {
+  await (() => {
     expect(kinds({ danmu: 1 }, null)).toEqual(["danmu"]);
     expect(kinds({ danmu: 0 }, { pipeline: { upload: { mode: "stage" }, steps: { burnDanmu: true } } })).not.toContain("danmu");
     expect(kinds(null, { pipeline: { steps: { burnDanmu: true } } })).not.toContain("danmu");
-  });
-
-  it("keeps upload enablement separate from direct and batch transport", () => {
+  })();
+  await (() => {
     expect(kinds({ streamUpload: true }, { pipeline: { upload: { mode: "rolling" } } })).toEqual(expect.arrayContaining(["zero-disk", "bilibili"]));
     expect(kinds(null, { pipeline: { upload: { mode: "rolling" } } })).toEqual(expect.arrayContaining(["segment", "bilibili"]));
     expect(kinds(null, { pipeline: { upload: { mode: "upload" } } })).toEqual(["merge", "bilibili"]);
-  });
+  })();
+});
 
-  it("represents authoritative legacy rolling and follows the projected method for Bilibili", () => {
+  it("represents authoritative legacy rolling and follows the projected method for Bilibili | does not override explicit stage or unknown modes with a stale effective field", async () => {
+  await (() => {
     expect(kinds({ danmu: 0, enabled: true, rollingUpload: true, rollingEffective: true, streamUpload: false } as Record<string, unknown>,
       { enabled: true, workers: ["local"], pipeline: { steps: { burnDanmu: false, burnLivechat: false } } })).toEqual(["segment", "bilibili"]);
     expect(kinds({ rollingEffective: true } as Record<string, unknown>, null)).toEqual(["segment", "bilibili"]);
     expect(kinds({ rollingEffective: true } as Record<string, unknown>, { pipeline: { upload: { mode: "upload" } } })).toEqual(["segment", "bilibili"]);
-  });
-
-  it("does not override explicit stage or unknown modes with a stale effective field", () => {
+  })();
+  await (() => {
     expect(kinds({ rollingEffective: true } as Record<string, unknown>, { pipeline: { upload: { mode: "stage" } } })).toEqual(["archive"]);
     expect(kinds({ rollingEffective: true } as Record<string, unknown>, { pipeline: { upload: { mode: "future" } } })).toEqual([]);
-  });
+  })();
+});
 
-  it("keeps legacy rolling when the raw mode is empty or whitespace", () => {
+  it("keeps legacy rolling when the raw mode is empty or whitespace | marks the delivery route for after-close upload, but Bilibili only when upload is enabled", async () => {
+  await (() => {
     expect(kinds({ rollingEffective: true } as Record<string, unknown>, { pipeline: { upload: { mode: "" } } })).toEqual(["segment", "bilibili"]);
     expect(kinds({ rollingEffective: true } as Record<string, unknown>, { pipeline: { upload: { mode: "  " } } })).toEqual(["segment", "bilibili"]);
-  });
-
-  it("marks the delivery route for after-close upload, but Bilibili only when upload is enabled", () => {
+  })();
+  await (() => {
     expect(kinds(null, { pipeline: { upload: { mode: "upload" }, steps: { nodeSideUpload: true, burnDanmu: false, burnLivechat: false } } }))
       .toEqual(["node", "bilibili"]);
     expect(kinds(null, { pipeline: { upload: { mode: "upload" }, steps: { mergeSegments: false } } })).toEqual(["split", "bilibili"]);
@@ -86,9 +88,11 @@ describe("compact room indicator facts", () => {
     const paused = roomModeIndicators(source(null, { enabled: false, pipeline: { upload: { mode: "upload" }, steps: { nodeSideUpload: true, burnDanmu: false, burnLivechat: false } } }));
     expect(paused.map(indicator => indicator.kind)).toEqual(["node"]);
     expect(paused.find(indicator => indicator.kind === "node")?.detailKeys).toContain("room.pausedRule");
-  });
+  })();
+});
 
-  it("explains merged output for default and explicit merge, without mislabeling split or node delivery", () => {
+  it("explains merged output for default and explicit merge, without mislabeling split or node delivery | keeps the Bilibili mark when only recording is paused, and deduplicates the paused hint", async () => {
+  await (() => {
     for (const steps of [undefined, { mergeSegments: true }, { nodeSideUpload: true, burnDanmu: true, burnLivechat: false }]) {
       const delivery = roomModeIndicators(source(null, { pipeline: { upload: { mode: "upload" }, steps } }))
         .find(indicator => indicator.id === "delivery");
@@ -110,9 +114,8 @@ describe("compact room indicator facts", () => {
     expect(nodeSplit?.detailKeys).toContain("room.editor.timingNodeHint");
     expect(nodeSplit?.detailKeys).toContain("room.editor.timingNodeSplitHint");
     expect(nodeSplit?.detailKeys).not.toContain("room.editor.timingNodeMergeHint");
-  });
-
-  it("keeps the Bilibili mark when only recording is paused, and deduplicates the paused hint", () => {
+  })();
+  await (() => {
     const both = roomModeIndicators(source({ danmu: 0, enabled: false, rollingEffective: true } as Record<string, unknown>,
       { enabled: false, pipeline: { upload: { mode: "rolling" } } }));
     const details = both.flatMap(indicator => indicator.detailKeys ?? []);
@@ -120,16 +123,17 @@ describe("compact room indicator facts", () => {
     const recordingOnly = roomModeIndicators(source({ danmu: 0, enabled: false, rollingEffective: true } as Record<string, unknown>, null));
     expect(recordingOnly.map(indicator => indicator.kind)).toEqual(["segment", "bilibili"]);
     expect(recordingOnly.find(indicator => indicator.kind === "bilibili")?.detailKeys).toContain("room.pausedRule");
-  });
+  })();
+});
 
-  it("describes a paused recording without hiding the enabled upload rule", () => {
+  it("describes a paused recording without hiding the enabled upload rule | keeps direct upload configured when only the recorder is paused", async () => {
+  await (() => {
     const paused = roomModeIndicators(source({ danmu: 0, enabled: false, rollingEffective: true } as Record<string, unknown>, null));
     expect(paused.map(indicator => indicator.kind)).toEqual(["segment", "bilibili"]);
     expect(paused.find(indicator => indicator.kind === "segment")?.detailKeys).toContain("room.pausedRule");
     expect(paused.find(indicator => indicator.kind === "bilibili")?.detailKeys).toContain("room.pausedRule");
-  });
-
-  it("keeps direct upload configured when only the recorder is paused", () => {
+  })();
+  await (() => {
     const processing = {
       enabled: true,
       workers: ["local"],
@@ -151,32 +155,35 @@ describe("compact room indicator facts", () => {
     for (const enabled of [true, false]) {
       expect(kinds({ ...recording, enabled }, { ...processing, enabled: false })).toEqual(["zero-disk"]);
     }
-  });
+  })();
+});
 
-  it("shows the effective local fallback for legacy, current and missing spool settings", () => {
+  it("shows the effective local fallback for legacy, current and missing spool settings | does not mark a paused rule as upload enabled", async () => {
+  await (() => {
     for (const streamUploadSpool of [false, true, undefined]) {
       const indicators = roomModeIndicators(source({ streamUpload: true, streamUploadSpool }, null));
       const delivery = indicators.find(indicator => indicator.kind === "zero-disk");
       expect(delivery?.detailKeys).toEqual(["room.editor.zeroDiskSpool"]);
       expect(delivery?.detailKeys).not.toContain("room.editor.zeroDisk");
     }
-  });
-
-  it("does not mark a paused rule as upload enabled", () => {
+  })();
+  await (() => {
     const pausedDirect = roomModeIndicators(source({ streamUpload: true }, { enabled: false, pipeline: { upload: { mode: "rolling" } } }));
     expect(pausedDirect.map(indicator => indicator.kind)).not.toContain("bilibili");
     expect(pausedDirect.find(indicator => indicator.kind === "zero-disk")?.detailKeys).toContain("room.pausedRule");
     expect(kinds(null, { enabled: false, pipeline: { upload: { mode: "rolling" } } })).not.toContain("bilibili");
     expect(kinds(null, { enabled: false, pipeline: { upload: { mode: "upload" } } })).not.toContain("bilibili");
-  });
+  })();
+});
 
-  it("supports legacy archive rules without guessing unknown future modes", () => {
+  it("supports legacy archive rules without guessing unknown future modes | uses unique stable identities when capture and transport coexist", async () => {
+  await (() => {
     expect(kinds(null, { pipeline: {} })).toEqual(["archive"]);
     expect(kinds(null, { pipeline: { upload: { mode: "future" } } })).toEqual([]);
-  });
-
-  it("uses unique stable identities when capture and transport coexist", () => {
+  })();
+  await (() => {
     const indicators = roomModeIndicators(source({ danmu: 1, streamUpload: true }, { pipeline: { upload: { mode: "rolling" } } }));
     expect(new Set(indicators.map(indicator => indicator.id)).size).toBe(indicators.length);
-  });
+  })();
+});
 });

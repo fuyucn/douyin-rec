@@ -23,16 +23,16 @@ const partJob = (kind: string, over: Partial<ProcessJob> = {}): ProcessJob => {
 const allowed = { allowedRoots: [ROOT] };
 
 describe("part-chain contract", () => {
-  it("exports the three kinds and one immutable workflow template per mode", () => {
+  it("exports the three kinds and one immutable workflow template per mode | validates persisted ctx; rejects relative paths, subtitles, sidecars and bad fingerprints", async () => {
+  await (() => {
     expect(PART_KINDS).toEqual({ upload: "upload-part", cleanup: "cleanup-part", reconcile: "reconcile-part" });
     expect(Object.isFrozen(PART_KINDS)).toBe(true);
     expect(Object.isFrozen(PART_WORKFLOW_TEMPLATES)).toBe(true);
     expect(PART_WORKFLOW_TEMPLATES["live-pump"].uploadAt).toBe("never");
     expect(PART_WORKFLOW_TEMPLATES.rolling.cleanupScope).toBe("part");
     expect(PART_WORKFLOW_TEMPLATES["whole-order"].cleanupScope).toBe("order");
-  });
-
-  it("validates persisted ctx; rejects relative paths, subtitles, sidecars and bad fingerprints", () => {
+  })();
+  await (() => {
     for (const kind of [PART_KINDS.upload, PART_KINDS.reconcile]) {
       expect(() => assertJobInvariants(partJob(kind), allowed)).not.toThrow();
     }
@@ -55,9 +55,11 @@ describe("part-chain contract", () => {
       expect(() => assertJobInvariants(job, allowed), label).toThrow(/params\.ctx|allowedRoots/);
     }
     expect(() => assertJobInvariants(partJob("remux", { params: {} }), allowed)).not.toThrow();
-  });
+  })();
+});
 
-  it("params.sidecarPath must be the canonical sidecar of ctx.file (no caller-chosen path)", () => {
+  it("params.sidecarPath must be the canonical sidecar of ctx.file (no caller-chosen path) | rejects orderKey/seq on cleanup rows so cleanup can run beside later uploads", async () => {
+  await (() => {
     const okPath = ROOT + "/a_000.rolling.json";
     const withPath = (sidecarPath: unknown): ProcessJob =>
       partJob(PART_KINDS.upload, { params: { ctx: ctx(), sidecarPath } });
@@ -88,16 +90,16 @@ describe("part-chain contract", () => {
       inputs: [otherFile], params: { ctx: ctx({ file: otherFile }), sidecarPath: okPath },
     });
     expect(() => assertJobInvariants(job, allowed)).toThrow(/sidecarPath/);
-  });
-
-  it("rejects orderKey/seq on cleanup rows so cleanup can run beside later uploads", () => {
+  })();
+  await (() => {
     expect(() => assertJobInvariants(partJob(PART_KINDS.cleanup, { orderKey: "same-broadcast", seq: 1 }), allowed))
       .toThrow(/orderKey\/seq/);
     expect(() => assertJobInvariants(partJob(PART_KINDS.cleanup, { seq: 1 }), allowed))
       .toThrow(/orderKey\/seq/);
     expect(() => assertJobInvariants(partJob(PART_KINDS.upload, { orderKey: "same-broadcast", seq: 1 }), allowed))
       .not.toThrow();
-  });
+  })();
+});
 
   it("new states are frozen and every transition edge is reason-gated", () => {
     const states: JobState[] = ["pending", "running", "done", "failed", "uncertain", "cancelled", "skipped", "reconciling"];

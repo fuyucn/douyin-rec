@@ -93,10 +93,14 @@ describe("live-pump observation results across retry consumers", () => {
     retained(test);
   });
 
-  it.each([
+  it("preserves publication result fields through resubmit all=$all, checkpointHeld=$held (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([
     { all: false, held: false }, { all: true, held: false },
     { all: false, held: true }, { all: true, held: true },
-  ])("preserves publication result fields through resubmit all=$all, checkpointHeld=$held", async ({ all, held }) => {
+  ]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async ({ all, held }) => {
     const test = fixture();
     expect(test.session.noteUnconfirmedPart({ ...test.input, sealed: true, validated: true })).toEqual({ ok: true });
     const prepared = vi.spyOn(recovery, "prepareRecoveredSpool").mockResolvedValue({ kind: "ready", stem: test.input.stem,
@@ -114,9 +118,21 @@ describe("live-pump observation results across retry consumers", () => {
     expect(readLivePumpState(test.statePath)).toMatchObject({ pending: { submissionState: "accepted", stem: test.input.stem },
       parts: [{ proof: "accepted", confirmed: false }] });
     retained(test);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
-  it.each(["accepted-pending", "predecessor-held", "observation-held"] as const)("ends the retry round on %s without sleeping or falsely confirming", async (kind) => {
+  it("ends the retry round on case without sleeping or falsely confirming (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["accepted-pending", "predecessor-held", "observation-held"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (kind) => {
     const test = fixture();
     const recover = vi.spyOn(test.session, "recover").mockResolvedValue({ ok: true });
     const result = kind === "observation-held"
@@ -130,5 +146,13 @@ describe("live-pump observation results across retry consumers", () => {
       expect(test.delivery.finalization.failure).toMatchObject({ ok: false, uploadPending: true, observationPaused: true });
     else expect(test.delivery.finalization.failure).toBeUndefined();
     expect(test.submitter.ensureStreamedArchive).not.toHaveBeenCalled(); retained(test);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 });

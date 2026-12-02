@@ -37,7 +37,8 @@ describe("resolveSeasonSectionId", () => {
 });
 
 describe("addArchiveToSeason", () => {
-  it("resolves cid through the creator-center view and submits the section payload", async () => {
+  it("resolves cid through the creator-center view and submits the section payload | treats a rejected add as already-in-season when the section lists the archive", async () => {
+  await (async () => {
     const calls: Array<{ url: string; init?: RequestInit }> = [];
     const fetchImpl = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
       const u = String(url);
@@ -59,9 +60,8 @@ describe("addArchiveToSeason", () => {
       episodes: [{ aid: 456, cid: 789, title: "replay", charging_pay: 0 }],
       csrf: "csrf-token",
     });
-  });
-
-  it("treats a rejected add as already-in-season when the section lists the archive", async () => {
+  })();
+  await (async () => {
     const fetchImpl = vi.fn(async (url: string | URL | Request) => {
       const u = String(url);
       if (u.includes("/x/vupre/web/archive/view")) {
@@ -74,9 +74,11 @@ describe("addArchiveToSeason", () => {
 
     const r = await addArchiveToSeason({ cookiesPath: loginFile(), sectionId: 123, aid: 456, fetchImpl });
     expect(r).toMatchObject({ status: "already", sectionId: 123, aid: 456 });
-  });
+  })();
+});
 
-  it("treats a lost add response as success when the section already lists the archive", async () => {
+  it("treats a lost add response as success when the section already lists the archive | reports a definite API rejection without retrying", async () => {
+  await (async () => {
     let posts = 0;
     const fetchImpl = vi.fn(async (url: string | URL | Request) => {
       const u = String(url);
@@ -94,9 +96,8 @@ describe("addArchiveToSeason", () => {
     const r = await addArchiveToSeason({ cookiesPath: loginFile(), sectionId: 123, aid: 456, fetchImpl });
     expect(r).toMatchObject({ status: "already", sectionId: 123, aid: 456 });
     expect(posts).toBe(1);
-  });
-
-  it("reports a definite API rejection without retrying", async () => {
+  })();
+  await (async () => {
     let posts = 0;
     const fetchImpl = vi.fn(async (url: string | URL | Request) => {
       const u = String(url);
@@ -111,9 +112,11 @@ describe("addArchiveToSeason", () => {
     const r = await addArchiveToSeason({ cookiesPath: loginFile(), sectionId: 123, aid: 456, fetchImpl });
     expect(r).toMatchObject({ status: "failed", retryable: false });
     expect(posts).toBe(1);
-  });
+  })();
+});
 
-  it("does not retry a definite rejection returned with HTTP 4xx", async () => {
+  it("does not retry a definite rejection returned with HTTP 4xx | does not retry a non-JSON HTTP 4xx rejection", async () => {
+  await (async () => {
     let posts = 0;
     const fetchImpl = vi.fn(async (url: string | URL | Request) => {
       const u = String(url);
@@ -128,9 +131,8 @@ describe("addArchiveToSeason", () => {
     const r = await addArchiveToSeason({ cookiesPath: loginFile(), sectionId: 123, aid: 456, fetchImpl });
     expect(r).toMatchObject({ status: "failed", retryable: false });
     expect(posts).toBe(1);
-  });
-
-  it("does not retry a non-JSON HTTP 4xx rejection", async () => {
+  })();
+  await (async () => {
     let posts = 0;
     const fetchImpl = vi.fn(async (url: string | URL | Request) => {
       const u = String(url);
@@ -148,9 +150,11 @@ describe("addArchiveToSeason", () => {
     const r = await addArchiveToSeason({ cookiesPath: loginFile(), sectionId: 123, aid: 456, fetchImpl });
     expect(r).toMatchObject({ status: "failed", retryable: false });
     expect(posts).toBe(1);
-  });
+  })();
+});
 
-  it("keeps HTTP 429 throttling retryable so a later run can add the archive", async () => {
+  it("keeps HTTP 429 throttling retryable so a later run can add the archive | keeps a 403 login answer retryable", async () => {
+  await (async () => {
     let posts = 0;
     const fetchImpl = vi.fn(async (url: string | URL | Request) => {
       const u = String(url);
@@ -168,9 +172,8 @@ describe("addArchiveToSeason", () => {
     const r = await addArchiveToSeason({ cookiesPath: loginFile(), sectionId: 123, aid: 456, fetchImpl, sleep: async () => {} });
     expect(r).toMatchObject({ status: "failed", retryable: true });
     expect(posts).toBe(2);
-  });
-
-  it("keeps a 403 login answer retryable", async () => {
+  })();
+  await (async () => {
     let posts = 0;
     const fetchImpl = vi.fn(async (url: string | URL | Request) => {
       const u = String(url);
@@ -188,9 +191,11 @@ describe("addArchiveToSeason", () => {
     const r = await addArchiveToSeason({ cookiesPath: loginFile(), sectionId: 123, aid: 456, fetchImpl, sleep: async () => {} });
     expect(r).toMatchObject({ status: "failed", retryable: true });
     expect(posts).toBe(2);
-  });
+  })();
+});
 
-  it("does not re-POST when a lost response cannot be reconciled against the section", async () => {
+  it("does not re-POST when a lost response cannot be reconciled against the section | resume checks membership before POSTing and skips an already-applied add", async () => {
+  await (async () => {
     let posts = 0;
     const fetchImpl = vi.fn(async (url: string | URL | Request) => {
       const u = String(url);
@@ -205,9 +210,8 @@ describe("addArchiveToSeason", () => {
     const r = await addArchiveToSeason({ cookiesPath: loginFile(), sectionId: 123, aid: 456, fetchImpl });
     expect(r).toMatchObject({ status: "failed", error: expect.stringContaining("未重复提交"), retryable: true });
     expect(posts).toBe(1);
-  });
-
-  it("resume checks membership before POSTing and skips an already-applied add", async () => {
+  })();
+  await (async () => {
     let posts = 0;
     const fetchImpl = vi.fn(async (url: string | URL | Request) => {
       const u = String(url);
@@ -222,9 +226,11 @@ describe("addArchiveToSeason", () => {
     const r = await addArchiveToSeason({ cookiesPath: loginFile(), sectionId: 123, aid: 456, fetchImpl, reconcileFirst: true });
     expect(r).toMatchObject({ status: "already", sectionId: 123, aid: 456 });
     expect(posts).toBe(0);
-  });
+  })();
+});
 
-  it("resume does not POST when the preflight membership check is unavailable", async () => {
+  it("resume does not POST when the preflight membership check is unavailable | skips when the section id is off, and fails safely without a complete login", async () => {
+  await (async () => {
     let posts = 0;
     const fetchImpl = vi.fn(async (url: string | URL | Request) => {
       const u = String(url);
@@ -239,16 +245,16 @@ describe("addArchiveToSeason", () => {
     const r = await addArchiveToSeason({ cookiesPath: loginFile(), sectionId: 123, aid: 456, fetchImpl, reconcileFirst: true });
     expect(r).toMatchObject({ status: "failed", error: expect.stringContaining("未重复提交"), retryable: true });
     expect(posts).toBe(0);
-  });
-
-  it("skips when the section id is off, and fails safely without a complete login", async () => {
+  })();
+  await (async () => {
     expect(await addArchiveToSeason({ cookiesPath: "/nope", sectionId: 0 })).toEqual({ status: "skipped", reason: "合集小节 ID 未配置" });
     const dir = mkdtempSync(join(tmpdir(), "season-test-"));
     const p = join(dir, "login.json");
     writeFileSync(p, JSON.stringify({ cookie_info: { cookies: [{ name: "SESSDATA", value: "s" }] } }));
     const r = await addArchiveToSeason({ cookiesPath: p, sectionId: 123 });
     expect(r).toMatchObject({ status: "failed", retryable: true });
-  });
+  })();
+});
 
   it("keeps retryable failures pending and terminal rejections failed", () => {
     expect(seasonCheckpointState({ status: "added", sectionId: 1, aid: 1, cid: 2, title: "t" })).toBe("done");

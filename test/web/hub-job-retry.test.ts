@@ -44,30 +44,32 @@ function backendUnsafe(): string[] {
 }
 
 describe("前端可重试节点集合与后端 allowlist 对拍", () => {
-  it("RETRYABLE_NODES == 后端 CORE 六节点", () => {
+  it("RETRYABLE_NODES == 后端 CORE 六节点 | 确认节点集合 == 后端 unsafe(需 force)节点", async () => {
+  await (() => {
     expect([...RETRYABLE_NODES].sort()).toEqual([...backendCore()].sort());
     expect(RETRYABLE_NODES).toHaveLength(6);
-  });
-
-  it("确认节点集合 == 后端 unsafe(需 force)节点", () => {
+  })();
+  await (() => {
     expect([...RETRY_CONFIRM_NODES].sort()).toEqual([...backendUnsafe()].sort());
-  });
+  })();
+});
 
-  it("清理类节点(含 clean_verify)一律不可重试", () => {
+  it("清理类节点(含 clean_verify)一律不可重试 | 能力集合里不含任何清理节点(前端侧第二道闸)", async () => {
+  await (() => {
     for (const n of ["clean_verify", "clean_source", "clean_stage_src", "clean_stage", "select", "pull", "node_upload"]) {
       expect(isRetryableNode(n)).toBe(false);
       expect(planRetry(n)).toEqual({ kind: "none" });
     }
-  });
-
-  it("能力集合里不含任何清理节点(前端侧第二道闸)", () => {
+  })();
+  await (() => {
     const caps = readFileSync(CAPS, "utf-8");
     for (const n of ["clean_verify", "clean_source", "clean_stage_src", "clean_stage"]) {
       expect(RETRYABLE_NODES).not.toContain(n);
       expect(RETRY_CONFIRM_NODES).not.toContain(n);
       expect(caps).not.toContain(`"${n}"`);
     }
-  });
+  })();
+});
 
   it("后端 CORE allowlist 本身不含清理节点(本 issue 不扩后端)", () => {
     const core = backendCore();
@@ -78,37 +80,39 @@ describe("前端可重试节点集合与后端 allowlist 对拍", () => {
 });
 
 describe("retryRequest 的行为", () => {
-  it("不可重试节点不发请求(点击被忽略)", () => {
+  it("不可重试节点不发请求(点击被忽略) | 普通节点点击直接发一次请求(不带 force)", async () => {
+  await (() => {
     const calls: unknown[][] = [];
     const out = retryRequest("clean_source", "douyin:1:2026-07-04", (k, n, f) => { calls.push([k, n, f]); });
     expect(out).toBe("ignored");
     expect(calls).toHaveLength(0);
-  });
-
-  it("普通节点点击直接发一次请求(不带 force)", () => {
+  })();
+  await (() => {
     const calls: unknown[][] = [];
     const out = retryRequest("merge", "douyin:1:2026-07-04", (k, n, f) => { calls.push([k, n, f]); });
     expect(out).toBe("sent");
     expect(calls).toEqual([["douyin:1:2026-07-04", "merge", false]]);
-  });
+  })();
+});
 
-  it("上传节点未确认时只弹确认、不发请求", () => {
+  it("上传节点未确认时只弹确认、不发请求 | 上传节点确认后只发一次带 force 的请求", async () => {
+  await (() => {
     for (const n of RETRY_CONFIRM_NODES) {
       const calls: unknown[][] = [];
       const out = retryRequest(n, "douyin:1:2026-07-04", (k, node, f) => { calls.push([k, node, f]); });
       expect(out).toBe("needs-confirm");
       expect(calls).toHaveLength(0);
     }
-  });
-
-  it("上传节点确认后只发一次带 force 的请求", () => {
+  })();
+  await (() => {
     for (const n of RETRY_CONFIRM_NODES) {
       const calls: unknown[][] = [];
       const out = retryRequest(n, "douyin:1:2026-07-04", (k, node, f) => { calls.push([k, node, f]); }, { confirmed: true });
       expect(out).toBe("sent");
       expect(calls).toEqual([["douyin:1:2026-07-04", n, true]]);
     }
-  });
+  })();
+});
 
   it("确认判定与 planRetry 一致(上传类 confirm,其余 send)", () => {
     for (const n of RETRYABLE_NODES) {

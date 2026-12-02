@@ -37,7 +37,8 @@ describe("combineWithOffsets — 多段累计偏移", () => {
     { xml: SEG1, durationSec: 999 }, // 末段时长不影响偏移（无后续段）
   ];
 
-  it("danmu：段1弹幕被段0时长偏移（offset 应用，不堆在开头）", () => {
+  it("danmu：段1弹幕被段0时长偏移（offset 应用，不堆在开头） | livechat：排除 member，段1项被偏移", async () => {
+  await (() => {
     const { ass, count } = combineWithOffsets(segments, "danmu", { giftValueFilter: 0.9 });
     // 段0弹幕 2s，段1弹幕 4 + 120 = 124s
     expect(startSecOf(ass, "seg0-danmu")).toBeCloseTo(2, 1);
@@ -51,9 +52,8 @@ describe("combineWithOffsets — 多段累计偏移", () => {
     expect(ass).not.toContain("Rose");
     // member 不入滚动轨
     expect(ass).not.toContain("进入直播间");
-  });
-
-  it("livechat：排除 member，段1项被偏移", () => {
+  })();
+  await (() => {
     const { ass, count } = combineWithOffsets(segments, "livechat", { giftValueFilter: 0.9 });
     expect(ass).toContain("Style: LiveChat,");
     // member 排除（对齐 VPS/Python，避免进场刷屏）
@@ -62,9 +62,11 @@ describe("combineWithOffsets — 多段累计偏移", () => {
     expect(startSecOf(ass, "seg1-danmu")).toBeGreaterThanOrEqual(123.5);
     expect(ass).not.toContain("Rose");      // gift 过滤
     expect(count).toBeGreaterThan(0);
-  });
+  })();
+});
 
-  it("durationSec=0 容错：偏移退化为 0，段1仍按相对时间堆在开头", () => {
+  it("durationSec=0 容错：偏移退化为 0，段1仍按相对时间堆在开头 | 单段也走通（退化为单 xml）", async () => {
+  await (() => {
     const segs: SegmentWithDuration[] = [
       { xml: SEG0, durationSec: 0 },
       { xml: SEG1, durationSec: 0 },
@@ -72,12 +74,12 @@ describe("combineWithOffsets — 多段累计偏移", () => {
     const { ass } = combineWithOffsets(segs, "danmu", { giftValueFilter: 0.9 });
     // 偏移 0 时段1弹幕仍是 4s（相对）
     expect(startSecOf(ass, "seg1-danmu")).toBeCloseTo(4, 1);
-  });
-
-  it("单段也走通（退化为单 xml）", () => {
+  })();
+  await (() => {
     const { count } = combineWithOffsets([{ xml: SEG0, durationSec: 60 }], "danmu");
     expect(count).toBe(1);
-  });
+  })();
+});
 });
 
 describe("sec2ass 反解一致性（自洽）", () => {

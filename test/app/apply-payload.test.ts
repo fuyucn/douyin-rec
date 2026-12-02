@@ -18,29 +18,32 @@ const spec = (over: Partial<RemoteTaskSpec> = {}): RemoteTaskSpec => ({
 const encode = (value: unknown): string => Buffer.from(JSON.stringify(value), "utf-8").toString("base64");
 
 describe("parseApplyTasksPayload", () => {
-  it("decodes desired / force / expectedVersion", () => {
+  it("decodes desired / force / expectedVersion | old master payload (no expectedVersion) stays compatible", async () => {
+  await (() => {
     expect(parseApplyTasksPayload(encode({ desired: [spec()], force: true, expectedVersion: 4 })))
       .toEqual({ desired: [spec()], force: true, expectedVersion: 4 });
-  });
-
-  it("old master payload (no expectedVersion) stays compatible", () => {
+  })();
+  await (() => {
     expect(parseApplyTasksPayload(encode({ desired: [spec()] }))).toEqual({ desired: [spec()] });
-  });
+  })();
+});
 
-  it("ignores an invalid expectedVersion instead of dropping the desired set", () => {
+  it("ignores an invalid expectedVersion instead of dropping the desired set | non-array desired → empty (same guard as before)", async () => {
+  await (() => {
     for (const expectedVersion of [0, -1, 1.5, "3", null]) {
       expect(parseApplyTasksPayload(encode({ desired: [spec()], expectedVersion })).desired).toHaveLength(1);
       expect(parseApplyTasksPayload(encode({ desired: [spec()], expectedVersion })).expectedVersion).toBeUndefined();
     }
-  });
-
-  it("non-array desired → empty (same guard as before)", () => {
+  })();
+  await (() => {
     expect(parseApplyTasksPayload(encode({ desired: "nope" })).desired).toEqual([]);
-  });
+  })();
+});
 });
 
 describe("applyTasksPayload", () => {
-  it("writes the received expectedVersion into the node snapshot", () => {
+  it("writes the received expectedVersion into the node snapshot | old payload without version → snapshot version 0 (unknown), apply still succeeds", async () => {
+  await (() => {
     const dir = mkdtempSync(join(tmpdir(), "apply-payload-"));
     const store = new TaskStore(join(dir, "tasks.db"));
     const managedStateDir = join(dir, "config", "managed");
@@ -58,9 +61,8 @@ describe("applyTasksPayload", () => {
       store.close();
       rmSync(dir, { recursive: true, force: true });
     }
-  });
-
-  it("old payload without version → snapshot version 0 (unknown), apply still succeeds", () => {
+  })();
+  await (() => {
     const dir = mkdtempSync(join(tmpdir(), "apply-payload-"));
     const store = new TaskStore(join(dir, "tasks.db"));
     const managedStateDir = join(dir, "config", "managed");
@@ -73,9 +75,11 @@ describe("applyTasksPayload", () => {
       store.close();
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  })();
+});
 
-  it("a legacy no-spool spec warns once per invocation and stores spool=true (cross-process semantics)", () => {
+  it("a legacy no-spool spec warns once per invocation and stores spool=true (cross-process semantics) | an injected noSpoolWarnedKeys set dedupes across invocations (serve in-process owner)", async () => {
+  await (() => {
     const dir = mkdtempSync(join(tmpdir(), "apply-payload-"));
     const store = new TaskStore(join(dir, "tasks.db"));
     const managedStateDir = join(dir, "config", "managed");
@@ -92,9 +96,8 @@ describe("applyTasksPayload", () => {
       store.close();
       rmSync(dir, { recursive: true, force: true });
     }
-  });
-
-  it("an injected noSpoolWarnedKeys set dedupes across invocations (serve in-process owner)", () => {
+  })();
+  await (() => {
     const dir = mkdtempSync(join(tmpdir(), "apply-payload-"));
     const store = new TaskStore(join(dir, "tasks.db"));
     const managedStateDir = join(dir, "config", "managed");
@@ -110,5 +113,6 @@ describe("applyTasksPayload", () => {
       store.close();
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  })();
+});
 });

@@ -118,7 +118,11 @@ describe("live-pump durable observation accounting", () => {
     retained(test);
   });
 
-  it.each([1, 2])("does not issue a GET when accounting write %i fails", async (failure) => {
+  it("does not issue a GET when accounting write case fails (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([1, 2]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (failure) => {
     const test = fixture();
     const persist = test.checkpoint.persist.bind(test.checkpoint);
     let writes = 0;
@@ -128,6 +132,14 @@ describe("live-pump durable observation accounting", () => {
     expect(durable(test).observation?.attempts ?? 0).toBe(0);
     expect(durable(test).pending).toEqual(test.checkpoint.state.pending);
     retained(test);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
   it("gates rounds at the due boundary without sleeping and caps the delay index", async () => {
@@ -144,7 +156,11 @@ describe("live-pump durable observation accounting", () => {
     retained(test);
   });
 
-  it.each(["attempts", "active"] as const)("keeps %s exhaustion and all evidence across restart", async (limit) => {
+  it("keeps case exhaustion and all evidence across restart (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["attempts", "active"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (limit) => {
     const test = fixture({ ...policy, maxAttempts: limit === "attempts" ? 1 : 4 });
     const before = test.checkpoint.snapshot();
     await resolve(test);
@@ -165,6 +181,14 @@ describe("live-pump durable observation accounting", () => {
     expect(durable(test).pending).toEqual(before.pending);
     expect(durable(test).parts).toEqual(before.parts);
     retained(test);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
   it("allows an exact positive on the last permitted actual request", async () => {
@@ -176,7 +200,11 @@ describe("live-pump durable observation accounting", () => {
     retained(test);
   });
 
-  it.each([2, 3])("counts both title listings and view individually with a %i request limit", async (maxAttempts) => {
+  it("counts both title listings and view individually with a case request limit (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([2, 3]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (maxAttempts) => {
     const test = fixture({ ...policy, maxAttempts }, "create");
     test.transport.visible = true;
     expect(await resolve(test)).toMatchObject({ kind: maxAttempts === 3 ? "created" : "blocked" });
@@ -185,9 +213,21 @@ describe("live-pump durable observation accounting", () => {
     expect(test.reads.slice(0, 2).map(read => read.path)).toEqual(["/x/web/archives", "/x/web/archives"]);
     expect(accounting(test)).toMatchObject({ attempts: maxAttempts, exhausted: true });
     retained(test);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
-  it.each([1, 2])("counts view fallback against a %i request limit without cadence starvation", async (maxAttempts) => {
+  it("counts view fallback against a case request limit without cadence starvation (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([1, 2]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (maxAttempts) => {
     const test = fixture({ ...policy, maxAttempts });
     test.transport.visible = true;
     test.transport.failPrimary = true;
@@ -195,6 +235,14 @@ describe("live-pump durable observation accounting", () => {
     expect(test.reads).toHaveLength(maxAttempts);
     expect(test.reads.map(read => read.record?.attempts)).toEqual(maxAttempts === 2 ? [1, 2] : [1]);
     retained(test);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
   it("pauses active time durably and resumes without charging the offline interval", async () => {
@@ -238,9 +286,13 @@ describe("live-pump durable observation accounting", () => {
     retained(test);
   });
 
-  it.each([
+  it("holds a supplied policy conflicting with the persisted selection: case (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([
     { ...policy, maxAttempts: 5 }, { ...policy, maxActiveMs: 101 }, { ...policy, delaysMs: [11] },
-  ])("holds a supplied policy conflicting with the persisted selection: %j", async (conflict) => {
+  ]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (conflict) => {
     const test = fixture();
     await resolve(test);
     const before = raw(test);
@@ -248,12 +300,24 @@ describe("live-pump durable observation accounting", () => {
     expect(raw(test)).toBe(before);
     expect(test.reads).toHaveLength(1);
     retained(test);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
-  it.each<[string, (record: Accounting) => unknown]>([
-    ["null", () => null], ["owner mismatch", record => ({ ...record, ownerKey: "0".repeat(64) })],
-    ["invalid attempts", record => ({ ...record, attempts: -1 })], ["invalid policy", record => ({ ...record, policy: { ...policy, delaysMs: [] } })],
-  ])("holds %s accounting without a read or rewrite", async (_name, change) => {
+  it("holds case accounting without a read or rewrite (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([
+    ["null", () => null], ["owner mismatch", (record: Accounting) => ({ ...record, ownerKey: "0".repeat(64) })],
+    ["invalid attempts", (record: Accounting) => ({ ...record, attempts: -1 })], ["invalid policy", (record: Accounting) => ({ ...record, policy: { ...policy, delaysMs: [] } })],
+  ]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (_name: string, change: (record: Accounting) => unknown) => {
     const test = fixture();
     await resolve(test);
     replace(test, state => { state.observation = change(state.observation!) as Accounting; });
@@ -263,9 +327,21 @@ describe("live-pump durable observation accounting", () => {
     expect(raw(test)).toBe(before);
     expect(test.reads).toHaveLength(1);
     retained(test);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
-  it.each(["missing", "attempts", "budget", "exhaustion"] as const)("rejects within-instance %s accounting rollback", async (change) => {
+  it("rejects within-instance case accounting rollback (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["missing", "attempts", "budget", "exhaustion"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (change) => {
     const test = fixture({ ...policy, maxAttempts: change === "budget" ? 4 : 1 });
     await resolve(test);
     test.clock.value = 1005;
@@ -282,9 +358,21 @@ describe("live-pump durable observation accounting", () => {
     expect(raw(test)).toBe(before);
     expect(test.reads).toHaveLength(1);
     retained(test);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
-  it.each(["duplicate", "pause", "owner"] as const)("contains in-flight %s without extra reads or source cleanup", async (change) => {
+  it("contains in-flight case without extra reads or source cleanup (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["duplicate", "pause", "owner"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (change) => {
     const test = fixture();
     const entered = gate();
     const released = gate();
@@ -302,9 +390,21 @@ describe("live-pump durable observation accounting", () => {
     expect(test.reads).toHaveLength(1);
     if (change === "pause") expect(accounting(test).consumedActiveMs).toBe(4);
     retained(test);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
-  it.each(["empty", "network"] as const)("retains accepted intent and aliases after %s reads", async (result) => {
+  it("retains accepted intent and aliases after case reads (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["empty", "network"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (result) => {
     const test = fixture();
     const before = test.checkpoint.snapshot();
     test.transport.failAll = result === "network";
@@ -315,9 +415,21 @@ describe("live-pump durable observation accounting", () => {
     expect(durable(test).parts).toEqual(before.parts);
     expect(test.submitter.appendStreamedPart).not.toHaveBeenCalled();
     retained(test);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
-  it.each(["recovery", "accepted"] as const)("atomically archives accounting before %s callbacks and cleanup", async (mode) => {
+  it("atomically archives accounting before case callbacks and cleanup (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["recovery", "accepted"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (mode) => {
     const test = fixture({ ...policy, maxAttempts: mode === "accepted" ? 1 : 2 }, mode === "accepted" ? "submit" : "pending");
     let session = new LivePumpSession(test.options);
     if (mode === "recovery") {
@@ -344,6 +456,14 @@ describe("live-pump durable observation accounting", () => {
     expect(readFileSync(test.input.spoolPath + ".alias", "utf8")).toBe("data");
     expect(fingerprint(test.input.spoolPath + ".alias")).toEqual(test.sourceFp);
     expect(session.snapshot()).toMatchObject({ parts: [{ observation: { attempts: mode === "accepted" ? 1 : 2 } }] });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
   it("holds orphan accounting without accepted rows, reserves its index and preserves raw WAL", async () => {

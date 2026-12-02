@@ -55,7 +55,8 @@ function fields(domainId: string, r: RoomDTO): Map<string, string> {
 }
 
 describe("room detail v2 config domains (#557)", () => {
-  it("keeps the 52-field full set: no domain loses a field the editor has", () => {
+  it("keeps the 52-field full set: no domain loses a field the editor has | renders unset explicitly instead of dropping the field", async () => {
+  await (() => {
     const r = room({
       recording: rec({ outDir: "/x", outputFormat: "mp4", hasWebhook: true }),
       processing: {
@@ -83,17 +84,18 @@ describe("room detail v2 config domains (#557)", () => {
     // 字段全集精确断言(#553 原型 52 项中去除编辑器派生伪字段后的用户可见集)
     expect(all.length).toBe(40);
     expect(new Set(all).size).toBe(all.length); // 无重复 key(domainSummary 按 key 建 Map,重复会静默吞字段)
-  });
-
-  it("renders unset explicitly instead of dropping the field", () => {
+  })();
+  await (() => {
     const r = room({ recording: rec({ outDir: null }), processing: null });
     const record = fields("record", r);
     expect(record.get("outDir")).toBe("-");
     const up = fields("upload", r);
     expect(up.get("uploadOn")).toBe("-");
-  });
+  })();
+});
 
-  it("summary skips unset fields and joins the rest", () => {
+  it("summary skips unset fields and joins the rest | groups primary vs more: primary follows primaryKeys order, more holds the rest", async () => {
+  await (() => {
     const r = room({ recording: rec({}), processing: null });
     const d = configDomains({ room: r, ...INPUT }).find((x) => x.id === "record")!;
     const s = domainSummary(d);
@@ -101,9 +103,8 @@ describe("room detail v2 config domains (#557)", () => {
     expect(s).toContain("ffmpeg");
     expect(s).toContain("1800 s");
     expect(s).not.toContain("-");
-  });
-
-  it("groups primary vs more: primary follows primaryKeys order, more holds the rest", () => {
+  })();
+  await (() => {
     const r = room({
       recording: rec({ outDir: "/x", outputFormat: "mp4", hasWebhook: true }),
       processing: {
@@ -118,7 +119,8 @@ describe("room detail v2 config domains (#557)", () => {
     expect(more.map((x) => x.key)).toContain("seasonSectionId");
     // 无字段重复、并集=全集
     expect([...primary, ...more].length).toBe(d.fields.length);
-  });
+  })();
+});
 
   it("upload domain hides cleanup semantics when there is no pipeline", () => {
     const r = room({ recording: rec({}) });

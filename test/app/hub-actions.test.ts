@@ -126,12 +126,16 @@ describe("retryNode verdicts", () => {
     expect(await actions.retryNode("douyin:room1", node("merge"))).toMatchObject({ code: 400 });
   });
 
-  it.each([
+  it("rejects $reason without changing the job, node states, events or execution calls (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([
     { reason: "segment mode", enabled: true, mergeSegments: false, legacy: false, code: 400, error: "分段上传模式不支持单节点重跑" },
     { reason: "a disabled hub room", enabled: false, mergeSegments: true, legacy: false, code: 400, error: "房间未开 hub" },
     { reason: "missing stage products", enabled: true, mergeSegments: true, legacy: false, code: 409, error: "stage 产物缺失" },
     { reason: "missing stage products for a legacy job", enabled: true, mergeSegments: true, legacy: true, code: 409, error: "stage 产物缺失" },
-  ])("rejects $reason without changing the job, node states, events or execution calls", async ({ enabled, mergeSegments, legacy, code, error }) => {
+  ]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async ({ enabled, mergeSegments, legacy, code, error }) => {
     const ledger = new orchestrator.SyncLedger(":memory:");
     const runNodes = vi.spyOn(orchestrator, "runWorkflowNodes");
     const deriveProducts = vi.spyOn(orchestrator, "deriveStageProducts").mockReturnValue(null);
@@ -170,6 +174,14 @@ describe("retryNode verdicts", () => {
       deriveProducts.mockRestore();
       runNodes.mockRestore();
       ledger.close();
+    }
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
     }
   });
 

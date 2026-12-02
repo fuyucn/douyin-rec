@@ -23,12 +23,12 @@ function room(patch: Partial<RoomDTO>): RoomDTO {
 }
 
 describe("nodes page model", () => {
-  it("lists configured workers even when they have no assigned rooms", () => {
+  it("lists configured workers even when they have no assigned rooms | puts the controller first and counts active/recording rooms", async () => {
+  await (() => {
     const out = buildNodes([], [], workers, {}, [], "0.0.234");
     expect(out.map((n) => [n.id, n.rooms.length])).toEqual([["local", 0], ["w1", 0]]);
-  });
-
-  it("puts the controller first and counts active/recording rooms", () => {
+  })();
+  await (() => {
     const tasks = [
       task({ id: 1, recordingWorkers: [
         { workerId: "local", workerName: "controller", state: "recording", checkedAt: 10 },
@@ -41,11 +41,13 @@ describe("nodes page model", () => {
     expect(out[0]?.recordingRooms).toBe(1);
     expect(nodeCounts(out[0]!)).toMatchObject({ active: 1, recording: 1 });
     expect(out[1]?.ok).toBe(false);
-  });
+  })();
+});
 
   // 2026-11-08 口径变更:遗留会话只在**仍在进行**(在录/在传)时占行。旧的「只要还有未确认
   // 分段就永远挂在节点下」会让已摘走的房间永远留在卡片上(线上 VPS1 6 个任务列了 9 行)。
-  it("hide an orphan session that is neither recording nor uploading (历史不再冒充分配)", () => {
+  it("hide an orphan session that is neither recording nor uploading (历史不再冒充分配) | keeps an orphan session that is still uploading", async () => {
+  await (() => {
     const out = buildNodes([], [room({})], workers, { w1: { id: "w1", ok: true } }, [
       { workerId: "w1", workerName: "worker-one", platform: "douyin", roomSlug: "1", anchorName: "Alice", sessionBase: "s", bv: "BV1", confirmed: 1, total: 2, ambiguous: 1, uploading: null, recording: false, checkedAt: 1 },
     ], "0.0.234");
@@ -53,16 +55,17 @@ describe("nodes page model", () => {
     expect(w1.rooms).toHaveLength(0);
     // 未确认分段的统计不因「不显示」而丢:队列页仍按同一份快照提示。
     expect(w1.uncertainSessions).toBe(1);
-  });
-
-  it("keeps an orphan session that is still uploading", () => {
+  })();
+  await (() => {
     const out = buildNodes([], [room({})], workers, { w1: { id: "w1", ok: true } }, [
       { workerId: "w1", workerName: "worker-one", platform: "douyin", roomSlug: "1", anchorName: "Alice", sessionBase: "s", bv: "BV1", confirmed: 1, total: 2, ambiguous: 0, uploading: "BV1", recording: false, checkedAt: 1 },
     ], "0.0.234");
     expect(out.find((n) => n.id === "w1")!.rooms[0]?.sessions[0]?.bv).toBe("BV1");
-  });
+  })();
+});
 
-  it("keeps equal room slugs on different platforms separate", () => {
+  it("keeps equal room slugs on different platforms separate | room links use the unified key and encode it", async () => {
+  await (() => {
     const tasks = [
       task({ id: 1, platform: "douyin", room: "https://live.douyin.com/7", recordingWorkers: [
         { workerId: "w1", workerName: "worker-one", state: "recording", checkedAt: 1 },
@@ -78,22 +81,22 @@ describe("nodes page model", () => {
       ["bilibili", "7", 2],
     ]);
     expect(new Set(w1.rooms.map((r) => r.key)).size).toBe(2);
-  });
-
-  it("room links use the unified key and encode it", () => {
+  })();
+  await (() => {
     expect(nodeRoomHref({ platform: "douyin", roomSlug: "1" })).toBe("/rooms/douyin.1");
-  });
+  })();
+});
 
-  it("an unknown platform is rendered without a leading dot in the room key", () => {
+  it("an unknown platform is rendered without a leading dot in the room key | exposes host/apiUrl/capabilities from the worker config for the inline card (issue #549)", async () => {
+  await (() => {
     const out = buildNodes([], [], workers, {}, [
       { workerId: "w1", workerName: "worker-one", platform: "", roomSlug: "9", anchorName: "Unknown", sessionBase: "s", bv: null, confirmed: 0, total: 1, ambiguous: 0, uploading: null, recording: true, checkedAt: 1 },
     ], "0.0.234");
     const room = out.find((n) => n.id === "w1")?.rooms[0];
     expect(room?.platform).toBe("");
     expect(nodeRoomHref(room!)).toBe("");
-  });
-
-  it("exposes host/apiUrl/capabilities from the worker config for the inline card (issue #549)", () => {
+  })();
+  await (() => {
     const withApi: WorkerDTO[] = [
       ...workers,
       { id: "w2", name: "worker-two", kind: "tailscale-ssh", host: "vps.ts.net", apiUrl: "http://vps.ts.net:7860", dataRoot: "/data", capabilities: ["danmu:douyin", "burn"] },
@@ -105,15 +108,16 @@ describe("nodes page model", () => {
     // The controller has no host; a plain ssh worker has no apiUrl.
     expect(nodeConnectionInfo(out.find((n) => n.id === "local")!).host).toBeUndefined();
     expect(nodeConnectionInfo(out.find((n) => n.id === "w1")!).apiUrl).toBeUndefined();
-  });
+  })();
+});
 
-  it("keeps the controller manageable-gated off and workers manageable", () => {
+  it("keeps the controller manageable-gated off and workers manageable | orders nodes by configured worker order, not health (drag-reorder must be visible)", async () => {
+  await (() => {
     const out = buildNodes([], [], workers, {}, [], "0.0.234");
     expect(nodeManagable(out.find((n) => n.id === "local")!)).toBe(false);
     expect(nodeManagable(out.find((n) => n.id === "w1")!)).toBe(true);
-  });
-
-  it("orders nodes by configured worker order, not health (drag-reorder must be visible)", () => {
+  })();
+  await (() => {
     // w2 first in config; its probe is down while w1 is up — config order still wins.
     const cfg: WorkerDTO[] = [
       { id: "local", name: "controller", kind: "local" },
@@ -126,7 +130,8 @@ describe("nodes page model", () => {
     };
     const out = buildNodes([], [], cfg, status, [], "0.0.234");
     expect(out.map((n) => n.id)).toEqual(["local", "w2", "w1"]);
-  });
+  })();
+});
 
   it("appends probe-only nodes (not yet in the config list) after configured ones", () => {
     const status: Record<string, WorkerStatus> = { w1: { id: "w1", ok: true }, ghost: { id: "ghost", ok: true } };

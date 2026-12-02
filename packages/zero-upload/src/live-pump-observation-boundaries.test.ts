@@ -99,7 +99,11 @@ function accepted(test: Fixture, state: LivePumpState) {
 }
 
 describe("live-pump observation synchronous reporter boundaries", () => {
-  it.each(["caller", "drain"] as const)("retains accepted create when season_pending reporter triggers %s", async (kind) => {
+  it("retains accepted create when season_pending reporter triggers case (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["caller", "drain"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (kind) => {
     const test = fixture("submit");
     const queue = vi.spyOn(LivePumpSeason.prototype, "queue").mockImplementation(() => {});
     let before: { memory: LivePumpState; disk: LivePumpState } | undefined;
@@ -130,9 +134,21 @@ describe("live-pump observation synchronous reporter boundaries", () => {
     expect(test.reads[0]?.attempts).toBe(1);
     expect(test.caller.signal.aborted).toBe(kind === "caller");
     retained(test.source);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
-  it.each([false, true])("preserves synchronous reporter P2 capture/deferred through confirmation, writeFailure=%s", async (writeFailure) => {
+  it("preserves synchronous reporter P2 capture/deferred through confirmation, writeFailure=case (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([false, true]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (writeFailure) => {
     const test = fixture("submit");
     const queue = vi.spyOn(LivePumpSeason.prototype, "queue").mockImplementation(() => {});
     const nextSource = sourceFile(test.root, "next.ts");
@@ -190,16 +206,28 @@ describe("live-pump observation synchronous reporter boundaries", () => {
       expect(readFileSync(test.source.spoolPath + ".alias", "utf8")).toBe("data");
       expect(fingerprint(test.source.spoolPath + ".alias")).toEqual(test.source.sourceFp);
     }
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 });
 
 describe("live-pump observation effective transport timeout", () => {
-  it.each([
+  it("discards expired $mode body with fallbackPositive=$fallbackPositive (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([
     { mode: "append", fallbackPositive: false, attempts: 2 },
     { mode: "append", fallbackPositive: true, attempts: 2 },
     { mode: "create", fallbackPositive: false, attempts: 2 },
     { mode: "create", fallbackPositive: true, attempts: 3 },
-  ] as const)("discards expired $mode body with fallbackPositive=$fallbackPositive", async ({ mode, fallbackPositive, attempts }) => {
+  ] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async ({ mode, fallbackPositive, attempts }) => {
     const test = fixture(mode);
     const timeouts: AbortController[] = [];
     vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
@@ -271,5 +299,13 @@ describe("live-pump observation effective transport timeout", () => {
         retained(test.source);
       }
     } finally { release.release(); await running; }
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 });

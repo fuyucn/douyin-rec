@@ -10,7 +10,8 @@ import {
 import { EventCenter } from "../../packages/observability/src/bus.js";
 
 describe("webhook 类型开关", () => {
-  it("默认全关;显式保存的 JSON 逐项覆盖,未知键/非法 JSON 回落默认", () => {
+  it("默认全关;显式保存的 JSON 逐项覆盖,未知键/非法 JSON 回落默认 | 事件 kind 映射:recordStart/reconnect→live,recordEnd→recordEnd,merge/burn/upload→merge,hubTaskStart→hub,error→error", async () => {
+  await (() => {
     expect(DEFAULT_WEBHOOK_TOGGLES).toEqual({ live: false, recordEnd: false, merge: false, hub: false, error: false });
     expect(resolveWebhookToggles(undefined)).toEqual(DEFAULT_WEBHOOK_TOGGLES);
     expect(resolveWebhookToggles("{bad json")).toEqual(DEFAULT_WEBHOOK_TOGGLES);
@@ -21,9 +22,8 @@ describe("webhook 类型开关", () => {
     // 未知键("future")与字符串值("true")被丢弃,不污染已知键。
     const dirty = JSON.stringify({ ...partial, future: true, merge: "true" as never });
     expect(resolveWebhookToggles(dirty)).toEqual({ ...DEFAULT_WEBHOOK_TOGGLES, live: true, error: true });
-  });
-
-  it("事件 kind 映射:recordStart/reconnect→live,recordEnd→recordEnd,merge/burn/upload→merge,hubTaskStart→hub,error→error", () => {
+  })();
+  await (() => {
     const allOn: NotifWebhookToggles = { live: true, recordEnd: true, merge: true, hub: true, error: true };
     expect(shouldSendWebhook(allOn, { kind: "recordStart", anchor: "A", room: "r", quality: "o" })).toBe(true);
     expect(shouldSendWebhook(allOn, { kind: "recordReconnect", anchor: "A", room: "r", downSec: 5 })).toBe(true);
@@ -38,9 +38,11 @@ describe("webhook 类型开关", () => {
     expect(shouldSendWebhook(onlyLive, { kind: "recordStart", anchor: "A", room: "r", quality: "o" })).toBe(true);
     expect(shouldSendWebhook(onlyLive, { kind: "mergeDone", file: "/o/a.mp4" })).toBe(false);
     expect(shouldSendWebhook(onlyLive, { kind: "error", stage: "merge", message: "boom" })).toBe(false);
-  });
+  })();
+});
 
-  it("EventCenter:webhookToggles 关闭的类别不发 webhook;webhook=false 仍只进本地流", () => {
+  it("EventCenter:webhookToggles 关闭的类别不发 webhook;webhook=false 仍只进本地流 | webhookTogglesFromEnv:env 缺省全关;注入 JSON 后按值解析", async () => {
+  await (() => {
     const notify = vi.fn().mockResolvedValue(undefined);
     const toggles: NotifWebhookToggles = { ...DEFAULT_WEBHOOK_TOGGLES, merge: true };
     const ec = new EventCenter({
@@ -53,9 +55,8 @@ describe("webhook 类型开关", () => {
     ec.emit(1, { kind: "uploadDone", bv: "BV1x", url: "https://b/BV1x" }, { webhook: false }); // 显式关
     expect(notify).toHaveBeenCalledTimes(1);
     expect(notify).toHaveBeenCalledWith({ kind: "mergeDone", file: "/a.mp4" });
-  });
-
-  it("webhookTogglesFromEnv:env 缺省全关;注入 JSON 后按值解析", () => {
+  })();
+  await (() => {
     const prev = process.env[WEBHOOK_TOGGLES_ENV];
     try {
       delete process.env[WEBHOOK_TOGGLES_ENV];
@@ -66,5 +67,6 @@ describe("webhook 类型开关", () => {
       if (prev === undefined) delete process.env[WEBHOOK_TOGGLES_ENV];
       else process.env[WEBHOOK_TOGGLES_ENV] = prev;
     }
-  });
+  })();
+});
 });

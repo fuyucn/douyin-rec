@@ -82,19 +82,35 @@ describe("hub-config-store(T15 resources)", () => {
     expect(readResources({ json: "null" })).toEqual(DEFAULT_HUB_RESOURCES);
   });
 
-  it.each([
+  it("写入遇到 case 时拒绝且原字节不变 (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([
     ["坏 JSON", "{ not json"],
     ["空文件", ""],
     ["数组根形状", "[]"],
     ["null 根形状", "null"],
-  ])("写入遇到 %s 时拒绝且原字节不变", (_label, contents) => {
+  ]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await (((_label, contents) => {
     writeFileSync(cfg, contents, "utf-8");
     const original = readFileSync(cfg);
     expect(() => writeResources(cfg, { maxCpuParallel: 4 })).toThrow(/配置|JSON|根/);
     expect(readFileSync(cfg)).toEqual(original);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
-  it.each(["EACCES", "EPERM", "EIO"])("读取 %s 时拒绝写且保留原文件", (code) => {
+  it("读取 case 时拒绝写且保留原文件 (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["EACCES", "EPERM", "EIO"]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await (((code) => {
     writeFileSync(cfg, JSON.stringify({ resources: { maxCpuParallel: 2 } }), "utf-8");
     const original = readFileSync(cfg);
     readFailure.path = cfg;
@@ -107,6 +123,14 @@ describe("hub-config-store(T15 resources)", () => {
       readFailure.code = null;
     }
     expect(readFileSync(cfg)).toEqual(original);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
   it("缺失配置首次创建 resources 后可继续写入", () => {

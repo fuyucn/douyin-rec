@@ -56,7 +56,11 @@ describe("qualified upload-part execution wiring", () => {
     expect(slot.release).toHaveBeenCalledTimes(1);
     expect(existsSync(job.inputs[0]!)).toBe(true);
   });
-  it.each([601, 406])("defers explicit preupload %s through the real runner/store and existing account cooldown", async code => {
+  it("defers explicit preupload case through the real runner/store and existing account cooldown (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([601, 406]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async code => {
     _resetProcessors();
     const value = fixture(), job = value.enrolled(), { deps, slot } = dependencies(value);
     const original = value.receiptOf(job), startedAt = value.now();
@@ -86,6 +90,14 @@ describe("qualified upload-part execution wiring", () => {
     expect(slot.release).toHaveBeenCalledTimes(2);
     expect(existsSync(job.inputs[0]!)).toBe(true);
     expect(value.store.list({ kind: PART_KINDS.cleanup })).toEqual([]);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
   it("never requeues or re-POSTs a metadata rate limit after durable intent in the real runner", async () => {
@@ -108,8 +120,11 @@ describe("qualified upload-part execution wiring", () => {
     expect(slot.release).toHaveBeenCalledTimes(1);
   });
 
-  it.each([["control", false], ["PUT", false], ["metadata", false], ["control", true], ["PUT", true]] as const)(
-    "preserves the %s deadline and queue cancellation=%s, releasing the shared slot", async (stage, cancelQueue) => {
+  it("preserves the case deadline and queue cancellation=case, releasing the shared slot (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([["control", false], ["PUT", false], ["metadata", false], ["control", true], ["PUT", true]] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (stage, cancelQueue) => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const value = fixture(), job = value.enrolled(); value.claim(job);
     const { deps, slot } = dependencies(value), deadline = new AbortController(), queue = new AbortController();
@@ -151,6 +166,14 @@ describe("qualified upload-part execution wiring", () => {
       expect(slot.release).toHaveBeenCalledTimes(1);
       expect(existsSync(job.inputs[0]!)).toBe(true);
     } finally { queue.abort(); deadline.abort(); await pending; }
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
   it("advertises the native receipt capability only from the target-wired processor", () => {
@@ -260,8 +283,11 @@ describe("qualified upload-part execution wiring", () => {
     expect(gate.run).not.toHaveBeenCalled();
   });
 
-  it.each(["legacy", "missing-policy", "missing-origin", "different-account", "wrong-target"] as const)(
-    "holds %s jobs without creating a bypass around qualified receipt admission", async fault => {
+  it("holds case jobs without creating a bypass around qualified receipt admission (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["legacy", "missing-policy", "missing-origin", "different-account", "wrong-target"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async fault => {
       const value = fixture(), job = value.enrolled(); value.claim(job);
       const { deps } = dependencies(value), processor = makeUploadPartProcessor(deps);
       if (fault === "legacy") delete job.params.partReceiptVersion;
@@ -277,8 +303,15 @@ describe("qualified upload-part execution wiring", () => {
       }
       expect(value.net.calls).toEqual([]);
       expect(existsSync(job.inputs[0]!)).toBe(true);
-    },
-  );
+    }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  });
 
   it("holds a sealed receipt attached to a different original job and never calls the target", async () => {
     const value = fixture(), first = value.enrolled(), second = value.enrolled(1, "different-order"); value.claim(first);

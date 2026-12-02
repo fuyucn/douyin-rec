@@ -88,14 +88,18 @@ function expectHistoryRetained(dbPath: string, streamKey: string): void {
 }
 
 describe("room deletion safety", () => {
-  it.each([
+  it("case deletion reports a case case and supports retry (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([
     ["room", "task", "false"],
     ["room", "task", "exception"],
     ["room", "rule", "false"],
     ["room", "rule", "exception"],
     ["rule", "rule", "false"],
     ["rule", "rule", "exception"],
-  ])("%s deletion reports a %s %s and supports retry", (route, target, failure) => {
+  ]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await (((route, target, failure) => {
     const { root, dbPath } = emptyLedger();
     const streamKey = "douyin:123456:finished-run";
     const db = new DatabaseSync(dbPath);
@@ -130,6 +134,14 @@ describe("room deletion safety", () => {
       expect(store.getTask(task.id) === null).toBe(route === "room");
       expect(hubStore.getHubRule(hubDir, "douyin.123456")).toBeNull();
     } finally { store.close(); }
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
   it("preserves configuration when the ledger dependency is not configured", () => {

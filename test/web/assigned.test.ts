@@ -6,23 +6,29 @@ import type { Task } from "../../packages/web/src/api/client.js";
 const mk = (p: Partial<Task>): Task => ({ managedBy: "hub", assigned: false, recording: false, running: false, ...p }) as Task;
 
 describe("isUnassignedHidden", () => {
-  it("受管 ∧ assigned=false ∧ 未在录 ∧ 未运行 → 隐藏", () => {
+  it("受管 ∧ assigned=false ∧ 未在录 ∧ 未运行 → 隐藏 | 正在录 → 不隐藏", async () => {
+  await (() => {
     expect(isUnassignedHidden(mk({}))).toBe(true);
-  });
-  it("正在录 → 不隐藏", () => {
+  })();
+  await (() => {
     expect(isUnassignedHidden(mk({ recording: true }))).toBe(false);
-  });
-  it("进程仍在跑(running) → 不隐藏", () => {
+  })();
+});
+  it("进程仍在跑(running) → 不隐藏 | assigned 缺省(旧 master) → 不隐藏", async () => {
+  await (() => {
     expect(isUnassignedHidden(mk({ running: true }))).toBe(false);
-  });
-  it("assigned 缺省(旧 master) → 不隐藏", () => {
+  })();
+  await (() => {
     expect(isUnassignedHidden(mk({ assigned: undefined }))).toBe(false);
-  });
-  it("assigned=true → 不隐藏", () => {
+  })();
+});
+  it("assigned=true → 不隐藏 | 非受管任务 → 不隐藏", async () => {
+  await (() => {
     expect(isUnassignedHidden(mk({ assigned: true }))).toBe(false);
-  });
-  it("非受管任务 → 不隐藏", () => {
+  })();
+  await (() => {
     expect(isUnassignedHidden(mk({ managedBy: undefined }))).toBe(false);
     expect(isUnassignedHidden(mk({ managedBy: null as never }))).toBe(false);
-  });
+  })();
+});
 });

@@ -70,8 +70,11 @@ const processor = (s: Seam, extra: Record<string, unknown> = {}) => makeUploadPa
 const proofHold = /qualified per-part observation/;
 
 describe("upload-part processor", () => {
-  it.each(["rolling", "whole-order", "live-pump", undefined, "invalid"] as const)(
-    "holds workflow %s at every execution entry without reading or changing legacy history", async (workflow) => {
+  it("holds workflow case at every execution entry without reading or changing legacy history (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["rolling", "whole-order", "live-pump", undefined, "invalid"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (workflow) => {
       setup();
       try {
         const file = put();
@@ -139,8 +142,15 @@ describe("upload-part processor", () => {
         expect(readFileSync(sidecar, "utf-8")).toBe(history);
         expect(readFileSync(journal, "utf-8")).toBe("0\n");
       } finally { teardown(); }
-    },
-  );
+    }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  });
 
   it("holds before inspecting malformed jobs, dependencies, context or supervisor properties", async () => {
     const accessed = vi.fn(() => { throw new Error("held entry must not inspect arguments"); });
@@ -158,8 +168,11 @@ describe("upload-part processor", () => {
     expect(accessed).not.toHaveBeenCalled();
   });
 
-  it.each(["protected", "legacy", "legacy confirmed", "missing state"] as const)(
-    "rejects persisted %s live-pump work before credentials, filesystem, slots or upload effects", async (history) => {
+  it("rejects persisted case live-pump work before credentials, filesystem, slots or upload effects (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["protected", "legacy", "legacy confirmed", "missing state"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (history) => {
     setup();
     try {
       const file = put("part.ts");
@@ -200,8 +213,15 @@ describe("upload-part processor", () => {
       if (before !== undefined) expect(readFileSync(liveStatePath, "utf-8")).toBe(before);
       expect(existsSync(liveStatePath + ".confirmed")).toBe(false);
     } finally { teardown(); }
-    },
-  );
+    }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  });
   it("contract table + workflow template decisions", () => {
     setup();
     expect(uploadPartProcessor).toMatchObject({ kind: PART_KINDS.upload, resource: "upload", lane: "biliup", retryable: false, interruptible: false });

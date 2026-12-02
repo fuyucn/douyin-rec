@@ -5,7 +5,8 @@ const keys = (g: { nodes: { key: string }[] }) => g.nodes.map((n) => n.key);
 const doneJob = (steps: string[]) => ({ state: "done", steps: steps.flatMap((s) => [{ step: s }]) });
 
 describe("buildFlow — 终态按 job.steps", () => {
-  it("stage 模式只 danmu:线性,无 upload/append/livechat", () => {
+  it("stage 模式只 danmu:线性,无 upload/append/livechat | upload+双烧+清理:fork/join,danmu 轨 y=10、upload 轨 y=70、livechat 轨 y=130,各轨 join 到 tail", async () => {
+  await (() => {
     const g = buildFlow(doneJob(["select", "pull", "merge", "burn_danmu", "clean_source"]), undefined);
     expect(keys(g)).toEqual(["select", "pull", "merge", "burn_danmu", "clean_source", "__term__"]);
     // 线性:全 y=70
@@ -15,9 +16,8 @@ describe("buildFlow — 终态按 job.steps", () => {
     expect(g.edges).toContainEqual(["clean_source", "__term__"]);
     expect(keys(g)).not.toContain("upload_plain");
     expect(keys(g)).not.toContain("append_danmu");
-  });
-
-  it("upload+双烧+清理:fork/join,danmu 轨 y=10、upload 轨 y=70、livechat 轨 y=130,各轨 join 到 tail", () => {
+  })();
+  await (() => {
     const g = buildFlow(doneJob([
       "select", "pull", "merge", "burn_danmu", "burn_livechat",
       "upload_plain", "append_danmu", "append_livechat", "clean_source",
@@ -38,7 +38,8 @@ describe("buildFlow — 终态按 job.steps", () => {
     expect(g.edges).toContainEqual(["upload_plain", "clean_source"]);
     expect(g.edges).toContainEqual(["append_danmu", "clean_source"]);
     expect(g.edges).toContainEqual(["append_livechat", "clean_source"]);
-  });
+  })();
+});
 
   it("clean_stage_src 也是独立并行轨(y=190),merge 直连、末节点 join 到 tail", () => {
     const g = buildFlow(doneJob([
@@ -70,7 +71,8 @@ describe("buildFlow — 终态按 job.steps", () => {
 });
 
 describe("buildFlow — 进行中按 cfg", () => {
-  it("in-progress 只画规则开的节点", () => {
+  it("in-progress 只画规则开的节点 | in-progress 节点侧上传场:不按 cfg 臆造 pull/upload/append(nodeSide 分支)", async () => {
+  await (() => {
     const job = { state: "merging", steps: [{ step: "select" }, { step: "pull" }, { step: "merge" }] };
     const cfg = { steps: { burnDanmu: true, burnLivechat: false }, upload: { mode: "stage" }, cleanup: { sourceAfterDone: true } };
     const g = buildFlow(job, cfg);
@@ -78,9 +80,8 @@ describe("buildFlow — 进行中按 cfg", () => {
     expect(keys(g)).not.toContain("burn_livechat");
     expect(keys(g)).not.toContain("upload_plain");
     expect(keys(g)).toContain("clean_source");
-  });
-
-  it("in-progress 节点侧上传场:不按 cfg 臆造 pull/upload/append(nodeSide 分支)", () => {
+  })();
+  await (() => {
     const job = { state: "syncing", steps: [{ step: "select" }, { step: "node_upload" }] };
     const cfg = { steps: { burnDanmu: false, burnLivechat: false }, upload: { mode: "upload" }, cleanup: { sourceAfterDone: true } };
     const g = buildFlow(job, cfg);
@@ -89,17 +90,20 @@ describe("buildFlow — 进行中按 cfg", () => {
     expect(keys(g)).not.toContain("upload_plain");
     expect(keys(g)).not.toContain("append_danmu");
     expect(keys(g)).toContain("clean_source");
-  });
+  })();
+});
 });
 
 describe("pickMetric", () => {
-  it("非清理步取大小段", () => {
+  it("非清理步取大小段 | 清理步取删除计数", async () => {
+  await (() => {
     expect(pickMetric("pull", "2 文件 · 1.9GB ← vps")).toBe("1.9GB");
     expect(pickMetric("merge", "4 段 → 90MB · 1h38m")).toBe("90MB");
-  });
-  it("清理步取删除计数", () => {
+  })();
+  await (() => {
     expect(pickMetric("clean_source", "删 2 节点 · 4 文件")).toBe("删 2 节点");
-  });
+  })();
+});
   it("无 detail 返 null", () => {
     expect(pickMetric("pull", undefined)).toBeNull();
   });

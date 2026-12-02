@@ -22,37 +22,40 @@ const HOUR = 60 * 60 * 1000;
 const NOW = 1_760_000_000_000;
 
 describe("cookiesApplied state", () => {
-  it("round-trips fingerprint + timestamp under the per-worker key", () => {
+  it("round-trips fingerprint + timestamp under the per-worker key | legacy bare-fingerprint value (or garbage) parses as unknown → push", async () => {
+  await (() => {
     const s = settings();
     recordCookiesApplied(s, "vps2", "fp-1", NOW);
     expect(readCookiesApplied(s, "vps2")).toEqual({ fingerprint: "fp-1", at: NOW });
     expect(s.m.has(cookiesAppliedKey("vps2"))).toBe(true);
-  });
-
-  it("legacy bare-fingerprint value (or garbage) parses as unknown → push", () => {
+  })();
+  await (() => {
     const s = settings();
     s.setSetting(cookiesAppliedKey("vps2"), "fp-legacy");
     expect(readCookiesApplied(s, "vps2")).toBeUndefined();
     expect(shouldPushCookies(readCookiesApplied(s, "vps2"), "fp-legacy", NOW)).toBe(true);
-  });
+  })();
+});
 });
 
 describe("shouldPushCookies", () => {
-  it("never confirmed → push", () => {
+  it("never confirmed → push | same content inside the re-verify window → skip", async () => {
+  await (() => {
     expect(shouldPushCookies(undefined, "fp", NOW)).toBe(true);
-  });
-
-  it("same content inside the re-verify window → skip", () => {
+  })();
+  await (() => {
     expect(shouldPushCookies({ fingerprint: "fp", at: NOW - HOUR }, "fp", NOW)).toBe(false);
-  });
+  })();
+});
 
-  it("different content → push immediately", () => {
+  it("different content → push immediately | same content but older than the window → push anyway (re-verify)", async () => {
+  await (() => {
     expect(shouldPushCookies({ fingerprint: "old", at: NOW - 1000 }, "new", NOW)).toBe(true);
-  });
-
-  it("same content but older than the window → push anyway (re-verify)", () => {
+  })();
+  await (() => {
     expect(shouldPushCookies({ fingerprint: "fp", at: NOW - COOKIE_REVERIFY_MS - 1 }, "fp", NOW)).toBe(true);
-  });
+  })();
+});
 
   it("the window is overridable (tests / future tuning)", () => {
     expect(shouldPushCookies({ fingerprint: "fp", at: NOW - 5 * HOUR }, "fp", NOW, 4 * HOUR)).toBe(true);
@@ -63,26 +66,28 @@ describe("shouldPushCookies", () => {
 describe("cookiesPushVerdict（记指纹 vs 重试）", () => {
   const payload = { platformCookies: { douyin: "D", bilibili: "B" } };
 
-  it("all delivered platforms applied → record", () => {
+  it("all delivered platforms applied → record | unchanged counts as delivered", async () => {
+  await (() => {
     expect(cookiesPushVerdict(payload, { applied: ["douyin", "bilibili"], unchanged: [] }))
       .toMatchObject({ ok: true, missing: [], rejected: [] });
-  });
-
-  it("unchanged counts as delivered", () => {
+  })();
+  await (() => {
     expect(cookiesPushVerdict(payload, { applied: [], unchanged: ["douyin", "bilibili"] }))
       .toMatchObject({ ok: true });
-  });
+  })();
+});
 
-  it("a platform the node does not have is accounted for (no endless re-send)", () => {
+  it("a platform the node does not have is accounted for (no endless re-send) | a delivered platform the node never acknowledged → retry", async () => {
+  await (() => {
     const r = cookiesPushVerdict(payload, { applied: ["douyin"], unchanged: [], unsupported: ["bilibili"] });
     expect(r).toMatchObject({ ok: true, missing: [], unsupported: ["bilibili"] });
-  });
-
-  it("a delivered platform the node never acknowledged → retry", () => {
+  })();
+  await (() => {
     const r = cookiesPushVerdict(payload, { applied: ["douyin"], unchanged: [] });
     expect(r.ok).toBe(false);
     expect(r.missing).toEqual(["bilibili"]);
-  });
+  })();
+});
 
   it("a rejected value → retry even when everything else applied", () => {
     const r = cookiesPushVerdict(payload, { applied: ["douyin", "bilibili"], unchanged: [], rejected: ["bilibili"] });

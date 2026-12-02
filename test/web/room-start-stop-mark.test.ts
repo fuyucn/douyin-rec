@@ -10,7 +10,8 @@ import { startStopVisual, type RoomStatusKind } from "../../packages/web/src/lib
 const ALL_KINDS: RoomStatusKind[] = ["attention", "recording", "processing", "waiting", "paused"];
 
 describe("startStopVisual", () => {
-  it("disabled room → start action, quiet outline play in success tone", () => {
+  it("disabled room → start action, quiet outline play in success tone | only a genuinely recording room earns the saturated, filled stop block", async () => {
+  await (() => {
     for (const kind of ALL_KINDS) {
       const mark = startStopVisual(false, kind);
       expect(mark.action).toBe("start");
@@ -18,21 +19,21 @@ describe("startStopVisual", () => {
       expect(mark.filled).toBe(false);
       expect(mark.tone).toBe("var(--success-fg)");
     }
-  });
-
-  it("only a genuinely recording room earns the saturated, filled stop block", () => {
+  })();
+  await (() => {
     const mark = startStopVisual(true, "recording");
     expect(mark).toEqual({ action: "stop", state: "live", filled: true, tone: "var(--warning-fg)" });
-  });
+  })();
+});
 
-  it("draining (enabled=false, stream still writing) stays a stop action, not a start play (issue #569)", () => {
+  it("draining (enabled=false, stream still writing) stays a stop action, not a start play (issue #569) | enabled but not recording stays a stop action in a neutral outline", async () => {
+  await (() => {
     const mark = startStopVisual(false, "recording", true);
     expect(mark).toEqual({ action: "stop", state: "live", filled: true, tone: "var(--warning-fg)" });
     // enabled=false 但没有排空意图(硬停失败回滚后的奇怪状态不算排空):仍按停用画 play。
     expect(startStopVisual(false, "recording", false).action).toBe("start");
-  });
-
-  it("enabled but not recording stays a stop action in a neutral outline", () => {
+  })();
+  await (() => {
     for (const kind of ["attention", "processing", "waiting", "paused"] as RoomStatusKind[]) {
       const mark = startStopVisual(true, kind);
       expect(mark.action).toBe("stop");
@@ -40,5 +41,6 @@ describe("startStopVisual", () => {
       expect(mark.filled).toBe(false);
       expect(mark.tone).toBeNull();
     }
-  });
+  })();
+});
 });

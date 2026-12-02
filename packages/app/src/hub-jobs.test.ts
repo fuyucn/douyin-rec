@@ -30,11 +30,11 @@ function seedJob(db: DatabaseSync, key: string, states: Array<[string, number]>,
 }
 
 describe("listHubJobs", () => {
-  it("sync db 不存在(hub 未开过)→ 空结果不炸", () => {
+  it("sync db 不存在(hub 未开过)→ 空结果不炸 | steps 子步骤事件透出(供 fork/join 流程图);无 steps 时为空数组", async () => {
+  await (() => {
     expect(listHubJobs("/nonexistent/x-sync.db")).toEqual({ jobs: [], total: 0 });
-  });
-
-  it("steps 子步骤事件透出(供 fork/join 流程图);无 steps 时为空数组", () => {
+  })();
+  await (() => {
     const { dbPath, db } = makeSyncDb();
     seedJob(db, "douyin:9:2026-07-05", [["merging", T0 + 5000]], 100);
     for (const [step, phase, at] of [["merge", "start", T0 + 1000], ["merge", "done", T0 + 2000], ["burn_danmu", "start", T0 + 2000]] as const) {
@@ -43,9 +43,11 @@ describe("listHubJobs", () => {
     db.close();
     const { jobs } = listHubJobs(dbPath, { now: T0 + 6000 });
     expect(jobs[0].steps.map((s) => `${s.step}:${s.phase}`)).toEqual(["merge:start", "merge:done", "burn_danmu:start"]);
-  });
+  })();
+});
 
-  it("时间线/当前步时长/ETA:历史 done job 的步骤速率喂给进行中 job", () => {
+  it("时间线/当前步时长/ETA:历史 done job 的步骤速率喂给进行中 job | 已超预估 → etaSec 为 null(不显示误导的「约 0s」)", async () => {
+  await (() => {
     const { dbPath, db } = makeSyncDb();
     const stage = mkdtempSync(join(tmpdir(), "hubstage-"));
     // 历史完成 job:视频 1000s;merging 用了 300s(rate=0.3)、uploading 用了 500s(rate=0.5)。
@@ -78,9 +80,8 @@ describe("listHubJobs", () => {
     expect(fin.bv).toBe("BVdone");
     expect(fin.currentStepSec).toBeNull();
     expect(fin.etaSec).toBeNull();
-  });
-
-  it("已超预估 → etaSec 为 null(不显示误导的「约 0s」)", () => {
+  })();
+  await (() => {
     const { dbPath, db } = makeSyncDb();
     const stage = mkdtempSync(join(tmpdir(), "hubstage-eta0-"));
     const now = T0 + 1_000_000;
@@ -90,9 +91,11 @@ describe("listHubJobs", () => {
     const { jobs } = listHubJobs(dbPath, { now, stageDir: stage });
     expect(jobs[0].currentStepSec).toBe(300);
     expect(jobs[0].etaSec).toBeNull();
-  });
+  })();
+});
 
-  it("states 过滤:只返回指定状态,total 是过滤后总数(不受 limit 截断)", () => {
+  it("states 过滤:只返回指定状态,total 是过滤后总数(不受 limit 截断) | 按房间过滤 + 分页:room 只返回该房间的 run,total 是过滤后总数,limit/offset 翻页", async () => {
+  await (() => {
     // 回归:Hub 页 Active 指标曾用「最近 20 条里数非终态」→ 数据一多恒为 0。
     // 现在用 states 精确过滤 + 读 total,故必须验证「非终态被更新的终态挤出 limit 窗口」时 total 仍正确。
     const { dbPath, db } = makeSyncDb();
@@ -115,9 +118,8 @@ describe("listHubJobs", () => {
     // 对照:不带 states 的默认查询(最近 20 条)一条非终态都看不到
     const dflt = listHubJobs(dbPath, { now: base + 1000, stageDir: stage });
     expect(dflt.jobs.filter((j) => active.includes(j.state))).toHaveLength(0);
-  });
-
-  it("按房间过滤 + 分页:room 只返回该房间的 run,total 是过滤后总数,limit/offset 翻页", () => {
+  })();
+  await (() => {
     const { dbPath, db } = makeSyncDb();
     const stage = mkdtempSync(join(tmpdir(), "hubstage-pg-"));
     // 房间 A(douyin.100)3 场 + 房间 B(douyin.200)1 场。
@@ -137,9 +139,11 @@ describe("listHubJobs", () => {
     expect(p2.jobs.map((j) => j.streamKey)).toEqual(["douyin:100:2026-07-01"]);
     // 不跨房间:room=douyin.200 只 1 场
     expect(listHubJobs(dbPath, { room: "douyin.200", stageDir: stage }).total).toBe(1);
-  });
+  })();
+});
 
-  it("无历史速率 → 回落保守常数;hasLog 反映 job.log 是否存在", () => {
+  it("无历史速率 → 回落保守常数;hasLog 反映 job.log 是否存在 | includes step detail in the DTO", async () => {
+  await (() => {
     const { dbPath, db } = makeSyncDb();
     const stage = mkdtempSync(join(tmpdir(), "hubstage2-"));
     const now = T0 + 1_000_000;
@@ -157,9 +161,8 @@ describe("listHubJobs", () => {
     expect(jobs[0].hasLog).toBe(true);
     expect(readHubJobLog("douyin:3:2026-07-03", 65536, stage, logs)).toContain("hello");
     expect(readHubJobLog("douyin:no-such", 65536, stage, logs)).toBeNull();
-  });
-
-  it("includes step detail in the DTO", () => {
+  })();
+  await (() => {
     const { dbPath, db } = makeSyncDb();
     seedJob(db, "douyin:room:2026-07-10", [["done", T0 + 5000]], 100, { bv: "BVdetail" });
     db.prepare("INSERT INTO sync_job_steps(streamKey,step,phase,at,detail) VALUES(?,?,?,?,?)")
@@ -168,11 +171,13 @@ describe("listHubJobs", () => {
     const { jobs } = listHubJobs(dbPath, { room: "douyin.room" });
     const merge = jobs[0].steps.find((s) => s.step === "merge" && s.phase === "done");
     expect(merge?.detail).toBe("4 段 → 90MB");
-  });
+  })();
+});
 });
 
 describe("deleteHubJobHistory / activeHubJobKeys", () => {
-  it("删除该房间全部历史(五表 + job.log),不动其他房间", () => {
+  it("删除该房间全部历史(五表 + job.log),不动其他房间 | activeHubJobKeys 只报非终态 run;done/failed/needs_manual 不拦", async () => {
+  await (() => {
     const { dbPath, db } = makeSyncDb();
     const stage = mkdtempSync(join(tmpdir(), "hubdelete-"));
     const logs = mkdtempSync(join(tmpdir(), "hubdelete-logs-"));
@@ -206,9 +211,8 @@ describe("deleteHubJobHistory / activeHubJobKeys", () => {
     // both locations of the deleted sessions are gone
     expect(existsSync(legacyLog)).toBe(false);
     for (const p of jobLogPaths(oldKey, stage, logs)) expect(existsSync(p)).toBe(false);
-  });
-
-  it("activeHubJobKeys 只报非终态 run;done/failed/needs_manual 不拦", () => {
+  })();
+  await (() => {
     const { dbPath, db } = makeSyncDb();
     seedJob(db, "douyin:100:2026-07-01", [["merging", T0]], 100);
     seedJob(db, "douyin:100:2026-07-02", [["done", T0 + 1000]], 100);
@@ -217,9 +221,11 @@ describe("deleteHubJobHistory / activeHubJobKeys", () => {
     expect(activeHubJobKeys(dbPath, "douyin.100")).toEqual(["douyin:100:2026-07-01"]);
     expect(activeHubJobKeys(dbPath, "douyin.200")).toEqual(["douyin:200:2026-07-01"]);
     expect(activeHubJobKeys(dbPath, "douyin.300")).toEqual([]);
-  });
+  })();
+});
 
-  it("uses the literal room identity in the active guard and in the job list", () => {
+  it("uses the literal room identity in the active guard and in the job list | 旧库缺表 / sync db 不存在 → 不炸,只删能删的", async () => {
+  await (() => {
     const cases = [
       { room: "douyin.alpha_beta", target: "douyin:alpha_beta:2026-07-01", sibling: "douyin:alphaXbeta:2026-07-01" },
       { room: "douyin.alpha%beta", target: "douyin:alpha%beta:2026-07-01", sibling: "douyin:alphaZZbeta:2026-07-01" },
@@ -237,9 +243,8 @@ describe("deleteHubJobHistory / activeHubJobKeys", () => {
       expect(total).toBe(1);
       expect(jobs.map((j) => j.streamKey)).toEqual([c.target]);
     }
-  });
-
-  it("旧库缺表 / sync db 不存在 → 不炸,只删能删的", () => {
+  })();
+  await (() => {
     const dir = mkdtempSync(join(tmpdir(), "hubdelete-old-"));
     const dbPath = join(dir, "old-sync.db");
     const db = new DatabaseSync(dbPath);
@@ -251,7 +256,8 @@ describe("deleteHubJobHistory / activeHubJobKeys", () => {
     expect(r).toEqual({ deleted: 1, streamKeys: ["douyin:100:2026-08-01"] });
     expect(activeHubJobKeys(dbPath, "douyin.100")).toEqual([]);
     expect(deleteHubHistory({ syncDbPath: "/nonexistent/x-sync.db", roomKey: "douyin.100", stageDir: dir, logsDir: dir })).toEqual({ deleted: 0, streamKeys: [] });
-  });
+  })();
+});
 
   it("五表 DELETE 包事务:中途失败整体回滚,不删一半(issue #428)", () => {
     const { dbPath, db } = makeSyncDb();
@@ -290,7 +296,8 @@ describe("deleteHubJobHistory / activeHubJobKeys", () => {
 });
 
 describe("latestRunPerRoom", () => {
-  it("每房间返回最新一条 run;roomKey 无尾冒号;不受「最近 N 条」影响", () => {
+  it("每房间返回最新一条 run;roomKey 无尾冒号;不受「最近 N 条」影响 | 库文件不存在或真实 ledger schema 查询成功但无行 → 空结果", async () => {
+  await (() => {
     // 回归:Hub 房间列表曾用「最近 20 条 run 再按房间过滤」→ 有历史 run 的房间显示「No runs yet」。
     const { dbPath, db } = makeSyncDb();
     const base = T0 + 10_000_000;
@@ -308,15 +315,15 @@ describe("latestRunPerRoom", () => {
     expect(byKey["douyin:100"].bv).toBe("A-new");
     expect(byKey["douyin:100"].streamKey).toBe("douyin:100:2026-10-02");
     expect(byKey["douyin:200"].state).toBe("merging");
-  });
-
-  it("库文件不存在或真实 ledger schema 查询成功但无行 → 空结果", () => {
+  })();
+  await (() => {
     expect(latestRunPerRoom("/nonexistent/x-sync.db")).toEqual([]);
     const { dbPath, db } = makeSyncDb();
     db.close();
     expect(latestRunPerRoom(dbPath)).toEqual([]);
     expect(listHubJobs(dbPath)).toEqual({ jobs: [], total: 0 });
-  });
+  })();
+});
 
   it("已有库缺必需 schema 时 latest-runs 不伪装成空数组", () => {
     const dir = mkdtempSync(join(tmpdir(), "latest-runs-invalid-"));
@@ -335,16 +342,16 @@ describe("buildQueueView", () => {
     waiting: [],
   };
 
-  it("无 sync db → active/rows/recent 空,pool 原样透出", () => {
+  it("无 sync db → active/rows/recent 空,pool 原样透出 | 进行中 job:doneSteps=已完成(做了什么),nextSteps=DAG 后继(下面做什么),phase=running", async () => {
+  await (() => {
     const v = buildQueueView("/nonexistent/x-sync.db", { pool: POOL_EMPTY });
     // 无 db → stats undefined(#561:健康带隐藏而不是显示全 0)
     expect(v).toEqual({
       active: [], rows: [], recent: [], pool: POOL_EMPTY, manualTotal: 0, manualAcked: 0,
       doneTotal: 0, stats: undefined,
     });
-  });
-
-  it("进行中 job:doneSteps=已完成(做了什么),nextSteps=DAG 后继(下面做什么),phase=running", () => {
+  })();
+  await (() => {
     const { dbPath, db } = makeSyncDb();
     const stage = mkdtempSync(join(tmpdir(), "queue-stage-"));
     const now = T0 + 100_000;
@@ -382,7 +389,8 @@ describe("buildQueueView", () => {
     // 下面做什么:merge 的 done → 其后继 burn_livechat / upload_plain 立即可跑(burn_danmu 在跑)
     expect(it0.nextSteps).toContain("upload_plain");
     expect(it0.nextSteps).toContain("burn_livechat");
-  });
+  })();
+});
 
   it("legacy sidecar skip row (pull done + skip prefix) is not reported as done (issue #176)", () => {
     const { dbPath, db } = makeSyncDb();
@@ -405,7 +413,8 @@ describe("buildQueueView", () => {
    * 不能回落到 stateToNode("syncing")="pull"(否则队列页误报「还在 rsync 回传」)。
    * 常规 pull 回 master 的场仍显示 `pull`(向后兼容)。
    */
-  it("节点侧上传场:currentNode=node_upload(非 pull);常规 pull 场仍为 pull", () => {
+  it("节点侧上传场:currentNode=node_upload(非 pull);常规 pull 场仍为 pull | 资源池 waiting 命中 → phase=queued + queuePosition;needs_manual 留进行中", async () => {
+  await (() => {
     const { dbPath, db } = makeSyncDb();
     const stage = mkdtempSync(join(tmpdir(), "queue-stage-nodeupload-"));
     const now = T0 + 100_000;
@@ -433,9 +442,8 @@ describe("buildQueueView", () => {
     expect(nodeSide.doneSteps.map((s) => s.step)).toContain("select");
     // 常规路径语义不变。
     expect(regular.currentNode).toBe("pull");
-  });
-
-  it("资源池 waiting 命中 → phase=queued + queuePosition;needs_manual 留进行中", () => {
+  })();
+  await (() => {
     const { dbPath, db } = makeSyncDb();
     const stage = mkdtempSync(join(tmpdir(), "queue-stage2-"));
     const now = T0 + 100_000;
@@ -458,9 +466,11 @@ describe("buildQueueView", () => {
     expect(m.phase).toBe("waiting_manual");
     // 默认 newest:200 入队(now-10s)比 100(now-30s)晚 → 200 排最前
     expect(active[0].streamKey).toBe("douyin:200:2026-07-10");
-  });
+  })();
+});
 
-  it("终态 done 落 recent;active 按 phase 排序", () => {
+  it("终态 done 落 recent;active 按 phase 排序 | 回归:台账超 500 行时,updatedAt 较旧的 active 场不能从队列页消失", async () => {
+  await (() => {
     const { dbPath, db } = makeSyncDb();
     const stage = mkdtempSync(join(tmpdir(), "queue-stage3-"));
     const now = T0 + 100_000;
@@ -471,9 +481,8 @@ describe("buildQueueView", () => {
     expect(recent.map((j) => j.streamKey)).toEqual(["douyin:100:2026-07-01"]);
     expect(active).toHaveLength(1);
     expect(active[0].phase).toBe("waiting_settle");
-  });
-
-  it("回归:台账超 500 行时,updatedAt 较旧的 active 场不能从队列页消失", () => {
+  })();
+  await (() => {
     // 审核实测的 bug:旧实现用 listHubJobs(limit:500) 再客户端过滤 → ORDER BY updatedAt DESC
     // 会把「正在处理但 updatedAt 很旧」的场挤出结果,队列页整场消失(1 active + 520 done → active=[])。
     const { dbPath, db } = makeSyncDb();
@@ -489,9 +498,11 @@ describe("buildQueueView", () => {
 
     const { active } = buildQueueView(dbPath, { now, stageDir: stage, pool: POOL_EMPTY });
     expect(active.map((a) => a.streamKey)).toContain("douyin:STUCK:2026-10-06");
-  });
+  })();
+});
 
-  it("needs_manual cap:长期堆积时只列最近 manualLimit 条真事故(stage 正常收口不进 active)", () => {
+  it("needs_manual cap:长期堆积时只列最近 manualLimit 条真事故(stage 正常收口不进 active) | issue #312: queue reports the full needs_manual total, not just the capped list (old ledger, no ack columns)", async () => {
+  await (() => {
     const { dbPath, db } = makeSyncDb();
     const stage = mkdtempSync(join(tmpdir(), "queue-stage5-"));
     const now = T0 + 10_000_000;
@@ -505,9 +516,8 @@ describe("buildQueueView", () => {
     expect(manual.map((a) => a.streamKey)).toContain("douyin:m39:2026-10-01");
     expect(manual.map((a) => a.streamKey)).not.toContain("douyin:m0:2026-10-01");
     expect(recent).toHaveLength(0);
-  });
-
-  it("issue #312: queue reports the full needs_manual total, not just the capped list (old ledger, no ack columns)", () => {
+  })();
+  await (() => {
     const { dbPath, db } = makeSyncDb();
     const stage = mkdtempSync(join(tmpdir(), "queue-ack-old-"));
     const now = T0 + 10_000_000;
@@ -522,9 +532,11 @@ describe("buildQueueView", () => {
     expect(q.rows.map((r) => r.streamKey)).toContain("douyin:s:2026-10-01");
     expect(listHubJobs(dbPath, { states: ["needs_manual"], acked: true, stageDir: stage }).total).toBe(0);
     expect(listHubJobs(dbPath, { states: ["needs_manual"], acked: false, stageDir: stage }).total).toBe(41);
-  });
+  })();
+});
 
-  it("issue #312: reviewed needs_manual runs leave the inbox and the timeline but stay in the ledger", () => {
+  it("issue #312: reviewed needs_manual runs leave the inbox and the timeline but stay in the ledger | needs_manual 细分:stage 正常收口(显式 STAGE_READY)/ 用户停止 / 真故障 / 空 error 视为异常", async () => {
+  await (() => {
     const { dbPath, db } = makeSyncDb();
     const stage = mkdtempSync(join(tmpdir(), "queue-ack-"));
     const now = T0 + 10_000_000;
@@ -546,9 +558,8 @@ describe("buildQueueView", () => {
     const job = listHubJobs(dbPath, { states: ["needs_manual"], acked: true, limit: 100, stageDir: stage }).jobs
       .find((j) => j.streamKey === "douyin:m39:2026-10-01")!;
     expect(job).toMatchObject({ state: "needs_manual", error: "e39", ackedAt: now, ackNote: "checked" });
-  });
-
-  it("needs_manual 细分:stage 正常收口(显式 STAGE_READY)/ 用户停止 / 真故障 / 空 error 视为异常", () => {
+  })();
+  await (() => {
     const { dbPath, db } = makeSyncDb();
     const stage = mkdtempSync(join(tmpdir(), "queue-manual3-"));
     const now = T0 + 10_000_000;
@@ -579,9 +590,11 @@ describe("buildQueueView", () => {
     expect(active.map((a) => a.streamKey)).toContain("douyin:NOERR:2026-10-06");
     expect(active.map((a) => a.streamKey)).toContain("douyin:STOPPED:2026-10-06");
     expect(active.map((a) => a.streamKey)).not.toContain("douyin:UPLOAD:2026-10-06");
-  });
+  })();
+});
 
-  it("digestManualError:ssh known-hosts 警告与 ffmpeg 参数串消化为短原因(#561)", () => {
+  it("digestManualError:ssh known-hosts 警告与 ffmpeg 参数串消化为短原因(#561) | manualLimit 只约束真事故:一堆 stage 正常收口不占人工收件箱名额", async () => {
+  await (() => {
     const { dbPath, db } = makeSyncDb();
     const stage = mkdtempSync(join(tmpdir(), "queue-digest-"));
     const now = T0 + 10_000_000;
@@ -609,9 +622,8 @@ describe("buildQueueView", () => {
     expect(errOf("douyin:FFMPEG:2026-10-06")).toBe("ffmpeg 失败 (rc=1)");
     // 非机器痕迹原样透出
     expect(errOf("douyin:PLAIN:2026-10-06")).toBe("进程重启中断");
-  });
-
-  it("manualLimit 只约束真事故:一堆 stage 正常收口不占人工收件箱名额", () => {
+  })();
+  await (() => {
     const { dbPath, db } = makeSyncDb();
     const stage = mkdtempSync(join(tmpdir(), "queue-stage7-"));
     const now = T0 + 10_000_000;
@@ -629,9 +641,11 @@ describe("buildQueueView", () => {
     expect(manual).toHaveLength(3);
     expect(manual.map((a) => a.streamKey)).toContain("douyin:x0:2026-10-01");
     expect(manual.map((a) => a.streamKey)).toContain("douyin:x2:2026-10-01");
-  });
+  })();
+});
 
-  it("stage 正常收口无限堆积也不会挤掉真事故(只增不减的终态,窗口不能被它占满)", () => {
+  it("stage 正常收口无限堆积也不会挤掉真事故(只增不减的终态,窗口不能被它占满) | stage 标记按精确相等判定:两侧都不得 trim(否则同一行两边结论相反)", async () => {
+  await (() => {
     const { dbPath, db } = makeSyncDb();
     const stage = mkdtempSync(join(tmpdir(), "queue-stage8-"));
     const now = T0 + 10_000_000;
@@ -645,9 +659,8 @@ describe("buildQueueView", () => {
     const { active, rows } = buildQueueView(dbPath, { now, stageDir: stage, pool: POOL_EMPTY, manualLimit: 20 });
     expect(active.map((a) => a.streamKey)).toContain("douyin:FIRE:2026-10-01");
     expect(rows.find((r) => r.streamKey === "douyin:FIRE:2026-10-01")?.phase).toBe("waiting_manual");
-  });
-
-  it("stage 标记按精确相等判定:两侧都不得 trim(否则同一行两边结论相反)", () => {
+  })();
+  await (() => {
     const { dbPath, db } = makeSyncDb();
     const stage = mkdtempSync(join(tmpdir(), "queue-stage10-"));
     const now = T0 + 10_000_000;
@@ -659,9 +672,11 @@ describe("buildQueueView", () => {
     expect(active.map((a) => a.streamKey)).toContain("douyin:WRAP:2026-10-01");
     expect(rows.find((r) => r.streamKey === "douyin:WRAP:2026-10-01")?.phase).toBe("waiting_manual");
     expect(rows.find((r) => r.streamKey === "douyin:FIRE:2026-10-01")?.phase).toBe("waiting_manual");
-  });
+  })();
+});
 
-  it("兜底文案只作用于 needs_manual 行(failed / done 的空 error 必须原样为 null)", () => {
+  it("兜底文案只作用于 needs_manual 行(failed / done 的空 error 必须原样为 null) | rows 里同一场不重复出现(onlyError / excludeError 过滤不能交叠)", async () => {
+  await (() => {
     const { dbPath, db } = makeSyncDb();
     const stage = mkdtempSync(join(tmpdir(), "queue-stage11-"));
     const now = T0 + 10_000_000;
@@ -675,9 +690,8 @@ describe("buildQueueView", () => {
     expect(err("douyin:FAILED:2026-10-01")).toBeNull();
     expect(err("douyin:DONE:2026-10-01")).toBeNull();
     expect(err("douyin:MANUAL:2026-10-01")).toContain("缺少失败原因");
-  });
-
-  it("rows 里同一场不重复出现(onlyError / excludeError 过滤不能交叠)", () => {
+  })();
+  await (() => {
     const { dbPath, db } = makeSyncDb();
     const stage = mkdtempSync(join(tmpdir(), "queue-stage9-"));
     const now = T0 + 10_000_000;
@@ -691,9 +705,11 @@ describe("buildQueueView", () => {
     expect(keys).toContain("douyin:MIX:2026-10-01");
     expect(keys).toContain("douyin:FIRE:2026-10-01");
     expect(keys).toContain("douyin:DONE:2026-10-01");
-  });
+  })();
+});
 
-  it("waiting 多条登记取最早一条(最急)作代表", () => {
+  it("waiting 多条登记取最早一条(最急)作代表 | nextSteps 口径:未在跑只列立即可跑节点;在跑则列当前之后的其余节点", async () => {
+  await (() => {
     const { dbPath, db } = makeSyncDb();
     const stage = mkdtempSync(join(tmpdir(), "queue-stage6-"));
     const now = T0 + 100_000;
@@ -711,9 +727,8 @@ describe("buildQueueView", () => {
     expect(active[0].phase).toBe("queued");
     expect(active[0].resource).toBe("cpu");
     expect(active[0].queuePosition).toBe(1);
-  });
-
-  it("nextSteps 口径:未在跑只列立即可跑节点;在跑则列当前之后的其余节点", () => {
+  })();
+  await (() => {
     const { dbPath, db } = makeSyncDb();
     const stage = mkdtempSync(join(tmpdir(), "queue-stage7-"));
     const now = T0 + 100_000;
@@ -735,9 +750,11 @@ describe("buildQueueView", () => {
     expect(b.currentNode).toBe("merge");
     expect(b.nextSteps).not.toContain("merge");
     expect(b.nextSteps).toContain("append_livechat");
-  });
+  })();
+});
 
-  it("排序:默认 newest —— 入队时间倒序(最新在前),与 updatedAt 无关", () => {
+  it("排序:默认 newest —— 入队时间倒序(最新在前),与 updatedAt 无关 | 排序:sort=oldest 切到 FIFO(等最久的最前)", async () => {
+  await (() => {
     const { dbPath, db } = makeSyncDb();
     const stage = mkdtempSync(join(tmpdir(), "queue-sort-"));
     const base = T0 + 10_000_000;
@@ -755,9 +772,8 @@ describe("buildQueueView", () => {
       "douyin:A:2026-10-06", "douyin:B:2026-10-06", "douyin:C:2026-10-06",
     ]);
     expect(dflt.active[0].enqueuedAt).toBe(base + 9_000);
-  });
-
-  it("排序:sort=oldest 切到 FIFO(等最久的最前)", () => {
+  })();
+  await (() => {
     const { dbPath, db } = makeSyncDb();
     const stage = mkdtempSync(join(tmpdir(), "queue-sort2-"));
     const base = T0 + 10_000_000;
@@ -770,9 +786,11 @@ describe("buildQueueView", () => {
     expect(active.map((a) => a.streamKey)).toEqual([
       "douyin:C:2026-10-06", "douyin:B:2026-10-06", "douyin:A:2026-10-06",
     ]);
-  });
+  })();
+});
 
-  it("排序:入队时间缺失(极老 run)回落 updatedAt,不排到最前", () => {
+  it("排序:入队时间缺失(极老 run)回落 updatedAt,不排到最前 | 筛选:phase / states / platform / q 各自生效,可叠加", async () => {
+  await (() => {
     const { dbPath, db } = makeSyncDb();
     const stage = mkdtempSync(join(tmpdir(), "queue-sort3-"));
     const now = T0 + 10_000_000;
@@ -786,9 +804,8 @@ describe("buildQueueView", () => {
     expect(active[0].enqueuedAt).toBeNull();
     // NEW(updatedAt 更新)应排前 —— 缺失回落 updatedAt 后倒序
     expect(active[0].streamKey).toBe("douyin:NEW:2026-10-06");
-  });
-
-  it("筛选:phase / states / platform / q 各自生效,可叠加", () => {
+  })();
+  await (() => {
     const { dbPath, db } = makeSyncDb();
     const stage = mkdtempSync(join(tmpdir(), "queue-filter-"));
     const now = T0 + 10_000_000;
@@ -810,9 +827,11 @@ describe("buildQueueView", () => {
       "douyin:300:2026-10-06", "douyin:100:2026-10-06",
     ]);
     expect(view({ phase: ["queued"], platform: ["bilibili"] })).toEqual([]);
-  });
+  })();
+});
 
-  it("rows:进行中与已完成同表,完成行带 bv/finishedAt 且 nextSteps 为空", () => {
+  it("rows:进行中与已完成同表,完成行带 bv/finishedAt 且 nextSteps 为空 | 筛选 phase=done 只留完成行;与 platform/q 叠加", async () => {
+  await (() => {
     const { dbPath, db } = makeSyncDb();
     const stage = mkdtempSync(join(tmpdir(), "queue-rows-"));
     const now = T0 + 10_000_000;
@@ -841,9 +860,8 @@ describe("buildQueueView", () => {
     expect(recent.map((j) => j.streamKey)).toEqual(["douyin:DONE:2026-10-06"]);
     // 排序:完成的按 finishedAt(刚刚=最前),newest 缺省 → DONE 在 LIVE 前
     expect(rows[0].streamKey).toBe("douyin:DONE:2026-10-06");
-  });
-
-  it("筛选 phase=done 只留完成行;与 platform/q 叠加", () => {
+  })();
+  await (() => {
     const { dbPath, db } = makeSyncDb();
     const stage = mkdtempSync(join(tmpdir(), "queue-rows2-"));
     const now = T0 + 10_000_000;
@@ -858,7 +876,8 @@ describe("buildQueueView", () => {
     expect(view({ phase: ["failed"] })).toEqual(["bilibili:FAIL:2026-10-06"]);
     expect(view({ phase: ["done", "failed"] }).sort()).toEqual(["bilibili:FAIL:2026-10-06", "douyin:DONE:2026-10-06"]);
     expect(view({ platform: ["bilibili"] })).toEqual(["bilibili:FAIL:2026-10-06"]);
-  });
+  })();
+});
 
   it("筛选 q 命中主播名(经 anchorOf),大小写不敏感", () => {
     const { dbPath, db } = makeSyncDb();
@@ -1002,13 +1021,13 @@ describe("T5 批量读取", () => {
     expect(countFor200).toBeLessThanOrEqual(countFor10 + 1);
   });
 
-  it("空 job 集合(keys 为空)跳过全部 IN 查询,不炸", () => {
+  it("空 job 集合(keys 为空)跳过全部 IN 查询,不炸 | 指定旧 schema 缺 steps 与 review/upload 列时只降级对应字段", async () => {
+  await (() => {
     const { dbPath, db } = makeSyncDb();
     db.close();
     expect(listHubJobs(dbPath, { states: ["nonexistent-state"] })).toEqual({ jobs: [], total: 0 });
-  });
-
-  it("指定旧 schema 缺 steps 与 review/upload 列时只降级对应字段", () => {
+  })();
+  await (() => {
     const { dbPath, db } = makeSyncDb();
     db.exec("DROP TABLE sync_job_steps");
     db.exec("ALTER TABLE sync_jobs DROP COLUMN uploadStatus");
@@ -1029,9 +1048,11 @@ describe("T5 批量读取", () => {
     expect(jobs[0]).toMatchObject({ startedAt: T0, nodeUpload: null, ackedAt: null, ackNote: null });
     expect(listHubJobs(dbPath, { acked: true }).total).toBe(0);
     expect(listHubJobs(dbPath, { acked: false }).total).toBe(1);
-  });
+  })();
+});
 
-  it("旧可选列仅降级对应字段,非缺失的 steps/candidates 仍完整读取", () => {
+  it("旧可选列仅降级对应字段,非缺失的 steps/candidates 仍完整读取 | events/candidates/nodeStates 必需表缺失时拒绝伪造空投影", async () => {
+  await (() => {
     const { dbPath, db } = makeSyncDb();
     db.exec("ALTER TABLE sync_job_steps DROP COLUMN detail");
     db.exec("ALTER TABLE sync_candidates DROP COLUMN danmuCount");
@@ -1048,18 +1069,19 @@ describe("T5 批量读取", () => {
     expect(jobs[0].steps).toEqual([{ step: "merge", phase: "done", at: T0, detail: undefined }]);
     expect(jobs[0].candidates).toMatchObject([{ worker: "local", danmuCount: null }]);
     expect(jobs[0].nodeStates).toEqual([]);
-  });
-
-  it("events/candidates/nodeStates 必需表缺失时拒绝伪造空投影", () => {
+  })();
+  await (() => {
     for (const table of ["sync_job_events", "sync_candidates", "sync_node_states"]) {
       const { dbPath, db } = makeSyncDb();
       db.exec(`DROP TABLE ${table}`);
       db.close();
       expect(() => listHubJobs(dbPath), table).toThrow(new RegExp(`缺少必需表 ${table}`));
     }
-  });
+  })();
+});
 
-  it("已存在的附属表缺 projection 必需列时失败,不退化为空数组", () => {
+  it("已存在的附属表缺 projection 必需列时失败,不退化为空数组 | 已有但空白/缺少必需列的 SQLite 文件不是合法空库", async () => {
+  await (() => {
     for (const { table, column, index } of [
       { table: "sync_job_events", column: "at", index: "idx_job_events_key" },
       { table: "sync_candidates", column: "totalGapSec" },
@@ -1071,9 +1093,8 @@ describe("T5 批量读取", () => {
       db.close();
       expect(() => listHubJobs(dbPath), `${table}.${column}`).toThrow(/缺少必需列/);
     }
-  });
-
-  it("已有但空白/缺少必需列的 SQLite 文件不是合法空库", () => {
+  })();
+  await (() => {
     const dir = mkdtempSync(join(tmpdir(), "hubjobs-invalid-schema-"));
     const dbPath = join(dir, "invalid.db");
     const db = new DatabaseSync(dbPath);
@@ -1084,7 +1105,8 @@ describe("T5 批量读取", () => {
     const emptyPath = join(dir, "empty.db");
     new DatabaseSync(emptyPath).close();
     expect(() => listHubJobs(emptyPath)).toThrow(/缺少必需表 sync_jobs/);
-  });
+  })();
+});
 
   it("损坏文件不作为空结果", () => {
     const dbPath = join(mkdtempSync(join(tmpdir(), "hubjobs-corrupt-")), "bad.db");
@@ -1108,7 +1130,8 @@ describe("T5 批量读取", () => {
     }
   });
 
-  it("limit/offset/states 过滤仍正确(批量化没动分页语义)", () => {
+  it("limit/offset/states 过滤仍正确(批量化没动分页语义) | 同毫秒(at 并列)的事件/步骤仍按插入序(rowid)稳定排序", async () => {
+  await (() => {
     const { dbPath, db } = makeSyncDb();
     for (let i = 0; i < 5; i++) {
       seedJob(db, `douyin:${i}:2026-10-01`, [["merging", T0 + i * 1000]], 100);
@@ -1126,9 +1149,8 @@ describe("T5 批量读取", () => {
     expect(onlyPending.jobs.map((j) => j.streamKey)).toEqual(["douyin:x:2026-10-01"]);
     const noTerminal = listHubJobs(dbPath, { excludeStates: ["merging"] });
     expect(noTerminal.jobs.map((j) => j.streamKey)).toEqual(["douyin:x:2026-10-01"]);
-  });
-
-  it("同毫秒(at 并列)的事件/步骤仍按插入序(rowid)稳定排序", () => {
+  })();
+  await (() => {
     // 回归:批量版若只按 `at` 排,并列时会退化成 IN 查询的返回顺序(sqlite 不保证),
     // 表现为「事件时间线在两次刷新间跳动」。逐条版的 ORDER BY at, rowid 是确定的。
     const { dbPath, db } = makeSyncDb();
@@ -1146,7 +1168,8 @@ describe("T5 批量读取", () => {
       expect(jobs[0].events.slice(-4).map((e) => e.state)).toEqual(["a", "b", "c", "d"]);
       expect(jobs[0].steps.map((s) => s.step)).toEqual(["s1", "s2", "s3"]);
     }
-  });
+  })();
+});
 
   it("只读连接带 busy_timeout:写端持锁时读不立刻抛 BUSY(不再静默空结果)", () => {
     const { dbPath, db } = makeSyncDb();
@@ -1168,7 +1191,8 @@ describe("T5 批量读取", () => {
 });
 
 describe("latestRunPerRoom.manualPhase (issue #190)", () => {
-  it("needs_manual 的最新一场带与队列同源的细分;其他状态为 null;不外泄 error", () => {
+  it("needs_manual 的最新一场带与队列同源的细分;其他状态为 null;不外泄 error | needsManualPhaseOf 精确相等:带空白的 STAGE_READY 不算正常收口", async () => {
+  await (() => {
     const { dbPath, db } = makeSyncDb();
     const now = T0 + 1_000;
     seedJob(db, "douyin:A:2026-10-01", [["needs_manual", now]], 100, { error: STAGE_READY });
@@ -1184,14 +1208,14 @@ describe("latestRunPerRoom.manualPhase (issue #190)", () => {
     expect(by["douyin:D"].manualPhase).toBe("waiting_manual"); // 空 error = 异常
     expect(by["douyin:E"].manualPhase).toBeNull();
     expect(JSON.stringify(by["douyin:C"])).not.toContain("上传失败");
-  });
-
-  it("needsManualPhaseOf 精确相等:带空白的 STAGE_READY 不算正常收口", () => {
+  })();
+  await (() => {
     expect(needsManualPhaseOf(STAGE_READY)).toBe("waiting_upload");
     expect(needsManualPhaseOf(` ${STAGE_READY} `)).toBe("waiting_manual");
     expect(needsManualPhaseOf(" 用户停止 ")).toBe("stopped");
     expect(needsManualPhaseOf(null)).toBe("waiting_manual");
-  });
+  })();
+});
 });
 
 describe("queued node upload status (plan 038 PR5)", () => {
@@ -1209,7 +1233,8 @@ describe("queued node upload status (plan 038 PR5)", () => {
     return dbPath;
   }
 
-  it("exposes the snapshot and replaces the ETA with the measured rate", () => {
+  it("exposes the snapshot and replaces the ETA with the measured rate | a stale snapshot, no rate or a non-running job keeps the historical ETA", async () => {
+  await (() => {
     const dbPath = seed(JSON.stringify(status()));
     const job = listHubJobs(dbPath, { now: T0 + 10_000 }).jobs[0]!;
     expect(job.nodeUpload).toMatchObject({ nodeId: "n1", step: "transfer", progress: { doneBytes: 400 } });
@@ -1217,9 +1242,8 @@ describe("queued node upload status (plan 038 PR5)", () => {
     const row = buildQueueView(dbPath, { now: T0 + 10_000 }).active.find((r) => r.streamKey === KEY)!;
     expect(row.nodeUpload?.nodeId).toBe("n1");
     expect(row.etaSec).toBe(6);
-  });
-
-  it("a stale snapshot, no rate or a non-running job keeps the historical ETA", () => {
+  })();
+  await (() => {
     const cases = [
       status({ polledAt: T0 - 10 * 60_000 }),
       status({ progress: { doneBytes: 400, totalBytes: 1_000, bps: null, at: T0 } }),
@@ -1229,7 +1253,8 @@ describe("queued node upload status (plan 038 PR5)", () => {
       const eta = listHubJobs(seed(JSON.stringify(s)), { now: T0 + 10_000 }).jobs[0]!.etaSec;
       expect(eta).not.toBe(6);
     }
-  });
+  })();
+});
 
   it("missing column, malformed JSON and terminal jobs read as null", () => {
     const { dbPath, db } = makeSyncDb();
@@ -1244,15 +1269,15 @@ describe("queued node upload status (plan 038 PR5)", () => {
 describe("job logs live outside stage (issue #334)", () => {
   const KEY = "douyin:7:2026-09-09";
 
-  it("new sessions resolve to logs/hub/<platform>_<room>, not into stage", () => {
+  it("new sessions resolve to logs/hub/<platform>_<room>, not into stage | a log written after the stage dir is gone is still readable and flagged hasLog", async () => {
+  await (() => {
     const stage = mkdtempSync(join(tmpdir(), "hubstage-n-"));
     const logs = mkdtempSync(join(tmpdir(), "hublogs-n-"));
     const p = jobLogPath(KEY, stage, logs);
     expect(p.startsWith(join(logs, "hub", "douyin_7"))).toBe(true);
     expect(p.startsWith(stage)).toBe(false);
-  });
-
-  it("a log written after the stage dir is gone is still readable and flagged hasLog", () => {
+  })();
+  await (() => {
     const { dbPath, db } = makeSyncDb();
     const stage = mkdtempSync(join(tmpdir(), "hubstage-c-"));
     const logs = mkdtempSync(join(tmpdir(), "hublogs-c-"));
@@ -1264,7 +1289,8 @@ describe("job logs live outside stage (issue #334)", () => {
     expect(existsSync(join(stage, "douyin_7_2026-09-09"))).toBe(false);
     expect(readHubJobLog(KEY, 65536, stage, logs)).toContain("cleanup finished");
     expect(listHubJobs(dbPath, { stageDir: stage, logsDir: logs }).jobs[0].hasLog).toBe(true);
-  });
+  })();
+});
 
   it("sticky: a session whose legacy log exists keeps writing there; the legacy log stays readable", () => {
     const stage = mkdtempSync(join(tmpdir(), "hubstage-s-"));

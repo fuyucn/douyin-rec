@@ -2299,10 +2299,14 @@ describe("rooms 域(T9 统一房间视图)", () => {
     expect(s.getTask(id)!.name).toBe("主播");
   });
 
-  it.each([
+  it("回滚本身失败(case)→ 500 且明说录制半边可能已改动 (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([
     ["throws", () => { throw new Error("disk I/O error"); }],
     ["returns null", () => null],
-  ])("回滚本身失败(%s)→ 500 且明说录制半边可能已改动", (_label, undo) => {
+  ]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await (((_label, undo) => {
     const { s, a } = setup("rooms-rb-undo-fail-");
     bindRoom(a, "123456");
     const real = s.updateTask.bind(s);
@@ -2315,6 +2319,14 @@ describe("rooms 域(T9 统一房间视图)", () => {
     });
     expect(res.status).toBe(500);
     expect(String((res.body as { error: string }).error)).toContain("回滚也失败");
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
   it("跨平台改房间号被拒 → 平台、画质、引擎都回到原值", () => {

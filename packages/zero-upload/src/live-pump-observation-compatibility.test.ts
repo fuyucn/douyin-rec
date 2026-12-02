@@ -70,7 +70,11 @@ function retained(test: Fixture) {
 }
 
 describe("live-pump observation compatibility boundaries", () => {
-  it.each(["managed", "manual"] as const)("keeps %s idle-stop delivery classification distinct", async mode => {
+  it("keeps case idle-stop delivery classification distinct (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["managed", "manual"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async mode => {
     const test = fixture(mode); const before = readFileSync(test.statePath, "utf8");
     const events = new LivePumpObserver(test.options); const source = new LivePumpSource(test.options, events.log);
     const wait = vi.spyOn(source, "waitForBroadcast").mockResolvedValue(null);
@@ -102,9 +106,21 @@ describe("live-pump observation compatibility boundaries", () => {
     expect(test.submitter.ensureStreamedArchive).not.toHaveBeenCalled();
     expect(test.submitter.appendStreamedPart).not.toHaveBeenCalled();
     expect(test.submitter.observeStreamedPart).not.toHaveBeenCalled(); retained(test);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
-  it.each(["caller", "drain"] as const)("leaves standalone season unstarted when its confirmation reporter triggers %s", async kind => {
+  it("leaves standalone season unstarted when its confirmation reporter triggers case (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["caller", "drain"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async kind => {
     const test = fixture("standalone");
     const session = new LivePumpSession({ ...test.options, seasonSectionId: 9 });
     const caller = new AbortController(); let draining: Promise<void> | undefined;
@@ -135,6 +151,14 @@ describe("live-pump observation compatibility boundaries", () => {
     expect(test.submitter.appendStreamedPart).not.toHaveBeenCalled();
     expect(test.submitter.observeStreamedPart).not.toHaveBeenCalled(); expect(queue).not.toHaveBeenCalled();
     expect(caller.signal.aborted).toBe(kind === "caller"); expect(session.observationActive).toBe(false); retained(test);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
   it("observes a new part inline after the previous part's persisted-only policy has settled", async () => {

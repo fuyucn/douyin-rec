@@ -54,9 +54,13 @@ async function expectHeldAfterRestart(scenario: Scenario, key: string): Promise<
 }
 
 describe("e2e: 上传超时/故障后的重试与降级", () => {
-  it.each([
+  it("明确限流回队列并跨重启续跑(merge=case,op=case),只建一稿且不重复分P (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([
     [true, "upload"], [true, "append"], [false, "upload"], [false, "append"],
-  ] as const)("明确限流回队列并跨重启续跑(merge=%s,op=%s),只建一稿且不重复分P", async (mergeSegments, op) => {
+  ] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (mergeSegments, op) => {
     s = await Scenario.create({ cfg: { steps: { mergeSegments }, cleanup: FULL_CLEANUP },
       deps: { pool: new ResourcePool({ minBurnFreeMemMB: 0, uploadRateLimit: 0, uploadCooldownMs: 0 }) } });
     rec(s); s.fake.inject({ op, mode: "rate-limit" });
@@ -78,6 +82,14 @@ describe("e2e: 上传超时/故障后的重试与降级", () => {
     const accepted = s.fake.calls.filter((call) => call.outcome === "ok").flatMap((call) => call.files);
     expect(new Set(accepted).size).toBe(accepted.length);
     expectLegalTrail(s, key);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
   it("retries master upload after configured node-side upload falls back on unsupported transport", async () => {
@@ -435,7 +447,11 @@ describe("e2e: 上传超时/故障后的重试与降级", () => {
     expect(tsLeft(s)).toBe(3);
   });
 
-  it.each(["upload", "append"] as const)("立即执行的 %s 限流同样不计失败并进入自动队列", async (op) => {
+  it("立即执行的 case 限流同样不计失败并进入自动队列 (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["upload", "append"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (op) => {
     s = await Scenario.create({ cfg: { cleanup: FULL_CLEANUP }, deps: {
       pool: new ResourcePool({ minBurnFreeMemMB: 0, uploadRateLimit: 0, uploadCooldownMs: 0 }) } });
     rec(s); s.fake.inject({ op, mode: "rate-limit" });
@@ -447,6 +463,14 @@ describe("e2e: 上传超时/故障后的重试与降级", () => {
     expect(job).toMatchObject({ state: "failed", fails: 0,
       failureClass: op === "upload" ? "safe-retry" : "resume-append" });
     expect(job.nextAttemptAt).toBeGreaterThan(Date.now());
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
   it("P1 建稿网关超时 → 主控禁止内部换线重发未知建稿", async () => {
@@ -595,7 +619,11 @@ describe("e2e: 上传超时/故障后的重试与降级", () => {
     expect(await s.fake.countVideoParts(bv)).toBe(4);
   });
 
-  it.each([true, false])("holds accepted missing parts before later uploads and retains sources (merge=%s)", async (mergeSegments) => {
+  it("holds accepted missing parts before later uploads and retains sources (merge=case) (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([true, false]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (mergeSegments) => {
     s = await Scenario.create({ cfg: { steps: { mergeSegments }, cleanup: FULL_CLEANUP } }); rec(s);
     s.fake.inject({ op: "append", mode: "drop", match: (files) => files.some((f) => f.endsWith("_danmu.mp4")) });
     await s.reconcile();
@@ -613,9 +641,21 @@ describe("e2e: 上传超时/故障后的重试与降级", () => {
     await s.reconcile();
     expect(s.fake.calls).toHaveLength(calls);
     expect(tsLeft(s)).toBe(3);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
-  it.each([true, false])("uploads each later part once while visibility lags, then holds without a count-based finalizer (merge=%s)", async (mergeSegments) => {
+  it("uploads each later part once while visibility lags, then holds without a count-based finalizer (merge=case) (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([true, false]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (mergeSegments) => {
     let finalReads = 0;
     s = await Scenario.create({
       cfg: { steps: { mergeSegments }, cleanup: FULL_CLEANUP },
@@ -636,6 +676,14 @@ describe("e2e: 上传超时/故障后的重试与降级", () => {
     expectSubmittedHeld(s, s.onlyKey(), { parts: mergeSegments ? 3 : 9 });
     const appendedFiles = s.fake.calls.filter((call) => call.op === "append").flatMap((call) => call.files);
     expect(new Set(appendedFiles).size).toBe(appendedFiles.length);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
   it("keeps immediate append verification without a final reader", async () => {

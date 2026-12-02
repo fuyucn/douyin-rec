@@ -20,23 +20,25 @@ import { resolveTaskStreamCookies } from "../../packages/app/src/stream-cookies.
 const GLOBAL = "sessionid=GLOBAL";
 
 describe("resolveTaskCookies", () => {
-  it("useCookie=false → null even when global cookie set", () => {
+  it("useCookie=false → null even when global cookie set | useCookie=true + global set → global cookie", async () => {
+  await (() => {
     expect(resolveTaskCookies({ useCookie: false, cookies: null }, GLOBAL)).toBeNull();
-  });
-
-  it("useCookie=true + global set → global cookie", () => {
+  })();
+  await (() => {
     expect(resolveTaskCookies({ useCookie: true, cookies: null }, GLOBAL)).toBe(GLOBAL);
-  });
+  })();
+});
 
-  it("useCookie=true + task.cookies override → override (not global)", () => {
+  it("useCookie=true + task.cookies override → override (not global) | useCookie=true + nothing set → null (anonymous)", async () => {
+  await (() => {
     expect(
       resolveTaskCookies({ useCookie: true, cookies: "sessionid=OVERRIDE" }, GLOBAL),
     ).toBe("sessionid=OVERRIDE");
-  });
-
-  it("useCookie=true + nothing set → null (anonymous)", () => {
+  })();
+  await (() => {
     expect(resolveTaskCookies({ useCookie: true, cookies: null }, null)).toBeNull();
-  });
+  })();
+});
 });
 
 describe("platform cookie storage", () => {
@@ -60,7 +62,8 @@ function effective(task: Task, store: TaskStore): Task {
 }
 
 describe("subprocess path — effective task + buildRecordArgs", () => {
-  it("useCookie=false → no --cookies even with global set", () => {
+  it("useCookie=false → no --cookies even with global set | useCookie=true + global set → effective.cookies = global", async () => {
+  await (() => {
     const store = new TaskStore(":memory:");
     store.setSetting("defaultCookies", GLOBAL);
     const t = store.addTask({ room: "111", useCookie: false });
@@ -69,45 +72,47 @@ describe("subprocess path — effective task + buildRecordArgs", () => {
     expect(eff.cookies).toBeNull();
     expect(buildRecordArgs(eff)).not.toContain("--cookies-file");
     store.close();
-  });
-
-  it("useCookie=true + global set → effective.cookies = global", () => {
+  })();
+  await (() => {
     const store = new TaskStore(":memory:");
     store.setSetting("defaultCookies", GLOBAL);
     const t = store.addTask({ room: "111", useCookie: true });
     expect(effective(t, store).cookies).toBe(GLOBAL);
     store.close();
-  });
+  })();
+});
 
-  it("useCookie=true + task.cookies override → effective.cookies = override", () => {
+  it("useCookie=true + task.cookies override → effective.cookies = override | bilibili 使用 bilibiliCookies，而不是抖音 defaultCookies", async () => {
+  await (() => {
     const store = new TaskStore(":memory:");
     store.setSetting("defaultCookies", GLOBAL);
     const t = store.addTask({ room: "111", useCookie: true, cookies: "sessionid=OVERRIDE" });
     expect(effective(t, store).cookies).toBe("sessionid=OVERRIDE");
     store.close();
-  });
-
-  it("bilibili 使用 bilibiliCookies，而不是抖音 defaultCookies", () => {
+  })();
+  await (() => {
     const store = new TaskStore(":memory:");
     store.setSetting("defaultCookies", GLOBAL);
     store.setPlatformCookies("bilibili", "SESSDATA=BI");
     const t = store.addTask({ room: "https://live.bilibili.com/6", useCookie: true });
     expect(resolveTaskStreamCookies(t, store)).toBe("SESSDATA=BI");
     store.close();
-  });
+  })();
+});
 
-  it("bilibili task.cookies override 优先于 bilibiliCookies", () => {
+  it("bilibili task.cookies override 优先于 bilibiliCookies | bilibili 未配置平台 Cookie → 匿名，不复用 biliup 上传 Cookie", async () => {
+  await (() => {
     const store = new TaskStore(":memory:");
     store.setPlatformCookies("bilibili", "SESSDATA=BI");
     const t = store.addTask({ room: "https://live.bilibili.com/6", useCookie: true, cookies: "SESSDATA=OVERRIDE" });
     expect(resolveTaskStreamCookies(t, store)).toBe("SESSDATA=OVERRIDE");
     store.close();
-  });
-
-  it("bilibili 未配置平台 Cookie → 匿名，不复用 biliup 上传 Cookie", () => {
+  })();
+  await (() => {
     const store = new TaskStore(":memory:");
     const t = store.addTask({ room: "https://live.bilibili.com/6", useCookie: true });
     expect(resolveTaskStreamCookies(t, store)).toBeNull();
     store.close();
-  });
+  })();
+});
 });

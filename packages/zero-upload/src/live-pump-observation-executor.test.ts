@@ -97,7 +97,11 @@ function noPublication(test: Fixture) {
 }
 
 describe("live-pump managed observation executor integration", () => {
-  it.each(["disabled", "queue", "deferred", "queue-zero-disk"] as const)("does not attach observation before the %s ownership gate", async (mode) => {
+  it("does not attach observation before the case ownership gate (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["disabled", "queue", "deferred", "queue-zero-disk"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (mode) => {
     const test = fixture();
     if (mode === "disabled") test.options.submit = false;
     else {
@@ -112,6 +116,14 @@ describe("live-pump managed observation executor integration", () => {
     expect(readFileSync(test.statePath, "utf8")).toBe(before); expect(vi.getTimerCount()).toBe(0);
     if (mode === "queue-zero-disk") expect(opened).toHaveProperty("fail.ok", false);
     retained(test); noPublication(test);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
   it("does not attach the direct executor to a queue-owned spool-only session", async () => {
@@ -175,7 +187,11 @@ describe("live-pump managed observation executor integration", () => {
     retained(test); noPublication(test);
   });
 
-  it.each(["full", "none"] as const)("allows only %s capture while original observation is unresolved", async (mode) => {
+  it("allows only case capture while original observation is unresolved (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["full", "none"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (mode) => {
     const test = fixture(); test.options.spoolMode = mode;
     const capture = vi.spyOn(LivePumpCapture.prototype, "connect").mockResolvedValue({ ended: true });
     const draining = vi.spyOn(LivePumpSession.prototype, "drainSeason").mockImplementation(async function (this: LivePumpSession) {
@@ -188,6 +204,14 @@ describe("live-pump managed observation executor integration", () => {
     expect(result).toMatchObject({ ok: false, uploadPending: true, observationPaused: true });
     expect(result.outcome).not.toBe("uploaded"); expect(vi.getTimerCount()).toBe(0);
     retained(test); noPublication(test);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
   it("stops a hung observer before season drain without waiting for its late positive", async () => {

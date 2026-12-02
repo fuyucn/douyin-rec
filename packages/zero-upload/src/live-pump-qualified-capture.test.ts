@@ -45,8 +45,12 @@ function snapshot(root: string): unknown {
 }
 
 describe("qualified capture opening and initial credential dispatch", () => {
-  it.each(["wal", "activity", "owned-missing", "existing", "allocated"].flatMap(kind =>
-    ["fileNameFor", "openPart"].map(method => ({ kind, method }))))("rejects $kind through actual $method before WAL changes or preupload", ({ kind, method }) => {
+  it("rejects $kind through actual $method before WAL changes or preupload (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["wal", "activity", "owned-missing", "existing", "allocated"].flatMap(kind =>
+    ["fileNameFor", "openPart"].map(method => ({ kind, method })))).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((({ kind, method }) => {
     const test = fixture(), session = new LivePumpSession(test.options);
     const source = join(test.spoolDir, "owned.ts"), alias = join(test.root, "source.alias");
     writeFileSync(source, "data"); linkSync(source, alias);
@@ -68,6 +72,14 @@ describe("qualified capture opening and initial credential dispatch", () => {
     expect(snapshot(test.root)).toEqual(before); expect(readFileSync(alias, "utf8")).toBe("data");
     expect(test.fetchImpl).not.toHaveBeenCalled(); expect(test.submitter.ensureStreamedArchive).not.toHaveBeenCalled();
     expect(test.submitter.appendStreamedPart).not.toHaveBeenCalled(); expect(test.submitter.observeStreamedPart).not.toHaveBeenCalled();
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
   it("pins the first actual run capture preupload across cookie A-to-B-to-A before raw dispatch", async () => {

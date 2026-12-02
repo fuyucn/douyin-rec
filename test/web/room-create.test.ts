@@ -13,16 +13,17 @@ describe("room lookup around create", () => {
     room("douyin.100002", "https://live.douyin.com/100002", null),
   ];
 
-  it("existing room with a task is a duplicate (bare id or full URL); rule-only room is not", () => {
+  it("existing room with a task is a duplicate (bare id or full URL); rule-only room is not | created room is matched by task id, never by URL text", async () => {
+  await (() => {
     expect(findExistingRoom(rooms, "douyin", "100001")?.key).toBe("douyin.100001");
     expect(findExistingRoom(rooms, "douyin", "https://live.douyin.com/100001")?.key).toBe("douyin.100001");
     expect(findExistingRoom(rooms, "bilibili", "100001")).toBeUndefined();
     expect(findExistingRoom(rooms, "douyin", "100002")).toBeUndefined();
-  });
-
-  it("created room is matched by task id, never by URL text", () => {
+  })();
+  await (() => {
     expect(findCreatedRoom(rooms, 3)?.key).toBe("douyin.100001");
     // Same URL but another task owns the view → no match, so the caller won't rebind that rule.
     expect(findCreatedRoom(rooms, 9)).toBeUndefined();
-  });
+  })();
+});
 });

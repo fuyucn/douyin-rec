@@ -23,7 +23,8 @@ describe("isAllFilesUploadedLine", () => {
 });
 
 describe("runBiliup 观测回调(issue #204)", () => {
-  it("onSpawn 给出 pid;onLine 按整行回调(\\r 进度条与 \\n 都算行尾,stderr 同样),返回值不变", async () => {
+  it("onSpawn 给出 pid;onLine 按整行回调(\\r 进度条与 \\n 都算行尾,stderr 同样),返回值不变 | 回调抛错不影响上传结果", async () => {
+  await (async () => {
     const lines: string[] = [];
     let pid: number | undefined;
     const out = await withFakeBiliup(
@@ -36,23 +37,24 @@ describe("runBiliup 观测回调(issue #204)", () => {
     expect(lines).toContain("All files uploaded successfully"); // 跨 chunk 的半行被拼回整行
     expect(lines).toContain("warn on stderr");
     expect(out).toContain("archive-ok-token"); // 合并输出不受回调影响
-  });
-
-  it("回调抛错不影响上传结果", async () => {
+  })();
+  await (async () => {
     const out = await withFakeBiliup("echo upload-ok-token", () => runBiliup(["upload"], {
       onSpawn: () => { throw new Error("boom spawn"); },
       onLine: () => { throw new Error("boom line"); },
     }));
     expect(out).toContain("upload-ok-token");
-  });
+  })();
+});
 
-  it("非零退出仍然 reject,错误带输出末尾", async () => {
+  it("非零退出仍然 reject,错误带输出末尾 | 不传回调时行为与旧签名一致", async () => {
+  await (async () => {
     await expect(withFakeBiliup("echo 'bad cookie' >&2; exit 7", () => runBiliup(["upload"], { onLine: () => {} })))
       .rejects.toThrow(/rc=7.*bad cookie/);
-  });
-
-  it("不传回调时行为与旧签名一致", async () => {
+  })();
+  await (async () => {
     const out = await withFakeBiliup("echo plain-ok-token", () => runBiliup(["upload"]));
     expect(out).toContain("plain-ok-token");
-  });
+  })();
+});
 });

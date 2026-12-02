@@ -29,7 +29,8 @@ describe("partSteps", () => {
 });
 
 describe("liveNode", () => {
-  it("folds confirmed parts and keeps the current part open with its byte progress", () => {
+  it("folds confirmed parts and keeps the current part open with its byte progress | keeps a failed part open and red", async () => {
+  await (() => {
     const n = liveNode(snap({
       parts: [{ index: 0, phase: "confirmed", uploadedBytes: 10, bytes: 10, chunks: 1 }, { index: 1, phase: "confirmed", uploadedBytes: 10, bytes: 10, chunks: 1 }],
       currentPart: { index: 2, phase: "streaming", uploadedBytes: 150 * MiB, bytes: 1540 * MiB, chunks: 3 },
@@ -37,13 +38,13 @@ describe("liveNode", () => {
     expect(n.parts.map((p) => [p.index, p.collapsed])).toEqual([[0, true], [1, true], [2, false]]);
     expect(n.confirmed).toBe(2);
     expect(n.parts[2]).toMatchObject({ state: "running", bytes: 150 * MiB, capBytes: 1540 * MiB });
-  });
-
-  it("keeps a failed part open and red", () => {
+  })();
+  await (() => {
     const n = liveNode(snap({ parts: [{ index: 0, phase: "failed", uploadedBytes: 1, chunks: 1 }] }), "a", "A", "winner");
     expect(n.parts[0]).toMatchObject({ state: "failed", collapsed: false });
     expect(n.parts[0].steps.some((s) => s.state === "done")).toBe(false);
-  });
+  })();
+});
 });
 
 describe("rollingNode", () => {
@@ -61,7 +62,8 @@ describe("rollingNode", () => {
 describe("pipelineTree", () => {
   const name = (id: string): string => `n-${id}`;
 
-  it("reads step states from node states first, then from step events", () => {
+  it("reads step states from node states first, then from step events | does not invent state: a finished old run without records shows unknown, a running one waiting", async () => {
+  await (() => {
     const t = pipelineTree(job({
       steps: [{ step: "pull", phase: "done", at: 1 }, { step: "merge", phase: "start", at: 2 }],
       nodeStates: [{ node: "burn_danmu", state: "failed", error: "x", attempts: 1, updatedAt: 1 }],
@@ -70,29 +72,30 @@ describe("pipelineTree", () => {
     expect(by.pull).toBe("done");
     expect(by.merge).toBe("running");
     expect(by.burn_danmu).toBe("failed");
-  });
-
-  it("does not invent state: a finished old run without records shows unknown, a running one waiting", () => {
+  })();
+  await (() => {
     const done = pipelineTree(job({ state: "done" }), undefined, name);
     expect(done.steps.every((s) => s.state === "unknown")).toBe(true);
     const running = pipelineTree(job({ state: "pending" }), undefined, name);
     expect(running.steps.every((s) => s.state === "waiting")).toBe(true);
-  });
+  })();
+});
 
-  it("maps candidates with friendly names and marks the winner", () => {
+  it("maps candidates with friendly names and marks the winner | uses the node-side chain without pull/merge for a node upload run", async () => {
+  await (() => {
     const t = pipelineTree(job({ candidates: [
       { worker: "a", coverage: 1, durationSec: 3600, complete: true, isWinner: true },
       { worker: "b", coverage: 0.9, durationSec: 3500, complete: false, isWinner: false },
     ] }), undefined, name);
     expect(t.candidates.map((c) => [c.name, c.winner])).toEqual([["n-a", true], ["n-b", false]]);
     expect(t.selectState).toBe("done");
-  });
-
-  it("uses the node-side chain without pull/merge for a node upload run", () => {
+  })();
+  await (() => {
     const t = pipelineTree(job({ steps: [{ step: "node_upload", phase: "start", at: 1 }] }), undefined, name);
     expect(t.steps.map((s) => s.key)).toContain("node_upload");
     expect(t.steps.map((s) => s.key)).not.toContain("pull");
-  });
+  })();
+});
 });
 
 describe("rootStateOf", () => {
@@ -110,7 +113,8 @@ describe("rootStateOf", () => {
 describe("liveBroadcast (issue #408)", () => {
   const by = (state: string): { state: string } => ({ state });
 
-  it("derives the root state from the snapshots instead of a hard-coded running", () => {
+  it("derives the root state from the snapshots instead of a hard-coded running | drops waiting snapshots: a pump waiting for the broadcast is not on air", async () => {
+  await (() => {
     const root = (...states: string[]): unknown => liveBroadcast(states.map(by), (s) => s.state).state;
     expect(root("streaming")).toBe("running");
     expect(root("waiting", "submitting")).toBe("running");
@@ -119,16 +123,16 @@ describe("liveBroadcast (issue #408)", () => {
     expect(root("finished")).toBe("done");
     expect(root("waiting")).toBe("waiting");
     expect(root()).toBe("waiting");
-  });
-
-  it("drops waiting snapshots: a pump waiting for the broadcast is not on air", () => {
+  })();
+  await (() => {
     const mixed = liveBroadcast([by("waiting"), by("streaming")], (s) => s.state);
     expect(mixed.onAir).toEqual([by("streaming")]);
     expect(mixed.state).toBe("running");
     const idle = liveBroadcast([by("waiting")], (s) => s.state);
     expect(idle.onAir).toHaveLength(0);
     expect(idle.state).toBe("waiting");
-  });
+  })();
+});
 
   it("works on the component's {e, s} pairs", () => {
     const pairs = [{ s: snap({ state: "waiting" }) }, { s: snap({ state: "stopped" }) }];
@@ -139,14 +143,14 @@ describe("liveBroadcast (issue #408)", () => {
 });
 
 describe("treeEdges", () => {
-  it("connects the root to every first-level child, including a single one", () => {
+  it("connects the root to every first-level child, including a single one | connects the root to each candidate and draws only non-winners dashed into select", async () => {
+  await (() => {
     const one = liveNode(snap({ currentPart: { index: 0, phase: "streaming", uploadedBytes: 1, chunks: 1 } }), "a", "A", "winner");
     expect(treeEdges({ kind: "parts", nodes: [one] })).toEqual([["root", "n:a"], ["n:a", "p:a:0"]]);
     const noCands = pipelineTree(job(), undefined, (id) => id);
     expect(treeEdges(noCands)[0]).toEqual(["root", "sel"]);
-  });
-
-  it("connects the root to each candidate and draws only non-winners dashed into select", () => {
+  })();
+  await (() => {
     const t = pipelineTree(job({ candidates: [
       { worker: "a", coverage: 1, durationSec: 60, complete: true, isWinner: true },
       { worker: "b", coverage: 1, durationSec: 60, complete: true, isWinner: false },
@@ -155,14 +159,15 @@ describe("treeEdges", () => {
     expect(e.filter(([f]) => f === "root").map(([, to]) => to)).toEqual(["c:a", "c:b"]);
     expect(e.filter(([, to]) => to === "sel")).toEqual([["c:a", "sel", false], ["c:b", "sel", true]]);
     expect(e.filter(([f]) => f === "sel")).toEqual([["sel", "h:pull"]]);
-  });
+  })();
+});
 
-  it("links the hub steps left to right, one edge per neighbour pair (issue #407)", () => {
+  it("links the hub steps left to right, one edge per neighbour pair (issue #407) | puts the source cleanup state on every candidate, losers included (issue #407)", async () => {
+  await (() => {
     const t = pipelineTree(job({ steps: [{ step: "pull", phase: "done", at: 1 }, { step: "merge", phase: "start", at: 2 }] }), undefined, (id) => id);
     expect(treeEdges(t)).toEqual([["root", "sel"], ["sel", "h:pull"], ["h:pull", "h:merge"]]);
-  });
-
-  it("puts the source cleanup state on every candidate, losers included (issue #407)", () => {
+  })();
+  await (() => {
     const cands = [
       { worker: "a", coverage: 1, durationSec: 60, complete: true, isWinner: true },
       { worker: "b", coverage: 1, durationSec: 60, complete: true, isWinner: false },
@@ -171,7 +176,8 @@ describe("treeEdges", () => {
     expect(withClean.candidates.map((c) => c.cleanState)).toEqual(["done", "done"]);
     const without = pipelineTree(job({ candidates: cands }), undefined, (id) => id);
     expect(without.candidates.map((c) => c.cleanState)).toEqual([undefined, undefined]);
-  });
+  })();
+});
 
   it("links a node to its folded summary only when there is something folded", () => {
     const n = liveNode(snap({ parts: [{ index: 0, phase: "confirmed", uploadedBytes: 1, bytes: 1, chunks: 1 }] }), "a", "A", "winner");

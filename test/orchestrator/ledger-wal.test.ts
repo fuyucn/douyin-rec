@@ -33,7 +33,8 @@ function journalMode(dbPath: string): string {
 }
 
 describe("SyncLedger WAL + busy_timeout(issue #428)", () => {
-  it("fresh 库构造后即 WAL(默认还是 rollback journal 的老库打开后也会被切过去)", () => {
+  it("fresh 库构造后即 WAL(默认还是 rollback journal 的老库打开后也会被切过去) | 老库(rollback journal + 旧 schema)打开:数据保留、补列迁移照常、切 WAL、可继续写", async () => {
+  await (() => {
     const { dir, dbPath } = freshDbPath();
     try {
       expect(journalMode(dbPath)).toBe("delete"); // DatabaseSync 新建文件默认非 WAL
@@ -46,9 +47,8 @@ describe("SyncLedger WAL + busy_timeout(issue #428)", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
-
-  it("老库(rollback journal + 旧 schema)打开:数据保留、补列迁移照常、切 WAL、可继续写", () => {
+  })();
+  await (() => {
     const { dir, dbPath } = freshDbPath();
     try {
       // 造一个「修复前的旧版本」库:无 fails/ackedAt 等后加列,且保持 rollback journal。
@@ -71,9 +71,11 @@ describe("SyncLedger WAL + busy_timeout(issue #428)", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  })();
+});
 
-  it("写端撞上他人写事务:busy_timeout 等锁,不抛 SQLITE_BUSY", async () => {
+  it("写端撞上他人写事务:busy_timeout 等锁,不抛 SQLITE_BUSY | 并发首开:他人持写事务时切 WAL 退避重试,构造不抛 database is locked", async () => {
+  await (async () => {
     const { dir, dbPath } = freshDbPath();
     const ledger = new SyncLedger(dbPath);
     try {
@@ -88,9 +90,8 @@ describe("SyncLedger WAL + busy_timeout(issue #428)", () => {
       ledger.close();
       rmSync(dir, { recursive: true, force: true });
     }
-  });
-
-  it("并发首开:他人持写事务时切 WAL 退避重试,构造不抛 database is locked", async () => {
+  })();
+  await (async () => {
     const { dir, dbPath } = freshDbPath();
     try {
       const { locked, released } = holdWriteLock(dbPath, 200);
@@ -106,9 +107,11 @@ describe("SyncLedger WAL + busy_timeout(issue #428)", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  })();
+});
 
-  it("构造失败(initWal/建表抛错)先关连接再抛,不泄漏句柄(issue #428 复审)", () => {
+  it("构造失败(initWal/建表抛错)先关连接再抛,不泄漏句柄(issue #428 复审) | record 子进程收尾路径(recordStreamUpload)在写锁竞争下也成功,台账落到 done", async () => {
+  await (() => {
     const { dir, dbPath } = freshDbPath();
     try {
       // 非 sqlite 文件:连接能打开,首个语句(读 journal_mode)才抛 NOTADB —— 正命中「打开成功但初始化失败」。
@@ -123,9 +126,8 @@ describe("SyncLedger WAL + busy_timeout(issue #428)", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
-
-  it("record 子进程收尾路径(recordStreamUpload)在写锁竞争下也成功,台账落到 done", async () => {
+  })();
+  await (async () => {
     const { dir, dbPath } = freshDbPath();
     try {
       new SyncLedger(dbPath).close(); // 先切 WAL,模拟 serve 已建库
@@ -144,5 +146,6 @@ describe("SyncLedger WAL + busy_timeout(issue #428)", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  })();
+});
 });

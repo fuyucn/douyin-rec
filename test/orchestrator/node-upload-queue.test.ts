@@ -50,28 +50,29 @@ function fakeNode(): Transport & {
 }
 
 describe("ensureUploadPlan", () => {
-  it("persists on first call and reuses it afterwards, never recomputing the generation", () => {
+  it("persists on first call and reuses it afterwards, never recomputing the generation | refuses to move a pinned order to another node", async () => {
+  await (() => {
     const l = fresh();
     const a = ensureUploadPlan(l, KEY, "n1", input());
     expect(a).toMatchObject({ v: 1, nodeId: "n1", orderKey: KEY, generation: 1, ...planJobIds(KEY, 1) });
     expect(ensureUploadPlan(l, KEY, "n1", input({ title: "other" }), 7)).toEqual(a);
     expect(JSON.parse(l.getUploadPlan(KEY)!)).toEqual(a);
-  });
-
-  it("refuses to move a pinned order to another node", () => {
+  })();
+  await (() => {
     const l = fresh();
     ensureUploadPlan(l, KEY, "n1", input());
     expect(() => ensureUploadPlan(l, KEY, "n2", input())).toThrow(/pinned to node n1/);
-  });
+  })();
+});
 
-  it("throws when the ledger has no row, or the stored plan is malformed", () => {
+  it("throws when the ledger has no row, or the stored plan is malformed | an old sync_jobs table gains uploadPlan; old rows read as null and can claim", async () => {
+  await (() => {
     expect(() => ensureUploadPlan(new SyncLedger(dbPath()), "ghost", "n1", input())).toThrow(/no ledger row/);
     const l = fresh();
     l.setUploadPlan(KEY, JSON.stringify({ v: 1, nodeId: "n1" }));
     expect(() => ensureUploadPlan(l, KEY, "n1", input())).toThrow(/malformed/);
-  });
-
-  it("an old sync_jobs table gains uploadPlan; old rows read as null and can claim", () => {
+  })();
+  await (() => {
     const p = dbPath();
     const raw = new DatabaseSync(p);
     raw.exec(`CREATE TABLE sync_jobs(streamKey TEXT PRIMARY KEY, state TEXT NOT NULL, winnerWorker TEXT, bv TEXT,
@@ -82,11 +83,13 @@ describe("ensureUploadPlan", () => {
     expect(l.get(KEY)?.uploadPlan ?? null).toBeNull();
     expect(l.getUploadPlan(KEY)).toBeNull();
     expect(ensureUploadPlan(l, KEY, "n1", input()).generation).toBe(1);
-  });
+  })();
+});
 });
 
 describe("advanceUpload", () => {
-  it("enqueues prep first with fixed ids, ordering fields and no source replacement", async () => {
+  it("enqueues prep first with fixed ids, ordering fields and no source replacement | re-entry after an accepted-but-timed-out enqueue creates no duplicate job", async () => {
+  await (async () => {
     const node = fakeNode();
     const plan = ensureUploadPlan(fresh(), KEY, "n1", input());
     const out = await advanceUpload(node, plan, opts);
@@ -96,9 +99,8 @@ describe("advanceUpload", () => {
       kind: "upload-prep", jobId: plan.prepJobId, orderKey: KEY, seq: 1, replaceInputs: false, inputs: prep.segments,
       params: { stageDir: "/n/stage/k", stem: "s", mergeSegments: true, tsDirect: false },
     });
-  });
-
-  it("re-entry after an accepted-but-timed-out enqueue creates no duplicate job", async () => {
+  })();
+  await (async () => {
     const node = fakeNode();
     const plan = ensureUploadPlan(fresh(), KEY, "n1", input());
     node.failNextEnqueue = "after";
@@ -106,18 +108,19 @@ describe("advanceUpload", () => {
     expect(await advanceUpload(node, plan, opts)).toMatchObject({ phase: "prep-waiting", state: "pending" });
     expect(node.jobs.size).toBe(1);
     expect(node.calls).toHaveLength(1);
-  });
+  })();
+});
 
-  it("re-entry after a rejected-before-accept timeout enqueues the same job id", async () => {
+  it("re-entry after a rejected-before-accept timeout enqueues the same job id | waits while prep runs, reports prep failure, and blocks when a done receipt has no outputs", async () => {
+  await (async () => {
     const node = fakeNode();
     const plan = ensureUploadPlan(fresh(), KEY, "n1", input());
     node.failNextEnqueue = "before";
     await expect(advanceUpload(node, plan, opts)).rejects.toThrow(/timeout/);
     await advanceUpload(node, plan, opts);
     expect([...node.jobs.keys()]).toEqual([plan.prepJobId]);
-  });
-
-  it("waits while prep runs, reports prep failure, and blocks when a done receipt has no outputs", async () => {
+  })();
+  await (async () => {
     const node = fakeNode();
     const plan = ensureUploadPlan(fresh(), KEY, "n1", input());
     await advanceUpload(node, plan, opts);
@@ -129,9 +132,11 @@ describe("advanceUpload", () => {
     set({ state: "done" });
     expect(await advanceUpload(node, plan, opts)).toMatchObject({ phase: "blocked" });
     expect(node.jobs.has(plan.biliupJobId)).toBe(false);
-  });
+  })();
+});
 
-  it("after prep is done, enqueues biliup bound to the prep outputs, then reports its receipt", async () => {
+  it("after prep is done, enqueues biliup bound to the prep outputs, then reports its receipt | refuses to plan without expectedDurationSec, and needs enqueue/status channels", async () => {
+  await (async () => {
     const node = fakeNode();
     const plan = ensureUploadPlan(fresh(), KEY, "n1", input());
     await advanceUpload(node, plan, opts);
@@ -148,9 +153,8 @@ describe("advanceUpload", () => {
     const again = await advanceUpload(node, plan, opts);
     expect(again).toMatchObject({ phase: "biliup", receipt: { jobId: plan.biliupJobId, state: "pending" } });
     expect(node.calls.filter((j) => j.kind === "biliup")).toHaveLength(1);
-  });
-
-  it("refuses to plan without expectedDurationSec, and needs enqueue/status channels", async () => {
+  })();
+  await (async () => {
     const l = fresh();
     expect(() => ensureUploadPlan(l, KEY, "n1", input({ expectedDurationSec: 0 }))).toThrow(/expectedDurationSec/);
     expect(l.getUploadPlan(KEY)).toBeNull();
@@ -158,7 +162,8 @@ describe("advanceUpload", () => {
     await expect(advanceUpload({ id: "x" } as Transport, plan, opts)).rejects.toBeInstanceOf(ProcUnsupported);
     const noEnqueue = { id: "x", procStatus: async () => [] } as unknown as Transport;
     await expect(advanceUpload(noEnqueue, plan, opts)).rejects.toBeInstanceOf(ProcUnsupported);
-  });
+  })();
+});
 
   it("a plan reloaded from the ledger (master restart) carries everything needed to finish the order", async () => {
     const l = fresh();

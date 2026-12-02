@@ -6,7 +6,8 @@ const ev = (at: number, kind: LiveEvent["kind"], extra: Partial<LiveEvent> = {})
 const session = (id: string, createdAt: number, resumed = false) => ({ sessionId: id, createdAt, resumed });
 
 describe("LiveRunTracker", () => {
-  it("starts sessionless and binds a waiting snapshot in place", () => {
+  it("starts sessionless and binds a waiting snapshot in place | walks streaming -> sealing -> submitting -> confirmed", async () => {
+  await (() => {
     let s = createLiveRunTracker({ mode: "zero-disk", platform: "douyin", roomSlug: "1", now: 1 });
     expect(s.current.state).toBe("waiting");
     expect(s.current.sessionId).toBeUndefined();
@@ -14,9 +15,8 @@ describe("LiveRunTracker", () => {
     s = applyLiveEvent(s, ev(3, "run_start", { session: session("1:10", 10) }));
     expect(s.current.sessionId).toBe("1:10");
     expect(s.current.events.map((e) => e.kind)).toEqual(["waiting", "run_start"]);
-  });
-
-  it("walks streaming -> sealing -> submitting -> confirmed", () => {
+  })();
+  await (() => {
     let s = createLiveRunTracker({ mode: "zero-disk", platform: "douyin", roomSlug: "1", now: 1 });
     s = applyLiveEvent(s, ev(2, "run_start", { session: session("1:10", 10) }));
     s = applyLiveEvent(s, ev(3, "part_streaming", { part: 0 }));
@@ -27,9 +27,11 @@ describe("LiveRunTracker", () => {
     expect(s.current.parts[0]?.phase).toBe("submitting");
     s = applyLiveEvent(s, ev(6, "part_confirmed", { part: 0 }));
     expect(s.current.parts[0]?.phase).toBe("confirmed");
-  });
+  })();
+});
 
-  it("rotates to previous when a second session starts", () => {
+  it("rotates to previous when a second session starts | progress updates the current part without appending an event", async () => {
+  await (() => {
     let s = createLiveRunTracker({ mode: "zero-disk", platform: "douyin", roomSlug: "1", now: 1 });
     s = applyLiveEvent(s, ev(2, "run_start", { session: session("1:10", 10) }));
     s = applyLiveEvent(s, ev(3, "part_streaming", { part: 0 }));
@@ -38,25 +40,26 @@ describe("LiveRunTracker", () => {
     expect(s.previous?.sessionId).toBe("1:10");
     expect(s.current.sessionId).toBe("1:20");
     expect(s.current.parts).toHaveLength(0);
-  });
-
-  it("progress updates the current part without appending an event", () => {
+  })();
+  await (() => {
     let s = createLiveRunTracker({ mode: "zero-disk", platform: "douyin", roomSlug: "1", now: 1 });
     s = applyLiveEvent(s, ev(2, "part_streaming", { part: 0 }));
     const before = s.current.events.length;
     s = applyProgress(s, { part: 0, uploadedBytes: 500, chunks: 2 });
     expect(s.current.currentPart?.uploadedBytes).toBe(500);
     expect(s.current.events.length).toBe(before);
-  });
+  })();
+});
 
-  it("progress with no current part is a no-op", () => {
+  it("progress with no current part is a no-op | run_end on a sessionless snapshot is terminal", async () => {
+  await (() => {
     const s = createLiveRunTracker({ mode: "zero-disk", platform: "douyin", roomSlug: "1", now: 1 });
     expect(() => applyProgress(s, { part: 0, uploadedBytes: 1, chunks: 1 })).not.toThrow();
-  });
-
-  it("run_end on a sessionless snapshot is terminal", () => {
+  })();
+  await (() => {
     let s = createLiveRunTracker({ mode: "zero-disk", platform: "douyin", roomSlug: "1", now: 1 });
     s = applyLiveEvent(s, ev(2, "run_end", { outcome: "finished" }));
     expect(s.current.state).toBe("finished");
-  });
+  })();
+});
 });

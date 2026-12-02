@@ -60,18 +60,20 @@ async function stopAndReadMarker(rolling: boolean): Promise<string> {
 }
 
 describe("边录边传任务硬停", () => {
-  it("宽限常量足够传一段(≥ 5 分钟)", () => {
+  it("宽限常量足够传一段(≥ 5 分钟) | resolveKillTimeoutMs:rolling 用长宽限;非 rolling / 未设 → undefined(进程默认);显式值最优先", async () => {
+  await (() => {
     expect(ROLLING_STOP_GRACE_MS).toBeGreaterThanOrEqual(5 * 60_000);
-  });
-
-  it("resolveKillTimeoutMs:rolling 用长宽限;非 rolling / 未设 → undefined(进程默认);显式值最优先", () => {
+  })();
+  await (() => {
     expect(resolveKillTimeoutMs({ rollingEffective: true }, undefined, 777)).toBe(777);
     expect(resolveKillTimeoutMs({ rollingEffective: false }, undefined, 777)).toBeUndefined();
     expect(resolveKillTimeoutMs({}, undefined, 777)).toBeUndefined();
     expect(resolveKillTimeoutMs({ rollingEffective: true }, 50, 777)).toBe(50);
-  });
+  })();
+});
 
-  it("spawner 给 rolling 任务的进程配长宽限 + 只 TERM 子进程;非 rolling 仍默认 10s + TERM 整组", () => {
+  it("spawner 给 rolling 任务的进程配长宽限 + 只 TERM 子进程;非 rolling 仍默认 10s + TERM 整组 | rolling:硬停只 TERM 子进程 → 同组的上传子进程在收尾时仍活着(不被连坐)", async () => {
+  await (() => {
     const sp = new NodeRecordSpawner({ cliEntry: "/nonexistent/cli.mjs" });
     const r = sp.spawn(mkTask(true));
     expect(r.killTimeoutMs).toBe(ROLLING_STOP_GRACE_MS);
@@ -79,11 +81,11 @@ describe("边录边传任务硬停", () => {
     const n = sp.spawn(mkTask(false));
     expect(n.killTimeoutMs).toBe(10_000);
     expect(n.termChildOnly).toBe(false);
-  });
-
-  it("rolling:硬停只 TERM 子进程 → 同组的上传子进程在收尾时仍活着(不被连坐)", async () => {
+  })();
+  await (async () => {
     expect(await stopAndReadMarker(true)).toBe("alive");
-  });
+  })();
+});
 
   it("非 rolling:行为不变,TERM 整个进程组(孙进程先死)", async () => {
     expect(await stopAndReadMarker(false)).toBe("dead");

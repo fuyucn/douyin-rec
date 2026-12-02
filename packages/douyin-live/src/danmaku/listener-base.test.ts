@@ -9,7 +9,8 @@ import { ListenerDanmuSource } from "./listener-base.js";
 /** 测试用的 RecordOpts(基类只用 cookies 字段;不传 cookies → buildDanmuCookie 不触网络)。 */
 const OPTS = { quality: "origin", outDir: ".", segmentSec: 0 } as const;
 describe("弹幕监听共享基类 ListenerDanmuSource", () => {
-  it("健康监控:resolveLiveId 失败 → onAlert 告警且不连 WS(不碰网络)", async () => {
+  it("健康监控:resolveLiveId 失败 → onAlert 告警且不连 WS(不碰网络) | stop() 在未 start 时安全幂等（无 client 也不抛）", async () => {
+  await (async () => {
     // 测试子类:liveId 解析返 null(在 loadClientCtor/buildDanmuCookie 之前 → 不触网络)。
     class NullLiveId extends ListenerDanmuSource {
       readonly name = "test-null";
@@ -26,16 +27,16 @@ describe("弹幕监听共享基类 ListenerDanmuSource", () => {
     );
     expect(alerts).toHaveLength(1);
     expect(alerts[0]).toContain("拿不到本场 liveId"); // 整场无弹幕 → 告警(防静默失败)
-  });
-
-  it("stop() 在未 start 时安全幂等（无 client 也不抛）", async () => {
+  })();
+  await (async () => {
     class NullLiveId extends ListenerDanmuSource {
       readonly name = "test-null2";
       protected async loadClientCtor(): Promise<never> { throw new Error("不该被调用"); }
       protected async resolveLiveId(): Promise<string | null> { return null; }
     }
     await expect(new NullLiveId().stop()).resolves.toBeUndefined();
-  });
+  })();
+});
 
   it("ControlMessage(action=3) → 转成 onStreamEndHint 提示(不是收播结论)", async () => {
     // 假 client:start 后立刻触发 open + control(action=3),模拟平台宣告本场结束。

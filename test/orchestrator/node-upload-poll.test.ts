@@ -26,30 +26,33 @@ const queueCfg: NodeUploadConfig = { ...DEFAULT_NODE_UPLOAD, mode: "queue" };
 const rec = (id: string, state: ProcessReceipt["state"]): ProcessReceipt => ({ jobId: id, state, leaseAlive: true });
 
 describe("parseNodeUploadConfig", () => {
-  it("defaults to blocking with safe numbers when absent or not an object", () => {
+  it("defaults to blocking with safe numbers when absent or not an object | only the exact string 'queue' opts in; typos stay blocking", async () => {
+  await (() => {
     for (const raw of [undefined, null, "queue", 5, []]) expect(parseNodeUploadConfig(raw)).toEqual(DEFAULT_NODE_UPLOAD);
     expect(DEFAULT_NODE_UPLOAD.mode).toBe("blocking");
-  });
-
-  it("only the exact string 'queue' opts in; typos stay blocking", () => {
+  })();
+  await (() => {
     expect(parseNodeUploadConfig({ mode: "queue" }).mode).toBe("queue");
     for (const mode of ["Queue", "queued", true, 1, ""]) expect(parseNodeUploadConfig({ mode }).mode).toBe("blocking");
-  });
+  })();
+});
 
-  it("falls back per field for bad or too-small numbers and keeps good ones", () => {
+  it("falls back per field for bad or too-small numbers and keeps good ones | partChain is an explicit boolean opt-in and defaults off", async () => {
+  await (() => {
     expect(parseNodeUploadConfig({ pollMs: 120_000, unreachableAlertMs: 5_000, concurrency: 2 }))
       .toEqual({ mode: "blocking", pollMs: 120_000, unreachableAlertMs: 5_000, concurrency: 2, partChain: false, observationPolicy: null });
     expect(parseNodeUploadConfig({ pollMs: 10, unreachableAlertMs: "x", concurrency: 0 }))
       .toEqual(DEFAULT_NODE_UPLOAD);
-  });
-
-  it("partChain is an explicit boolean opt-in and defaults off", () => {
+  })();
+  await (() => {
     expect(DEFAULT_NODE_UPLOAD.partChain).toBe(false);
     expect(parseNodeUploadConfig({ partChain: true }).partChain).toBe(true);
     for (const v of ["true", 1, {}, null]) expect(parseNodeUploadConfig({ partChain: v }).partChain).toBe(false);
-  });
+  })();
+});
 
-  it("observationPolicy is copied only from a complete valid selection; anything else stays null", () => {
+  it("observationPolicy is copied only from a complete valid selection; anything else stays null | warns when a selected policy is invalid or the queue path can never observe", async () => {
+  await (() => {
     expect(DEFAULT_NODE_UPLOAD.observationPolicy).toBeNull();
     const selected = { maxAttempts: 3, maxActiveMs: 120_000, delaysMs: [5_000, 15_000] };
     expect(parseNodeUploadConfig({ observationPolicy: selected }).observationPolicy).toEqual(selected);
@@ -57,9 +60,8 @@ describe("parseNodeUploadConfig", () => {
     expect(parseNodeUploadConfig({ observationPolicy: { ...selected, maxAttempts: 0 } }).observationPolicy).toBeNull();
     expect(parseNodeUploadConfig({ observationPolicy: { maxAttempts: 3 } }).observationPolicy).toBeNull();
     expect(parseNodeUploadConfig({ observationPolicy: "null" }).observationPolicy).toBeNull();
-  });
-
-  it("warns when a selected policy is invalid or the queue path can never observe", () => {
+  })();
+  await (() => {
     const warnings: string[] = [];
     const selected = { maxAttempts: 3, maxActiveMs: 120_000, delaysMs: [5_000] };
     expect(parseNodeUploadConfig({ mode: "queue", partChain: true, observationPolicy: selected }, (m) => warnings.push(m))
@@ -72,35 +74,49 @@ describe("parseNodeUploadConfig", () => {
     expect(warnings).toEqual([]);
     parseNodeUploadConfig({ mode: "queue", partChain: true }, (m) => warnings.push(m));
     expect(warnings.join(" ")).toMatch(/never observed\/done/i);
-  });
+  })();
+});
 });
 
 describe("decideUploadMode", () => {
   const ok = { cfg: queueCfg, capabilities: [QUEUE_CAPABILITY], rollingEnabledCount: 0, runNowGuard: true };
 
-  it("queues only when configured and every precondition is confirmed", () => {
+  it("queues only when configured and every precondition is confirmed | rolling upload no longer rules out queue mode once the node has the shared slot (PR4)", async () => {
+  await (() => {
     expect(decideUploadMode(ok)).toEqual({ mode: "queue" });
-  });
-
-  it("rolling upload no longer rules out queue mode once the node has the shared slot (PR4)", () => {
+  })();
+  await (() => {
     expect(decideUploadMode({ ...ok, capabilities: [QUEUE_CAPABILITY, SLOT_CAPABILITY], rollingEnabledCount: 3 })).toEqual({ mode: "queue" });
     // Without the slot capability the old refusal stands, and it names why.
     expect(decideUploadMode({ ...ok, rollingEnabledCount: 3 })).toMatchObject({ mode: "blocking", reason: expect.stringMatching(/rolling upload/) });
     // An unconfirmed rolling count still blocks, slot or not: an unknown must never be treated as none.
     expect(decideUploadMode({ ...ok, capabilities: [QUEUE_CAPABILITY, SLOT_CAPABILITY], rollingEnabledCount: null })).toMatchObject({ mode: "blocking", reason: expect.stringMatching(/could not confirm/) });
-  });
+  })();
+});
 
-  it.each([
+  it("stays blocking: case (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([
     ["default config", { ...ok, cfg: DEFAULT_NODE_UPLOAD }, /blocking \(default\)/],
     ["biliup-queue capability absent (before T15)", { ...ok, capabilities: ["biliup", "upload-prep"] }, /biliup-queue/],
     ["capabilities unknown", { ...ok, capabilities: undefined }, /biliup-queue/],
     ["rolling upload present", { ...ok, rollingEnabledCount: 2 }, /rolling/],
     ["rolling status unknown", { ...ok, rollingEnabledCount: null }, /could not confirm/],
     ["-N 409 gate absent (T17)", { ...ok, runNowGuard: false }, /runNow/],
-  ])("stays blocking: %s", (_n, i, re) => {
+  ]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await (((_n, i, re) => {
     const d = decideUploadMode(i);
     expect(d.mode).toBe("blocking");
     expect((d as { reason: string }).reason).toMatch(re);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 });
 
@@ -108,66 +124,94 @@ describe("rollingEnabledCount (T13b)", () => {
   const withTasks = (tasks: Array<Record<string, unknown>>): Transport =>
     ({ id: "n1", listTasks: async () => ({ workerId: "n1", tasks } as unknown as NodeTasks) } as Transport);
 
-  it("counts tasks with rolling enabled by config, including disabled ones", async () => {
+  it("counts tasks with rolling enabled by config, including disabled ones | zero when no task uses rolling; legacy flag alone still counts", async () => {
+  await (async () => {
     const t = withTasks([
       { rollingEffective: true, rollingUpload: true, enabled: true },
       { rollingEffective: true, rollingUpload: true, enabled: false },
       { rollingEffective: false, rollingUpload: false, enabled: true },
     ]);
     expect(await rollingEnabledCount(t)).toBe(2);
-  });
-
-  it("zero when no task uses rolling; legacy flag alone still counts", async () => {
+  })();
+  await (async () => {
     expect(await rollingEnabledCount(withTasks([{ rollingEffective: false, rollingUpload: false }]))).toBe(0);
     expect(await rollingEnabledCount(withTasks([{ rollingUpload: true }]))).toBe(1);
     expect(await rollingEnabledCount(withTasks([]))).toBe(0);
-  });
+  })();
+});
 
-  it("unknown (null) without a channel, on failure, or when the DTO has no rolling fields", async () => {
+  it("unknown (null) without a channel, on failure, or when the DTO has no rolling fields | feeds the gate: rolling present -> blocking, absent -> queue allowed", async () => {
+  await (async () => {
     expect(await rollingEnabledCount({ id: "n1" } as Transport)).toBeNull();
     expect(await rollingEnabledCount({ id: "n1", listTasks: async () => { throw new Error("ssh"); } } as Transport)).toBeNull();
     expect(await rollingEnabledCount(withTasks([{ enabled: true }]))).toBeNull();
-  });
-
-  it("feeds the gate: rolling present -> blocking, absent -> queue allowed", async () => {
+  })();
+  await (async () => {
     const gate = async (tasks: Array<Record<string, unknown>>) => decideUploadMode({
       cfg: queueCfg, capabilities: [QUEUE_CAPABILITY], runNowGuard: true, rollingEnabledCount: await rollingEnabledCount(withTasks(tasks)),
     });
     expect((await gate([{ rollingEffective: true, rollingUpload: true }])).mode).toBe("blocking");
     expect((await gate([{ rollingEffective: false, rollingUpload: false }])).mode).toBe("queue");
-  });
+  })();
+});
 });
 
 describe("canFallbackToBlocking", () => {
   const t = (fn: Transport["procStatus"]): Transport => ({ id: "n1", procStatus: fn } as Transport);
 
-  it.each(["pending", "running", "uncertain"] as const)("refuses while a row is %s", async (state) => {
+  it("refuses while a row is case (table cases) | allows when every row is case, or the node knows no rows (table cases)", async () => {
+  await (async () => {
+    for (const [__caseIndex, __caseRow] of (["pending", "running", "uncertain"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (state) => {
     const r = await canFallbackToBlocking(t(async () => [rec("j1", state)]), ["j1"]);
     expect(r.ok).toBe(false);
     expect((r as { reason: string }).reason).toContain(state);
-  });
-
-  it.each(["done", "failed", "cancelled"] as const)("allows when every row is %s, or the node knows no rows", async (state) => {
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  })();
+  await (async () => {
+    for (const [__caseIndex, __caseRow] of (["done", "failed", "cancelled"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (state) => {
     expect(await canFallbackToBlocking(t(async () => [rec("j1", state)]), ["j1"])).toEqual({ ok: true });
     expect(await canFallbackToBlocking(t(async () => []), ["j1"])).toEqual({ ok: true });
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  })();
+});
 
-  it("a node whose queue db cannot be read is unknown (refused), not an empty queue (issue #470)", async () => {
+  it("a node whose queue db cannot be read is unknown (refused), not an empty queue (issue #470) | treats an unreachable node, an old bundle and a missing channel as unknown (refused)", async () => {
+  await (async () => {
     const r = await canFallbackToBlocking(
       t(async () => { throw new Error("_proc-status 失败: proc-queue status unavailable: no such table: proc_jobs"); }),
       ["j1"],
     );
     expect(r.ok).toBe(false);
     expect((r as { reason: string }).reason).toContain("queue state unknown");
-  });
-
-  it("treats an unreachable node, an old bundle and a missing channel as unknown (refused)", async () => {
+  })();
+  await (async () => {
     const down = await canFallbackToBlocking(t(async () => { throw new Error("ssh timeout"); }), ["j1"]);
     expect(down).toMatchObject({ ok: false });
     expect((down as { reason: string }).reason).toMatch(/unreachable.*unknown/);
     expect(await canFallbackToBlocking(t(async () => { throw new ProcUnsupported(); }), ["j1"])).toMatchObject({ ok: false });
     expect(await canFallbackToBlocking({ id: "n1" } as Transport, ["j1"])).toMatchObject({ ok: false });
-  });
+  })();
+});
 });
 
 describe("createUploadQueuePoller", () => {
@@ -190,7 +234,8 @@ describe("createUploadQueuePoller", () => {
     return { ledger, plan, abort, enqueue, poller, clock, notify, seen, map };
   }
 
-  it("advances an order, touches the ledger and never calls _node-abort", async () => {
+  it("advances an order, touches the ledger and never calls _node-abort | an unreachable node changes nothing, alerts once after the grace period, and recovery re-arms it", async () => {
+  await (async () => {
     const s = setup(async () => []);
     const before = s.ledger.get(KEY)!.updatedAt;
     await new Promise((r) => setTimeout(r, 5));
@@ -200,9 +245,8 @@ describe("createUploadQueuePoller", () => {
     expect(s.ledger.get(KEY)!.updatedAt).toBeGreaterThan(before);
     expect(s.ledger.get(KEY)!.state).toBe("uploading");
     expect(s.abort).not.toHaveBeenCalled();
-  });
-
-  it("an unreachable node changes nothing, alerts once after the grace period, and recovery re-arms it", async () => {
+  })();
+  await (async () => {
     let up = false;
     const s = setup(async () => { if (!up) throw new Error("ssh timeout"); return []; });
     await s.poller.poll();
@@ -221,35 +265,38 @@ describe("createUploadQueuePoller", () => {
     s.clock.t += 600_000;
     await s.poller.poll();
     expect(s.notify).toHaveBeenCalledTimes(2);
-  });
+  })();
+});
 
-  it("an old node bundle (ProcUnsupported) alerts immediately; other orders still get polled", async () => {
+  it("an old node bundle (ProcUnsupported) alerts immediately; other orders still get polled | an order pinned to a node missing from the hub config is skipped without state change", async () => {
+  await (async () => {
     const s = setup(async () => { throw new ProcUnsupported("old"); });
     await s.poller.poll();
     expect(s.notify).toHaveBeenCalledTimes(1);
     expect(s.ledger.get(KEY)!.state).toBe("uploading");
-  });
-
-  it("an order pinned to a node missing from the hub config is skipped without state change", async () => {
+  })();
+  await (async () => {
     const s = setup(async () => [], { nodeIds: ["other"] });
     await s.poller.poll();
     expect(s.seen).toEqual([]);
     expect(s.ledger.get(KEY)!.state).toBe("uploading");
-  });
+  })();
+});
 
-  it("skips a malformed persisted plan instead of throwing", async () => {
+  it("skips a malformed persisted plan instead of throwing | terminal ledger states are not polled", async () => {
+  await (async () => {
     const s = setup(async () => []);
     s.ledger.setUploadPlan(KEY, "{not json");
     await expect(s.poller.poll()).resolves.toBeUndefined();
     expect(s.seen).toEqual([]);
-  });
-
-  it("terminal ledger states are not polled", async () => {
+  })();
+  await (async () => {
     const s = setup(async () => []);
     s.ledger.markDone(KEY, "BV1abcdefghi"); // issue-guard: allow (fake BV fixture)
     await s.poller.poll();
     expect(s.seen).toEqual([]);
-  });
+  })();
+});
 });
 
 describe("Reconciler with queue-managed orders", () => {

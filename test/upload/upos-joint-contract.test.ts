@@ -59,7 +59,12 @@ function fixture(editReplyId = REF.id) {
 }
 
 describe("UPOS and typed joint receipt boundaries", () => {
-  it.each(["created", "found-existing", "unknown"] as const)("forwards proof-only creation and preserves %s verbatim", async (proof) => {
+  it("forwards proof-only creation and preserves case verbatim (table cases) | preserves case and its exact append ref independently of deferred verification (table cases)", async () => {
+  await (async () => {
+    for (const [__caseIndex, __caseRow] of (["created", "found-existing", "unknown"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (proof) => {
     const receipt: CreateArchiveResult = { proof, ref: proof === "unknown" ? null : REF };
     const create = vi.fn(async (_input: CreateArchiveInput) => receipt);
     const target = { ...createUposTarget(), create };
@@ -75,10 +80,20 @@ describe("UPOS and typed joint receipt boundaries", () => {
       files: [{ path: "first.mp4" }, { path: "second.mp4" }], policy: POLICY,
       tags: ["alpha, beta"], tid: 21, desc: "fixture description", hooks,
     });
-  });
-
-  it.each(["accepted", "observed", "unknown", "confirmed-not-submitted"] as const)(
-    "preserves %s and its exact append ref independently of deferred verification", async (proof) => {
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  })();
+  await (async () => {
+    for (const [__caseIndex, __caseRow] of (["accepted", "observed", "unknown", "confirmed-not-submitted"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (proof) => {
       for (const deferred of [false, true]) {
         const receipt: AppendPartsResult = { proof, ref: REF };
         const append = vi.fn(async (_input: AppendPartsInput) => receipt);
@@ -99,10 +114,19 @@ describe("UPOS and typed joint receipt boundaries", () => {
         });
         expect(countParts).not.toHaveBeenCalled();
       }
-    },
-  );
+    }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  })();
+});
 
-  it("holds proof-only creation before HTTP, source metadata, or byte reads", async () => {
+  it("holds proof-only creation before HTTP, source metadata, or byte reads | holds proof-only append before count, HTTP, or byte reads: deferred=case (table cases)", async () => {
+  await (async () => {
     const test = fixture();
     await expect(createArchiveReceipt(test.target, {
       cookies: join(root, "missing-cookies.json"), video: "missing.mp4", title: ARCHIVE.title,
@@ -111,9 +135,12 @@ describe("UPOS and typed joint receipt boundaries", () => {
     expect(test.fetchImpl).not.toHaveBeenCalled();
     expect(test.statSize).not.toHaveBeenCalled();
     expect(test.readSlice).not.toHaveBeenCalled();
-  });
-
-  it.each([false, true])("holds proof-only append before count, HTTP, or byte reads: deferred=%s", async (deferred) => {
+  })();
+  await (async () => {
+    for (const [__caseIndex, __caseRow] of ([false, true]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (deferred) => {
     const test = fixture();
     const countParts = vi.fn(async () => 2);
     await expect(appendArchiveReceipt(test.target, {
@@ -124,9 +151,19 @@ describe("UPOS and typed joint receipt boundaries", () => {
     expect(test.fetchImpl).not.toHaveBeenCalled();
     expect(test.statSize).not.toHaveBeenCalled();
     expect(test.readSlice).not.toHaveBeenCalled();
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  })();
+});
 
-  it("retains ordinary file creation through the typed receipt API without inventing observed proof", async () => {
+  it("retains ordinary file creation through the typed receipt API without inventing observed proof | keeps standalone streamed creation metadata-only and distinct from part observation", async () => {
+  await (async () => {
     const test = fixture();
     const receipt = await createArchiveReceipt(test.target, {
       cookies, video: "part.mp4", title: ARCHIVE.title, tag: "fixture", tid: 21, public: false,
@@ -142,9 +179,8 @@ describe("UPOS and typed joint receipt boundaries", () => {
     });
     expect(submissions[0]!.cookie).toContain("DedeUserID=42");
     expect(test.requests.some(request => request.url.pathname.includes("archive/view"))).toBe(false);
-  });
-
-  it("keeps standalone streamed creation metadata-only and distinct from part observation", async () => {
+  })();
+  await (async () => {
     const test = fixture();
     await expect(test.target.publishStreamed!({
       cred: { targetId: UPOS_TARGET_ID, locator: cookies }, ref: null,
@@ -154,10 +190,14 @@ describe("UPOS and typed joint receipt boundaries", () => {
     expect(test.requests[0]!.body).toMatchObject({ videos: [{ filename: "streamed-native", title: "P1" }] });
     expect(test.readSlice).not.toHaveBeenCalled();
     expect(test.statSize).not.toHaveBeenCalled();
-  });
+  })();
+});
 
-  it.each([REF.id, "different-acknowledgement-archive"])(
-    "binds accepted streamed append to its request and waits for exact native observation: ACK=%s", async (replyId) => {
+  it("binds accepted streamed append to its request and waits for exact native observation: ACK=case (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([REF.id, "different-acknowledgement-archive"]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (replyId) => {
       const test = fixture(replyId);
       const input = {
         cred: { targetId: UPOS_TARGET_ID, locator: cookies }, ref: REF,
@@ -180,6 +220,13 @@ describe("UPOS and typed joint receipt boundaries", () => {
       ]);
       expect(test.readSlice).not.toHaveBeenCalled();
       expect(test.statSize).not.toHaveBeenCalled();
-    },
-  );
+    }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  });
 });

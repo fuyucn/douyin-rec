@@ -6,7 +6,8 @@ import { FileLogger } from "./file.js";
 import { composite } from "./composite.js";
 
 describe("FileLogger", () => {
-  it("info/warn/error 追加带级别前缀的行到文件(首写自动建目录)", () => {
+  it("info/warn/error 追加带级别前缀的行到文件(首写自动建目录) | 写不了的路径 → 静默不抛(日志绝不反噬主流程)", async () => {
+  await (() => {
     const p = join(mkdtempSync(join(tmpdir(), "flog-")), "sub", "job.log");
     const l = new FileLogger(p);
     l.info("hello");
@@ -17,14 +18,15 @@ describe("FileLogger", () => {
     expect(txt).toContain("WARN careful");
     expect(txt).toContain("ERROR boom");
     expect(txt.trim().split("\n")).toHaveLength(3);
-  });
-  it("写不了的路径 → 静默不抛(日志绝不反噬主流程)", () => {
+  })();
+  await (() => {
     const l = new FileLogger("/nonexistent-root-xyz/deep/job.log");
     expect(() => {
       l.info("x");
       l.error("y");
     }).not.toThrow();
-  });
+  })();
+});
 });
 
 describe("composite", () => {

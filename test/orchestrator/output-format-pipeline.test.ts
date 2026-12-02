@@ -79,7 +79,8 @@ function makeDeps(cfgOver: Partial<PipelineCfg>) {
 }
 
 describe("合并路径产物容器", () => {
-  it("回归:缺省(无 outputFormat)→ merge 命令不带 --format,产物仍是 mp4", async () => {
+  it("回归:缺省(无 outputFormat)→ merge 命令不带 --format,产物仍是 mp4 | original 与缺省完全一致", async () => {
+  await (async () => {
     const { deps, stageSub, cmds } = makeDeps({});
     const b = broadcast(["/remote/a.ts", "/remote/b.ts"]);
     deps.ledger.upsertPending(b.streamKey);
@@ -90,18 +91,19 @@ describe("合并路径产物容器", () => {
     expect(readdirSync(stageSub).filter((f) => /\.(mp4|mkv)$/.test(f)).sort())
       .toEqual([`${STEM}.mp4`, `${STEM}_danmu.mp4`, `${STEM}_livechat.mp4`]);
     deps.ledger.close();
-  });
-
-  it("original 与缺省完全一致", async () => {
+  })();
+  await (async () => {
     const { deps, cmds } = makeDeps({ outputFormat: "original" });
     const b = broadcast(["/remote/a.ts"]);
     deps.ledger.upsertPending(b.streamKey);
     await runPipeline(b, deps);
     expect(cmds().find((c) => c.includes(" merge "))).not.toContain("--format");
     deps.ledger.close();
-  });
+  })();
+});
 
-  it("存档 + mkv:merge 带 --format mkv,合并片 / danmu / livechat 全是 .mkv,无 mp4 并存", async () => {
+  it("存档 + mkv:merge 带 --format mkv,合并片 / danmu / livechat 全是 .mkv,无 mp4 并存 | 投稿(upload)即使选了 mkv 也强制 mp4:merge 不带 --format,上传的是 .mp4", async () => {
+  await (async () => {
     const { deps, stageSub, cmds } = makeDeps({ outputFormat: "mkv" });
     const b = broadcast(["/remote/a.ts", "/remote/b.ts"]);
     deps.ledger.upsertPending(b.streamKey);
@@ -114,9 +116,8 @@ describe("合并路径产物容器", () => {
     const vids = readdirSync(stageSub).filter((f) => /\.(mp4|mkv)$/.test(f)).sort();
     expect(vids).toEqual([`${STEM}.mkv`, `${STEM}_danmu.mkv`, `${STEM}_livechat.mkv`]);
     deps.ledger.close();
-  });
-
-  it("投稿(upload)即使选了 mkv 也强制 mp4:merge 不带 --format,上传的是 .mp4", async () => {
+  })();
+  await (async () => {
     const { deps, cmds } = makeDeps({ outputFormat: "mkv", uploadMode: "upload" });
     const b = broadcast(["/remote/a.ts"]);
     deps.ledger.upsertPending(b.streamKey);
@@ -132,7 +133,8 @@ describe("合并路径产物容器", () => {
       expect(c.endsWith(".mp4")).toBe(true);
     }
     deps.ledger.close();
-  });
+  })();
+});
 });
 
 describe("分段路径产物容器(mergeSegments=false,存档)", () => {
@@ -152,7 +154,8 @@ describe("分段路径产物容器(mergeSegments=false,存档)", () => {
   }
   const SEG_BC = (): Broadcast => broadcast(["/remote/s_000.ts", "/remote/s_001.ts"]);
 
-  it("回归:缺省 → 逐段 remux 与分 P 都是 .mp4,烧录为 _000_danmu.mp4", async () => {
+  it("回归:缺省 → 逐段 remux 与分 P 都是 .mp4,烧录为 _000_danmu.mp4 | 存档 + mkv:remux 中间产物与分 P / 烧录产物全部 .mkv,remux 目标走 mkv 扩展名", async () => {
+  await (async () => {
     const h = segDeps({});
     h.deps.ledger.upsertPending(STREAM_KEY);
     const r = await runPipeline(SEG_BC(), h.deps);
@@ -161,9 +164,8 @@ describe("分段路径产物容器(mergeSegments=false,存档)", () => {
     const top = readdirSync(h.stageSub).filter((f) => /\.(mp4|mkv)$/.test(f)).sort();
     expect(top).toEqual(["000", "001"].flatMap((n) => [`${STEM}_${n}.mp4`, `${STEM}_${n}_danmu.mp4`, `${STEM}_${n}_livechat.mp4`]));
     h.deps.ledger.close();
-  });
-
-  it("存档 + mkv:remux 中间产物与分 P / 烧录产物全部 .mkv,remux 目标走 mkv 扩展名", async () => {
+  })();
+  await (async () => {
     const h = segDeps({ outputFormat: "mkv" });
     h.deps.ledger.upsertPending(STREAM_KEY);
     const r = await runPipeline(SEG_BC(), h.deps);
@@ -174,7 +176,8 @@ describe("分段路径产物容器(mergeSegments=false,存档)", () => {
     expect(top).toEqual(["000", "001"].flatMap((n) => [`${STEM}_${n}.mkv`, `${STEM}_${n}_danmu.mkv`, `${STEM}_${n}_livechat.mkv`]));
     expect(h.burnOuts.every((p) => p.endsWith(".mkv"))).toBe(true);
     h.deps.ledger.close();
-  });
+  })();
+});
 
   it("投稿(upload)+ mkv:强制 mp4,分 P 上传的都是 .mp4", async () => {
     const h = segDeps({ outputFormat: "mkv", uploadMode: "upload" });
@@ -197,7 +200,8 @@ describe("session-plan 按容器推导", () => {
     for (const n of names) writeFileSync(join(d, n), "x");
     return d;
   };
-  it("deriveStageProducts:默认 mp4 不变;mkv 只认 .mkv 产物", () => {
+  it("deriveStageProducts:默认 mp4 不变;mkv 只认 .mkv 产物 | withOutputStem 沿用传入产物的容器扩展名", async () => {
+  await (() => {
     const d = mk([`${STEM}.mkv`, `${STEM}_danmu.mkv`, "x.xml"]);
     expect(deriveStageProducts(d)).toBeNull(); // 默认按 mp4 找:目录里只有 mkv 产物 → 不当作已有产物
     const p = deriveStageProducts(d, "mkv")!;
@@ -206,14 +210,15 @@ describe("session-plan 按容器推导", () => {
     expect(p.danmuMp4).toBe(`${d}/${STEM}_danmu.mkv`);
     expect(p.livechatMp4).toBe(`${d}/${STEM}_livechat.mkv`);
     rmSync(d, { recursive: true });
-  });
-  it("withOutputStem 沿用传入产物的容器扩展名", () => {
+  })();
+  await (() => {
     const d = mk([`${STEM}.mkv`]);
     const p = withOutputStem(deriveStageProducts(d, "mkv")!, "新名");
     expect(p.plain).toBe(`${d}/新名.mkv`);
     expect(p.danmuMp4).toBe(`${d}/新名_danmu.mkv`);
     rmSync(d, { recursive: true });
-  });
+  })();
+});
   it("segWorkPath / deriveSegmentPlan:按生效容器;换格式后旧容器残留不当分 P", () => {
     expect(segWorkPath("/s", 3)).toBe("/s/.work/003.mp4");
     expect(segWorkPath("/s", 3, "mkv")).toBe("/s/.work/003.mkv");

@@ -17,37 +17,40 @@ const WORKER: NodeCaps = {
 const MASTER_ONLY = ["editPipeline", "hubRule", "nodes", "queue", "stats", "mergePanel", "runs"] as const;
 
 describe("nodeCaps", () => {
-  it("master(hubEnabled=true): 全部能力可用", () => {
+  it("master(hubEnabled=true): 全部能力可用 | worker(hubEnabled=false): 只保留录制半边,处理半边与 master 专有页全 false", async () => {
+  await (() => {
     expect(nodeCaps(true)).toEqual(MASTER);
-  });
-
-  it("worker(hubEnabled=false): 只保留录制半边,处理半边与 master 专有页全 false", () => {
+  })();
+  await (() => {
     expect(nodeCaps(false)).toEqual(WORKER);
-  });
+  })();
+});
 
-  it("未探测完成(null)按 worker 保守 —— 不显示越权按钮", () => {
+  it("未探测完成(null)按 worker 保守 —— 不显示越权按钮 | worker/未探测: 七个 master-only 能力一个都拿不到", async () => {
+  await (() => {
     expect(nodeCaps(null)).toEqual(nodeCaps(false));
-  });
-
-  it("worker/未探测: 七个 master-only 能力一个都拿不到", () => {
+  })();
+  await (() => {
     for (const enabled of [false, null] as const) {
       const caps = nodeCaps(enabled);
       for (const key of MASTER_ONLY) expect(caps[key], `${String(enabled)} → ${key}`).toBe(false);
     }
-  });
+  })();
+});
 
-  it("两端都有: 房间入口 / 建房间 / 改录制半边", () => {
+  it("两端都有: 房间入口 / 建房间 / 改录制半边 | 能力表恰好是这 10 个字段(新增能力必须补用例)", async () => {
+  await (() => {
     for (const enabled of [true, false, null] as const) {
       const caps = nodeCaps(enabled);
       expect(caps.rooms).toBe(true);
       expect(caps.createRoom).toBe(true);
       expect(caps.editRecording).toBe(true);
     }
-  });
-
-  it("能力表恰好是这 10 个字段(新增能力必须补用例)", () => {
+  })();
+  await (() => {
     expect(Object.keys(nodeCaps(true)).sort()).toEqual(
       ["createRoom", "editPipeline", "editRecording", "hubRule", "mergePanel", "nodes", "queue", "rooms", "runs", "stats"].sort(),
     );
-  });
+  })();
+});
 });

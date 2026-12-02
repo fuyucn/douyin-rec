@@ -160,7 +160,11 @@ describe("active room history guard", () => {
     expect(existsSync(logPath)).toBe(true);
   });
 
-  it.each(["merging", null, "future-state"])("refuses deletion and preserves ledger/logs for state %s", (state) => {
+  it("refuses deletion and preserves ledger/logs for state case (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["merging", null, "future-state"]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await (((state) => {
     const { root, dbPath } = ledger(state);
     seedRelatedHistory(dbPath);
     const logPath = jobLog(root);
@@ -176,6 +180,14 @@ describe("active room history guard", () => {
     }
     db.close();
     expect(existsSync(logPath)).toBe(true);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
 });

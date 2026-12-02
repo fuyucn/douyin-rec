@@ -95,12 +95,12 @@ function walkTs(dir: string): string[] {
 describe("架构分层(依赖只能向下)", () => {
   const pkgs = loadPackages();
 
-  it("每个 @drec/* 包都在 RANKS 登记了层级", () => {
+  it("每个 @drec/* 包都在 RANKS 登记了层级 | 没有向上/同层依赖(dep 的 rank 必须严格小于依赖方)", async () => {
+  await (() => {
     const unranked = pkgs.map((p) => p.name).filter((n) => RANKS[n] === undefined);
     expect(unranked, `新增包未定层,请在 test/arch/layering.test.ts 的 RANKS 登记: ${unranked.join(", ")}`).toEqual([]);
-  });
-
-  it("没有向上/同层依赖(dep 的 rank 必须严格小于依赖方)", () => {
+  })();
+  await (() => {
     const violations: string[] = [];
     for (const p of pkgs) {
       const myRank = RANKS[p.name];
@@ -114,9 +114,11 @@ describe("架构分层(依赖只能向下)", () => {
       }
     }
     expect(violations, `分层违规:\n  ${violations.join("\n  ")}`).toEqual([]);
-  });
+  })();
+});
 
-  it("AGENTS.md 目录树里列的包都必须真实存在(防幽灵条目)", () => {
+  it("AGENTS.md 目录树里列的包都必须真实存在(防幽灵条目) | README 里的包数量与 packages/ 实际数量一致(数字不靠人记)", async () => {
+  await (() => {
     const doc = readFileSync(join(PKG_DIR, "..", "AGENTS.md"), "utf8");
     const tree = doc.match(/```[\s\S]*?```/g)?.find((b) => b.includes("├──"));
     expect(tree, "AGENTS.md 缺少包目录树代码块").toBeDefined();
@@ -124,9 +126,8 @@ describe("架构分层(依赖只能向下)", () => {
     expect(listed.length).toBeGreaterThan(10);
     const ghosts = listed.filter((n) => !existsSync(join(PKG_DIR, n)));
     expect(ghosts, `AGENTS.md 列了不存在的包: ${ghosts.join(", ")}`).toEqual([]);
-  });
-
-  it("README 里的包数量与 packages/ 实际数量一致(数字不靠人记)", () => {
+  })();
+  await (() => {
     const doc = readFileSync(join(PKG_DIR, "..", "README.md"), "utf8");
     const counts = [...doc.matchAll(/packages\/?`?\s*(?:共\s*)?(\d+)\s*个子包/g)].map((m) => Number(m[1]));
     expect(counts.length, "README 里找不到 packages/ 子包数量声明").toBeGreaterThanOrEqual(2);
@@ -134,9 +135,11 @@ describe("架构分层(依赖只能向下)", () => {
     const total = readdirSync(PKG_DIR).filter((d) => existsSync(join(PKG_DIR, d, "package.json"))).length;
     const wrong = counts.filter((n) => n !== total);
     expect(wrong, `README 包数量与仓库不一致(实际 ${total}): ${wrong.join(", ")}`).toEqual([]);
-  });
+  })();
+});
 
-  it("源码 import 也只能向下(不经依赖声明也能抓)", () => {
+  it("源码 import 也只能向下(不经依赖声明也能抓) | core 是纯契约层,不依赖任何 @drec 包", async () => {
+  await (() => {
     const violations: string[] = [];
     for (const p of pkgs) {
       const myRank = RANKS[p.name];
@@ -159,10 +162,10 @@ describe("架构分层(依赖只能向下)", () => {
       }
     }
     expect(violations, `源码 import 分层违规:\n  ${violations.join("\n  ")}`).toEqual([]);
-  });
-
-  it("core 是纯契约层,不依赖任何 @drec 包", () => {
+  })();
+  await (() => {
     const core = pkgs.find((p) => p.name === "@drec/core");
     expect(core?.drecDeps ?? []).toEqual([]);
-  });
+  })();
+});
 });

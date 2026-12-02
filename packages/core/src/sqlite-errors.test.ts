@@ -19,18 +19,19 @@ function sqliteError(errcode: number, errstr: string): Error {
 }
 
 describe("sqliteBaseCode", () => {
-  it("取主码（扩展码取低 8 位）", () => {
+  it("取主码（扩展码取低 8 位） | 没有 errcode 时返回 undefined（不瞎猜）", async () => {
+  await (() => {
     expect(sqliteBaseCode(sqliteError(10, "disk I/O error"))).toBe(10);
     // SQLITE_IOERR_READ = 10 | (1<<8) = 266；SQLITE_IOERR_FSYNC = 1034
     expect(sqliteBaseCode(sqliteError(266, "disk I/O error"))).toBe(10);
     expect(sqliteBaseCode(sqliteError(1034, "disk I/O error"))).toBe(10);
-  });
-
-  it("没有 errcode 时返回 undefined（不瞎猜）", () => {
+  })();
+  await (() => {
     expect(sqliteBaseCode(new Error("disk I/O error"))).toBeUndefined();
     expect(sqliteBaseCode({ errcode: "10" })).toBeUndefined();
     expect(sqliteBaseCode(null)).toBeUndefined();
-  });
+  })();
+});
 });
 
 describe("sqliteErrorText", () => {
@@ -44,34 +45,36 @@ describe("sqliteErrorText", () => {
 });
 
 describe("classifySqliteError", () => {
-  it("IO 类：IOERR（含扩展码）/ CANTOPEN / READONLY", () => {
+  it("IO 类：IOERR（含扩展码）/ CANTOPEN / READONLY | 锁类 / 损坏类分开（都不该回 503-IO）", async () => {
+  await (() => {
     expect(classifySqliteError(sqliteError(10, "disk I/O error"))).toBe("io");
     expect(classifySqliteError(sqliteError(266, "disk I/O error"))).toBe("io");
     expect(classifySqliteError(sqliteError(14, "unable to open database file"))).toBe("io");
     expect(classifySqliteError(sqliteError(8, "attempt to write a readonly database"))).toBe("io");
-  });
-
-  it("锁类 / 损坏类分开（都不该回 503-IO）", () => {
+  })();
+  await (() => {
     expect(classifySqliteError(sqliteError(5, "database is locked"))).toBe("locked");
     expect(classifySqliteError(sqliteError(6, "database table is locked"))).toBe("locked");
     expect(classifySqliteError(sqliteError(11, "database disk image is malformed"))).toBe("corrupt");
     expect(classifySqliteError(sqliteError(26, "file is not a database"))).toBe("corrupt");
-  });
+  })();
+});
 
-  it("其它 SQLite 错误（约束/语法等）不算 IO", () => {
+  it("其它 SQLite 错误（约束/语法等）不算 IO | 只有文案时按原文归类（某些路径没有 errcode）", async () => {
+  await (() => {
     expect(classifySqliteError(sqliteError(19, "constraint failed"))).toBe("other");
     expect(classifySqliteError(sqliteError(1, "SQL logic error"))).toBe("other");
     expect(classifySqliteError(new TypeError("x is not a function"))).toBe("other");
     expect(classifySqliteError(undefined)).toBe("other");
-  });
-
-  it("只有文案时按原文归类（某些路径没有 errcode）", () => {
+  })();
+  await (() => {
     expect(classifySqliteError(new Error("disk I/O error"))).toBe("io");
     expect(classifySqliteError(new Error("unable to open database file"))).toBe("io");
     expect(classifySqliteError(new Error("database is locked"))).toBe("locked");
     expect(classifySqliteError(new Error("database disk image is malformed"))).toBe("corrupt");
     expect(classifySqliteError(new Error("别的问题"))).toBe("other");
-  });
+  })();
+});
 
   it("isSqliteIoError 只认 IO（corrupt/locked 必须是 false）", () => {
     expect(isSqliteIoError(sqliteError(10, "disk I/O error"))).toBe(true);
@@ -94,18 +97,19 @@ describe("sqliteErrorTag", () => {
 });
 
 describe("文件系统层错误与存在性判定", () => {
-  it("权限 / 只读挂载 / 磁盘故障也归 io（否则只会回 500 且没有挂载提示）", () => {
+  it("权限 / 只读挂载 / 磁盘故障也归 io（否则只会回 500 且没有挂载提示） | readonly 文案只认 SQLite 原话（不把任何含 readonly 的字串判成 IO）", async () => {
+  await (() => {
     for (const code of ["EACCES", "EPERM", "EROFS", "EIO", "ENOSPC", "EDQUOT", "ESTALE"]) {
       expect(classifySqliteError({ code })).toBe("io");
     }
     // 无关的 fs 码不算 io
     expect(classifySqliteError({ code: "ENOENT" })).toBe("other");
-  });
-
-  it("readonly 文案只认 SQLite 原话（不把任何含 readonly 的字串判成 IO）", () => {
+  })();
+  await (() => {
     expect(classifySqliteError(new Error("attempt to write a readonly database"))).toBe("io");
     expect(classifySqliteError(new Error("config is readonly, ignored"))).toBe("other");
-  });
+  })();
+});
 
   it("dbPathMissing：ENOENT/ENOTDIR = 不存在；存在 = false；其它 stat 失败上抛", () => {
     const fs = require("node:fs") as typeof import("node:fs");

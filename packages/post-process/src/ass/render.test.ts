@@ -28,7 +28,8 @@ it("renderXmlToLivechat：含 danmaku+gift，排除 member，礼物过滤", () =
 });
 
 describe("renderXmlToAss", () => {
-  it("解析 d/gift，礼物价值过滤丢弃低价礼物", () => {
+  it("解析 d/gift，礼物价值过滤丢弃低价礼物 | 礼物过滤不含阈值:正好等于 --gift-value 的丢弃(只留 >0.9),低价也丢", async () => {
+  await (() => {
     const { ass, danmaku } = renderXmlToAss(XML, { width: 1280, height: 720, giftValueFilter: 0.9 });
     expect(danmaku).toBe(1);                       // 只有 A（B 时间为负被丢）
     expect(ass).toContain("A: hello");
@@ -36,9 +37,8 @@ describe("renderXmlToAss", () => {
     // emoji 🎁 会被 tagEmoji 用 {\fn} 包裹，故断言非 emoji 部分
     expect(ass).toContain("D: 1个Castle");          // 5.0 > 0.9 保留
     expect(ass).not.toContain("Rose");             // 0.5 < 0.9 过滤
-  });
-
-  it("礼物过滤不含阈值:正好等于 --gift-value 的丢弃(只留 >0.9),低价也丢", () => {
+  })();
+  await (() => {
     const XML2 = `<?xml version="1.0"?>
 <i><metadata><video_start_time>1781073759000</video_start_time></metadata>
 <gift ts="1781073769000" user="E" giftname="为你闪耀" giftcount="1" price="0.9"/>
@@ -46,5 +46,6 @@ describe("renderXmlToAss", () => {
     const { ass } = renderXmlToAss(XML2, { width: 1280, height: 720, giftValueFilter: 0.9 });
     expect(ass).not.toContain("为你闪耀");   // 正好 0.9 ≤ 0.9 → 丢弃
     expect(ass).toContain("嘉年华");          // 1.0 > 0.9 → 保留
-  });
+  })();
+});
 });

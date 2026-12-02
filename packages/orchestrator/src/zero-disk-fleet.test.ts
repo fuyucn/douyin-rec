@@ -40,7 +40,8 @@ function fleet(applied: ZeroDiskReceipt[] = [], opts: { fail?: () => boolean; cl
 }
 
 describe("capability gate", () => {
-  it("fails closed: never-probed, old (no field) and unreachable nodes are not pushed to", async () => {
+  it("fails closed: never-probed, old (no field) and unreachable nodes are not pushed to | a node that advertises zero-disk is allowed; the master's local worker is never probed", async () => {
+  await (async () => {
     const { f } = fleet();
     expect(f.allowsPush("vps1")).toBe(false); // never probed
     const old = node({ zeroDisk: false });
@@ -52,15 +53,16 @@ describe("capability gate", () => {
     await g.refreshSupport([dead.w]);
     expect(g.allowsPush("vps1")).toBe(false);
     expect(g.support("vps1")?.kind).toBe("unknown");
-  });
-  it("a node that advertises zero-disk is allowed; the master's local worker is never probed", async () => {
+  })();
+  await (async () => {
     const { f } = fleet();
     const ok = node({ zeroDisk: true });
     await f.refreshSupport([ok.w, { id: "local", name: "local", kind: "local", transport: ok.w.transport }]);
     expect(f.allowsPush("vps1")).toBe(true);
     expect(f.support("local")).toBeUndefined();
     expect(ok.n.capCalls).toBe(1);
-  });
+  })();
+});
   it("a supported answer is cached; an unsupported node is re-probed quickly so an upgrade is noticed", async () => {
     const { f, clock } = fleet();
     const ok = node({ zeroDisk: true });
@@ -78,7 +80,8 @@ describe("capability gate", () => {
 });
 
 describe("a transient probe failure must not stop a live upload", () => {
-  it("a known-supported node keeps its status when a re-probe fails (revoked only by an explicit answer)", async () => {
+  it("a known-supported node keeps its status when a re-probe fails (revoked only by an explicit answer) | a never-probed node gets one immediate retry before being treated as unknown", async () => {
+  await (async () => {
     const { f, clock } = fleet();
     let mode: "ok" | "throw" | "old" = "ok";
     const n = node({ zeroDisk: true });
@@ -102,8 +105,8 @@ describe("a transient probe failure must not stop a live upload", () => {
     clock.t += 6 * 60_000;
     await f.refreshSupport([w]);
     expect(f.allowsPush("vps1")).toBe(false); // an explicit "no" does revoke
-  });
-  it("a never-probed node gets one immediate retry before being treated as unknown", async () => {
+  })();
+  await (async () => {
     const { f } = fleet();
     let calls = 0;
     const w: ZeroDiskWorker = {
@@ -118,19 +121,21 @@ describe("a transient probe failure must not stop a live upload", () => {
     await g.refreshSupport([dead]);
     expect(g.allowsPush("vps1")).toBe(false);
     expect(g.support("vps1")?.kind).toBe("unknown");
-  });
+  })();
+});
 });
 
 describe("receipts: master writes the ledger exactly once", () => {
-  it("applies each receipt once across repeated polls (the node never deletes its receipts)", async () => {
+  it("applies each receipt once across repeated polls (the node never deletes its receipts) | a master that was offline catches up: receipts written meanwhile are all applied on reconnect", async () => {
+  await (async () => {
     const applied: ZeroDiskReceipt[] = [];
     const { f } = fleet(applied);
     const n = node({ zeroDisk: true, report: async () => report({ receipts: [receipt()] }) });
     for (let i = 0; i < 3; i++) await f.poll([n.w], new Set(["vps1"]));
     expect(applied).toHaveLength(1);
     expect(n.n.reportCalls).toBe(3);
-  });
-  it("a master that was offline catches up: receipts written meanwhile are all applied on reconnect", async () => {
+  })();
+  await (async () => {
     const applied: ZeroDiskReceipt[] = [];
     const { f } = fleet(applied);
     // node accumulated three runs while the master was away
@@ -138,8 +143,10 @@ describe("receipts: master writes the ledger exactly once", () => {
     const n = node({ zeroDisk: true, report: async () => report({ receipts: all }) });
     await f.poll([n.w], new Set(["vps1"]));
     expect(applied.map((r) => r.id)).toEqual(["a", "b", "c"]);
-  });
-  it("a failed ledger write is retried next poll (not marked applied) and alerts once", async () => {
+  })();
+});
+  it("a failed ledger write is retried next poll (not marked applied) and alerts once | an applyReceipt that throws is treated as a failure, not a crash of the poll", async () => {
+  await (async () => {
     const applied: ZeroDiskReceipt[] = [];
     let failing = true;
     const { f, alerts } = fleet(applied, { fail: () => failing });
@@ -151,21 +158,23 @@ describe("receipts: master writes the ledger exactly once", () => {
     failing = false;
     await f.poll([n.w], new Set(["vps1"]));
     expect(applied).toHaveLength(1);
-  });
-  it("an applyReceipt that throws is treated as a failure, not a crash of the poll", async () => {
+  })();
+  await (async () => {
     const f = new ZeroDiskFleet({ applyReceipt: () => { throw new Error("boom"); } });
     const n = node({ zeroDisk: true, report: async () => report({ receipts: [receipt()] }) });
     await expect(f.poll([n.w], new Set(["vps1"]))).resolves.toBeUndefined();
-  });
-  it("an unreachable node is offline, never read as 'no receipts'; nothing is applied", async () => {
+  })();
+});
+  it("an unreachable node is offline, never read as 'no receipts'; nothing is applied | an old node (unknown command → null) is 'unsupported', not an error, and closes the gate", async () => {
+  await (async () => {
     const applied: ZeroDiskReceipt[] = [];
     const { f } = fleet(applied);
     const n = node({ zeroDisk: true, report: async () => { throw new Error("ssh rc=255"); } });
     await f.poll([n.w], new Set(["vps1"]));
     expect(applied).toHaveLength(0);
     expect(f.view(n.w, { platform: "douyin", roomSlug: "1" })).toMatchObject({ state: "offline" });
-  });
-  it("an old node (unknown command → null) is 'unsupported', not an error, and closes the gate", async () => {
+  })();
+  await (async () => {
     const { f } = fleet();
     const n = node({ zeroDisk: true, report: async () => null });
     await f.refreshSupport([n.w]);
@@ -173,7 +182,8 @@ describe("receipts: master writes the ledger exactly once", () => {
     await f.poll([n.w], new Set(["vps1"]));
     expect(f.allowsPush("vps1")).toBe(false); // the node rolled back to an old bundle
     expect(f.view(n.w, { platform: "douyin", roomSlug: "1" })).toMatchObject({ state: "unsupported" });
-  });
+  })();
+});
   it("nodes without a zero-disk room are polled only on the slow idle cadence; the local worker never", async () => {
     const { f, clock } = fleet();
     const n = node({ zeroDisk: true });
@@ -192,7 +202,8 @@ describe("receipts: master writes the ledger exactly once", () => {
 
 describe("console view", () => {
   const room = { platform: "douyin", roomSlug: "1" };
-  it("reports node-side status: running parts, a refusal reason code, and the blocked reason has precedence", async () => {
+  it("reports node-side status: running parts, a refusal reason code, and the blocked reason has precedence | an old / unconfirmed node is shown with the reason, even before any poll", async () => {
+  await (async () => {
     const { f } = fleet();
     const status = [
       { v: 1 as const, platform: "douyin", roomSlug: "1", state: "refused" as const, code: "account_mismatch" as const, message: "m", parts: 0, updatedAt: 5 },
@@ -205,8 +216,8 @@ describe("console view", () => {
     expect(f.view(n.w, { platform: "douyin", roomSlug: "2" })).toMatchObject({ state: "ok", run: "running", parts: 4, bvid: "BVx" });
     expect(f.view(n.w, { platform: "douyin", roomSlug: "3" })).toMatchObject({ state: "ok" });
     expect(f.view(n.w, room, "master account unknown")).toMatchObject({ state: "blocked", reason: "master account unknown" });
-  });
-  it("an old / unconfirmed node is shown with the reason, even before any poll", async () => {
+  })();
+  await (async () => {
     const { f } = fleet();
     const old = node({ zeroDisk: false });
     await f.refreshSupport([old.w]);
@@ -215,8 +226,10 @@ describe("console view", () => {
     const g = fleet().f;
     await g.refreshSupport([dead.w]);
     expect(g.view(dead.w, room)).toMatchObject({ state: "offline" });
-  });
-  it("attaches the compact live summary from report.live", async () => {
+  })();
+});
+  it("attaches the compact live summary from report.live | snapshot groups per room and carries blocked reasons by (worker, room)", async () => {
+  await (async () => {
     const { f } = fleet();
     const n = node({ zeroDisk: true, report: async () => report({
       status: [{ v: 1, platform: "douyin", roomSlug: "1", state: "running", parts: 1, updatedAt: 10 }],
@@ -235,8 +248,8 @@ describe("console view", () => {
     expect(f.view(n.w, room)).toMatchObject({
       state: "ok", live: { state: "streaming", partsConfirmed: 0, currentPart: { uploadedBytes: 50 } },
     });
-  });
-  it("snapshot groups per room and carries blocked reasons by (worker, room)", async () => {
+  })();
+  await (async () => {
     const { f } = fleet();
     const n = node({ zeroDisk: true });
     await f.refreshSupport([n.w]);
@@ -248,5 +261,6 @@ describe("console view", () => {
     expect(snap.get("douyin:1")).toHaveLength(1);
     expect(snap.get("douyin:2")![0]).toMatchObject({ state: "blocked", reason: "no account" });
     expect(snap.has("douyin:9")).toBe(false); // unknown worker is dropped, not invented
-  });
+  })();
+});
 });

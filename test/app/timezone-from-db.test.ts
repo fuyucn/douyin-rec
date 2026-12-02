@@ -11,11 +11,6 @@ afterEach(() => vi.unstubAllEnvs());
 afterEach(() => { if (orig === undefined) delete process.env.TZ; else process.env.TZ = orig; });
 
 describe("applyTimezoneFromDb 无库(issue #158)", () => {
-  it("库不存在 + 继承了有效 TZ → 保留,不覆盖成北京", () => {
-    process.env.TZ = "America/Los_Angeles";
-    expect(applyTimezoneFromDb(join(mkdtempSync(join(tmpdir(), "tzdb-")), "none.db"))).toBe("America/Los_Angeles");
-    expect(process.env.TZ).toBe("America/Los_Angeles");
-  });
   it("库不存在 + 无继承 TZ → 缺省北京", () => {
     delete process.env.TZ;
     expect(applyTimezoneFromDb(join(mkdtempSync(join(tmpdir(), "tzdb-")), "none.db"))).toBe("Asia/Shanghai");

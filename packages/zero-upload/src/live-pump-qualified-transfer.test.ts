@@ -102,7 +102,11 @@ async function accepted(test: Fixture) {
 }
 
 describe("qualified sealed transfer authority and actual completion", () => {
-  it.each(["existing-file", "symlink"])("refuses %s before opening a qualified spool without truncating source or alias", kind => {
+  it("refuses case before opening a qualified spool without truncating source or alias (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["existing-file", "symlink"]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((kind => {
     const test = fixture();
     if (kind === "existing-file") { writeFileSync(test.source, "data"); linkSync(test.source, test.alias); }
     else { writeFileSync(test.alias, "data"); symlinkSync(test.alias, test.source); }
@@ -111,6 +115,14 @@ describe("qualified sealed transfer authority and actual completion", () => {
       spoolMode: "full", fetchImpl: test.fetchImpl })).toThrow();
     expect(evidence(test)).toEqual(before); expect(test.fetchImpl).not.toHaveBeenCalled();
     expect(test.submitter.ensureStreamedArchive).not.toHaveBeenCalled();
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
   it("binds actual PartSink bytes and server completion to the selected owner before accepted metadata", async () => {
@@ -129,7 +141,11 @@ describe("qualified sealed transfer authority and actual completion", () => {
     expect(readFileSync(test.source, "utf8")).toBe("data"); expect(readFileSync(test.alias, "utf8")).toBe("data");
   });
 
-  it.each(["missing", "spread", "json-clone", "wrong-index", "wrong-stem", "wrong-bytes", "alias-path", "replaced-source", "other-session"])("rejects %s receipt before intent or metadata without deleting evidence", async kind => {
+  it("rejects case receipt before intent or metadata without deleting evidence (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["missing", "spread", "json-clone", "wrong-index", "wrong-stem", "wrong-bytes", "alias-path", "replaced-source", "other-session"]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async kind => {
     const test = fixture(), shadow = kind === "other-session" ? new LivePumpSession(test.options) : undefined;
     const done = await completePart(test), input = { ...inputFor(test), transferProof: done.transferProof };
     expect(input.transferProof).toBeDefined(); note(test, input);
@@ -148,6 +164,14 @@ describe("qualified sealed transfer authority and actual completion", () => {
     expect(evidence(test)).toEqual(before); expect(readLivePumpState(test.statePath)?.pending).toBeUndefined();
     expect(test.submitter.ensureStreamedArchive).not.toHaveBeenCalled(); expect(test.submitter.appendStreamedPart).not.toHaveBeenCalled();
     expect(test.submitter.observeStreamedPart).not.toHaveBeenCalled(); expect(test.fetchImpl).not.toHaveBeenCalled();
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
   it("reuploads exact sealed bytes through real preupload, PUT and completion with the original authority", async () => {
@@ -163,7 +187,11 @@ describe("qualified sealed transfer authority and actual completion", () => {
     expect(evidence(test)).toEqual(before); expect(test.submitter.ensureStreamedArchive).not.toHaveBeenCalled();
   });
 
-  it.each(["finalize", "reupload"])("%s checks the actual account at completion instead of mutable account authority", async mode => {
+  it("case checks the actual account at completion instead of mutable account authority (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["finalize", "reupload"]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async mode => {
     const test = fixture(); test.controls.onComplete = () => login(test.cookiesPath, "different-account");
     let proof;
     if (mode === "finalize") proof = (await completePart(test)).transferProof;
@@ -178,9 +206,21 @@ describe("qualified sealed transfer authority and actual completion", () => {
     expect(test.submitter.ensureStreamedArchive).not.toHaveBeenCalled(); expect(test.submitter.observeStreamedPart).not.toHaveBeenCalled();
     expect(readFileSync(test.source, "utf8")).toBe("data"); expect(readFileSync(test.alias, "utf8")).toBe("data");
     expect(readLivePumpState(test.statePath)?.pending).toBeUndefined();
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
-  it.each(["finalize", "reupload"])("%s rejects a same-size changed source before another transport request", async mode => {
+  it("case rejects a same-size changed source before another transport request (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["finalize", "reupload"]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async mode => {
     const test = fixture(), sealed = await seal(test);
     writeFileSync(test.source, "evil"); utimesSync(test.source, 2, 2); test.fetchImpl.mockClear();
     const before = evidence(test);
@@ -198,6 +238,14 @@ describe("qualified sealed transfer authority and actual completion", () => {
     }
     expect(test.fetchImpl).not.toHaveBeenCalled(); expect(evidence(test)).toEqual(before);
     expect(test.submitter.ensureStreamedArchive).not.toHaveBeenCalled();
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
   it("does not let mutations to original options disable qualification or its selected policy", async () => {
@@ -223,7 +271,11 @@ describe("qualified sealed transfer authority and actual completion", () => {
     expect(readFileSync(test.source, "utf8")).toBe("evil"); expect(readFileSync(test.alias, "utf8")).toBe("evil");
   });
 
-  it.each(["positive", "cancelled", "exhausted"])("retains accepted ownership across %s restart without metadata replay", async scenario => {
+  it("retains accepted ownership across case restart without metadata replay (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["positive", "cancelled", "exhausted"]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async scenario => {
     const test = fixture(1); await accepted(test); test.session.pauseObservation();
     const acceptedState = readLivePumpState(test.statePath)!;
     test.fetchImpl.mockClear(); test.requests.length = 0;
@@ -252,9 +304,21 @@ describe("qualified sealed transfer authority and actual completion", () => {
       }
     }
     expect(readFileSync(test.source, "utf8")).toBe("data"); expect(readFileSync(test.alias, "utf8")).toBe("data");
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
-  it.each(["open", "sealed"])("observes accepted P1 after restart while preserving an unauthorized %s P2 placeholder", async phase => {
+  it("observes accepted P1 after restart while preserving an unauthorized case P2 placeholder (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["open", "sealed"]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async phase => {
     const test = fixture(); await accepted(test);
     const next = join(test.options.spoolDir, "next.ts"), alias = join(test.root, "next.alias");
     writeFileSync(next, "next"); linkSync(next, alias);
@@ -285,5 +349,13 @@ describe("qualified sealed transfer authority and actual completion", () => {
     expect(readFileSync(alias, "utf8")).toBe("next"); expect(fingerprintLivePumpSource(next)).toEqual(sourceFp);
     expect(fingerprintLivePumpSource(alias)).toEqual(sourceFp); expect(readFileSync(test.source, "utf8")).toBe("data");
     expect(readFileSync(test.alias, "utf8")).toBe("data");
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 });

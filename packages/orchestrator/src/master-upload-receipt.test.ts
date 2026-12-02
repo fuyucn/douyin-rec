@@ -84,7 +84,11 @@ function held(fixtureState: ReturnType<typeof fixture>, expectedFiles = fixtureS
 }
 
 describe("actual biliup receipt through master SQLite submission fencing", () => {
-  it.each([false, true])("persists accepted facts but no done parts, including after restart: deferred=%s", async (deferred) => {
+  it("persists accepted facts but no done parts, including after restart: deferred=case (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([false, true]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (deferred) => {
     const fixtureState = fixture();
     await createMasterArchive(fixtureState.deps, KEY, fixtureState.opts);
     const fingerprint = JSON.stringify([{ size: statSync(fixtureState.files[1]!).size,
@@ -101,6 +105,14 @@ describe("actual biliup receipt through master SQLite submission fencing", () =>
     expect(fixtureState.deps.ledger.get(KEY)!.uploadJournal).toBe(raw);
     expect(fixtureState.run).toHaveBeenCalledTimes(2);
     held(fixtureState);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
   it("blocks a successor while the actual invocation is awaiting its response", async () => {
@@ -122,7 +134,11 @@ describe("actual biliup receipt through master SQLite submission fencing", () =>
     held(fixtureState);
   });
 
-  it.each(["in-place", "replacement"])("retains factual receipt and original fingerprint after %s source drift", async (mode) => {
+  it("retains factual receipt and original fingerprint after case source drift (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["in-place", "replacement"]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (mode) => {
     const fixtureState = fixture();
     await createMasterArchive(fixtureState.deps, KEY, fixtureState.opts);
     const originalBytes = readFileSync(fixtureState.files[1]!);
@@ -143,6 +159,14 @@ describe("actual biliup receipt through master SQLite submission fencing", () =>
     await expect(fixtureState.successor()).rejects.toThrow("[append-ambiguous]");
     expect(fixtureState.run).toHaveBeenCalledTimes(2);
     held(fixtureState, retained);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
   it("recognizes an accepted CAS committed before the write response throws, without promoting it", async () => {
@@ -167,7 +191,11 @@ describe("actual biliup receipt through master SQLite submission fencing", () =>
     held(fixtureState);
   });
 
-  it.each([null, 1, 2, 3])("holds actual failed target invocations regardless of offered count=%s", async (count) => {
+  it("holds actual failed target invocations regardless of offered count=case (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([null, 1, 2, 3]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (count) => {
     const fixtureState = fixture();
     await createMasterArchive(fixtureState.deps, KEY, fixtureState.opts);
     fixtureState.countParts.mockResolvedValue(count);
@@ -190,6 +218,14 @@ describe("actual biliup receipt through master SQLite submission fencing", () =>
     expect(fixtureState.deps.ledger.get(KEY)!.uploadJournal).toBe(raw);
     expect(fixtureState.run).toHaveBeenCalledTimes(2);
     held(fixtureState);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
   it("keeps the original intent if SQLite refuses the receipt transaction", async () => {
@@ -230,7 +266,11 @@ describe("actual biliup receipt through master SQLite submission fencing", () =>
     held(fixtureState);
   });
 
-  it.each([false, true])("keeps a genuinely observed fake result observed: deferred=%s", async (deferred) => {
+  it("keeps a genuinely observed fake result observed: deferred=case (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([false, true]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (deferred) => {
     const fixtureState = fixture();
     await createMasterArchive(fixtureState.deps, KEY, fixtureState.opts);
     const append = vi.fn(async () => ({ proof: "observed" as const, ref: REF }));
@@ -240,9 +280,21 @@ describe("actual biliup receipt through master SQLite submission fencing", () =>
     expect(fixtureState.deps.ledger.doneParts(KEY, "append_danmu")).toEqual(new Set([0]));
     expect(fixtureState.snapshot()).toEqual(fixtureState.original);
     expect(append).toHaveBeenCalledTimes(1);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
-  it.each(["create", "append"])("reads back a complete %s commit after its acknowledgement is lost", async (kind) => {
+  it("reads back a complete case commit after its acknowledgement is lost (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["create", "append"]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (kind) => {
     const fixtureState = fixture();
     if (kind === "append") await createMasterArchive(fixtureState.deps, KEY, fixtureState.opts);
     const append = vi.fn(async () => ({ proof: "observed" as const, ref: REF }));
@@ -259,6 +311,14 @@ describe("actual biliup receipt through master SQLite submission fencing", () =>
     expect(fixtureState.snapshot()).toEqual(fixtureState.original);
     expect(fixtureState.run).toHaveBeenCalledTimes(1);
     expect(append).toHaveBeenCalledTimes(kind === "create" ? 0 : 1);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
   it("treats a legacy submitted/accepted checkpoint as unresolved without erasing its history", async () => {
@@ -279,7 +339,8 @@ describe("actual biliup receipt through master SQLite submission fencing", () =>
     expect(fixtureState.snapshot()).toEqual(fixtureState.original);
   });
 
-  it.each([
+  it("holds a $label receipt without promoting or resending it (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([
     { label: "unknown", receipt: { proof: "unknown" } },
     { label: "not submitted", receipt: { proof: "confirmed-not-submitted" } },
     { label: "unsupported proof", receipt: { proof: "created", ref: REF } },
@@ -287,7 +348,10 @@ describe("actual biliup receipt through master SQLite submission fencing", () =>
     { label: "accepted wrong archive", receipt: { proof: "accepted", ref: { ...REF, id: "other-archive" } } },
     { label: "observed wrong target", receipt: { proof: "observed", ref: { ...REF, targetId: "other" } } },
     { label: "observed wrong archive", receipt: { proof: "observed", ref: { ...REF, id: "other-archive" } } },
-  ])("holds a $label receipt without promoting or resending it", async ({ receipt }) => {
+  ]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async ({ receipt }) => {
     const fixtureState = fixture();
     await createMasterArchive(fixtureState.deps, KEY, fixtureState.opts);
     const append = vi.fn(async () => receipt as AppendPartsResult);
@@ -306,9 +370,21 @@ describe("actual biliup receipt through master SQLite submission fencing", () =>
     expect(append).toHaveBeenCalledTimes(1);
     expect(fixtureState.run).toHaveBeenCalledTimes(1);
     held(fixtureState);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
-  it.each(["found-existing", "unknown", "confirmed-not-submitted"] as const)("never promotes a referenced %s create receipt into archive ownership", async (proof) => {
+  it("never promotes a referenced case create receipt into archive ownership (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["found-existing", "unknown", "confirmed-not-submitted"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (proof) => {
     const fixtureState = fixture();
     const create = vi.fn(async () => ({ proof, ref: REF } as CreateArchiveResult));
     fixtureState.deps.upload = { ...fixtureState.target, create };
@@ -340,9 +416,21 @@ describe("actual biliup receipt through master SQLite submission fencing", () =>
     expect(fixtureState.run).not.toHaveBeenCalled();
     expect(fixtureState.countParts).not.toHaveBeenCalled();
     expect(fixtureState.sh).not.toHaveBeenCalled();
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
-  it.each([601, 21566])("preserves the proven single-file rejection retry boundary: code=%s", async (code) => {
+  it("preserves the proven single-file rejection retry boundary: code=case (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([601, 21566]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (code) => {
     const fixtureState = fixture();
     await createMasterArchive(fixtureState.deps, KEY, fixtureState.opts);
     fixtureState.setDispatch(async () => { throw new Error(JSON.stringify({ code, message: "upload rate limit" })); });
@@ -354,5 +442,13 @@ describe("actual biliup receipt through master SQLite submission fencing", () =>
     await expect(fixtureState.append()).rejects.toThrow("[append-ambiguous]");
     expect(fixtureState.run).toHaveBeenCalledTimes(3);
     held(fixtureState);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 });

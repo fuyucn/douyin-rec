@@ -22,7 +22,8 @@ beforeAll(() => {
 afterAll(() => { process.env.PATH = oldPath; rmSync(shimDir, { recursive: true, force: true }); });
 
 describe.skipIf(process.platform === "win32")("runFfprobe / ffprobePacketStats:错误流消费 + 超时杀进程", () => {
-  it("stderr 狂写 8MB 后退出:在时限内返回(不被管道阻塞),只保留尾部 ≤4KB,行数照实计数", async () => {
+  it("stderr 狂写 8MB 后退出:在时限内返回(不被管道阻塞),只保留尾部 ≤4KB,行数照实计数 | stderr 狂写且永不退出:超时后被杀,timedOut=true,ffprobePacketStats 返回 undefined(无法判定)", async () => {
+  await (async () => {
     shim(`i=0; while [ $i -lt 120000 ]; do echo "[NULL @ 0x1] missing picture in access unit with size 9801 line-$i" >&2; i=$((i+1)); done; exit 1`);
     const t0 = Date.now();
     const r = await runFfprobe(["x"], 20_000);
@@ -32,9 +33,8 @@ describe.skipIf(process.platform === "win32")("runFfprobe / ffprobePacketStats:�
     expect(r.errTail.length).toBeLessThanOrEqual(4096);
     expect(r.errTail).toContain("line-119999");
     expect(r.errLines).toBe(120000);
-  }, 30_000);
-
-  it("stderr 狂写且永不退出:超时后被杀,timedOut=true,ffprobePacketStats 返回 undefined(无法判定)", async () => {
+  })();
+  await (async () => {
     shim(`while true; do echo "garbage garbage garbage garbage garbage garbage" >&2; done`);
     const t0 = Date.now();
     const r = await runFfprobe(["x"], 400);
@@ -43,7 +43,8 @@ describe.skipIf(process.platform === "win32")("runFfprobe / ffprobePacketStats:�
     const t1 = Date.now();
     expect(await ffprobePacketStats("whatever", 400)).toBeUndefined();
     expect(Date.now() - t1).toBeLessThan(5000);
-  }, 30_000);
+  })();
+}, 30000);
 
   it("ffprobe 起不来(不存在的命令路径)→ 不抛、不挂:code=null", async () => {
     const old = process.env.PATH;

@@ -25,30 +25,44 @@ describe("sessionBaseOf(宽松)", () => {
     });
   }
 
-  it("取 basename:目录部分不影响结果", () => {
+  it("取 basename:目录部分不影响结果 | 后缀大小写不敏感", async () => {
+  await (() => {
     expect(sessionBaseOf(`/data/rec/${STAMP}_001.ts`)).toBe(STAMP);
     expect(sessionBaseOf(`C:\\rec\\${STAMP}-PART002.flv`)).toBe(STAMP);
-  });
-
-  it("后缀大小写不敏感", () => {
+  })();
+  await (() => {
     expect(sessionBaseOf(`${STAMP}-part003.TS`)).toBe(STAMP);
-  });
+  })();
+});
 
-  it("短裸数字(<3 位)不是段号,不误剥", () => {
+  it("短裸数字(<3 位)不是段号,不误剥 | 附属扩展名 .ass/.mkv/.webm 也剥", async () => {
+  await (() => {
     expect(sessionBaseOf("room_12.ts")).toBe("room_12");
     expect(sessionBaseOf(`${STAMP}.ts`)).toBe(STAMP); // 时间 HH-MM-SS 用连字符,不被误剥
-  });
-
-  it("附属扩展名 .ass/.mkv/.webm 也剥", () => {
+  })();
+  await (() => {
     expect(sessionBaseOf(`${STAMP}.ass`)).toBe(STAMP);
     expect(sessionBaseOf(`${STAMP}_000.mkv`)).toBe(STAMP);
     expect(sessionBaseOf(`${STAMP}.webm`)).toBe(STAMP);
-  });
+  })();
+});
 });
 
 describe("stripSegmentSuffix", () => {
-  it.each(SUFFIXES)("%s", (_l, suffix) => {
+  it("case (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (SUFFIXES).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await (((_l, suffix) => {
     expect(stripSegmentSuffix(`${STAMP}${suffix}`)).toBe(STAMP);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 });
 
@@ -61,15 +75,27 @@ describe("stampedSessionBaseOf(锚定时间戳)", () => {
     }
   }
 
-  it.each([
+  it("不符返回 undefined: case (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([
     "2026-08-14.ts",
     "主播A_2026-08-14.ts",
     "主播A_2026-08-14_23-08.ts", // 无秒
     `${STAMP}.txt`,
     `${STAMP}.ass`, // 锚定口径不认 .ass(只认录制产物 ts/flv/mp4/xml)
     "room_000.ts",
-  ])("不符返回 undefined: %s", (name) => {
+  ]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await (((name) => {
     expect(stampedSessionBaseOf(name)).toBeUndefined();
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 });
 
@@ -81,10 +107,12 @@ describe("segmentIndexOf", () => {
       });
     }
   }
-  it("短裸数字不算段号", () => {
+  it("短裸数字不算段号 | 带目录", async () => {
+  await (() => {
     expect(segmentIndexOf("room_12.ts")).toBe(-1);
-  });
-  it("带目录", () => {
+  })();
+  await (() => {
     expect(segmentIndexOf(`/x/${STAMP}_PART010.ts`)).toBe(10);
-  });
+  })();
+});
 });

@@ -60,7 +60,8 @@ describe("biliup target: argv 与旧链逐字一致（golden 期望值）", () =
     X3,
   ];
 
-  it("create 走 uploadPlain：argv 含线路参数，与 golden 一致", async () => {
+  it("create 走 uploadPlain：argv 含线路参数，与 golden 一致 | append 走 appendGroup：argv 含线路参数，与 golden 一致", async () => {
+  await (async () => {
     const { calls, run } = capture();
     const target = createBiliupFileTarget({ run, exists: () => true });
     await target.create({
@@ -73,9 +74,8 @@ describe("biliup target: argv 与旧链逐字一致（golden 期望值）", () =
     });
     expect(calls).toHaveLength(1);
     expect(calls[0]).toEqual(EXPECTED_CREATE);
-  });
-
-  it("append 走 appendGroup：argv 含线路参数，与 golden 一致", async () => {
+  })();
+  await (async () => {
     const { calls, run } = capture();
     // 成功路径会回读分 P 数确认落地：before=1 → after=2。
     let parts = 1;
@@ -87,7 +87,8 @@ describe("biliup target: argv 与旧链逐字一致（golden 期望值）", () =
       policy: POLICY,
     });
     expect(calls[0]).toEqual(EXPECTED_APPEND);
-  });
+  })();
+});
 
   it("公开投稿不带 is-only-self，其余与私有一致", async () => {
     const { calls, run } = capture();
@@ -105,7 +106,8 @@ describe("biliup target: argv 与旧链逐字一致（golden 期望值）", () =
 });
 
 describe("biliup target: proof 与旧链的重试语义", () => {
-  it("文件级字段（title）不进 argv：阶段 1a 只映射路径", async () => {
+  it("文件级字段（title）不进 argv：阶段 1a 只映射路径 | 线路级失败会换线重试，最终成功仍返回 created", async () => {
+  await (async () => {
     const { calls, run } = capture();
     const target = createBiliupFileTarget({ run, exists: () => true });
     await target.create({
@@ -116,9 +118,8 @@ describe("biliup target: proof 与旧链的重试语义", () => {
     });
     expect(calls[0]).not.toContain("分P一");
     expect(calls[0]).toContain("--title");
-  });
-
-  it("线路级失败会换线重试，最终成功仍返回 created", async () => {
+  })();
+  await (async () => {
     let n = 0;
     const target = createBiliupFileTarget({
       exists: () => true,
@@ -131,9 +132,11 @@ describe("biliup target: proof 与旧链的重试语义", () => {
     const r = await target.create({ cred: CRED, title: "t", files: [{ path: X1 }], policy: POLICY });
     expect(n).toBe(2);
     expect(r.proof).toBe("created");
-  });
+  })();
+});
 
-  it("does not retry an ambiguous create across lines when proof-only is required", async () => {
+  it("does not retry an ambiguous create across lines when proof-only is required | 上传完成但解析不到稿件号 → proof=unknown，不猜第二个稿件", async () => {
+  await (async () => {
     let calls = 0;
     const target = createBiliupFileTarget({
       exists: () => true,
@@ -147,15 +150,16 @@ describe("biliup target: proof 与旧链的重试语义", () => {
       cred: CRED, title: "t", files: [{ path: X1 }], policy: POLICY, proofOnly: true,
     })).rejects.toThrow("connection reset");
     expect(calls).toBe(1);
-  });
-
-  it("上传完成但解析不到稿件号 → proof=unknown，不猜第二个稿件", async () => {
+  })();
+  await (async () => {
     const target = createBiliupFileTarget({ run: async () => "no archive id here", exists: () => true });
     const r = await target.create({ cred: CRED, title: "t", files: [{ path: X1 }], policy: POLICY });
     expect(r).toEqual({ proof: "unknown", ref: null });
-  });
+  })();
+});
 
-  it("append 撞不确定标记（分 P 数读不回）→ proof=unknown，不抛出", async () => {
+  it("append 撞不确定标记（分 P 数读不回）→ proof=unknown，不抛出 | does not retry an ambiguous append across lines when proof-only is required", async () => {
+  await (async () => {
     const target = createBiliupFileTarget({
       exists: () => true,
       run: async () => {
@@ -171,9 +175,8 @@ describe("biliup target: proof 与旧链的重试语义", () => {
       policy: POLICY,
     });
     expect(r).toEqual({ proof: "unknown" });
-  });
-
-  it("does not retry an ambiguous append across lines when proof-only is required", async () => {
+  })();
+  await (async () => {
     let calls = 0;
     const target = createBiliupFileTarget({
       exists: () => true,
@@ -190,9 +193,11 @@ describe("biliup target: proof 与旧链的重试语义", () => {
       files: [{ path: X3 }], policy: POLICY, proofOnly: true,
     })).resolves.toEqual({ proof: "unknown" });
     expect(calls).toBe(1);
-  });
+  })();
+});
 
-  it("限流错误照旧抛出（交由 Gate 冷却），且分类为 rate-limited", async () => {
+  it("限流错误照旧抛出（交由 Gate 冷却），且分类为 rate-limited | reports accepted rather than observed when final readback owns verification", async () => {
+  await (async () => {
     const target = createBiliupFileTarget({
       run: async () => {
         throw new Error('{"code":601,"message":"上传视频过快"}');
@@ -210,9 +215,8 @@ describe("biliup target: proof 与旧链的重试语义", () => {
     ).rejects.toThrow();
     expect(isUploadRateLimited(new Error('{"code":601}'))).toBe(true);
     expect(target.classifyError(new Error('{"code":601}')).kind).toBe("rate-limited");
-  });
-
-  it("reports accepted rather than observed when final readback owns verification", async () => {
+  })();
+  await (async () => {
     const { calls, run } = capture();
     let reads = 0;
     const target = createBiliupFileTarget({
@@ -225,18 +229,19 @@ describe("biliup target: proof 与旧链的重试语义", () => {
     })).resolves.toEqual({ proof: "accepted" });
     expect(calls).toHaveLength(1);
     expect(reads).toBe(1);
-  });
+  })();
+});
 
-  it("keeps immediate verification as the default", async () => {
+  it("keeps immediate verification as the default | does not report accepted after a lost submission response", async () => {
+  await (async () => {
     const { calls, run } = capture();
     const target = createBiliupFileTarget({ run, exists: () => true, countParts: async () => 1, sleep: async () => {} });
     await expect(target.append({
       cred: CRED, ref: { targetId: BILIUP_TARGET_ID, id: FAKE_BV }, files: [{ path: X1 }], policy: POLICY,
     })).resolves.toEqual({ proof: "unknown" });
     expect(calls).toHaveLength(1);
-  });
-
-  it("does not report accepted after a lost submission response", async () => {
+  })();
+  await (async () => {
     let calls = 0;
     const target = createBiliupFileTarget({
       exists: () => true, countParts: async () => null, sleep: async () => {},
@@ -247,29 +252,32 @@ describe("biliup target: proof 与旧链的重试语义", () => {
       policy: POLICY, deferVerificationUntilCleanup: true,
     })).resolves.toEqual({ proof: "unknown" });
     expect(calls).toBe(1);
-  });
+  })();
+});
 });
 
 describe("biliup target: 错误分类顺序", () => {
   const target = createBiliupFileTarget({ exists: () => true });
 
-  it("不确定标记优先于限流：ambiguous + 601 仍是 ambiguous", () => {
+  it("不确定标记优先于限流：ambiguous + 601 仍是 ambiguous | 连接类 → transient；其它 → permanent", async () => {
+  await (() => {
     const both = new Error(`[append-ambiguous] append 失败 code=601 上传视频过快`);
     expect(isUploadRateLimited(both)).toBe(true);
     expect(isAppendAmbiguous(both)).toBe(true);
     expect(target.classifyError(both).kind).toBe("ambiguous");
-  });
-
-  it("连接类 → transient；其它 → permanent", () => {
+  })();
+  await (() => {
     expect(target.classifyError(new Error("read ECONNRESET")).kind).toBe("transient");
     expect(target.classifyError(new Error("unexpected something")).kind).toBe("permanent");
-  });
+  })();
+});
 });
 
 describe("biliup target: 凭据优先级与账号键", () => {
   const DEDE = JSON.stringify({ cookie_info: { cookies: [{ name: "DedeUserID", value: "42" }] } });
 
-  it("显式路径 > 环境变量 > 数据根默认", () => {
+  it("显式路径 > 环境变量 > 数据根默认 | 凭据缺失直接抛错，不静默回落", async () => {
+  await (() => {
     const envPath = S("/tmp/", "ck-env");
     const target = createBiliupFileTarget({
       exists: () => true,
@@ -279,22 +287,22 @@ describe("biliup target: 凭据优先级与账号键", () => {
     expect(target.resolveCredential({ dataRoot: "/data" }).locator).toBe(envPath);
     const noEnv = createBiliupFileTarget({ exists: () => true, env: () => undefined });
     expect(noEnv.resolveCredential({ dataRoot: "/data" }).locator).toContain("/data/config/biliup/cookies.json");
-  });
-
-  it("凭据缺失直接抛错，不静默回落", () => {
+  })();
+  await (() => {
     const target = createBiliupFileTarget({ exists: () => false, env: () => undefined });
     expect(() => target.resolveCredential({ dataRoot: "/data" })).toThrow(/凭据不存在/);
-  });
+  })();
+});
 
-  it("同一账号换凭据路径仍是同一个 accountKey（按 DedeUserID 分键）", () => {
+  it("同一账号换凭据路径仍是同一个 accountKey（按 DedeUserID 分键） | 读文件抛异常也退回路径哈希：accountKey 不把文件系统错误丢给调用方", async () => {
+  await (() => {
     const other = S("/tmp/", "ck2");
     const target = createBiliupFileTarget({ exists: () => true, readText: () => DEDE });
     const a = target.accountKey(CRED);
     expect(a).toBe(target.accountKey({ ...CRED, locator: other }));
     expect(a).not.toContain(CK);
-  });
-
-  it("读文件抛异常也退回路径哈希：accountKey 不把文件系统错误丢给调用方", () => {
+  })();
+  await (() => {
     const target = createBiliupFileTarget({
       exists: () => true,
       readText: () => {
@@ -303,29 +311,32 @@ describe("biliup target: 凭据优先级与账号键", () => {
     });
     expect(() => target.accountKey(CRED)).not.toThrow();
     expect(target.accountKey(CRED)).toBe(target.accountKey({ ...CRED }));
-  });
+  })();
+});
 
-  it("环境变量为空串/纯空格时按未设置处理，回落到数据根默认", () => {
+  it("环境变量为空串/纯空格时按未设置处理，回落到数据根默认 | 读不到账号 ID 时退回路径哈希，仍然稳定但可区分", async () => {
+  await (() => {
     const target = createBiliupFileTarget({ exists: () => true, env: () => "   " });
     expect(target.resolveCredential({ dataRoot: "/data" }).locator).toContain("/data/config/biliup/cookies.json");
-  });
-
-  it("读不到账号 ID 时退回路径哈希，仍然稳定但可区分", () => {
+  })();
+  await (() => {
     const target = createBiliupFileTarget({ exists: () => true, readText: () => null });
     expect(target.accountKey(CRED)).toBe(target.accountKey({ ...CRED }));
-  });
+  })();
+});
 
-  it("inspect 查不到分 P 数返回 null；查得到时不编造可见性", async () => {
+  it("inspect 查不到分 P 数返回 null；查得到时不编造可见性 | 阶段 1a 不留建稿前去重的猜测：findRecent 恒 unknown", async () => {
+  await (async () => {
     const nul = createBiliupFileTarget({ exists: () => true, countParts: async () => null });
     expect(await nul.inspect({ ref: { targetId: BILIUP_TARGET_ID, id: FAKE_BV }, cred: CRED })).toBeNull();
     const ok = createBiliupFileTarget({ exists: () => true, countParts: async () => 3 });
     const info = await ok.inspect({ ref: { targetId: BILIUP_TARGET_ID, id: FAKE_BV }, cred: CRED });
     expect(info?.partCount).toBe(3);
     expect(info && "visibility" in info).toBe(false);
-  });
-
-  it("阶段 1a 不留建稿前去重的猜测：findRecent 恒 unknown", async () => {
+  })();
+  await (async () => {
     const target = createBiliupFileTarget({ exists: () => true });
     expect(await target.findRecent({ cred: CRED, title: "t" })).toBe("unknown");
-  });
+  })();
+});
 });

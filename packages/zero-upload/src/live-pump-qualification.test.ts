@@ -104,9 +104,13 @@ async function refusedRun(test: Fixture) {
 }
 
 describe("qualified delivery preflight and durable owner admission", () => {
-  it.each(["missing-policy", "zero-attempts", "unsafe-active-budget", "empty-delays", "fractional-delay",
+  it("rejects case at the actual run seam before events, reads or directory creation (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["missing-policy", "zero-attempts", "unsafe-active-budget", "empty-delays", "fractional-delay",
     "no-submit", "spool-none", "queue-mode", "handoff", "submit-gate", "missing-submitter",
-    "missing-capability", "binding-disabled", "custom-target", "cookie-mismatch", "relative-spool"])("rejects %s at the actual run seam before events, reads or directory creation", async kind => {
+    "missing-capability", "binding-disabled", "custom-target", "cookie-mismatch", "relative-spool"]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async kind => {
     const test = fixture();
     if (kind === "missing-policy") test.options.observationPolicy = undefined;
     if (kind === "zero-attempts") test.options.observationPolicy = { ...policy, maxAttempts: 0 };
@@ -126,9 +130,21 @@ describe("qualified delivery preflight and durable owner admission", () => {
     if (kind === "relative-spool") test.options.spoolDir = "relative-qualified-spool";
     await refusedRun(test);
     expect(existsSync(join(test.root, "spool"))).toBe(false);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
-  it.each(["missing", "empty"])("accepts a valid %s spool without preflight mkdir or mutation", kind => {
+  it("accepts a valid case spool without preflight mkdir or mutation (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["missing", "empty"]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((kind => {
     const test = fixture();
     if (kind === "empty") mkdirSync(test.options.spoolDir);
     const before = snapshot(test.root);
@@ -136,6 +152,14 @@ describe("qualified delivery preflight and durable owner admission", () => {
     expect(() => assertQualifiedLivePumpSession(test.options)).not.toThrow();
     expect(existsSync(test.options.spoolDir)).toBe(kind === "empty"); expect(snapshot(test.root)).toEqual(before);
     expect(test.options.fetch).not.toHaveBeenCalled(); expect(test.options.fetchImpl).not.toHaveBeenCalled();
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
   it("repeats account preflight in the checkpoint before creating the spool", () => {
@@ -145,7 +169,11 @@ describe("qualified delivery preflight and durable owner admission", () => {
     expect(existsSync(test.options.spoolDir)).toBe(false); expect(snapshot(test.root)).toEqual(before);
   });
 
-  it.each(["unknown-file", "archived-history", "dangling-root"])("refuses %s inventory without pretending it is a fresh spool", async kind => {
+  it("refuses case inventory without pretending it is a fresh spool (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["unknown-file", "archived-history", "dangling-root"]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async kind => {
     const test = fixture();
     if (kind === "dangling-root") symlinkSync(join(test.root, "missing-mount"), test.options.spoolDir, "dir");
     else {
@@ -154,11 +182,23 @@ describe("qualified delivery preflight and durable owner admission", () => {
     }
     expect(() => assertQualifiedLivePumpRun(test.options)).toThrow(/qualified/i);
     await refusedRun(test);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
-  it.each(["legacy-unbound", "legacy-bound", "missing-top-account", "missing-row-account",
+  it("holds case state with exact original source, aliases and durable bytes (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["legacy-unbound", "legacy-bound", "missing-top-account", "missing-row-account",
     "pending-account", "policy-conflict", "unknown-version", "queue-managed", "deferred",
-    "duplicate-index", "corrupt-state", "future-schema"])("holds %s state with exact original source, aliases and durable bytes", async kind => {
+    "duplicate-index", "corrupt-state", "future-schema"]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async kind => {
     const test = fixture(); const state = seed(test, kind !== "legacy-unbound");
     if (kind.startsWith("legacy-")) delete state.deliveryQualification;
     if (kind === "missing-top-account") delete state.submissionAccount;
@@ -173,6 +213,14 @@ describe("qualified delivery preflight and durable owner admission", () => {
       ...(kind === "unknown-version" ? { deliveryQualification: { version: 2, policy } } : {}) });
     writeFileSync(test.statePath, serialized);
     await refusedRun(test); retained(test); expect(readFileSync(test.statePath, "utf8")).toBe(serialized);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
   it("admits an exact qualified accepted restart without cleanup, rebinding or state rewrite", () => {
@@ -185,7 +233,11 @@ describe("qualified delivery preflight and durable owner admission", () => {
     expect(test.submitter.ensureStreamedArchive).not.toHaveBeenCalled(); expect(test.options.fetchImpl).not.toHaveBeenCalled();
   });
 
-  it.each(["missing-observed", "present-hardlinks"])("distinguishes historical inode reuse from %s inventory", kind => {
+  it("distinguishes historical inode reuse from case inventory (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["missing-observed", "present-hardlinks"]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((kind => {
     const test = fixture(), state = seed(test), previous = state.parts[0]!, next = join(test.options.spoolDir, "next.ts");
     Object.assign(previous, { proof: "observed", confirmed: true, observedAt: 1000 });
     if (kind === "missing-observed") { unlinkSync(test.source); writeFileSync(next, "next"); }
@@ -207,11 +259,23 @@ describe("qualified delivery preflight and durable owner admission", () => {
     expect(snapshot(test.root)).toEqual(before); expect(readFileSync(test.statePath, "utf8")).toBe(serialized);
     expect(readFileSync(test.alias, "utf8")).toBe("data"); expect(test.options.fetchImpl).not.toHaveBeenCalled();
     expect(test.submitter.ensureStreamedArchive).not.toHaveBeenCalled(); expect(test.submitter.observeStreamedPart).not.toHaveBeenCalled();
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
-  it.each(["created-zero", "created-unsafe", "updated-zero", "updated-fractional", "duplicate-native", "duplicate-source",
+  it("refuses inconsistent case inventory before recovery or mutation (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["created-zero", "created-unsafe", "updated-zero", "updated-fractional", "duplicate-native", "duplicate-source",
     "accepted-confirmed", "accepted-zero-time", "observed-unconfirmed", "observed-missing-time",
-    "pending-unknown-kind", "pending-missing-state", "pending-empty-stem", "pending-wrong-bytes", "pending-other-index-alias"])("refuses inconsistent %s inventory before recovery or mutation", async kind => {
+    "pending-unknown-kind", "pending-missing-state", "pending-empty-stem", "pending-wrong-bytes", "pending-other-index-alias"]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async kind => {
     const test = fixture(), state = seed(test), part = state.parts[0]!;
     if (kind === "created-zero") state.createdAt = 0;
     if (kind === "created-unsafe") state.createdAt = Number.MAX_SAFE_INTEGER + 1;
@@ -233,11 +297,31 @@ describe("qualified delivery preflight and durable owner admission", () => {
     if (kind === "pending-other-index-alias") state.pending!.partIndex = 1;
     const serialized = JSON.stringify(state); writeFileSync(test.statePath, serialized);
     await refusedRun(test); retained(test); expect(readFileSync(test.statePath, "utf8")).toBe(serialized);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
-  it.each([undefined, false])("does not downgrade qualified inventory through qualifiedDelivery=%j", async selected => {
+  it("does not downgrade qualified inventory through qualifiedDelivery=case (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([undefined, false]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async selected => {
     const test = fixture(); seed(test); test.options.qualifiedDelivery = selected;
     await refusedRun(test); retained(test);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
   it("defensively clones qualification policy and never invents one for legacy options", () => {

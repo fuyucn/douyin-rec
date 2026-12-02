@@ -118,7 +118,11 @@ function assertHeld(test: Fixture, before: unknown, durable: Buffer, nextIndex: 
 }
 
 describe("actual ordered delivery of negligible qualified tails", () => {
-  it.each(["regular", "symlink", "postseal-mutation"])("holds %s before cleanup, WAL drop or index reuse", async replacement => {
+  it("holds case before cleanup, WAL drop or index reuse (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["regular", "symlink", "postseal-mutation"]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async replacement => {
     const test = fixture();
     replaceSource(test, replacement);
     const before = inventory(test.root), durable = readFileSync(test.statePath), nextIndex = test.session.nextPartIndex;
@@ -128,9 +132,21 @@ describe("actual ordered delivery of negligible qualified tails", () => {
     assertHeld(test, before, durable, nextIndex);
     expect(drop).not.toHaveBeenCalled();
     expect(test.session.parts[test.context.index]!.confirmed).toBe(false);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
-  it.each(["regular", "symlink", "postseal-mutation"])("abort preserve retains a %s tail despite an earlier observed delivery", async replacement => {
+  it("abort preserve retains a case tail despite an earlier observed delivery (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["regular", "symlink", "postseal-mutation"]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async replacement => {
     const test = fixture(true, true);
     replaceSource(test, replacement);
     const before = inventory(test.root), durable = readFileSync(test.statePath), nextIndex = test.session.nextPartIndex;
@@ -143,6 +159,14 @@ describe("actual ordered delivery of negligible qualified tails", () => {
     expect(test.delivery.finalization.failure!.segments[0]!.stem).toBe("prior-native");
     expect(test.session.parts[0]).toMatchObject({ confirmed: true, proof: "observed", nativeKey: "prior-native" });
     expect(readFileSync(test.priorSource, "utf8")).toBe("prior observed payload");
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
   it("keeps ordered finalization pending with exactly one throwing best-effort hold log", async () => {
@@ -192,7 +216,11 @@ describe("actual ordered delivery of negligible qualified tails", () => {
     expect(test.delivery.finalization.failure!.segments[0]!.stem).toBe("prior-native");
   });
 
-  it.each([true, false])("cleans a matching tiny tail with qualifiedDelivery=%s without deleting its alias", async qualifiedDelivery => {
+  it("cleans a matching tiny tail with qualifiedDelivery=case without deleting its alias (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([true, false]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async qualifiedDelivery => {
     const test = fixture(qualifiedDelivery), aliasBefore = readFileSync(test.alias), nextIndex = test.session.nextPartIndex;
     const drop = vi.spyOn(test.session, "dropPart");
     expect(await test.delivery.finalization.enqueue(test.part, { code: 0, signal: null, stderrTail: "" })).toEqual({ kind: "ended" });
@@ -205,6 +233,14 @@ describe("actual ordered delivery of negligible qualified tails", () => {
     expect(test.session.parts.some(part => part.index === test.context.index)).toBe(false);
     expect(test.session.nextPartIndex).toBe(nextIndex - 1);
     expect(test.fetchImpl).not.toHaveBeenCalled();
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
   it("retains established legacy replacement cleanup without granting qualified authority", async () => {

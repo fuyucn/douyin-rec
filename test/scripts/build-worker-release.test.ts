@@ -138,12 +138,16 @@ function verifyArchive(current: Fixture, arch: string) {
 }
 
 describe("build-worker-release", () => {
-  it.each([
+  it("executes the installed executable on matching Linux case (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([
     ["x86_64", "amd64"],
     ["amd64", "amd64"],
     ["aarch64", "arm64"],
     ["arm64", "arm64"],
-  ])("executes the installed executable on matching Linux %s", (machine, arch) => {
+  ]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await (((machine, arch) => {
     const current = fixture("Linux", machine);
     const result = current.run(arch);
     expect(result.status, result.stderr).toBe(0);
@@ -151,12 +155,24 @@ describe("build-worker-release", () => {
     expect(readFileSync(current.executions, "utf8")).toMatch(/\/packages\/base\/bin\/mesio\t--version\n$/);
     expect(readFileSync(current.executions, "utf8").trim().split("\n")).toHaveLength(1);
     verifyArchive(current, arch);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
-  it.each([
+  it("fails closed when the matching Linux case self-check fails (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([
     ["x86_64", "amd64"],
     ["aarch64", "arm64"],
-  ])("fails closed when the matching Linux %s self-check fails", (machine, arch) => {
+  ]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await (((machine, arch) => {
     const current = fixture("Linux", machine, 19);
     const result = current.run(arch);
     expect(result.status).toBe(1);
@@ -164,20 +180,40 @@ describe("build-worker-release", () => {
     expect(readFileSync(current.executions, "utf8")).toMatch(/\/packages\/base\/bin\/mesio\t--version\n$/);
     expect(existsSync(archivePath(current, arch))).toBe(false);
     expect(existsSync(archivePath(current, arch) + ".sha256")).toBe(false);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
-  it.each([
+  it("does not execute Linux target code on case/case for case (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([
     ["Darwin", "arm64", "arm64"],
     ["Darwin", "arm64", "amd64"],
     ["Linux", "aarch64", "amd64"],
     ["Linux", "x86_64", "arm64"],
-  ])("does not execute Linux target code on %s/%s for %s", (os, machine, arch) => {
+  ]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await (((os, machine, arch) => {
     const current = fixture(os, machine, 19);
     const result = current.run(arch);
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toContain("skipping host execution; verify mesio on target Linux");
     expect(readFileSync(current.executions, "utf8")).toBe("");
     verifyArchive(current, arch);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
   it("builds both installer-compatible archives with the selected musl release", () => {
@@ -200,9 +236,21 @@ describe("build-worker-release", () => {
     expect(existsSync(archivePath(current, "amd64") + ".sha256")).toBe(false);
   });
 
-  it.each([["riscv64", VERSION], ["amd64", "latest"]])("rejects unsupported target/version %s/%s before downloading", (arch, version) => {
+  it("rejects unsupported target/version case/case before downloading (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([["riscv64", VERSION], ["amd64", "latest"]]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await (((arch, version) => {
     const current = fixture();
     expect(current.run(arch, version).status).toBe(1);
     expect(readFileSync(current.downloads, "utf8")).toBe("");
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 });

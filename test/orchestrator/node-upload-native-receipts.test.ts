@@ -133,7 +133,11 @@ function fixture(count = 2, policy: UploadInput["observationPolicy"] = null) {
 }
 
 describe("fresh versioned Hub enrollment", () => {
-  it.each([undefined, false, null] as const)("normalizes producer policy %s to explicit null before first enqueue", async policy => {
+  it("normalizes producer policy case to explicit null before first enqueue (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([undefined, false, null] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async policy => {
     const env = fixture(1);
     delete env.input.observationPolicy;
     const separate = "new-order";
@@ -142,6 +146,14 @@ describe("fresh versioned Hub enrollment", () => {
       qualified: { journalGeneration: "existing-journal", capabilities: [QUALIFIED_PART_RECEIPT_CAPABILITY] } });
     expect(plan.partProof).toMatchObject({ version: 1, workflow: "whole-order", observationPolicy: null });
     expect(env.requests).toHaveLength(0);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
   it("persists exact IDs and replayable jobs before enqueue, then pins original enrollment subjects", async () => {
@@ -316,7 +328,11 @@ describe("same-journal full native receipt revisions", () => {
     expect(JSON.parse(env.ledger.get(KEY)!.uploadJournal!)).not.toHaveProperty("nodeReceipts");
   });
 
-  it.each(["queued", "prepared", "intent", "accepted", "unknown"] as const)("journals %s without fabricating archive proof or completion", async stage => {
+  it("journals case without fabricating archive proof or completion (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["queued", "prepared", "intent", "accepted", "unknown"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async stage => {
     const env = fixture(1);
     await env.advance();
     const queued = env.receipts.get(env.current().uploadJobIds![0]!)!.partReceipt!;
@@ -330,6 +346,14 @@ describe("same-journal full native receipt revisions", () => {
     expect(env.ledger.get(KEY)).toMatchObject({ state: "syncing", bv: null });
     expect(env.ledger.doneParts(KEY, "plain").size).toBe(0);
     expect(env.files.every(file => existsSync(file))).toBe(true);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
   it("accepts shuffled complete membership by ID, never by response position", async () => {
@@ -343,7 +367,11 @@ describe("same-journal full native receipt revisions", () => {
     expect(env.files.every(file => existsSync(file))).toBe(true);
   });
 
-  it.each(["missing", "duplicate", "unexpected"] as const)("holds %s dispatch membership with per-job committed coverage", async defect => {
+  it("holds case dispatch membership with per-job committed coverage (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["missing", "duplicate", "unexpected"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async defect => {
     const env = fixture(2, POLICY);
     await env.advance();
     const parts = env.chain("observed");
@@ -357,6 +385,14 @@ describe("same-journal full native receipt revisions", () => {
     completeFromDispatch(env.ledger, KEY, holdUnjournaledNodeDispatch(dispatch, coverage), undefined, env.current());
     expect(env.ledger.get(KEY)!.state).toBe("syncing");
     expect(env.files.every(file => existsSync(file))).toBe(true);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
   it("same revision and full payload is idempotent; stale or conflicting full payload holds", async () => {
@@ -432,7 +468,11 @@ describe("atomic qualified Hub completion", () => {
     } finally { db.close(); }
   });
 
-  it.each(["plan", "journal", "generation"] as const)("rejects concurrent %s drift without partial bookkeeping", async authority => {
+  it("rejects concurrent case drift without partial bookkeeping (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["plan", "journal", "generation"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async authority => {
     const env = fixture(1, POLICY);
     await env.advance();
     env.record(env.chain("observed"), "done");
@@ -447,6 +487,14 @@ describe("atomic qualified Hub completion", () => {
     expect(env.ledger.completeNodeUpload(KEY, row.uploadPlan!, row.uploadJournal!)).toBe(false);
     expect(env.ledger.get(KEY)).toMatchObject({ state: "syncing", bv: null });
     expect(env.ledger.doneParts(KEY, "plain").size).toBe(0);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 
   it("rolls back BV, parts, events and node bookkeeping after an injected completion failure", async () => {

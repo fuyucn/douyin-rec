@@ -121,19 +121,31 @@ describe("resolveOutputStem", () => {
   });
 
   // #171: anchor names with emoji / full-width symbols / dots must not fail the job.
-  it.each([
+  it("非法字符清洗成合法 stem(case) (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([
     ["emoji", "某某🌟喵_2026-09-12_14-30-05", "某某喵_2026-09-12"],
     ["emoji with variation selector", "某某❤️喵_2026-09-12_14-30-05", "某某喵_2026-09-12"],
     ["emoji with skin tone", "某某👍🏽喵_2026-09-12_14-30-05", "某某喵_2026-09-12"],
     ["full-width punctuation", "某某「小号」！_2026-09-12_14-30-05", "某某-小号_2026-09-12"],
     ["dots", "a.b.c_2026-09-12_14-30-05", "a-b-c_2026-09-12"],
     ["leading symbol", "🌟某某_2026-09-12_14-30-05", "某某_2026-09-12"],
-  ])("非法字符清洗成合法 stem(%s)", (_label, sessionBase, want) => {
+  ]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await (((_label, sessionBase, want) => {
     const stem = resolveOutputStem({ sessionBase, timeZone: "Asia/Shanghai" });
     expect(stem).toBe(want);
     expect(isSafeStem(stem)).toBe(true);
     // Rerun-stable.
     expect(resolveOutputStem({ sessionBase, timeZone: "Asia/Shanghai" })).toBe(stem);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   });
 });
 

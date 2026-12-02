@@ -162,61 +162,101 @@ async function expectParseError(
 }
 
 describe("strict upload-switch parsers (exported from packages/cli/src/cli-flags.ts)", () => {
-  it.each([
+  it("pure: case absent/blank/off words → {ok:true,value:false} (table cases) | pure: case unknown values → {ok:false,error}, no value key, no throw (table cases)", async () => {
+  await (async () => {
+    for (const [__caseIndex, __caseRow] of ([
     ["--rolling-upload", parseRollingUploadFlag],
     ["--stream-upload", parseStreamUploadFlag],
-  ] as const)("pure: %s absent/blank/off words → {ok:true,value:false}", (_flag, parse) => {
+  ] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await (((_flag, parse) => {
     for (const v of [undefined, "", "   ", "\t\n", "no", "n", "false", "0", "off", "none", " NO ", "Off"]) {
       expect(parse(v), `value ${JSON.stringify(v)}`).toEqual({ ok: true, value: false });
     }
-  });
-
-  it.each([
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  })();
+  await (async () => {
+    for (const [__caseIndex, __caseRow] of ([
     ["--rolling-upload", "--stream-upload", parseRollingUploadFlag],
     ["--stream-upload", "--rolling-upload", parseStreamUploadFlag],
-  ] as const)("pure: %s unknown values → {ok:false,error}, no value key, no throw", (flag, otherFlag, parse) => {
+  ] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await (((flag, otherFlag, parse) => {
     for (const v of [...UNKNOWN_VALUES, ...ODD_UNKNOWN_VALUES]) {
       expect(() => parse(v)).not.toThrow();
       assertParserError(parse, v, flag, otherFlag);
     }
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  })();
+});
 
   // QA (H-976) edge cases on the exported parsers.
-  it.each([
+  it("pure: case on words (any case/whitespace) → {ok:true,value:true} (table cases) | pure: both parsers give the same error text apart from the flag name", async () => {
+  await (async () => {
+    for (const [__caseIndex, __caseRow] of ([
     ["--rolling-upload", parseRollingUploadFlag],
     ["--stream-upload", parseStreamUploadFlag],
-  ] as const)("pure: %s on words (any case/whitespace) → {ok:true,value:true}", (_flag, parse) => {
+  ] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await (((_flag, parse) => {
     for (const v of ["yes", "y", "true", "1", "on", " ON ", "True", "\tY\n"]) {
       expect(parse(v), `value ${JSON.stringify(v)}`).toEqual({ ok: true, value: true });
     }
-  });
-
-  it("pure: both parsers give the same error text apart from the flag name", () => {
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  })();
+  await (() => {
     for (const v of [...UNKNOWN_VALUES, ...ODD_UNKNOWN_VALUES, "\tnope", "enble"]) {
       const a = parseRollingUploadFlag(v);
       const b = parseStreamUploadFlag(v);
       if (a.ok || b.ok) throw new Error(`unexpected ok for ${JSON.stringify(v)}`);
       expect(b.error).toBe(a.error.split("--rolling-upload").join("--stream-upload"));
     }
-  });
+  })();
+});
 
-  it("pure: raw value with inner tab/leading whitespace is quoted verbatim, not normalized", () => {
+  it("pure: raw value with inner tab/leading whitespace is quoted verbatim, not normalized | pure: parsers are deterministic (same input → equal result, no hidden state)", async () => {
+  await (() => {
     const p = parseRollingUploadFlag("\tnope");
     if (p.ok) throw new Error("unexpected ok");
     expect(p.error).toContain(`"\tnope"`);
     expect(p.error).not.toContain(`"nope"`);
-  });
-
-  it("pure: parsers are deterministic (same input → equal result, no hidden state)", () => {
+  })();
+  await (() => {
     for (const v of [undefined, "", "off", "1", "nope", " f "]) {
       expect(parseRollingUploadFlag(v)).toEqual(parseRollingUploadFlag(v));
       expect(parseStreamUploadFlag(v)).toEqual(parseStreamUploadFlag(v));
     }
-  });
+  })();
+});
 });
 
 describe("record --rolling-upload / --stream-upload strict parsing (H-974 fix, real cli entry)", () => {
-  it("sanity: two explicit on values hit the mutual-exclusion gate", async () => {
+  it("sanity: two explicit on values hit the mutual-exclusion gate | unknown --rolling-upload case exits 2 with the parser's error line (table cases)", async () => {
+  await (async () => {
     const r = await record(["--rolling-upload", "1", "--stream-upload", "1"]);
     // Strict code === 2: a SIGKILL (code null, e.g. build failure or a run past the gate) or
     // any other exit must not count as a pass. "1" must parse as on (asserted purely above too),
@@ -225,21 +265,45 @@ describe("record --rolling-upload / --stream-upload strict parsing (H-974 fix, r
     expect(r.stderr).toContain("互斥");
     expect(parseRollingUploadFlag("1")).toEqual({ ok: true, value: true });
     expect(parseStreamUploadFlag("1")).toEqual({ ok: true, value: true });
-  }, 12_000);
-
-  it.each(UNKNOWN_VALUES)("unknown --rolling-upload %s exits 2 with the parser's error line", async (v) => {
+  })();
+  await (async () => {
+    for (const [__caseIndex, __caseRow] of (UNKNOWN_VALUES).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (v) => {
     await expectParseError("--rolling-upload", v, parseRollingUploadFlag, [
       "--rolling-upload", v, "--stream-upload", "1",
     ]);
-  }, 12_000);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  })();
+}, 12000);
 
-  it.each(UNKNOWN_VALUES)("unknown --stream-upload %s exits 2 with the parser's error line", async (v) => {
+  it("unknown --stream-upload case exits 2 with the parser's error line (table cases) | both unknown values report only the first bad flag (--rolling-upload) and exit 2", async () => {
+  await (async () => {
+    for (const [__caseIndex, __caseRow] of (UNKNOWN_VALUES).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (v) => {
     await expectParseError("--stream-upload", v, parseStreamUploadFlag, [
       "--rolling-upload", "1", "--stream-upload", v,
     ]);
-  }, 12_000);
-
-  it("both unknown values report only the first bad flag (--rolling-upload) and exit 2", async () => {
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  })();
+  await (async () => {
     // Parse order in cli.ts is rolling then stream, so only the rolling error line appears.
     const expectedLine = `[rec] ${parseRollingUploadFlag("nope").error}`;
     const streamLine = parseStreamUploadFlag("disabled").error;
@@ -253,23 +317,36 @@ describe("record --rolling-upload / --stream-upload strict parsing (H-974 fix, r
     // its message text; only --rolling-upload is named, --stream-upload is not evaluated first.
     expect(r.stderr).not.toContain("互斥");
     expect(r.stdout).not.toContain("边录边传已开启");
-  }, 12_000);
+  })();
+}, 12000);
 
   // One subprocess per `it` (each with its own timeout headroom): a single case never runs two
   // 8s-capped spawns inside one test, so a slow machine cannot trip the timeout by accident.
-  it.each([
+  it("case and whitespace cannot save an unknown value: case side case (case) (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([
     ["--rolling-upload", "uppercase", "NOPE"],
     ["--rolling-upload", "surrounding whitespace", " f "],
     ["--rolling-upload", "capitalized", "Disabled"],
     ["--stream-upload", "uppercase", "NOPE"],
     ["--stream-upload", "surrounding whitespace", " f "],
     ["--stream-upload", "capitalized", "Disabled"],
-  ])("case and whitespace cannot save an unknown value: %s side %s (%j)", async (flag, _label, v) => {
+  ]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (flag, _label, v) => {
     const other = flag === "--rolling-upload" ? "--stream-upload" : "--rolling-upload";
     const parse = flag === "--rolling-upload" ? parseRollingUploadFlag : parseStreamUploadFlag;
     // Whitespace travels as its own argv element so commander never splits it; the parser output
     // quotes the raw value exactly as typed (untrimmed, original case), and the e2e line is the
     // parser's error verbatim.
     await expectParseError(flag, v, parse, [flag, v, other, "1"]);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
   }, 12_000);
 });
