@@ -35,8 +35,9 @@ development host, opt in to the CPU budget with:
 
 It uses at most 75% of available CPUs (minimum 1 worker) and keeps file
 isolation. On an 11-core host under the same load and checkout, the full suite
-measured 158.85s with the default two workers and 66.61s with `test:fast`
-(5,178 passed / 42 skipped); 10 workers measured 67.59s, so more is not better.
+measured 141.58s with the default two workers and 51.54s with `test:fast`
+(5,179 passed / 42 skipped); an earlier run measured 158.85s / 66.61s, and
+10 workers measured 67.59s, so more is not better.
 Host load changes wall time, so treat these as a local comparison, not a promise.
 Do not use `test:fast` as the CI command: CI keeps the default bound and does not
 need the extra memory.
