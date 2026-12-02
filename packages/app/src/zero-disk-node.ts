@@ -15,7 +15,7 @@ import { biliAccountKeyFromCookiesJson } from "@drec/bilibili-api";
 import { platformForRoom } from "@drec/core";
 import {
   NODE_UPLOAD_COOLDOWN_MS, NODE_UPLOAD_RATE_LIMIT, NODE_UPLOAD_WINDOW_MS, openNodeUploadGate, resolveUploadAccountKey,
-} from "./node-pipeline.js";
+} from "./node-upload-gate.js";
 import { resolveRollingUploadMeta } from "./rolling-upload.js";
 import { rootBiliupCookies, rootConfigDir, rootDbPath } from "./paths.js";
 

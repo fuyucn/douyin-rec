@@ -19,7 +19,6 @@ import {
   parseRemuxTmpName, remuxTmpPath, verifyRemuxed, packetAllowance, recoverNodeRemuxInBackground,
   type MediaProbe, type NodeRemuxDeps,
 } from "../../packages/app/src/node-remux.js";
-import { shouldUseNodeSideUpload } from "@drec/core";
 import { buildRecordArgs } from "../../packages/app/src/process/record-args.js";
 import { TaskManager } from "../../packages/app/src/task-manager.js";
 import { TaskStore } from "../../packages/app/src/store.js";
@@ -439,29 +438,6 @@ describe("T8:shouldConvertAtSeal / 锁同源 + 禁用规则不算绑定(plans/03
     expect(resolveNodeOutputFormat(mk(), hubDir)).toBe("original");
     expect(nodeOutputFormatLock(mk(), hubDir)).toBe("hub-rule"); // 仅房间键命中 → 锁(收尾不会按本任务格式转)
   });
-  it("节点侧上传总开关关闭 → 不再按「节点侧投放」算锁,与权威判定一致(issue #471)", () => {
-    // Sources are deleted on the node after upload, and a node-side order leaves no copy on stage:
-    // with the feature on, nothing survives anywhere → the format dropdown is locked.
-    upsertHubRule(hubDir, {
-      platform: "douyin", roomSlug: "111", enabled: true, recording: { sourceTaskId: 7 },
-      pipeline: {
-        upload: { mode: "upload" },
-        steps: { nodeSideUpload: true, burnDanmu: false, burnLivechat: false },
-        cleanup: { sourceAfterDone: true },
-      },
-    });
-    const cfg = { uploadMode: "upload" as const, steps: { nodeSideUpload: true } };
-    const burn = { burnDanmu: false, burnLivechat: false };
-
-    // Production default (flag on): a node-side order keeps no source copy → nothing survives → locked.
-    expect(shouldUseNodeSideUpload(cfg, burn).ok).toBe(true);
-    expect(nodeOutputFormatLock(mk(), hubDir)).toBe("no-survivors");
-
-    // Flag off: node-side upload does not apply, so the source segments survive and nothing is locked.
-    // The lock must follow the same verdict instead of assuming node-side delivery.
-    expect(shouldUseNodeSideUpload(cfg, burn, false).ok).toBe(false);
-    expect(nodeOutputFormatLock(mk(), hubDir, { nodeSideUploadEnabled: false })).toBeUndefined();
-  });
   it("hub-rule:源任务规则优先于仅房间键命中的规则(两条同时存在 → 不锁)", () => {
     upsertHubRule(hubDir, { platform: "douyin", roomSlug: "111", enabled: true }); // 房间键命中、无源
     upsertHubRule(hubDir, { platform: "douyin", roomSlug: "999", recording: { sourceTaskId: 7 }, enabled: true });
@@ -495,22 +471,6 @@ describe("T8:shouldConvertAtSeal / 锁同源 + 禁用规则不算绑定(plans/03
       expect(nodeOutputFormatLock(mk(), hubDir), JSON.stringify(cleanup)).toBe(want);
       expect(resolveNodeOutputFormat(mk(), hubDir)).toBe("original");
     }
-  });
-  it("no-survivors 与派发同口径:节点侧上传(不往 stage 放副本)+ sourceAfterDone → 锁;烧录 / stage 模式 / 未开节点侧则不按节点侧算", () => {
-    let n = 0; // upsert 深合并 steps:每次用干净的 hubDir
-    const rule = (steps: Record<string, boolean>, mode: string) => {
-      hubDir = join(dir, `hub-ns-${n++}`); mkdirSync(hubDir, { recursive: true });
-      upsertHubRule(hubDir, { platform: "douyin", roomSlug: "111", enabled: true, recording: { sourceTaskId: 7 },
-        pipeline: { cleanup: { sourceAfterDone: true }, steps, upload: { mode } } as never });
-    };
-    rule({ nodeSideUpload: true, burnDanmu: false, burnLivechat: false }, "upload");
-    expect(nodeOutputFormatLock(mk(), hubDir)).toBe("no-survivors");
-    rule({ nodeSideUpload: true }, "upload"); // 默认烧录开 → 不走节点侧,stage 仍有副本
-    expect(nodeOutputFormatLock(mk(), hubDir)).toBeUndefined();
-    rule({ nodeSideUpload: true, burnDanmu: false, burnLivechat: false }, "stage"); // stage 模式不走节点侧
-    expect(nodeOutputFormatLock(mk(), hubDir)).toBeUndefined();
-    rule({ burnDanmu: false, burnLivechat: false }, "upload"); // 未开节点侧
-    expect(nodeOutputFormatLock(mk(), hubDir)).toBeUndefined();
   });
   it("每种规则状态 × 受管 / rolling:锁 ⇒ resolveNodeOutputFormat()==='original'(选 mkv);shouldConvertAtSeal ⇔ resolve 不是 original;受管 / rolling 必锁", () => {
     const ruleStates: Array<[string, () => void]> = [

@@ -102,8 +102,6 @@ function processFields(room: RoomDTO, opts: DomainInput): CfgField[] {
     f("mergeSegments", L_("mergeSegments"), steps.mergeSegments === false ? w.perSegment : w.merged),
     f("burnDanmu", L_("burnDanmu"), steps.burnDanmu === false ? w.no : w.yes, { short: steps.burnDanmu === false ? w.no : w.yes }),
     f("burnLivechat", L_("burnLivechat"), steps.burnLivechat === false ? w.no : w.yes),
-    f("nodeSideUpload", L_("nodeSideUpload"), steps.nodeSideUpload === true ? w.yes : w.no),
-    f("tsDirect", L_("tsDirect"), steps.tsDirect === true ? w.yes : w.no),
     f("versions", L_("versions"), opts.versions),
     f("where", L_("where"), opts.where, { mono: true }),
     ...(proc.requires?.length ? [f("requires", L_("requires"), proc.requires.join(" · "), { mono: true })] : []),

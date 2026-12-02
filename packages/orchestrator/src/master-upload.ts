@@ -7,7 +7,7 @@ import {
 } from "@drec/core";
 import type { SyncLedger } from "./ledger.js";
 import type { PipelineDeps } from "./pipeline.js";
-import type { UploadDispatch, UploadPlan } from "./node-upload-queue.js";
+import type { UploadDispatch, UploadPlan } from "./node-upload-plan.js";
 import { PART_GROUP_CANONICAL, type CanonicalPartGroup } from "./verify.js";
 import type { ProcessReceipt, UploadTargetState } from "@drec/core";
 import {

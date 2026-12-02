@@ -12,7 +12,6 @@ import { registerUploadCommand } from "./upload-command.js";
 import { registerServiceCommands, registerRecheckCommand } from "./service-commands.js";
 import { registerNodeCommands } from "./node-command-registration.js";
 import { registerNodePipelineCommands } from "./node-pipeline-commands.js";
-import { registerRecoverOrderCommands } from "./hub-recover-order-commands.js";
 
 const program = new Command();
 program
@@ -52,7 +51,6 @@ registerRecheckCommand(program);
 registerNodeCommands(program);
 registerNodePipelineCommands(program);
 // Order recovery (plan 038 T11): dry-run by default.
-registerRecoverOrderCommands(program);
 
 program.parseAsync(process.argv).catch((err: unknown) => {
   // Runtime errors exit 1; each command handles usage errors with exit 2.

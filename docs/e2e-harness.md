@@ -17,12 +17,12 @@ pnpm test:e2e        # 只跑本目录(~2s);同时也属于 pnpm test
 | `harness/invariants.ts` | 通用断言:状态轨迹合法、无 `[ledger] 拒绝`、不重复建稿、分 P 对得上、关水印+仅自己可见、xml/session 保留、stage 无残留 |
 
 被替换的只有外部进程(ffmpeg/ffprobe、biliup、B站)。**没有改任何被测代码的行为,也没有新增注入点。**
-唯一的 `vi.mock` 在 `node-side.test.ts`:节点侧执行体 `app/node-pipeline.ts` 直接 import biliup 模块、无注入口,
+唯一的 `vi.mock` 在需要隔离 biliup 模块的用例里。
 所以在模块边界顶替成假 biliup(其余仍是真实 `runNodeSidePipeline`)。
 
 ## 场景
 
-`merge`(正常合并)、`segments`(分段)、`node-side`(节点侧,含 ssh 假失败回读)、`rolling`(边录边传,含 #57 R1「建稿中被杀、无稿件号 → 主控转人工」)、
+`merge`(正常合并)、`segments`(分段)、`rolling`(边录边传,含 #57 R1「建稿中被杀、无稿件号 → 主控转人工」)、
 `upload-retry`(超时/网关/不确定/被杀后的重试与降级)。`inventory-unreachable`(清单失联:单节点 + 双节点(#69),双节点下失联节点不能被当作空清单)。已知缺陷用 `it.fails` 标注并链接 issue
 (现有:#46 重启后孤立分段;#66 追加已提交但响应丢失且回读延迟 → 重复追加;#59 节点侧追加分P计数核对已修复并转为真实用例);缺陷修复后用例会开始「意外通过」→ 去掉 `.fails`。
 

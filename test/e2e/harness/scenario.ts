@@ -34,7 +34,7 @@ export const ANCHOR = "主播甲";
 export interface ScenarioOpts {
   /** 覆盖 PipelineCfg 的一部分(steps/cleanup 做浅合并)。 */
   cfg?: Partial<Omit<PipelineCfg, "steps" | "cleanup">> & { steps?: PipelineCfg["steps"]; cleanup?: PipelineCfg["cleanup"] };
-  /** 自定义 transport(节点侧场景要加 nodePipeline 等能力)。缺省 = 纯 LocalTransport。每个节点各调一次。 */
+  /** 自定义 transport(测试可注入能力/回执)。缺省 = 纯 LocalTransport。每个节点各调一次。 */
   wrapTransport?: (base: LocalTransport, s: Scenario, nodeId: string) => Transport;
   /** 额外节点 id(`local` 之外;各自独立录像目录)。多节点选优/失联场景用(#69)。 */
   extraNodes?: string[];

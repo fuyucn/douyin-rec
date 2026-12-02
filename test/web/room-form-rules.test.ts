@@ -1,5 +1,4 @@
 import { describe, it, expect } from "vitest";
-import { shouldUseNodeSideUpload } from "../../packages/orchestrator/src/node-side-upload";
 import {
   applyChange,
   burnVersionsApply,
@@ -23,7 +22,6 @@ const facts = (over: Partial<FormFacts> = {}): FormFacts => ({
   uploadOn: true,
   method: "after",
   streamUpload: false,
-  tsDirect: false,
   mergeSegments: true,
   burnDanmu: false,
   burnLivechat: false,
@@ -99,17 +97,6 @@ describe("deriveConstraints — 其余依赖", () => {
     expect(c.burn.locked).toBe(false);
   })();
 }, 10000);
-  it("开烧录 → 节点侧上传锁 | .ts 直传只在有效方式为节点侧上传时可用", async () => {
-  await (() => {
-    expect(deriveConstraints(facts({ burnDanmu: true })).nodeSide.locked).toBe(true);
-  })();
-  await (() => {
-    expect(deriveConstraints(facts({ method: "nodeSide" })).tsDirect.locked).toBe(false);
-    expect(deriveConstraints(facts({ method: "after" })).tsDirect.locked).toBe(true);
-    expect(deriveConstraints(facts({ method: "nodeSide", burnDanmu: true })).tsDirect.locked).toBe(true);
-    expect(deriveConstraints(facts({ method: "nodeSide", uploadOn: false })).tsDirect.locked).toBe(true);
-  })();
-}, 10000);
   it("不合并 → 「合并后删存档源」锁", () => {
     expect(deriveConstraints(facts({ mergeSegments: false })).clStageSourceAfterMerge.locked).toBe(true);
   });
@@ -166,30 +153,20 @@ describe("applyChange — 当前方式失效时自动回落", () => {
     expect(applyChange(facts({ method: "rolling" }), "workers", ["local", "vps1"]).method).toBe("after");
   })();
 }, 10000);
-  it("节点侧上传选中后开烧录 → 回落 after | 未失效的改动不改变方式", async () => {
-  await (() => {
-    expect(applyChange(facts({ method: "nodeSide" }), "burnLivechat", true).method).toBe("after");
-  })();
-  await (() => {
-    expect(applyChange(facts({ method: "rolling" }), "mergeSegments", false).method).toBe("rolling");
-  })();
-}, 10000);
 });
 
 describe("methodFromStored / storedFromForm 往返", () => {
-  it("mode=case nodeSide=case (table cases)", async () => {
+  it("mode → form (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of ([
-    ["stage", false, { uploadOn: false, method: "after" }],
-    ["upload", false, { uploadOn: true, method: "after" }],
-    ["upload", true, { uploadOn: true, method: "nodeSide" }],
-    ["rolling", false, { uploadOn: true, method: "rolling" }],
-    ["rolling", true, { uploadOn: true, method: "rolling" }],
-    [undefined, false, { uploadOn: false, method: "after" }],
+    ["stage", { uploadOn: false, method: "after" }],
+    ["upload", { uploadOn: true, method: "after" }],
+    ["rolling", { uploadOn: true, method: "rolling" }],
+    [undefined, { uploadOn: false, method: "after" }],
   ] as const).entries()) {
       try {
         const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
-        await (((mode, nodeSide, expected) => {
-    expect(methodFromStored(mode, nodeSide)).toEqual(expected);
+        await (((mode, expected) => {
+    expect(methodFromStored(mode)).toEqual(expected);
   }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
       } catch (__caseError) {
         if (__caseError instanceof Error) {
@@ -200,17 +177,14 @@ describe("methodFromStored / storedFromForm 往返", () => {
     }
   }, 60000);
   const noBurn = { burnDanmu: false, burnLivechat: false };
-  it("三种方式与上传关写回存储 | 被锁的方式按 after 写回(绝不把失效的 rolling 存进规则)", async () => {
+  it("两种方式与上传关写回存储 | 被锁的方式按 after 写回(绝不把失效的 rolling 存进规则)", async () => {
   await (() => {
-    expect(storedFromForm(facts({ method: "after" }))).toEqual({ mode: "upload", stageAfterDone: false, outputFormat: "original", nodeSideUpload: false, ...noBurn });
-    expect(storedFromForm(facts({ method: "nodeSide" }))).toEqual({ mode: "upload", stageAfterDone: false, outputFormat: "original", nodeSideUpload: true, ...noBurn });
-    expect(storedFromForm(facts({ method: "rolling" }))).toEqual({ mode: "rolling", stageAfterDone: false, outputFormat: "original", nodeSideUpload: false, ...noBurn });
-    expect(storedFromForm(facts({ uploadOn: false, method: "rolling" }))).toEqual({ mode: "stage", stageAfterDone: false, outputFormat: "original", nodeSideUpload: false, ...noBurn });
+    expect(storedFromForm(facts({ method: "after" }))).toEqual({ mode: "upload", stageAfterDone: false, outputFormat: "original", ...noBurn });
+    expect(storedFromForm(facts({ method: "rolling" }))).toEqual({ mode: "rolling", stageAfterDone: false, outputFormat: "original", ...noBurn });
+    expect(storedFromForm(facts({ uploadOn: false, method: "rolling" }))).toEqual({ mode: "stage", stageAfterDone: false, outputFormat: "original", ...noBurn });
   })();
   await (() => {
-    expect(storedFromForm(facts({ method: "rolling", workers: ["a", "b"] }))).toEqual({ mode: "upload", stageAfterDone: false, outputFormat: "original", nodeSideUpload: false, ...noBurn });
-    expect(storedFromForm(facts({ method: "nodeSide", burnDanmu: true })))
-      .toEqual({ mode: "upload", stageAfterDone: false, outputFormat: "original", nodeSideUpload: false, burnDanmu: true, burnLivechat: false });
+    expect(storedFromForm(facts({ method: "rolling", workers: ["a", "b"] }))).toEqual({ mode: "upload", stageAfterDone: false, outputFormat: "original", ...noBurn });
   })();
 }, 10000);
 });
@@ -233,37 +207,23 @@ describe("实际烧录:不录弹幕 = 不烧(锁定显示、判定同口径;存�
     expect(flowSummary({ ...f, ...s }, true)).toEqual(flowSummary(f, true));
   })();
 }, 10000);
-  it("方式 nodeSide + 不录弹幕 + 原值开:存储烧录 = false,nodeSideUpload = true | nodeSide 存储结果交给后端判定 → 节点侧上传适用(表单与实际一致)", async () => {
-  await (() => {
-    expect(storedFromForm({ ...off, method: "nodeSide" }))
-      .toEqual({ mode: "upload", stageAfterDone: false, outputFormat: "original", nodeSideUpload: true, burnDanmu: false, burnLivechat: false });
-  })();
-  await (() => {
-    const s = storedFromForm({ ...off, method: "nodeSide" });
-    expect(shouldUseNodeSideUpload(
-      { uploadMode: s.mode as "upload", steps: { nodeSideUpload: s.nodeSideUpload } } as never,
-      { burnDanmu: s.burnDanmu, burnLivechat: s.burnLivechat },
-    )).toEqual({ ok: true });
-  })();
-}, 10000);
   it("只合成:存储写回实际值 false | 方式 rolling:存储写回关,避免后端据残留烧录开关判定边录边传「需烧录」", async () => {
   await (() => {
-    expect(storedFromForm({ ...off, uploadOn: false })).toEqual({ mode: "stage", stageAfterDone: false, outputFormat: "original", nodeSideUpload: false, ...burnOff });
+    expect(storedFromForm({ ...off, uploadOn: false })).toEqual({ mode: "stage", stageAfterDone: false, outputFormat: "original", ...burnOff });
   })();
   await (() => {
-    expect(storedFromForm({ ...off, method: "rolling" })).toEqual({ mode: "rolling", stageAfterDone: false, outputFormat: "original", nodeSideUpload: false, burnDanmu: false, burnLivechat: false });
+    expect(storedFromForm({ ...off, method: "rolling" })).toEqual({ mode: "rolling", stageAfterDone: false, outputFormat: "original", burnDanmu: false, burnLivechat: false });
   })();
 }, 10000);
-  it("录弹幕 + 开烧录:rolling 被锁并回落 after,存储烧录 = 原值 true | 边录边传 / 节点侧不因残留烧录开关被锁", async () => {
+  it("录弹幕 + 开烧录:rolling 被锁并回落 after,存储烧录 = 原值 true | 边录边传不因残留烧录开关被锁", async () => {
   await (() => {
     const on = facts({ method: "rolling", burnDanmu: true, burnLivechat: true });
     expect(deriveConstraints(on).rolling.locked).toBe(true);
-    expect(storedFromForm(on)).toEqual({ mode: "upload", stageAfterDone: false, outputFormat: "original", nodeSideUpload: false, ...burnOn });
+    expect(storedFromForm(on)).toEqual({ mode: "upload", stageAfterDone: false, outputFormat: "original", ...burnOn });
   })();
   await (() => {
     const c = deriveConstraints(off);
     expect(c.rolling.locked).toBe(false);
-    expect(c.nodeSide.locked).toBe(false);
   })();
 }, 10000);
   it("流程摘要不出现烧录步骤 | 平台无弹幕同理", async () => {
@@ -286,12 +246,12 @@ describe("flowSummary", () => {
     expect(keys(facts({ method: "rolling" }))).toEqual(["record", "rolling"]);
   })();
 }, 10000);
-  it("失效的边录边传按收播后上传描述 | 按分段 + 节点侧;只合成;处理关闭", async () => {
+  it("失效的边录边传按收播后上传描述 | 按分段;只合成;处理关闭", async () => {
   await (() => {
     expect(keys(facts({ method: "rolling", workers: [] }))).toEqual(["record", "merge", "upload"]);
   })();
   await (() => {
-    expect(keys(facts({ mergeSegments: false, method: "nodeSide" }))).toEqual(["record", "split", "nodeSide"]);
+    expect(keys(facts({ mergeSegments: false }))).toEqual(["record", "split", "upload"]);
     expect(keys(facts({ uploadOn: false }))).toEqual(["record", "merge", "stageOnly"]);
     expect(flowSummary(facts({ procEnabled: false }), false)).toEqual([
       { key: "roomForm.flow.record", on: false },

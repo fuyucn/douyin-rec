@@ -1,21 +1,19 @@
 /**
- * 409 rules for `runNow` / `-N` re-submissions (plan 038 T17).
+ * 409 rules for `runNow` / `-N` re-submissions.
  *
  * The rule is keyed by the original broadcast key with any `-N` suffix removed, because `-N` jobs are separate
  * ledger rows for the same recording: a BV on `key` must stop `key-2` from posting a second draft.
  * The family also covers same-day `_HHMM` siblings that are not provably a separate broadcast (gap > 60 min), so
  * a derived job of the same broadcast (issue #292) is bound by the base key's BV. A forced rerun may bypass old
- * archive history only when no unresolved submission or active/unknown node queue can still submit.
+ * archive history only when no unresolved submission or active same-broadcast job can still submit.
  */
 import { SAME_BROADCAST_GAP_MS } from "@drec/core";
-import type { UploadPlan } from "./node-upload-queue.js";
-import { canFallbackToBlocking } from "./node-upload-config.js";
 import type { SyncLedger } from "./ledger.js";
 import type { Transport } from "./transport.js";
 import { masterUploadHasUnresolvedSubmission, masterUploadMayOwnArchive } from "./master-upload.js";
 
 export interface RunNowGuardDeps {
-  ledger: Pick<SyncLedger, "listKeys" | "get" | "getUploadPlan" | "getCandidates" | "getSteps" | "doneParts" | "getNodeStates">;
+  ledger: Pick<SyncLedger, "listKeys" | "get" | "getCandidates" | "getSteps" | "doneParts" | "getNodeStates">;
   transports: Map<string, Transport>;
   isBusy?: (key: string) => boolean;
   log?: (m: string) => void;
@@ -67,23 +65,6 @@ export function sameBroadcastJobKeys(
   });
 }
 
-function planIds(json: string): { nodeId: string; ids: string[] } | null {
-  try {
-    const p = JSON.parse(json) as Partial<UploadPlan>;
-    if (typeof p.nodeId !== "string" || typeof p.prepJobId !== "string" || p.prepJobId === "") return null;
-    if (p.v === 2) {
-      if (!Array.isArray(p.uploadJobIds) || !p.uploadJobIds.every((id) => typeof id === "string" && id !== "")) return null;
-      return { nodeId: p.nodeId, ids: [p.prepJobId, ...p.uploadJobIds] };
-    }
-    if (p.v === 1 && typeof p.biliupJobId === "string" && p.biliupJobId !== "") {
-      return { nodeId: p.nodeId, ids: [p.prepJobId, p.biliupJobId] };
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
 /** Returns the 409 message, or null when the rerun may proceed. */
 export async function runNowConflict(
   d: RunNowGuardDeps, baseKey: string,
@@ -126,22 +107,6 @@ export async function runNowConflict(
     }
     if (job?.failureClass === "safe-retry" || job?.failureClass === "resume-append") {
       reasons.push(key + " has a scheduled same-broadcast retry");
-    }
-    const raw = d.ledger.getUploadPlan(key);
-    if (raw == null) continue;
-    const plan = planIds(raw);
-    const t = plan ? d.transports.get(plan.nodeId) : undefined;
-    if (!plan || !t) {
-      const reason = `${key} has a queued upload whose node state cannot be read`;
-      reasons.push(reason);
-      nonForceable.push(reason);
-      continue;
-    }
-    const r = await canFallbackToBlocking(t, plan.ids);
-    if (!r.ok) {
-      const reason = `${key}: ${r.reason}`;
-      reasons.push(reason);
-      nonForceable.push(reason);
     }
   }
   if (reasons.length === 0) return null;

@@ -298,7 +298,7 @@ tools/ scripts/rename assets/fonts   # 保留:合并辅助 / 重命名 / 烧字�
   （目录级，保留一个版本只兜底「不在任务表里」的旧 tmp / 配对）接管崩溃遗留：孤儿临时文件只删 mtime 早于 `STALE_TMP_MIN_AGE_MS` 的（扫的是共享输出根，新鲜的可能是别的任务在写）；
   配对新文件通过同一校验才删原文件，**存疑（不通过 / 无法判定）→ 两份都留**（新文件改名加 `.drec-suspect` 隔离，避免重复计入），
   永不删到最后一份；接管的每个动作都发告警（「上次中断、该段保持原容器」）。任务视图（TaskDTO）下发 `outputFormatLock`
-  （`nodeOutputFormatLock`，原因 `hub-managed` / `hub-rule` / `rolling` / `no-survivors`：`hub-rule` = enabled 规则仅按房间键命中、本任务不是规则源任务（`sourceTaskId` 缺省或指向别的任务，收尾只认源任务的格式 → 所选格式永不生效）；`no-survivors` 只对规则源任务算，且节点侧上传时按「stage 不留副本」口径（与派发同判定）。不变量是单向的「锁 ⇒ 封口不转」，**不再是**「锁 ⇔ 封口不转」），
+  （`nodeOutputFormatLock`，原因 `hub-managed` / `hub-rule` / `rolling` / `no-survivors`：`hub-rule` = enabled 规则仅按房间键命中、本任务不是规则源任务（`sourceTaskId` 缺省或指向别的任务，收尾只认源任务的格式 → 所选格式永不生效）；`no-survivors` 只对规则源任务算，按 Hub 处理路径的 stage 副本口径判定。不变量是单向的「锁 ⇒ 封口不转」，**不再是**「锁 ⇔ 封口不转」），
   前端据此锁定下拉，不自判 hub 状态（参数类型 = core `OutputFormatLock`，switch 带 `never` 穷举，后端加原因漏分支会编译报错）；旧后端缺字段按不锁降级。
 - **输出格式·收尾后留存转格式**（issue #168，plans/036 T9b，orchestrator `finalize-format`）：有 enabled 规则绑定的任务，**job `done` 且清理完成之后**
   （`runPipeline` 唯一出口，合并 / 分段 / 各续跑共用；fire-and-forget，**不阻塞 done、不碰上传路径**，上传仍固定 mp4），`planSurvivorRemux()` 按 core `survivingArtifacts`

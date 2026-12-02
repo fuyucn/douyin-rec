@@ -3,7 +3,7 @@ import {
   archivePrefixHash, decodePartReceipt, jobIdOf, PART_KINDS, QUALIFIED_PART_RECEIPT_CAPABILITY, qualifyObservedPart,
   validObservationPolicy, type ArchiveRef, type PartReceipt, type PartSubject, type ProcessReceipt,
 } from "@drec/core";
-import type { UploadPlan } from "./node-upload-queue.js";
+import type { UploadPlan } from "./node-upload-plan.js";
 
 export interface QualifiedNodeReceipt {
   nodeId: string;

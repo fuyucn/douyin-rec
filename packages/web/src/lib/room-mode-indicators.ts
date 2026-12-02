@@ -8,7 +8,6 @@
  */
 import type { RoomDTO } from "../api/client";
 import type { ModeLogoKind } from "../components/ModeLogo";
-import { pipelineBurns } from "@drec/rolling-policy";
 import { roomMethodKind } from "./room-method";
 
 export type RoomIndicatorId = "danmu" | "delivery" | "upload";
@@ -82,14 +81,13 @@ export function roomModeIndicators(room: RoomIndicatorSource): RoomIndicator[] {
     addUpload();
   } else if (method === "upload") {
     const steps = room.processing?.pipeline?.steps;
-    const nodeRoute = steps?.nodeSideUpload === true && !pipelineBurns(steps);
     out.push({
       id: "delivery",
-      kind: nodeRoute ? "node" : steps?.mergeSegments === false ? "split" : "merge",
-      labelKey: nodeRoute ? "room.editor.timingNode" : "room.methodUpload",
-      shortLabelKey: nodeRoute ? "room.mark.node" : steps?.mergeSegments === false ? "room.mark.split" : "room.mark.upload",
+      kind: steps?.mergeSegments === false ? "split" : "merge",
+      labelKey: "room.methodUpload",
+      shortLabelKey: steps?.mergeSegments === false ? "room.mark.split" : "room.mark.upload",
       detailKeys: [...privacyDetailKeys, ...pausedKeys(),
-        ...(nodeRoute ? ["room.editor.timingNodeHint", steps?.mergeSegments === false ? "room.editor.timingNodeSplitHint" : "room.editor.timingNodeMergeHint"] : steps?.mergeSegments === false ? ["roomForm.mergeSplitHint"] : ["roomForm.mergeOneHint"])],
+        ...(steps?.mergeSegments === false ? ["roomForm.mergeSplitHint"] : ["roomForm.mergeOneHint"])],
     });
     addUpload();
   } else if (method === "archive") {

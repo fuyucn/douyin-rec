@@ -55,7 +55,7 @@ function fields(domainId: string, r: RoomDTO): Map<string, string> {
 }
 
 describe("room detail v2 config domains (#557)", () => {
-  it("keeps the 52-field full set: no domain loses a field the editor has | renders unset explicitly instead of dropping the field", async () => {
+  it("keeps the 38-field full set: no domain loses a field the editor has | renders unset explicitly instead of dropping the field", async () => {
   await (() => {
     const r = room({
       recording: rec({ outDir: "/x", outputFormat: "mp4", hasWebhook: true }),
@@ -71,7 +71,7 @@ describe("room detail v2 config domains (#557)", () => {
     });
     const domains = configDomains({ room: r, ...INPUT });
     const all = domains.flatMap((d) => d.fields.map((x) => x.key));
-    // 52 项字段全集(与房间编辑器可见字段对齐;核心锚点逐个断言)
+    // 38 项字段全集(与房间编辑器可见字段对齐;核心锚点逐个断言)
     for (const key of [
       "quality", "engine", "segmentSec", "danmu", "schedule", "outDir", "outputFormat",
       "procEnabled", "mergeSegments", "burnDanmu", "burnLivechat", "versions", "requires",
@@ -82,7 +82,7 @@ describe("room detail v2 config domains (#557)", () => {
       expect(all, `missing field: ${key}`).toContain(key);
     }
     // 字段全集精确断言(#553 原型 52 项中去除编辑器派生伪字段后的用户可见集)
-    expect(all.length).toBe(40);
+    expect(all.length).toBe(38);
     expect(new Set(all).size).toBe(all.length); // 无重复 key(domainSummary 按 key 建 Map,重复会静默吞字段)
   })();
   await (() => {

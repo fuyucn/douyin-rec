@@ -15,17 +15,7 @@ export { recordStreamUpload, recordZeroDiskReceipt } from "./stream-upload-ledge
 export { deleteHubHistory, roomKeyToStreamPrefix, type DeleteHubHistoryOptions, type DeleteHubHistoryResult } from "./ledger-history.js";
 export { ZeroDiskFleet, blockedKey, UNSUPPORTED_REASON, type ZeroDiskWorker, type ZeroDiskTarget, type ZeroDiskSupport } from "./zero-disk-fleet.js";
 export type { RecordStreamUploadOpts, RecordStreamUploadResult } from "./stream-upload-ledger.js";
-export {
-  advanceUpload, ensureUploadPlan, planJobIds,
-  type UploadPlan, type UploadDispatch, type UploadInput, type BiliupMeta, type PrepSpec as UploadPrepSpec,
-} from "./node-upload-queue.js";
-export { applyUploadOutcome, completeFromDispatch, mapUploadOutcome, type UploadOutcome } from "./node-upload-complete.js";
-export { uploadStatusOf } from "./node-upload-status.js";
-export { createUploadQueuePoller, type UploadPollerOpts } from "./node-upload-poll.js";
-export {
-  QUEUE_CAPABILITY, DEFAULT_NODE_UPLOAD, parseNodeUploadConfig, decideUploadMode, canFallbackToBlocking, rollingEnabledCount,
-  type NodeUploadConfig, type QueueGateInput, type UploadModeDecision,
-} from "./node-upload-config.js";
+export type { UploadPlan, UploadDispatch, UploadInput, BiliupMeta, PrepSpec as UploadPrepSpec } from "./node-upload-plan.js";
 export type { PipelineDeps, PipelineCfg, PipelineSteps, PipelineCleanup } from "./pipeline.js";
 export {
   buildWorkflow,

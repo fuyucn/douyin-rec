@@ -1,5 +1,5 @@
 import { isWorkerTargeted } from "@drec/core";
-import type { ZeroDiskReport, ApplyCookiesPayload, ApplyCookiesResult, ApplyTasksResult, EnqueueRequest, EnqueueResponse, NodeCapabilities, NodePipelineResult, NodePipelineResultFile, NodePipelineSpec, NodeStatus, NodeTaskDTO, ProcessReceipt, ProcessJob, RemoteTaskSpec, WorkerConfig } from "@drec/core";
+import type { ZeroDiskReport, ApplyCookiesPayload, ApplyCookiesResult, ApplyTasksResult, EnqueueRequest, EnqueueResponse, NodeCapabilities, NodeStatus, NodeTaskDTO, ProcessReceipt, ProcessJob, RemoteTaskSpec, WorkerConfig } from "@drec/core";
 
 import type { UnclaimedSegment } from "./unclaimed.js";
 
@@ -226,41 +226,9 @@ export interface Transport {
    */
   zeroDiskReport?(): Promise<ZeroDiskReport | null>;
   /**
-   * 节点侧上传能力探测(experimental,见 plans/027)。无此能力(旧 bundle)= 不支持 → flag on 的房间回落现状。
-   * 查:biliup 可用 + B站 cookie 存在 + 磁盘剩余。
+   * 节点能力探测(磁盘 / 零落盘 / 排空 / 处理器)。无此能力(旧 bundle)= 不支持。
    */
   nodeCapabilities?(): Promise<NodeCapabilities>;
-  /**
-   * 在该节点本地执行「remux → biliup 上传」并把 BV 回传(experimental,见 plans/027)。
-   * 录像**不回传 master** —— 这正是省掉 rsync 的关键。无此能力 = 不支持 → 回落现状。
-   */
-  nodePipeline?(spec: NodePipelineSpec, opts?: { timeoutMs?: number }): Promise<NodePipelineResult>;
-  /**
-   * 回读节点侧**落盘结果文件**(experimental,见 plans/027)。
-   *
-   * 为什么需要:`nodePipeline` 是长命令,ssh 可能在命令跑完前断开(实测 rc=255),此时
-   * **不知道节点上的上传到底成没成**。落盘结果是独立于 ssh 生命周期的权威来源:
-   *   - `phase:"done"` + `ok:true` + bv → 其实成功了(修复「假失败」);
-   *   - `phase:"uploading"` → 结果不确定 → **绝不自动重传**(可能已建稿);
-   *   - `null`(文件不存在/损坏)→ 按原失败路径处理。
-   *
-   * 返回 null = 读不到(旧 bundle 无该命令 / 文件不存在 / 节点不可达)。**不抛错** ——
-   * 它只在失败路径上被调用,不该再用一个异常盖掉原始错误。
-   */
-  nodeResult?(streamKey: string): Promise<NodePipelineResultFile | null>;
-  /**
-   * **主动终止**该节点上某 `streamKey` 的节点执行体(issue #2 A2,experimental)。
-   *
-   * 为什么:`nodePipeline` 是 ssh 长命令,master 的 `runLong` 超时只杀**本地 ssh 客户端**,
-   * 远端 `_node-pipeline` 及其 biliup/ffmpeg 子进程会继续跑 → master 已把台账判 failed/needs_manual,
-   * 节点稍后却可能**偷偷建稿**(重复投稿,B站不可逆)。master 在**终态失败收口时**调用本方法把执行体收掉,
-   * 确保「台账一旦说失败,节点不会在其后继续建稿」。
-   *
-   * **可选**:旧 bundle 无 `_node-abort` 子命令 → 实现方**必须优雅降级**(不抛、记日志、返回
-   * `{ aborted: false }`),不得用异常掩盖 master 侧的原始失败原因。调用方据 `aborted` 区分
-   * 「确认已终止(可读 started → failed)」与「无法确认(保守 → needs_manual)」。
-   */
-  abortNodePipeline?(streamKey: string): Promise<{ aborted: boolean; detail?: string }>;
   /**
    * 向该节点的处理任务表入队(隐藏 `_enqueue`,plans/036 §2.4;第一期只受理 remux)。
    * 节点不支持(旧 bundle 未知命令 / 本机未注入)→ 抛 {@link ProcUnsupported};其余失败原样抛。
@@ -273,31 +241,6 @@ export interface Transport {
   procStatus?(jobIds: string[]): Promise<ProcessReceipt[]>;
   /** Request cancellation of queued jobs (`_proc-cancel`). Unsupported → ProcUnsupported. */
   procCancel?(jobIds: string[]): Promise<ProcessReceipt[]>;
-  /** Plan (or apply) recovery of an upload order on the node (`_recover-order`). Unsupported -> ProcUnsupported. */
-  recoverOrder?(req: RecoverOrderRequest): Promise<RecoverOrderResult>;
-}
-
-/** Operator recovery request for one upload order (`_recover-order`, plan 038 T11). */
-export interface RecoverOrderRequest {
-  orderKey: string;
-  mode: "prep" | "bv" | "restart";
-  bv?: string;
-  fromPart?: number;
-  /** Default false: the node only reports the plan. */
-  apply?: boolean;
-}
-
-export interface RecoverOrderResult {
-  plan: {
-    ok: boolean;
-    orderKey: string;
-    fromGeneration: number;
-    newGeneration: number;
-    jobs: ProcessJob[];
-    refusal?: string;
-    notes: string[];
-  };
-  applied: boolean;
 }
 
 type Factory = (cfg: WorkerConfig) => Transport;

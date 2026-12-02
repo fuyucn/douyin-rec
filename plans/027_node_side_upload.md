@@ -1,3 +1,5 @@
+> **已被 #769 移除（2026-12-02）**：nodeSide 上传与 nodeUpload whole-order 队列不再存在。本文仅保留历史设计记录，不代表当前实现。
+
 # 027 — 节点侧上传(experimental:不烧录的房间跳过 rsync 回传)
 
 > 状态:**实验功能(feature flag,默认关闭)**。台账条目 `T-18`(见 `TODO.md`)。

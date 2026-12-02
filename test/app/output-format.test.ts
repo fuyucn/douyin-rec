@@ -8,7 +8,6 @@ import type { RemoteTaskSpec } from "@drec/core";
 import { TaskStore } from "../../packages/app/src/store.js";
 import { listNodeTasks, applyRemoteTasks } from "../../packages/app/src/task-sync.js";
 import { makeApi, type ManagerLike } from "../../packages/app/src/web/api.js";
-import { nodeStageCleanupTargets, listNodeProducts } from "../../packages/app/src/node-pipeline.js";
 
 describe("outputFormat read fallback", () => {
   it("库里被手改成非白名单值 → 读取回落 original", () => {
@@ -94,17 +93,6 @@ describe("远端同步 RemoteTaskSpec", () => {
     expect(listNodeTasks(s)[0]!.outputFormat).toBe("mkv");
   })();
 }, 10000);
-});
-
-describe("节点 stage 清理识别 mkv", () => {
-  it("nodeStageCleanupTargets / listNodeProducts:mkv 产物与 mp4/ts 同类;xml 不动", () => {
-    const d = mkdtempSync(join(tmpdir(), "of-node-"));
-    for (const f of ["a.mp4", "b.mkv", "c.ts", "a.xml", "job.log"]) writeFileSync(join(d, f), "x");
-    mkdirSync(join(d, ".work"));
-    const t = nodeStageCleanupTargets(d).map((p) => p.replace(d + "/", "")).sort();
-    expect(t).toEqual([".work", "a.mp4", "b.mkv", "c.ts"]);
-    expect(listNodeProducts(d).map((p) => p.replace(d + "/", "")).sort()).toEqual(["a.mp4", "b.mkv", "c.ts"]);
-  });
 });
 
 describe("房间 API(录制半边)往返与校验", () => {

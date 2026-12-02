@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { initFreshDb } from "@drec/core";
 import type { HubJobState, HubNodeStateName, HubStepName } from "@drec/core";
 import { hasPinnedPartProof, qualifyNodeUpload, sameUploadEvidence } from "./node-upload-proof.js";
-import type { UploadPlan } from "./node-upload-queue.js";
+import type { UploadPlan } from "./node-upload-plan.js";
 import { PART_GROUP_CANONICAL } from "./verify.js";
 
 /**
@@ -83,7 +83,7 @@ export interface JobRow {
   outputStem?: string | null;
   /** 收尾后留存转格式的跟随状态(JSON,见 finalize-format `Followups`;plans/036 T9b)。旧库 / 未派发为 null。 */
   followups?: string | null;
-  /** Node upload queue plan (JSON, see node-upload-queue `UploadPlan`; plan 038 T12). Old rows / never queued: null. */
+  /** Historical node-order plan (JSON, see `node-upload-plan`). Old rows / never queued: null. */
   uploadPlan?: string | null;
   /** Last queue poll snapshot (JSON `NodeUploadStatusDTO`; plan 038 PR5, display only). */
   uploadStatus?: string | null;

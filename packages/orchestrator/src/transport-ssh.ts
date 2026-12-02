@@ -3,11 +3,11 @@ import type { FleetLink } from "./fleet-hub.js";
 import { cachedRoomDone, runOverFleet } from "./fleet-run.js";
 import { spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
-import { encodeEnqueue, isJobAbort, normalizeNodeResultFile, normalizeZeroDiskReport, type ZeroDiskReport, registerChild, throwIfAborted, type EnqueueRequest, type EnqueueResponse, type ProcessReceipt, type RemoteTaskSpec } from "@drec/core";
-import type { ActiveRecordingRoom, ApplyTasksResult, NodeInventory, NodeRecording, NodeRecordingStatus, NodeRollingSession, NodeTasks, RecoverOrderRequest, RecoverOrderResult, Transport } from "./transport.js";
+import { encodeEnqueue, isJobAbort, normalizeZeroDiskReport, type ZeroDiskReport, registerChild, throwIfAborted, type EnqueueRequest, type EnqueueResponse, type ProcessReceipt, type RemoteTaskSpec } from "@drec/core";
+import type { ActiveRecordingRoom, ApplyTasksResult, NodeInventory, NodeRecording, NodeRecordingStatus, NodeRollingSession, NodeTasks, Transport } from "./transport.js";
 import { CookieSyncUnsupported, ProcUnsupported } from "./transport.js";
 import { parseUnclaimedPayload } from "./unclaimed.js";
-import type { NodeCapabilities, NodeStatus, NodePipelineResult, NodePipelineResultFile, NodePipelineSpec, ApplyCookiesPayload, ApplyCookiesResult } from "@drec/core";
+import type { NodeCapabilities, NodeStatus, ApplyCookiesPayload, ApplyCookiesResult } from "@drec/core";
 
 export interface SshOpts {
   id: string; host: string; dataRoot: string;
@@ -20,16 +20,6 @@ export interface SshOpts {
   remoteNode?: string;
   /** ping() 硬超时(ms),默认 6000。测试注入小值验证超时路径。 */
   pingTimeoutMs?: number;
-  /**
-   * `_node-pipeline`(节点侧 remux + 上传)的硬超时(ms),默认 30 分钟。
-   *
-   * **必须远大于默认的 45s**:这条命令要在节点上 remux 整场录像并**上传到 B站**,
-   * 单是上传 470MB 就远超 45s(实测 45s 被杀 → job 失败转人工)。
-   * 它仍是**有界**的:30 分钟到点 SIGKILL,不会让 reconciler 永久挂死。
-   * 与 rsync 的「静默看门狗」不同,这里用总时长上限 —— biliup 上传期间进度走 stderr,
-   * 但 ssh 的 stdout/stderr 可能长时间无输出,按静默判死会误杀正常上传。
-   */
-  nodePipelineTimeoutMs?: number;
   /**
    * Fleet long connection (plans/042), read on every call (the master may start it after transports are
    * built). Omitted or returning null → ssh only; a node that is not connected also takes the ssh path.
@@ -127,7 +117,6 @@ export class SshTransport implements Transport {
   private runStatus: (argv: string[]) => Promise<string>;
   private rsync: (remote: string, localDir: string) => Promise<void>;
   /** 长任务专用 run(节点侧上传),超时预算独立于默认 45s。 */
-  private runLong: (argv: string[]) => Promise<string>;
   /** Remote `node <bundle>` prefix of every hidden command. */
   private readonly nodePrefix: string;
   constructor(private o: SshOpts) {
@@ -136,7 +125,6 @@ export class SshTransport implements Transport {
     this.run = o.run ?? defaultRun(o.host);
     this.runStatus = o.run ?? defaultRun(o.host, 8_000);
     // 注入的 fake run(测试)沿用同一个,只有真实 ssh 才用更长的预算。
-    this.runLong = o.run ?? defaultRun(o.host, o.nodePipelineTimeoutMs ?? 30 * 60_000);
     this.rsync = o.rsync ?? ((remote, localDir) => new Promise((res, rej) => {
       // 免交互(BatchMode)+ ConnectTimeout,避免 auth 提示/连不上时挂死;进度输出作为心跳。
       const p = spawn("rsync", buildRsyncArgs(o.host, remote, localDir));
@@ -184,7 +172,7 @@ export class SshTransport implements Transport {
 
   /**
    * Run hidden command `_<cmd>` on the node: over the fleet connection when it can answer (fleet-run.ts),
-   * otherwise ssh with the default (45s) or status (8s) budget. Long node pipelines stay on `runLong`.
+   * otherwise ssh with the default (45s) or status (8s) budget.
    */
   private node(cmd: string, args: readonly string[] = [], budget: "default" | "status" = "default"): Promise<string> {
     const ssh = budget === "status" ? this.runStatus : this.run;
@@ -402,7 +390,7 @@ export class SshTransport implements Transport {
     return report;
   }
 
-  /** 节点侧上传能力探测(experimental,见 plans/027)。旧 bundle 无 `_node-capabilities` → 抛错,调用方按不支持处理。 */
+  /** 节点能力探测(磁盘 / 零落盘 / 排空 / 处理器)。旧 bundle 无 `_node-capabilities` → 抛错,调用方按不支持处理。 */
   async nodeCapabilities(): Promise<NodeCapabilities> {
     const out = await this.node("node-capabilities");
     const parsed = JSON.parse(out) as Partial<NodeCapabilities>;
@@ -471,80 +459,6 @@ export class SshTransport implements Transport {
     return parsed.receipts;
   }
 
-  /** Plan or apply order recovery on the node (`_recover-order`); unknown command -> ProcUnsupported. */
-  async recoverOrder(req: RecoverOrderRequest): Promise<RecoverOrderResult> {
-    const b64 = Buffer.from(JSON.stringify(req), "utf8").toString("base64");
-    let out: string;
-    try {
-      out = await this.node("recover-order", [b64], "status");
-    } catch (e) {
-      if (isUnknownCommandError(e)) throw new ProcUnsupported("node bundle does not support _recover-order (old version)");
-      throw e;
-    }
-    const parsed = JSON.parse(out) as Partial<RecoverOrderResult> & { error?: string };
-    if (parsed.error) throw new Error(`_recover-order failed: ${parsed.error}`);
-    if (!parsed.plan || typeof parsed.applied !== "boolean") throw new Error("_recover-order returned an invalid payload");
-    return { plan: parsed.plan, applied: parsed.applied };
-  }
-
-  /**
-   * 在节点本地执行「remux → biliup 上传」并把 BV 回传(experimental,见 plans/027)。
-   * spec 经 base64 传递(含 cookie,只走可信 ssh 通道,与 `_apply-tasks` 同一路径)。
-   * 录像**不回传 master** —— 这正是省掉 rsync 的关键。
-   */
-  async nodePipeline(spec: NodePipelineSpec, opts?: { timeoutMs?: number }): Promise<NodePipelineResult> {
-    const b64 = Buffer.from(JSON.stringify(spec), "utf-8").toString("base64");
-    // 用 runLong:上传整场录像远超默认 45s 预算(见 SshOpts.nodePipelineTimeoutMs)。
-    // 调用方按场次字节数估算的超时(issue #25 ①)优先;注入的 run(测试)不受影响。
-    const argv = [this.nodeLine("node-pipeline", [b64])];
-    const out = opts?.timeoutMs && !this.o.run ? await defaultRun(this.o.host, opts.timeoutMs)(argv) : await this.runLong(argv);
-    const parsed = JSON.parse(out) as Partial<NodePipelineResult>;
-    return {
-      ok: parsed.ok === true,
-      bv: parsed.bv,
-      products: parsed.products,
-      error: parsed.error,
-    };
-  }
-
-  /**
-   * 回读节点侧落盘结果(experimental,见 plans/027)。**读不到一律返回 null,绝不抛错** ——
-   * 它只在失败路径上被调用(ssh 已 rc≠0),再用异常盖掉原始错误只会让人更难排查。
-   * 用短预算 runStatus(8s):只是读一个小文件,不该拖住 master 的失败处理。
-   */
-  async nodeResult(streamKey: string): Promise<NodePipelineResultFile | null> {
-    try {
-      const out = await this.node("node-result", [streamKey], "status");
-      // 归一口径与 app 侧 `readNodeResult` **共用 core 的 `normalizeNodeResultFile`**(唯一真理):
-      // phase 白名单新增一处即可,两处不再各写一份而漂移(issue #2)。
-      return normalizeNodeResultFile(JSON.parse(out));
-    } catch {
-      return null; // 旧 bundle 无 `_node-result` / 文件不存在 / 节点不可达
-    }
-  }
-
-  /**
-   * 主动终止该场 `_node-pipeline` 执行体(issue #2 A2)。隐藏命令 `_node-abort <dataRoot> <streamKey>`。
-   *
-   * **绝不抛错** —— 它在失败收口路径上被调用,异常只会掩盖原始错误。旧 bundle 无该命令
-   * (`isUnknownCommandError`)/ 不可达 → 返回 `{ aborted: false }`(调用方据此**保守转人工**,
-   * 因为无法确认执行体已停,started 标记也可能稍后变 uploading 建稿)。
-   * 用 runStatus(8s):节点侧 abort 内部 SIGTERM→2s 宽限→SIGKILL,远小于预算。
-   */
-  async abortNodePipeline(streamKey: string): Promise<{ aborted: boolean; detail?: string }> {
-    try {
-      const out = await this.node("node-abort", [streamKey], "status");
-      const parsed = JSON.parse(out) as { aborted?: unknown; detail?: unknown };
-      return {
-        aborted: parsed?.aborted === true,
-        detail: typeof parsed?.detail === "string" ? parsed.detail : undefined,
-      };
-    } catch (e) {
-      // 旧 bundle(unknown command)/ 网络/超时 → 一律视为「无法确认已终止」,不抛(掩盖原始错误更糟)。
-      return { aborted: false, detail: isUnknownCommandError(e) ? "节点 bundle 不支持 _node-abort(旧版本)" : "终止命令失败(不可达/超时)" };
-    }
-  }
-
   async isDone(roomSlug: string): Promise<boolean> {
     // 每房间判定:远端 `_is-done <dataRoot> <roomSlug>` 只查该房间 record 进程是否还有
     // ffmpeg/mesio 孙进程。旧实现 `grep -ic ffmpeg` 是全机计数 —— 别的房间还在录会把
@@ -559,6 +473,7 @@ export class SshTransport implements Transport {
     if (trimmed !== "true" && trimmed !== "false") return false;
     return trimmed === "true";
   }
+
   /**
    * Remote `test -e` for every path; `OK` only when all are present (single command string, like
    * listInventory, to avoid ssh word-splitting).

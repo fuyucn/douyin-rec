@@ -22,8 +22,6 @@ describe("compact room indicator facts", () => {
       source(null, { enabled: false, pipeline: { upload: { mode: "rolling" } } }),
       source(null, { enabled: false, pipeline: { upload: { mode: "stage" } } }),
       source(null, { pipeline: { upload: { mode: "upload" } } }),
-      source(null, { pipeline: { upload: { mode: "upload" }, steps: { nodeSideUpload: true, burnDanmu: false, burnLivechat: false } } }),
-      source(null, { pipeline: { upload: { mode: "upload" }, steps: { nodeSideUpload: true, mergeSegments: false, burnDanmu: false, burnLivechat: false } } }),
       source(null, { pipeline: { upload: { mode: "upload" }, steps: { mergeSegments: false } } }),
     ];
     const keys = fixtures.flatMap(room => roomModeIndicators(room).flatMap(indicator => [
@@ -75,25 +73,17 @@ describe("compact room indicator facts", () => {
     expect(kinds({ rollingEffective: true } as Record<string, unknown>, { pipeline: { upload: { mode: "  " } } })).toEqual(["segment", "bilibili"]);
   })();
   await (() => {
-    expect(kinds(null, { pipeline: { upload: { mode: "upload" }, steps: { nodeSideUpload: true, burnDanmu: false, burnLivechat: false } } }))
-      .toEqual(["node", "bilibili"]);
     expect(kinds(null, { pipeline: { upload: { mode: "upload" }, steps: { mergeSegments: false } } })).toEqual(["split", "bilibili"]);
-    const nodeHint = roomModeIndicators(source(null, { pipeline: { upload: { mode: "upload" }, steps: { nodeSideUpload: true, burnDanmu: false, burnLivechat: false } } }))
-      .find(indicator => indicator.kind === "node");
-    expect(nodeHint?.labelKey).toBe("room.editor.timingNode");
-    expect(nodeHint?.detailKeys).toContain("room.editor.timingNodeHint");
-    expect(kinds(null, { pipeline: { upload: { mode: "upload" }, steps: { nodeSideUpload: true } } })).toEqual(["merge", "bilibili"]);
-    expect(kinds(null, { pipeline: { upload: { mode: "stage" }, steps: { nodeSideUpload: true, burnDanmu: false, burnLivechat: false } } }))
-      .toEqual(["archive"]);
-    const paused = roomModeIndicators(source(null, { enabled: false, pipeline: { upload: { mode: "upload" }, steps: { nodeSideUpload: true, burnDanmu: false, burnLivechat: false } } }));
-    expect(paused.map(indicator => indicator.kind)).toEqual(["node"]);
-    expect(paused.find(indicator => indicator.kind === "node")?.detailKeys).toContain("room.pausedRule");
+    expect(kinds(null, { pipeline: { upload: { mode: "stage" }, steps: { burnDanmu: false, burnLivechat: false } } })).toEqual(["archive"]);
+    const paused = roomModeIndicators(source(null, { enabled: false, pipeline: { upload: { mode: "upload" }, steps: { burnDanmu: false, burnLivechat: false } } }));
+    expect(paused.map(indicator => indicator.kind)).toEqual(["merge"]);
+    expect(paused.find(indicator => indicator.kind === "merge")?.detailKeys).toContain("room.pausedRule");
   })();
 }, 10000);
 
-  it("explains merged output for default and explicit merge, without mislabeling split or node delivery | keeps the Bilibili mark when only recording is paused, and deduplicates the paused hint", async () => {
+  it("explains merged output for default and explicit merge, without mislabeling split delivery | keeps the Bilibili mark when only recording is paused, and deduplicates the paused hint", async () => {
   await (() => {
-    for (const steps of [undefined, { mergeSegments: true }, { nodeSideUpload: true, burnDanmu: true, burnLivechat: false }]) {
+    for (const steps of [undefined, { mergeSegments: true }]) {
       const delivery = roomModeIndicators(source(null, { pipeline: { upload: { mode: "upload" }, steps } }))
         .find(indicator => indicator.id === "delivery");
       expect(delivery?.kind).toBe("merge");
@@ -103,17 +93,6 @@ describe("compact room indicator facts", () => {
       .find(indicator => indicator.id === "delivery");
     expect(split?.detailKeys).toContain("roomForm.mergeSplitHint");
     expect(split?.detailKeys).not.toContain("roomForm.mergeOneHint");
-    const node = roomModeIndicators(source(null, { pipeline: { upload: { mode: "upload" }, steps: { nodeSideUpload: true, burnDanmu: false, burnLivechat: false } } }))
-      .find(indicator => indicator.id === "delivery");
-    expect(node?.detailKeys).toContain("room.editor.timingNodeHint");
-    expect(node?.detailKeys).toContain("room.editor.timingNodeMergeHint");
-    expect(node?.detailKeys).not.toContain("roomForm.mergeOneHint");
-    const nodeSplit = roomModeIndicators(source(null, { pipeline: { upload: { mode: "upload" }, steps: { nodeSideUpload: true, mergeSegments: false, burnDanmu: false, burnLivechat: false } } }))
-      .find(indicator => indicator.id === "delivery");
-    expect(nodeSplit?.kind).toBe("node");
-    expect(nodeSplit?.detailKeys).toContain("room.editor.timingNodeHint");
-    expect(nodeSplit?.detailKeys).toContain("room.editor.timingNodeSplitHint");
-    expect(nodeSplit?.detailKeys).not.toContain("room.editor.timingNodeMergeHint");
   })();
   await (() => {
     const both = roomModeIndicators(source({ danmu: 0, enabled: false, rollingEffective: true } as Record<string, unknown>,

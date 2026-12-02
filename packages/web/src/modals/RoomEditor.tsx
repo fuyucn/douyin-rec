@@ -55,10 +55,9 @@ const STEPS: readonly StepId[] = ["record", "process", "upload", "finish"];
 /** A worker has no hub rule to configure: only the recording half and the webhook are real there. */
 const WORKER_STEPS: readonly StepId[] = ["record", "finish"];
 
-const METHODS: { id: UploadMethod; key: string; hint: string; icon: "merge" | "segment" | "node" }[] = [
+const METHODS: { id: UploadMethod; key: string; hint: string; icon: "merge" | "segment" }[] = [
   { id: "after", key: "room.editor.timingAfter", hint: "roomForm.method.afterHint", icon: "merge" },
   { id: "rolling", key: "room.editor.timingRolling", hint: "roomForm.method.rollingHint", icon: "segment" },
-  { id: "nodeSide", key: "room.editor.timingNode", hint: "roomForm.method.nodeHint", icon: "node" },
 ];
 
 /** Current value not among candidates (old config) → keep it selectable instead of blank. */
@@ -156,7 +155,7 @@ export function RoomEditor({ room, managed, onClose, onSaved, onDelete }: Props)
   const flow = flowSummary(facts, create ? false : !!room.recording && room.recording.enabled);
   const capabilities = useMemo(() => [...new Set(workers.flatMap((w) => w.capabilities ?? []))], [workers]);
   const workerName = (id: string): string => workers.find((w) => w.id === id)?.name ?? id;
-  const lockedMethods = METHODS.filter((m) => m.id !== "after" && (m.id === "rolling" ? c.rolling : c.nodeSide).locked);
+  const lockedMethods = METHODS.filter((m) => m.id === "rolling" && c.rolling.locked);
 
   /** Payload validation failed: jump to the step that owns the field and say what is wrong. */
   const reportInvalid = (error: PayloadError): void => {
@@ -383,10 +382,6 @@ export function RoomEditor({ room, managed, onClose, onSaved, onDelete }: Props)
                           />
                           <p className="text-xs text-muted mt-1">{t("roomForm.outputHint")}</p>
                         </div>
-                        {form.uploadOn && (
-                          <ToggleRow label={t("hub.ruleDialog.toggleTsDirectLabel")} hint={t("hub.ruleDialog.toggleTsDirectSub")}
-                                     checked={form.tsDirect} onChange={(tsDirect) => update({ tsDirect })} lock={c.tsDirect} />
-                        )}
                         {capabilities.length > 0 && (
                           <div>
                             <span className="field-label">{t("room.editor.caps")}</span>
@@ -446,7 +441,7 @@ export function RoomEditor({ room, managed, onClose, onSaved, onDelete }: Props)
                     <span className="field-label !mb-0">{t("room.editor.timing")}</span>
                     <ModeChoices
                       small
-                      columns={3}
+                      columns={2}
                       value={form.method}
                       onChange={(method) => update({ method })}
                       items={METHODS.map((m) => ({
@@ -454,9 +449,9 @@ export function RoomEditor({ room, managed, onClose, onSaved, onDelete }: Props)
                         label: t(m.key),
                         hint: t(m.hint),
                         icon: m.icon,
-                        disabled: m.id !== "after" && (m.id === "rolling" ? c.rolling : c.nodeSide).locked,
+                        disabled: m.id === "rolling" && c.rolling.locked,
                         disabledReason: (() => {
-                          const reason = (m.id === "rolling" ? c.rolling : c.nodeSide).reasonKey;
+                          const reason = m.id === "rolling" ? c.rolling.reasonKey : undefined;
                           return reason ? t(reason) : undefined;
                         })(),
                       }))}
@@ -464,7 +459,7 @@ export function RoomEditor({ room, managed, onClose, onSaved, onDelete }: Props)
                     {lockedMethods.length > 0 && (
                       <div className="text-xs text-muted-soft space-y-0.5">
                         {lockedMethods.map((m) => {
-                          const reason = (m.id === "rolling" ? c.rolling : c.nodeSide).reasonKey;
+                          const reason = c.rolling.reasonKey;
                           return reason ? <p key={m.id}>{t(m.key)}: {t(reason)}</p> : null;
                         })}
                       </div>

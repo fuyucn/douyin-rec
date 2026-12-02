@@ -6,7 +6,7 @@ import {
 
 const facts = (over: Partial<FormFacts> = {}): FormFacts => ({
   danmu: true, danmuAvailable: true, cookieReady: true, cookieForStream: false,
-  procEnabled: true, uploadOn: false, method: "after", streamUpload: false, tsDirect: false, mergeSegments: true,
+  procEnabled: true, uploadOn: false, method: "after", streamUpload: false, mergeSegments: true,
   burnDanmu: false, burnLivechat: false, clKeepArchive: true, outputFormat: "original",
   workers: ["local"], hasRule: true,
   ...over,
@@ -26,8 +26,8 @@ describe("outputFormat 锁定", () => {
     expect(shownOutputFormat(f)).toBe("mp4");
   })();
 }, 10000);
-  it("三种投稿方式(收播后 / 节点侧 / 边录边传)都锁", () => {
-    for (const method of ["after", "nodeSide", "rolling"] as const) {
+  it("两种投稿方式(收播后 / 边录边传)都锁", () => {
+    for (const method of ["after", "rolling"] as const) {
       expect(deriveConstraints(facts({ uploadOn: true, method })).outputFormat.locked).toBe(true);
     }
   });

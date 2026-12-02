@@ -87,13 +87,6 @@ const DICT = {
         where: "在任务的「直播直传」开关里切换。",
         graduation: "跟踪票关闭且线上观察满 168 小时无新增 incident 后摘除徽标。",
       },
-      nodeSideUpload: {
-        name: "节点侧上传",
-        desc: "不烧录的房间可由录制节点本地处理并上传;节点不满足条件时回退主控。",
-        risk: "仅在上传模式且不烧录时生效。上传阶段 ssh 断开会导致结果不确定,该场转人工处理,不会自动重传;上传确认成功后,若开启了「完成后删源节点录制」,节点上的源录像会被删除。节点缺 biliup 或 B 站 cookie 时自动回落为拉回主控处理,不会失败。",
-        where: "在 hub 规则「流水线」里开关。",
-        graduation: "线上观察满 48 小时无新增 incident 后摘除徽标(无独立 issue,按 TODO 台账 T-18 收口)。",
-      },
       segmentPartXml: {
         name: "分段分P弹幕 xml",
         desc: "关闭「合并分段」时,从会话总 xml 同步派生每个分 P 的单独弹幕 xml,与总 xml 一同存放。",
@@ -177,7 +170,6 @@ const DICT = {
 
       nodesEmpty: "没有可用节点(请先在 Hub 页添加节点)",
       burnDanmu: "烧飞屏弹幕", burnLivechat: "烧聊天框",
-      nodeSideUpload: "节点侧上传", nodeSideUploadDisabled: "需先关闭烧录",
 
       nodes: "参与节点", nodesHint: "不选 = 全部节点。取消勾选某节点 = 它停用该房间但保留任务。",
 
@@ -197,11 +189,11 @@ const DICT = {
       ruleEnabled: "Hub 编排此房间", ruleEnabledHint: "关掉 = 暂停此房间:各节点停录,录完也不处理(任务与配置保留)", cleanupSection: "清理", output: "产出形态",
       mergeOne: "合并为一个视频", mergeSplit: "按录制分段", mergeOneHint: "整场各分段合成一片,再投稿或存档", mergeSplitHint: "每个分段一个分 P,开烧录则逐段烧",
       outputHint: "合并为一个视频 = 整场各分段合成一片再上传(默认);按录制分段 = 每段一个分 P,开烧录则逐段烧", moreUpload: "更多:稿件名 / 分P名 / 简介", flowLabel: "处理流程",
-      method: { label: "上传方式", after: "收播后上传", afterHint: "收播后由主控合并 / 烧录再投稿(默认)", rollingHint: "录制中按分段上传(边录边传),可选直播直传", nodeHint: "优先由录制节点本地处理并上传,不可用时回退主控" },
-      lock: { needDanmu: "需先开启「录制弹幕」", needNodeSide: "仅在「节点侧上传」时生效", needMerge: "按分段产出时没有合并步骤", needUploadForCleanArchive: "不投稿时存档就是成品,不会被清理;开关已锁定为保留", outputFormatUpload: "投稿固定使用 mp4(B 站要求),此项已锁定", outputFormatHub: "该任务由主控的 Hub 托管(受管任务),输出格式在主控上设置,此处不可选", outputFormatHubRule: "该房间有 Hub 规则按房间号命中本任务、但本任务不是规则的源任务,输出格式只取自规则的源任务,此处不可选", outputFormatRolling: "该任务开启了边录边传(上传后删源),与原地替换容器互斥,此处不可选", outputFormatStreamUpload: "该任务开启了「直播直传」,分 P 临时文件仅用于上传与失败回退,不参与留存格式转换,此处不可选", outputFormatNoSurvivors: "该任务的 Hub 规则会在收尾后清掉本机所有源录像,没有可转换的文件,此处不可选", zeroDiskNeedsRolling: "「直播直传」只能在「边录边传」+ 关闭烧录 + 恰好勾选一个节点(本机或某个远端节点)时开启" },
+      method: { label: "上传方式", after: "收播后上传", afterHint: "收播后由主控合并 / 烧录再投稿(默认)", rollingHint: "录制中按分段上传(边录边传),可选直播直传" },
+      lock: { needDanmu: "需先开启「录制弹幕」", needMerge: "按分段产出时没有合并步骤", needUploadForCleanArchive: "不投稿时存档就是成品,不会被清理;开关已锁定为保留", outputFormatUpload: "投稿固定使用 mp4(B 站要求),此项已锁定", outputFormatHub: "该任务由主控的 Hub 托管(受管任务),输出格式在主控上设置,此处不可选", outputFormatHubRule: "该房间有 Hub 规则按房间号命中本任务、但本任务不是规则的源任务,输出格式只取自规则的源任务,此处不可选", outputFormatRolling: "该任务开启了边录边传(上传后删源),与原地替换容器互斥,此处不可选", outputFormatStreamUpload: "该任务开启了「直播直传」,分 P 临时文件仅用于上传与失败回退,不参与留存格式转换,此处不可选", outputFormatNoSurvivors: "该任务的 Hub 规则会在收尾后清掉本机所有源录像,没有可转换的文件,此处不可选", zeroDiskNeedsRolling: "「直播直传」只能在「边录边传」+ 关闭烧录 + 恰好勾选一个节点(本机或某个远端节点)时开启" },
       flow: {
         record: "录制", noProcess: "已暂停", rolling: "边录边传", merge: "合并", split: "按分段",
-        burnDanmu: "烧飞屏弹幕", burnLivechat: "烧聊天框", upload: "投稿 B站", nodeSide: "节点侧投稿", stageOnly: "只存档", format: "格式 {fmt}",
+        burnDanmu: "烧飞屏弹幕", burnLivechat: "烧聊天框", upload: "投稿 B站", stageOnly: "只存档", format: "格式 {fmt}",
       },
     },
     room: {
@@ -281,7 +273,7 @@ const DICT = {
           outputFormat: "输出格式", taskId: "录制任务 id", enabled: "录制任务状态", enabledNote: "启停由页面图标控制,编辑器保存不回写此值",
           rollingEffective: "边录边传生效值",
           procEnabled: "编排此房间", procPausedNote: "各节点停录,录完也不处理;任务与配置保留",
-          mergeSegments: "产出形态", burnDanmu: "烧录弹幕", burnLivechat: "烧录聊天", nodeSideUpload: "节点侧上传", versions: "要哪些版本", where: "参与节点", requires: "能力要求", tsDirect: "TS 直存",
+          mergeSegments: "产出形态", burnDanmu: "烧录弹幕", burnLivechat: "烧录聊天", versions: "要哪些版本", where: "参与节点", requires: "能力要求",
           uploadOn: "录完之后", uploadMode: "上传方式", streamUpload: "直播直传", streamUploadNote: "每个分 P 先写临时文件,上传确认后清理",
           streamUploadSpool: "本地回退文件", spoolNote: "上传失败可整文件重传",
           uploadPrivate: "可见性", tid: "分区 tid", tag: "标签", desc: "简介", descNote: "留空 = 不额外填写",
@@ -466,7 +458,7 @@ const DICT = {
       },
       jobs: {
         step: { pending: "排队中", settling: "等待收播", syncing: "拉取文件", merging: "合并 / 烧录", uploading: "上传 B 站", retrying: "单节点重跑", done: "已完成", failed: "失败", needsManual: "待人工" },
-        stepNode: { preparing: "准备中", select: "选优", pull: "拉取", node_upload: "节点本地上传", merge: "合并 plain", merge_segments: "分段产出", burn_danmu: "烧 danmu", burn_livechat: "烧 livechat", upload_plain: "传 plain P1", append_danmu: "追 danmu P2", append_livechat: "追 livechat P3", upload_part: "上传分 P", cleanup_part: "清理分 P", reconcile_part: "对账分 P", clean_verify: "核验分P", clean_stage_src: "清理存档源段", clean_source: "清理节点源", clean_stage: "清理存档产物" },
+        stepNode: { preparing: "准备中", select: "选优", pull: "拉取", node_upload: "旧节点上传", merge: "合并 plain", merge_segments: "分段产出", burn_danmu: "烧 danmu", burn_livechat: "烧 livechat", upload_plain: "传 plain P1", append_danmu: "追 danmu P2", append_livechat: "追 livechat P3", upload_part: "上传分 P", cleanup_part: "清理分 P", reconcile_part: "对账分 P", clean_verify: "核验分P", clean_stage_src: "清理存档源段", clean_source: "清理节点源", clean_stage: "清理存档产物" },
         termDone: "完成", skipped: "跳过", noStepRecord: "（无流程记录;旧版本任务）",
         candComplete: "完整", candCoverage: "覆盖 {pct}%", candWinner: "最优",
         candDanmu: "弹幕 {n} 条", candNoDanmu: "无弹幕",
@@ -490,7 +482,6 @@ const DICT = {
         roomSlugSuffix: "(roomSlug: {slug})",
         roomFromTaskHint: "选择下面的主控任务后自动填充",
 
-        toggleTsDirectLabel: ".ts 直传", toggleTsDirectSub: "开=节点侧上传时,ffmpeg 录的 .ts 单段分 P 不转 mp4、直接上传,同一内容只占一份磁盘;mesio 的 flv 与需拼接的分 P 仍会转封装", toggleNodeSideUploadSub: "开=不烧录的房间由录制节点本地合成并上传,省掉录像回传(需节点装 biliup + B站 cookie);需烧录的房间此开关无效",
         toggleBurnDanmuSub: "合成飞屏弹幕版",
         toggleBurnLivechatSub: "合成聊天框版",
         toggleClStageSourceAfterMergeLabel: "合并后删存档里的源 .ts", toggleClStageSourceAfterMergeSub: "留合成产物,删拉来的源片",
@@ -722,13 +713,6 @@ const DICT = {
         where: "Toggle it with the \"Live upload\" switch on a task.",
         graduation: "The badge is removed once the tracking issue is closed and production has run 168 hours without a new incident.",
       },
-      nodeSideUpload: {
-        name: "Node-side upload",
-        desc: "For rooms without burning, the recording node can process and upload locally; otherwise processing falls back to the master.",
-        risk: "Only effective in upload mode with burning off. If ssh drops during the upload phase the outcome is uncertain, so the session is handed to manual handling and is never re-uploaded automatically; once the upload is confirmed, the node's source recording is deleted if \"Delete source-node recordings when done\" cleanup is enabled. If the node lacks biliup or the Bilibili cookie, it automatically falls back to pulling back to master instead of failing.",
-        where: "Toggle it under \"Pipeline\" in the hub rule.",
-        graduation: "The badge is removed after 48 hours in production without a new incident (no standalone issue; closed out via T-18 in the TODO ledger).",
-      },
       segmentPartXml: {
         name: "Per-part danmu xml (segment mode)",
         desc: "With \"Merge segments\" off, derives one danmu xml per part from the session xml and stores it alongside the session xml.",
@@ -812,7 +796,6 @@ const DICT = {
 
       nodesEmpty: "No nodes available (add a Worker on the Hub page first)",
       burnDanmu: "Burn danmu", burnLivechat: "Burn livechat",
-      nodeSideUpload: "Node-side upload", nodeSideUploadDisabled: "turn off burning first",
 
       nodes: "Participating nodes", nodesHint: "None selected = all nodes. Unchecking a node disables the room there but keeps the task.",
 
@@ -832,11 +815,11 @@ const DICT = {
       ruleEnabled: "Hub manages this room", ruleEnabledHint: "Off = pause this room: nodes stop recording and nothing is processed (task and settings kept)", cleanupSection: "Cleanup", output: "Output",
       mergeOne: "Merge into one video", mergeSplit: "Per recorded segment", mergeOneHint: "Join the whole broadcast into one file before upload or archive", mergeSplitHint: "One part per recorded segment; burn each segment when burning is on",
       outputHint: "Merge = all segments become one video before upload (default); per segment = each recorded segment is its own part, burned per segment when burning is on", moreUpload: "More: submission / part titles, description", flowLabel: "Processing flow",
-      method: { label: "Upload method", after: "Upload after broadcast", afterHint: "After the broadcast, master merges / burns, then uploads (default)", rollingHint: "Upload while recording, segment by segment; optional 0-disk", nodeHint: "Prefer local processing and upload on the recording node; fall back to master if unavailable" },
-      lock: { needDanmu: "Turn on \"Record danmu\" first", needNodeSide: "Only applies to node-side upload", needMerge: "No merge step when output is per segment", needUploadForCleanArchive: "Without upload the archive is the final output and is never cleaned; locked to keep", outputFormatUpload: "Uploads always use mp4 (Bilibili requirement); locked", outputFormatHub: "This task is managed by the master Hub; its output format is set on the master, so it can't be set here", outputFormatHubRule: "A Hub rule matches this room but this task is not the rule's source task; the output format is taken from the source task only, so it can't be set here", outputFormatRolling: "Rolling upload is on (source deleted after upload), which excludes in-place container replacement, so it can't be set here", outputFormatStreamUpload: "Live upload is on: the temporary part files only serve upload and failure fallback and take no part in archive format conversion, so it can't be set here", outputFormatNoSurvivors: "The task's Hub rule deletes every local source recording after it finishes, so there is nothing to convert; it can't be set here", zeroDiskNeedsRolling: "Live upload requires rolling upload, burning off, and exactly one node (local or a single worker)" },
+      method: { label: "Upload method", after: "Upload after broadcast", afterHint: "After the broadcast, master merges / burns, then uploads (default)", rollingHint: "Upload while recording, segment by segment; optional 0-disk" },
+      lock: { needDanmu: "Turn on \"Record danmu\" first", needMerge: "No merge step when output is per segment", needUploadForCleanArchive: "Without upload the archive is the final output and is never cleaned; locked to keep", outputFormatUpload: "Uploads always use mp4 (Bilibili requirement); locked", outputFormatHub: "This task is managed by the master Hub; its output format is set on the master, so it can't be set here", outputFormatHubRule: "A Hub rule matches this room but this task is not the rule's source task; the output format is taken from the source task only, so it can't be set here", outputFormatRolling: "Rolling upload is on (source deleted after upload), which excludes in-place container replacement, so it can't be set here", outputFormatStreamUpload: "Live upload is on: the temporary part files only serve upload and failure fallback and take no part in archive format conversion, so it can't be set here", outputFormatNoSurvivors: "The task's Hub rule deletes every local source recording after it finishes, so there is nothing to convert; it can't be set here", zeroDiskNeedsRolling: "Live upload requires rolling upload, burning off, and exactly one node (local or a single worker)" },
       flow: {
         record: "Record", noProcess: "Paused", rolling: "Rolling upload", merge: "Merge", split: "Per segment",
-        burnDanmu: "Burn danmu", burnLivechat: "Burn livechat", upload: "Upload to Bilibili", nodeSide: "Node-side upload", stageOnly: "Archive only", format: "Format {fmt}",
+        burnDanmu: "Burn danmu", burnLivechat: "Burn livechat", upload: "Upload to Bilibili", stageOnly: "Archive only", format: "Format {fmt}",
       },
     },
     room: {
@@ -915,7 +898,7 @@ const DICT = {
           outputFormat: "Output format", taskId: "Recording task id", enabled: "Task state", enabledNote: "Start/stop uses the page icons; the editor does not write this",
           rollingEffective: "Rolling effective",
           procEnabled: "Orchestrate this room", procPausedNote: "Nodes stop recording; finished broadcasts are not processed. Task and config stay",
-          mergeSegments: "Output shape", burnDanmu: "Burn danmu", burnLivechat: "Burn livechat", nodeSideUpload: "Node-side upload", versions: "Versions", where: "Participating nodes", requires: "Capability requirements", tsDirect: "TS direct",
+          mergeSegments: "Output shape", burnDanmu: "Burn danmu", burnLivechat: "Burn livechat", versions: "Versions", where: "Participating nodes", requires: "Capability requirements",
           uploadOn: "After the broadcast", uploadMode: "Upload mode", streamUpload: "Live upload", streamUploadNote: "No local video; each part writes a temp file, cleaned after confirmation",
           streamUploadSpool: "Local fallback file", spoolNote: "Failed parts can be re-uploaded whole",
           uploadPrivate: "Visibility", tid: "Category tid", tag: "Tags", desc: "Description", descNote: "Empty = leave blank",
@@ -1096,7 +1079,7 @@ const DICT = {
       },
       jobs: {
         step: { pending: "Queued", settling: "Waiting for stream to end", syncing: "Pulling files", merging: "Merging / burning", uploading: "Uploading to Bilibili", retrying: "Retrying node", done: "Done", failed: "Failed", needsManual: "Needs review" },
-        stepNode: { preparing: "Preparing", select: "Select", pull: "Pull", node_upload: "Node upload", merge: "Merge plain", merge_segments: "Segments", burn_danmu: "Burn danmu", burn_livechat: "Burn livechat", upload_plain: "Upload plain P1", append_danmu: "Append danmu P2", append_livechat: "Append livechat P3", upload_part: "Upload part", cleanup_part: "Clean up part", reconcile_part: "Reconcile part", clean_verify: "Verify parts", clean_stage_src: "Clean archived src", clean_source: "Clean node src", clean_stage: "Clean archive" },
+        stepNode: { preparing: "Preparing", select: "Select", pull: "Pull", node_upload: "Legacy node upload", merge: "Merge plain", merge_segments: "Segments", burn_danmu: "Burn danmu", burn_livechat: "Burn livechat", upload_plain: "Upload plain P1", append_danmu: "Append danmu P2", append_livechat: "Append livechat P3", upload_part: "Upload part", cleanup_part: "Clean up part", reconcile_part: "Reconcile part", clean_verify: "Verify parts", clean_stage_src: "Clean archived src", clean_source: "Clean node src", clean_stage: "Clean archive" },
         termDone: "Done", skipped: "Skipped", noStepRecord: "(no step record; legacy job)",
         candComplete: "complete", candCoverage: "{pct}% cover", candWinner: "winner",
         candDanmu: "{n} danmu", candNoDanmu: "no danmu",
@@ -1120,7 +1103,6 @@ const DICT = {
         roomSlugSuffix: " (roomSlug: {slug})",
         roomFromTaskHint: "Pick the source task below; the room is filled in automatically.",
 
-        toggleTsDirectLabel: "Direct .ts upload", toggleTsDirectSub: "On = with node-side upload, single-segment parts recorded by ffmpeg upload the .ts as-is (no mp4 remux), keeping one copy on disk; mesio flv and merged parts still remux", toggleNodeSideUploadSub: "On = for rooms without burning, the recording node remuxes and uploads locally, skipping the recording transfer back to master (needs biliup + Bilibili cookie on the node); ignored for rooms that burn",
         toggleBurnDanmuSub: "Produce the scrolling-danmu cut",
         toggleBurnLivechatSub: "Produce the chat-panel cut",
         toggleClStageSourceAfterMergeLabel: "Delete archived source .ts after merge", toggleClStageSourceAfterMergeSub: "Keep the merged output, delete the pulled source",

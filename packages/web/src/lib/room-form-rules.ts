@@ -1,7 +1,7 @@
 /**
  * room-form-rules.ts — 房间 / Hub 规则 / 任务表单的**字段依赖唯一推导**(Pure,可直测)。
  *
- * 为什么单独抽:「边录边传和烧录互斥」「节点侧上传只在上传时有效」这类依赖原本在
+ * 为什么单独抽:「边录边传和烧录互斥」这类依赖原本在
  * 房间编辑弹窗(RoomEditor)与 HubRuleDialog 里各写一份,改一处漏一处。表单只渲染这里的结果。
  * 边录边传是否可用直接调 core 的 `resolveRollingPolicy`,与 master 下发同一判定。
  */
@@ -10,8 +10,8 @@ import type { OutputFormatLock } from "@drec/contracts";
 import { zeroDiskRuleError } from "@drec/zero-disk-policy";
 import { DEFAULT_OUTPUT_FORMAT, effectiveStageFormat, isOutputFormat, outputFormatLocked, type OutputFormat } from "@drec/output-format";
 
-/** 上传方式(UI 三选一);存储映射见 {@link methodFromStored} / {@link storedFromForm}。 */
-export type UploadMethod = "after" | "nodeSide" | "rolling";
+/** 上传方式(UI 二选一);存储映射见 {@link methodFromStored} / {@link storedFromForm}。 */
+export type UploadMethod = "after" | "rolling";
 
 /** 推导依赖所需的表单最小投影。 */
 export interface FormFacts {
@@ -26,7 +26,6 @@ export interface FormFacts {
   /** 是否上传到 B 站(false = 只存档)。 */
   uploadOn: boolean;
   method: UploadMethod;
-  tsDirect: boolean;
   mergeSegments: boolean;
   burnDanmu: boolean;
   burnLivechat: boolean;
@@ -53,12 +52,10 @@ export interface Constraints {
   cookie: Lock;
   burn: Lock;
   rolling: Lock;
-  nodeSide: Lock;
-  tsDirect: Lock;
   clStageSourceAfterMerge: Lock;
   /** 不投稿时存档就是成品,后端在清理前即返回、从不清存档:锁定为保留。 */
   clKeepArchive: Lock;
-  /** 投稿(收播后 / 节点侧 / 边录边传)一律 mp4:平台要求,选项锁定。 */
+  /** 投稿(收播后 / 边录边传)一律 mp4:平台要求,选项锁定。 */
   outputFormat: Lock;
   /** 0 落盘是 rolling 的子选项:不满足 rolling 安全口径时锁死。 */
   streamUpload: Lock;
@@ -160,9 +157,7 @@ export function taskOutputFormatLock(f: { outputFormatLock?: OutputFormatLock | 
 export function deriveConstraints(f: FormFacts): Constraints {
   const noDanmu = !f.danmu || !f.danmuAvailable;
   const burn = effectiveBurn(f);
-  const burning = burn.burnDanmu || burn.burnLivechat;
   const rolling = rollingLock(f);
-  const nodeSide = burning ? lock("rooms.nodeSideUploadDisabled") : OPEN;
   // Zero-disk is a rolling sub-mode and requires an actual rule pinned to exactly one node. A task-only
   // room has no rule yet, so the switch stays locked until the room is saved as rolling on one node.
   const zeroDiskError = zeroDiskRuleError(f.streamUpload, {
@@ -175,8 +170,6 @@ export function deriveConstraints(f: FormFacts): Constraints {
     cookie: cookieLock(f),
     burn: noDanmu ? lock("roomForm.lock.needDanmu") : OPEN,
     rolling,
-    nodeSide,
-    tsDirect: f.uploadOn && effectiveMethod(f, { rolling, nodeSide }) === "nodeSide" ? OPEN : lock("roomForm.lock.needNodeSide"),
     clStageSourceAfterMerge: f.mergeSegments ? OPEN : lock("roomForm.lock.needMerge"),
     clKeepArchive: f.uploadOn ? OPEN : lock("roomForm.lock.needUploadForCleanArchive"),
     // 是否锁、锁成什么,唯一判定 = core outputFormatLocked / effectiveStageFormat,与后端一致。
@@ -186,9 +179,8 @@ export function deriveConstraints(f: FormFacts): Constraints {
 }
 
 /** 当前选择的方式若已被锁 → 回落「收播后上传」。 */
-function effectiveMethod(f: FormFacts, c: Pick<Constraints, "rolling" | "nodeSide">): UploadMethod {
+function effectiveMethod(f: FormFacts, c: Pick<Constraints, "rolling">): UploadMethod {
   if (f.method === "rolling" && c.rolling.locked) return "after";
-  if (f.method === "nodeSide" && c.nodeSide.locked) return "after";
   return f.method;
 }
 
@@ -203,10 +195,10 @@ export function applyChange<T extends FormFacts, K extends keyof T>(f: T, key: K
   return { ...next, method: settledMethod(next) };
 }
 
-/** 存储(upload.mode + steps.nodeSideUpload)→ 表单。 */
-export function methodFromStored(mode: string | undefined, nodeSideUpload: boolean): { uploadOn: boolean; method: UploadMethod } {
+/** 存储 upload.mode → 表单。旧 nodeSide 规则按 upload.mode=upload 读成「收播后上传」。 */
+export function methodFromStored(mode: string | undefined): { uploadOn: boolean; method: UploadMethod } {
   const uploadOn = mode === "upload" || mode === "rolling";
-  const method: UploadMethod = mode === "rolling" ? "rolling" : nodeSideUpload ? "nodeSide" : "after";
+  const method: UploadMethod = mode === "rolling" ? "rolling" : "after";
   return { uploadOn, method };
 }
 
@@ -224,7 +216,6 @@ export interface StoredFields {
   mode: "stage" | "upload" | "rolling";
   /** 写回源任务的输出格式。投稿时被锁:original 保持 original(同为 mp4,不制造无谓改动),其余一律写 mp4。 */
   outputFormat: OutputFormat;
-  nodeSideUpload: boolean;
   burnDanmu: boolean;
   burnLivechat: boolean;
   /** 存储 cleanup.stageAfterDone。 */
@@ -241,16 +232,14 @@ export function keepArchiveFromStored(stageAfterDone: boolean | undefined): bool
  * 没有弹幕文件,存原值会让后端照常执行烧录并失败,表单、流程摘要、后端三方必须一致。
  * 代价:之后重新打开录弹幕时,烧录需手动重开(原值不保留)。
  * 不投稿时「保留存档」被锁:stageAfterDone 一律写 false(后端此时从不清存档);投稿时 = !clKeepArchive。
- * tsDirect 原值由调用方提交。
  */
 export function storedFromForm(f: FormFacts): StoredFields {
   const burn = effectiveBurn(f);
-  if (!f.uploadOn) return { mode: "stage", outputFormat: f.outputFormat, nodeSideUpload: false, ...burn, stageAfterDone: false };
+  if (!f.uploadOn) return { mode: "stage", outputFormat: f.outputFormat, ...burn, stageAfterDone: false };
   const method = effectiveMethod(f, deriveConstraints(f));
   return {
     mode: method === "rolling" ? "rolling" : "upload",
     outputFormat: f.outputFormat === "original" ? "original" : "mp4",
-    nodeSideUpload: method === "nodeSide",
     ...burn,
     stageAfterDone: !f.clKeepArchive,
   };
@@ -281,6 +270,6 @@ export function flowSummary(f: FormFacts, recEnabled: boolean): FlowStep[] {
     // 存档形态末尾带所选格式(original = 现状,不带)。
     if (f.outputFormat !== "original") steps.push({ key: "roomForm.flow.format", on: false, vars: { fmt: f.outputFormat.toUpperCase() } });
   }
-  else steps.push({ key: method === "nodeSide" ? "roomForm.flow.nodeSide" : "roomForm.flow.upload", on: true });
+  else steps.push({ key: "roomForm.flow.upload", on: true });
   return steps;
 }

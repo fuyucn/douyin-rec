@@ -11,10 +11,6 @@ export interface HubDeps {
   syncTasks?: () => Promise<void>;
   /** 任务同步周期(ms),默认 60_000。 */
   syncIntervalMs?: number;
-  /** Queue-managed upload poll (plan 038); its own timer, independent of the reconcile lock. */
-  pollUploadQueue?: () => Promise<void>;
-  /** Poll period (ms), default 60_000. */
-  uploadQueuePollMs?: number;
   /** Master safe-retry wakeups are independent of long-running inventory reconciliation. */
   pollUploadRetries?: () => Promise<void>;
   uploadRetryPollMs?: number;
@@ -82,16 +78,6 @@ export function startHub(deps: HubDeps): () => void {
         void runSync();
       }, deps.syncIntervalMs ?? 60_000)
     : null;
-  let uploadPollRunning = false;
-  const uploadPollInterval = deps.pollUploadQueue
-    ? setInterval(() => {
-        if (uploadPollRunning) return;
-        uploadPollRunning = true;
-        void deps.pollUploadQueue!()
-          .catch((e) => console.error("[hub] upload queue poll failed:", e))
-          .finally(() => { uploadPollRunning = false; });
-      }, deps.uploadQueuePollMs ?? 60_000)
-    : null;
   let retryRunning = false;
   const retryInterval = deps.pollUploadRetries ? setInterval(() => {
     if (retryRunning) return;
@@ -107,7 +93,6 @@ export function startHub(deps: HubDeps): () => void {
     clearInterval(pollInterval);
     clearInterval(reconcileInterval);
     if (syncInterval) clearInterval(syncInterval);
-    if (uploadPollInterval) clearInterval(uploadPollInterval);
     if (retryInterval) clearInterval(retryInterval);
   };
 }
