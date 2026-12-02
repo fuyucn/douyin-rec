@@ -19,8 +19,8 @@ import { parseSchedule, toDanmuFlag, parseBoolFlag } from "./task-input.js";
 
 /**
  * 解析 hub 配置 JSON 串(供 startHub)。优先级:
- *   --hub-config(存在的文件路径→读文件;否则当内联 JSON 串) > settings 表 hubConfig > <root>/config/hub-config.json(自动读)。
- * 即:把 hub-config.example.json 复制成 hub-config.json 改完,`serve --hub` 即自动加载(无需 --hub-config)。都没有 → undefined(跳过)。
+ *   --hub-config(存在的文件路径→读文件;否则当内联 JSON 串) > settings 表 hubConfig > <root>/config/hub.config.json(自动读)。
+ * 即:把 hub.config.example.json 复制成 hub.config.json 改完,`serve --hub` 即自动加载(无需 --hub-config)。都没有 → undefined(跳过)。
  */
 export interface ResolvedHubConfig {
   /** 配置 JSON 串(可直接 JSON.parse);undefined = 没配置。 */
@@ -193,7 +193,7 @@ export function buildCookieCommand(): Command {
     .command("show")
     .description("查看平台 cookie 状态（不打印原始值）")
     .option("--platform <id>", "平台 id（默认 douyin）")
-    .option("--db <path>", "数据库路径（默认 ./douyin-rec.db 或 env DOUYIN_REC_DB）")
+    .option("--db <path>", "数据库路径（默认 ./drec.db 或 env DOUYIN_REC_DB）")
     .action((o: { db?: string; platform?: string }) => {
       const platform = o.platform ?? "douyin";
       const store = new TaskStore(o.db);
@@ -372,7 +372,7 @@ export function buildTaskCommand(getWebhook: () => string | undefined, hubStarte
     .option("--out <dir>", "输出目录")
     .option("--schedule <HH:MM-HH:MM>", "定时窗口（仅存储，本骨架不自动启停）")
     .option("--rolling-upload <0|1>", "[已弃用] 旧边录边传开关;请改在 hub 规则设 pipeline.upload.mode=rolling(旧值 1 且规则未配置 ≡ rolling)")
-    .option("--db <path>", "数据库路径（默认 ./douyin-rec.db 或 env DOUYIN_REC_DB）")
+    .option("--db <path>", "数据库路径（默认 ./drec.db 或 env DOUYIN_REC_DB）")
     .action(async (o: AddOpts) => {
       // 上传开关严格解析(H-974):未知取值(如手误 enble)必须在任何副作用之前报错退出——
       // 不建库、不解析平台、不做任何网络调用;空值/未传 = 关(站点默认 false)。
@@ -441,7 +441,7 @@ export function buildTaskCommand(getWebhook: () => string | undefined, hubStarte
     .option("--out <dir>", "输出目录")
     .option("--schedule <HH:MM-HH:MM>", "定时窗口（仅存储，本骨架不自动启停）")
     .option("--rolling-upload <0|1>", "[已弃用] 旧边录边传开关(1=开 0=关,默认不改);请改在 hub 规则设 pipeline.upload.mode=rolling")
-    .option("--db <path>", "数据库路径（默认 ./douyin-rec.db 或 env DOUYIN_REC_DB）")
+    .option("--db <path>", "数据库路径（默认 ./drec.db 或 env DOUYIN_REC_DB）")
     .action((id: string, o: AddOpts & { id?: string }) => {
       // 上传开关严格解析(H-974):仅在显式传值时校验,且在 new TaskStore 之前——失败即退出,
       // 不建/不打开库文件;未传该 flag 时 patch 不含该字段(保持「只更新本次提供的字段」)。

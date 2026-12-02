@@ -13,11 +13,16 @@ const { parentPort, workerData } = require("node:worker_threads");
 const db = new DatabaseSync(workerData.dbPath);
 db.exec("BEGIN IMMEDIATE");
 parentPort.postMessage("locked");
-setTimeout(() => {
+let finished = false;
+function finish() {
+  if (finished) return;
+  finished = true;
   db.exec("COMMIT");
   db.close();
   parentPort.postMessage("released");
-}, workerData.releaseMs);
+}
+if (!workerData.holdUntilRelease) setTimeout(finish, workerData.releaseMs);
+parentPort.on("message", (message) => { if (message === "release") finish(); });
 `;
 
 export interface WriteLock {
@@ -25,11 +30,13 @@ export interface WriteLock {
   locked: Promise<void>;
   /** worker 已提交并释放锁。 */
   released: Promise<void>;
+  /** 请求 worker 提交(仅在 holdUntilRelease 模式下有意义)。 */
+  release: () => void;
 }
 
 /** 持有 `<dbPath>` 的写事务 `releaseMs` 毫秒;`released` 完成后 worker 被回收。 */
-export function holdWriteLock(dbPath: string, releaseMs: number): WriteLock {
-  const w = new Worker(WORKER_SRC, { eval: true, workerData: { dbPath, releaseMs } });
+export function holdWriteLock(dbPath: string, releaseMs: number, opts: { holdUntilRelease?: boolean } = {}): WriteLock {
+  const w = new Worker(WORKER_SRC, { eval: true, workerData: { dbPath, releaseMs, holdUntilRelease: opts.holdUntilRelease === true } });
   let notifyLocked!: () => void;
   let notifyReleased!: () => void;
   const locked = new Promise<void>((res) => { notifyLocked = res; });
@@ -41,5 +48,5 @@ export function holdWriteLock(dbPath: string, releaseMs: number): WriteLock {
   // 错误不上抛:锁拿不到时主流程的超时/异常自己会暴露;这里 terminate 防线程泄漏。
   w.on("error", () => { /* 主流程自行暴露 */ });
   released.finally(() => { void w.terminate(); });
-  return { locked, released };
+  return { locked, released, release: () => { w.postMessage("release"); } };
 }

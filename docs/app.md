@@ -10,7 +10,7 @@ cli (packages/cli/src/cli.ts, packages/app/src/cli-task.ts)
         │
 app (packages/app/src/)             ← 本文档
   ├─ store.ts        TaskStore — sqlite CRUD（任务 + settings;房间归一化 + platform 校验）
-  ├─ db.ts           openDb / migrate（node:sqlite，幂等建表 + 列回填）
+  ├─ db.ts           openDb / ensureSchema（node:sqlite，只建第一代 schema）
   ├─ task-manager.ts TaskManager — 子进程生命周期 + 崩溃重启
   ├─ process/        Spawner → RecorderProcess（Task → OS 子进程,进程组隔离）
   ├─ scheduler.ts    inWindow / nowMinutesLocal（纯窗口判定）
@@ -42,7 +42,7 @@ Web POST /api/tasks/:id/start   或   Daemon tick（进入窗口）
 
 ## 数据库 schema
 
-`node:sqlite`（Node 24 内置，无需 flag；首次 import 会有一条 `ExperimentalWarning`，无害）。`migrate()` 用 `CREATE TABLE IF NOT EXISTS` 建表，每次 open 都幂等执行；建表后再用 `ensureColumn()` 幂等补列（`PRAGMA table_info` 检查 → 缺失则 `ALTER TABLE ... ADD COLUMN`，已有行取列 DEFAULT），因为 `CREATE TABLE IF NOT EXISTS` 不会修改**已存在**的表。后续新增列照此模式补一行 `ensureColumn`。
+`node:sqlite`（Node 24 内置，无需 flag；首次 import 会有一条 `ExperimentalWarning`，无害）。下一版是 **第一代 schema**：`ensureSchema()` 只建当前的 `tasks/settings/merge_jobs` 三张表并把 `PRAGMA user_version` 标为 `1`，不补列、不改旧表。已有旧库会 fail-closed（报出缺失列后拒绝启动），由 agent 按 [plans/063_fresh_database.md](../plans/063_fresh_database.md) 的步骤备份并导出选定行，而不是由程序迁移。
 
 ### `tasks` 表
 
@@ -52,7 +52,7 @@ Web POST /api/tasks/:id/start   或   Daemon tick（进入窗口）
 | `room` | TEXT NOT NULL | - | 房间号或完整 URL |
 | `name` | TEXT | NULL | 主播名称 |
 | `quality` | TEXT | `'origin'` | 画质 |
-| `engine` | TEXT NOT NULL | `'ffmpeg'` | 下载引擎 `ffmpeg`/`mesio`。旧库 `recorder` 列在迁移时按旧值回填到 `engine`（`*-mesio-recorder`→`mesio`，其余→`ffmpeg`）后丢弃 |
+| `engine` | TEXT NOT NULL | `'ffmpeg'` | 下载引擎 `ffmpeg`/`mesio` |
 | `danmu` | INTEGER | `1` | 1=开 0=关 |
 | `segmentSec` | INTEGER | `1800` | 分段时长（秒），0=不分段 |
 | `cookies` | TEXT | NULL | cookie 字符串 |
@@ -60,7 +60,7 @@ Web POST /api/tasks/:id/start   或   Daemon tick（进入窗口）
 | `scheduleStart` | TEXT | NULL | 定时窗口起 `HH:MM` |
 | `scheduleEnd` | TEXT | NULL | 定时窗口止 `HH:MM` |
 | `status` | TEXT | `'stopped'` | `stopped`/`running`/`error`/`pending` |
-| `useCookie` | INTEGER NOT NULL | `1` | 本任务弹幕是否带 cookie：1=带 cookie 抓**礼物 + 入场** 0=匿名（仅评论弹幕）。`Task.useCookie` 暴露为 boolean。旧库由 `ensureColumn` 自动补列（已有行默认 1）|
+| `useCookie` | INTEGER NOT NULL | `1` | 本任务弹幕是否带 cookie：1=带 cookie 抓**礼物 + 入场** 0=匿名（仅评论弹幕）。`Task.useCookie` 暴露为 boolean。|
 | `createdAt` | TEXT | - | ISO 时间字符串（入库时写）|
 
 ### `settings` 表
@@ -90,11 +90,11 @@ Web POST /api/tasks/:id/start   或   Daemon tick（进入窗口）
 
 ## TaskStore API
 
-`store.ts`，对 sqlite 的同步封装。构造接受已打开的 `DatabaseSync` 或路径/`undefined`（自动 `openDb` + migrate）。
+`store.ts`，对 sqlite 的同步封装。构造接受已打开的 `DatabaseSync` 或路径/`undefined`（自动 `openDb` + `ensureSchema`）。
 
 | 方法 | 返回 | 说明 |
 |---|---|---|
-| `new TaskStore(dbOrPath?)` | - | 传 DB 对象直接用；传路径/省略则打开并迁移 |
+| `new TaskStore(dbOrPath?)` | - | 传 DB 对象直接用；传路径/省略则打开并建当前 schema |
 | `addTask(input: TaskInput)` | `Task` | 插入任务，回读返回完整 Task（含默认值）|
 | `updateTask(id, patch)` | `Task \| null` | 仅更新 `patch` 中出现的字段（按 `in patch` 动态拼 `SET` 子句），回读返回更新后的 Task；id 不存在→`null`。`id`/`createdAt`/`status` 永不改动；`useCookie` 布尔↔0/1 如 `addTask` |
 | `listTasks()` | `Task[]` | 全部任务，按 `id ASC` |

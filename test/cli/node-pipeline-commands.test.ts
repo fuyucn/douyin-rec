@@ -6,7 +6,7 @@
  * `process.env.DOUYIN_REC_ROOT = drecRoot()`,而 `drecRoot()` 在 env 为空时回落**默认根
  * `./output-data`** —— 于是节点侧把数据根错设成 `<cwd>/output-data`:
  *   ① 产物落到 `<cwd>/output-data/stage` 而非 `<root>/stage`;
- *   ② 限流库 `<cwd>/output-data/db/douyin-rec.db` 父目录不存在 → sqlite 打不开 →
+ *   ② 限流库 `<cwd>/output-data/db/drec.db` 父目录不存在 → sqlite 打不开 →
  *      UploadGate fail-closed 静默冷却 30 分钟才尝试上传(线上实测整场「卡住」)。
  * 修复:入参 dataRoot 才是权威,直接写进 env(绝对化)。
  */

@@ -261,7 +261,7 @@ export function resolveTaskWebhook(
 export class TaskStore {
   readonly db: DatabaseSync;
 
-  /** Pass an existing DatabaseSync, or a path/undefined to open one (migrated). */
+  /** Pass an existing DatabaseSync, or a path/undefined to open one (first schema). */
   constructor(dbOrPath?: DatabaseSync | string) {
     this.db =
       typeof dbOrPath === "object" && dbOrPath !== null

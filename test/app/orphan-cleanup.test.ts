@@ -22,6 +22,7 @@ import {
 import { buildMaintenance } from "../../packages/app/src/web/api/maintenance.js";
 import { matchRoute } from "../../packages/app/src/web/server.js";
 import { TaskStore } from "../../packages/app/src/store.js";
+import { SyncLedger } from "../../packages/orchestrator/src/ledger.js";
 
 const NONEMPTY = `<?xml version="1.0" encoding="UTF-8"?><i><d p="2.000,1,25,16777215,0,0,9,9,0" user="a">hi</d></i>`;
 const EMPTY = `<?xml version="1.0" encoding="UTF-8"?><i></i>`;
@@ -315,9 +316,8 @@ describe("maintenance protects the stage dirs of active hub jobs in BOTH layouts
       mkdirSync(join(root, "recordings", "x"), { recursive: true });
       writeFileSync(join(root, "recordings", "x", "s_2026-10-10_00-00-00.xml"), NONEMPTY, "utf-8");
       const syncDb = join(root, "x-sync.db");
+      new SyncLedger(syncDb).close();
       const db = new DatabaseSync(syncDb);
-      db.exec(`CREATE TABLE sync_jobs(streamKey TEXT PRIMARY KEY, state TEXT NOT NULL,
-        winnerWorker TEXT, bv TEXT, error TEXT, fails INTEGER NOT NULL DEFAULT 0, updatedAt INTEGER NOT NULL)`);
       db.prepare("INSERT INTO sync_jobs(streamKey,state,updatedAt) VALUES(?,?,?)").run(KEY, state, Date.now());
       db.close();
       const api = buildMaintenance({ store: new TaskStore(":memory:"), manager: { isRecording: () => false, getAnchorName: () => null } as never, dataRoot: root, syncDbPath: syncDb, stageDir: stage });

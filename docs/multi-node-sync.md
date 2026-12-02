@@ -146,17 +146,17 @@ Transport 查询各 worker 的活动录制房间，按房间规则选出参与�
 
 ## 数据模型
 
-### 每实例单库与一次性迁移
+### 每实例单库与旧库处置
 
 - 每个独立部署的节点或 Hub 使用自己的 `<dataRoot>/db/drec.db`；配置仍放在现有配置目录。节点队列、回执、统计与本机控制台账共用此库，不跨主机共享 SQLite 文件。
-- 升级前必须停止该实例所有旧版写入进程，包括录制、上传、队列消费者和 serve。首次打开 `drec.db` 时，一次性迁入同目录的 `drec-control.db`、`proc-queue.db`、`notify-outbox.db`；历史 `douyin-rec.db`、`douyin-rec-sync.db`、`room-stats.db` 仍由应用启动时的既有迁移处理。
-- 迁移保留排队任务、不确定提交、回执、顺序游标及上传额度。存在有效的旧队列或上传租约、表冲突，或目标库已有数据但无迁移标记时拒绝迁移，不覆盖数据，也不绕过限制继续上传。
-- 成功后运行时只使用 `drec.db`；旧文件仅保留作核对与回滚备份，不作运行时回退。确认数据完整且不再有旧进程使用后，可以人工移走或删除旧文件。迁移失败时先排查原因，不要删除队列或回执来强行启动。
+- 下一版是**第一代 schema**，程序不再迁移旧库。旧库（`drec-control.db`、`douyin-rec*.db`、`room-stats.db`、旧 `proc-queue.db`）会被版本或表结构检查拒绝启动，程序不会自动删库或改表。
+- 升级前停止该实例所有旧版写入进程（录制、上传、队列消费者、serve），备份 `db/`，再按 [plans/063_fresh_database.md](../plans/063_fresh_database.md) 由 agent 把选定的任务、设置、未完成回执等导出并导入新库；文件类数据（录像、stage、日志、文件版 hub 规则）不在库内，原样保留。
+- 旧库只作核对与回滚备份，不作运行时回退。启动报错时按提示移走旧库，不要删除录像或回执来强行启动。
 
 当前候选版的部署边界：
 
-- 迁移与节点队列的验收路径是默认的 `<dataRoot>/db/drec.db`。仅在 serve 使用自定义 `--db`、而 Fleet、SSH 隐藏命令或 recover-order 继续使用默认路径的混合部署尚不支持；这些入口可能分库。不要据此宣称自定义路径已通过单库验收。
-- `auto-deploy.sh` 的 compose 启动成功提示不是运行时验收。实际部署必须核对 API 返回的候选版本、节点队列接口可用性，以及升级前后的待办、不确定提交、回执和租约；迁移拒绝或 API 未就绪均不算成功。
+- 节点队列与新 schema 的验收路径是默认的 `<dataRoot>/db/drec.db`。仅在 serve 使用自定义 `--db`、而 Fleet、SSH 隐藏命令或 recover-order 继续使用默认路径的混合部署尚不支持；这些入口可能分库。不要据此宣称自定义路径已通过单库验收。
+- `auto-deploy.sh` 的 compose 启动成功提示不是运行时验收。实际部署必须核对 API 返回的候选版本、节点队列接口可用性，以及升级前后的待办、不确定提交、回执和租约；旧库被拒或 API 未就绪均不算成功。
 - 没有归属于具体请求及源文件的逐 P 原生观察证据时，append 的 accepted 回执仅表示请求已接受。保留源文件并暂停依赖它的后续 append 是安全兜底，不代表异步非阻塞上传已完成验收。
 
 - **`sync_jobs` 台账（master sqlite）**，按 streamKey（`平台:roomSlug:时间标签`，master 聚类赋予，见[识别一致性](#识别一致性跨节点如何认定同一场)）：
@@ -184,7 +184,7 @@ Transport 查询各 worker 的活动录制房间，按房间规则选出参与�
 
 ## 配置
 
-hub 全局配置为 **JSON**，路径 `<root>/config/hub.config.json`（旧名 `hub-config.json` 自动兼容）。解析优先级：`--hub-config`（文件路径 → 读文件 / 否则当内联 JSON 串）> settings 表 `hubConfig` > 自动读 `<root>/config/hub.config.json`。**约定（推荐）**：数据根初始化时自动复制一份模板到 `<root>/config/hub.config.example.json`，改成同目录 `hub.config.json` 后直接 `task serve --hub`（无需 `--hub-config`）自动加载；三者都没有则跳过、warn。模板单一真相 = 仓库源文件 [`configs/hub.config.example.json`](../configs/hub.config.example.json)（打包时 esbuild 内联进 bundle）。
+hub 全局配置为 **JSON**，路径在 `<root>/config` 下的当前约定文件（不再回退旧文件名）。解析优先级：`--hub-config`（文件路径 → 读文件 / 否则当内联 JSON 串）> settings 表 `hubConfig` > 自动读当前约定文件。**约定（推荐）**：数据根初始化时自动复制一份模板到同目录的示例文件，改成当前约定的文件名后直接 `task serve --hub`（无需 `--hub-config`）自动加载；三者都没有则跳过、warn。模板单一真相 = 仓库 `configs` 目录的示例文件（打包时 esbuild 内联进 bundle）。
 
 | 字段 | 类型 | 默认 | 含义 |
 |---|---|---|---|

@@ -34,7 +34,7 @@ export async function applyNodeDataRoot(dataRoot: string): Promise<void> {
   // ⚠️ 曾经写成 `process.env.DOUYIN_REC_ROOT = drecRoot()`:env 为空时 `drecRoot()` 回落
   // **默认根 `./output-data`**(相对启动 cwd),于是把数据根错设成 `./output-data` ——
   // 节点侧产物落错位置(cwd 下的 output-data/stage 而非 `<root>/stage`),限流库路径
-  // `<cwd>/output-data/db/douyin-rec.db` 的父目录不存在 → sqlite 打开失败 → UploadGate
+  // `<cwd>/output-data/db/drec.db` 的父目录不存在 → sqlite 打开失败 → UploadGate
   // **fail-closed 静默冷却 30 分钟**才尝试上传(线上实测:节点侧上传整场「卡住」不产出)。
   // 正确:直接把入参写进 env(绝对化,避免相对路径随 cwd 漂移)。
   const resolveRel = (r: string): string => (r.startsWith("/") ? r : path.resolve(r));

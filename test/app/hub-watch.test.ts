@@ -3,7 +3,7 @@
  *
  * 口径锚在四条真实故障上:
  *   - 指纹不用 COUNT(*):大表全表扫会随台账增长线性变慢,且「有没有变」只需看最新写入位;
- *   - db 文件不存在/旧库缺表 → 指纹稳定且**不抛**(slave 节点常驻监视器不能因无台账而死掉);
+ *   - db 文件不存在/台账未建 → 指纹稳定且**不抛**(slave 节点常驻监视器不能因无台账而死掉);
  *   - 无变更不推(否则每 tick 一次前端全量刷新,比轮询还糟);
  *   - 退订后不再收到,且退订**幂等**(SSE close 可能与 watch 重建并发)。
  */
@@ -18,35 +18,27 @@ import { TaskStore } from "../../packages/app/src/store.js";
 import { createWebServer, matchRoute } from "../../packages/app/src/web/server.js";
 import type { ManagerLike } from "../../packages/app/src/web/api.js";
 import { HubWatch, computeVersionFingerprint, fingerprintEquals, sseComment, sseFrame } from "../../packages/app/src/hub-watch.js";
+import { SyncLedger } from "../../packages/orchestrator/src/ledger.js";
 
 /** 台账 fixture(结构即契约)。 */
 function makeDb(): { dbPath: string; db: DatabaseSync } {
   const dir = mkdtempSync(join(tmpdir(), "hubwatch-"));
   const dbPath = join(dir, "x-sync.db");
-  const db = new DatabaseSync(dbPath);
-  db.exec(`CREATE TABLE sync_jobs(streamKey TEXT PRIMARY KEY, state TEXT NOT NULL,
-    winnerWorker TEXT, bv TEXT, error TEXT, fails INTEGER NOT NULL DEFAULT 0, updatedAt INTEGER NOT NULL)`);
-  db.exec(`CREATE TABLE sync_job_events(streamKey TEXT NOT NULL, state TEXT NOT NULL, at INTEGER NOT NULL)`);
-  db.exec(`CREATE TABLE sync_job_steps(streamKey TEXT NOT NULL, step TEXT NOT NULL, phase TEXT NOT NULL, at INTEGER NOT NULL, detail TEXT)`);
-  db.exec(`CREATE TABLE sync_node_states(streamKey TEXT NOT NULL, node TEXT NOT NULL, state TEXT NOT NULL,
-    error TEXT, attempts INTEGER NOT NULL DEFAULT 0, updatedAt INTEGER NOT NULL, PRIMARY KEY(streamKey,node))`);
-  return { dbPath, db };
+  new SyncLedger(dbPath).close();
+  return { dbPath, db: new DatabaseSync(dbPath) };
 }
 
 /** mtime 分辨率:ms 以内写两次可能同 mtime,测试里必须保证指纹变化的**来源**是字段值。 */
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 describe("computeVersionFingerprint", () => {
-  it("issue #312: review marks change the fingerprint; an old ledger without the columns still fingerprints | db 文件不存在 → 纯 mtime 指纹且不抛", async () => {
+  it("issue #312: review marks change the fingerprint | db 文件不存在 → 纯 mtime 指纹且不抛", async () => {
   await (() => {
     const { dbPath, db } = makeDb();
     db.prepare("INSERT INTO sync_jobs(streamKey,state,fails,updatedAt) VALUES(?,?,0,?)").run("douyin:1:2026-10-01", "needs_manual", 1000);
     const old = computeVersionFingerprint(dbPath);
-    expect(old.jobsAckSig).toBeNull();
     expect(old.jobsMaxUpdatedAt).toBe(1000);
-    db.exec("ALTER TABLE sync_jobs ADD COLUMN ackedAt INTEGER");
-    db.exec("ALTER TABLE sync_jobs ADD COLUMN ackNote TEXT");
-    const none = computeVersionFingerprint(dbPath).jobsAckSig;
+    const none = old.jobsAckSig;
     db.prepare("UPDATE sync_jobs SET ackedAt=2000, ackNote='n'").run();
     const marked = computeVersionFingerprint(dbPath);
     // updatedAt is untouched by an ack, so the ack signature alone must carry the change.
@@ -95,7 +87,7 @@ describe("computeVersionFingerprint", () => {
   })();
 }, 10000);
 
-  it("node_states 原地更新(同 rowid,updatedAt 变)也算变更 | 旧库缺表 → 稳定降级,不抛,且两次取样相等", async () => {
+  it("node_states 原地更新(同 rowid,updatedAt 变)也算变更 | 无台账表 → 稳定降级,不抛,且两次取样相等", async () => {
   await (() => {
     const { dbPath, db } = makeDb();
     db.prepare("INSERT INTO sync_node_states(streamKey,node,state,attempts,updatedAt) VALUES(?,?,?,1,?)")

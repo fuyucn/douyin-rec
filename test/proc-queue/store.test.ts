@@ -39,10 +39,68 @@ describe("迁移", () => {
     expect(s2.list()).toHaveLength(1);
   });
 
+  it("refuses an older user_version instead of migrating it", () => {
+    mkdirSync(join(env.root, "db"), { recursive: true });
+    const raw = new DatabaseSync(env.dbPath);
+    raw.exec("PRAGMA user_version=8");
+    raw.close();
+    expect(() => env.open()).toThrow(/user_version=8, expected 1/);
+  });
+
   it("父目录不存在时自动创建", () => {
     rmSync(join(env.root, "db"), { recursive: true, force: true });
     env.open();
     expect(existsSync(env.dbPath)).toBe(true);
+  });
+});
+
+describe("lease reservations", () => {
+  it("yield reserves the kind: non-requesters refused until it lapses, requesters accepted; yielding a lease we no longer hold reserves nothing", () => {
+    const s = env.open();
+    expect(s.acquireLease("fake", "rec", { pid: process.pid }).acquired).toBe(true);
+    expect(s.yieldLease("fake", "someone-else")).toBe(false);
+    expect(s.reservedUntil("fake")).toBe(0);
+    expect(s.yieldLease("fake", "rec", 1000)).toBe(true);
+    expect(s.getLease("fake")).toBeNull();
+    expect(s.acquireLease("fake", "rec2", { pid: process.pid }).acquired).toBe(false);
+    env.clock.t += 999;
+    expect(s.acquireLease("fake", "rec", { pid: process.pid }).acquired).toBe(false);
+    expect(s.acquireLease("fake", "serve", { pid: process.pid, requestHandover: true }).acquired).toBe(true);
+    expect(s.reservedUntil("fake")).toBe(0);
+    s.releaseLease("fake", "serve");
+    expect(s.acquireLease("fake", "rec2", { pid: process.pid }).acquired).toBe(true);
+    s.close();
+  });
+
+  it("a reservation that looks wrong after a backward clock jump is void", () => {
+    const s = env.open();
+    s.acquireLease("fake", "rec", { pid: process.pid });
+    expect(s.yieldLease("fake", "rec")).toBe(true);
+    env.clock.t -= 60_000;
+    expect(s.reservedUntil("fake")).toBe(0);
+    expect(s.acquireLease("fake", "rec2", { pid: process.pid }).acquired).toBe(true);
+    s.close();
+  });
+});
+
+describe("progress", () => {
+  it("progress is written only while running, cleared on the next claim, and malformed JSON reads as null", () => {
+    const s = env.open();
+    const id = s.enqueue(env.job("a.ts"), roots()).jobId;
+    const p = { doneBytes: 10, totalBytes: 100, bps: 5, at: 1 };
+    expect(s.setProgress(id, p)).toBe(false);
+    s.acquireLease("fake", "A", { pid: process.pid });
+    expect(s.claim({ kinds: ["fake"], owner: "A" })?.jobId).toBe(id);
+    expect(s.setProgress(id, p)).toBe(true);
+    expect(s.get(id)?.progress).toEqual(p);
+    const raw = new DatabaseSync(env.dbPath);
+    raw.prepare("UPDATE proc_jobs SET progress='{bad' WHERE jobId=?").run(id);
+    expect(s.get(id)?.progress).toBeNull();
+    raw.prepare("UPDATE proc_jobs SET state='pending', claimedBy=NULL, progress=? WHERE jobId=?").run(JSON.stringify(p), id);
+    raw.close();
+    expect(s.claim({ kinds: ["fake"], owner: "A" })?.jobId).toBe(id);
+    expect(s.get(id)?.progress).toBeNull();
+    s.close();
   });
 });
 
@@ -328,7 +386,7 @@ describe("claim", () => {
     expect(s.get(id)).toMatchObject({ state: "pending", claimedBy: null });
   });
 
-  it("readOnly:只读连接可查、不建库不迁移;写入被拒", () => {
+  it("readOnly:只读连接可查、不建库不建表;写入被拒", () => {
     env.open().acquireLease("fake", "A", { pid: process.pid });
     const ro = env.open({ readOnly: true });
     expect(ro.getLease("fake")?.owner).toBe("A");
@@ -577,131 +635,8 @@ describe("list / active / gc", () => {
   });
 });
 
-describe("v1 -> v2 migration (plan 038 T01)", () => {
-  it("a legacy v5 database with no new-state rows upgrades without schema columns", () => {
-    const s0 = env.open();
-    const r = s0.enqueue(env.job("a.ts"), roots());
-    s0.close();
-    const raw = new DatabaseSync(env.dbPath);
-    raw.exec("PRAGMA user_version=5;");
-    raw.close();
-    const s = env.open();
-    expect(s.get(r.jobId)?.state).toBe("pending");
-    const cols = (new DatabaseSync(env.dbPath).prepare("PRAGMA table_info(proc_jobs)").all() as Array<{ name: string }>).map((c) => c.name);
-    expect(cols).not.toContain("ctx");
-    expect(cols).not.toContain("chain");
-    const part = env.job("b.ts", { kind: "upload-part", params: { ctx: { v: 1, orderKey: "k", index: 1, file: join(env.root, "recordings", "b.ts"), fp: { size: 1, mtimeMs: 1 } } } });
-    const enqueued = s.enqueue(part, roots());
-    expect(enqueued.state).toBe("pending");
-    expect(s.get(enqueued.jobId)?.params.ctx).toMatchObject({ v: 1 });
-    s.close();
-  });
 
-  it("an existing v1 db gains 8 columns and the cursor table; old rows read the new columns as null", () => {
-    const path = join(env.root, "db", "old.db");
-    mkdirSync(dirname(path), { recursive: true });
-    const raw = new DatabaseSync(path);
-    raw.exec(`CREATE TABLE proc_jobs(
-      jobId TEXT PRIMARY KEY, kind TEXT NOT NULL, logicalKey TEXT NOT NULL, generation INTEGER NOT NULL,
-      state TEXT NOT NULL, inputs TEXT NOT NULL, outputs TEXT, params TEXT NOT NULL, replaceInputs INTEGER NOT NULL,
-      ownerTaskId INTEGER, ownerStreamKey TEXT, attempts INTEGER NOT NULL DEFAULT 0, claimedBy TEXT,
-      everClaimed INTEGER NOT NULL DEFAULT 0, cancelRequested INTEGER NOT NULL DEFAULT 0, resultOutputs TEXT,
-      note TEXT, error TEXT, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, startedAt INTEGER, finishedAt INTEGER);
-      CREATE TABLE proc_runner_lease(kind TEXT PRIMARY KEY, owner TEXT NOT NULL, pid INTEGER NOT NULL,
-        heartbeatAt INTEGER NOT NULL, expiresAt INTEGER NOT NULL, handoverRequested INTEGER NOT NULL DEFAULT 0);
-      INSERT INTO proc_jobs(jobId,kind,logicalKey,generation,state,inputs,params,replaceInputs,createdAt,updatedAt)
-        VALUES('old','remux','k',1,'pending','[]','{}',0,1,1);
-      PRAGMA user_version=1;`);
-    raw.close();
-    const s = new ProcQueueStore(path);
-    const cols = new Set((new DatabaseSync(path).prepare("PRAGMA table_info(proc_jobs)").all() as Array<{ name: string }>).map((r) => r.name));
-    for (const c of ["notBefore","orderKey","seq","step","bv","childPid","childPidStartedAt","prepJobId"]) expect(cols.has(c)).toBe(true);
-    expect(s.get("old")?.orderKey).toBeNull();
-    const tables = (new DatabaseSync(path).prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as Array<{ name: string }>).map((r) => r.name);
-    expect(tables).toContain("proc_order_cursor");
-    s.close();
-  });
-});
 
-describe("v3 -> v4 migration + lease reservation (#241)", () => {
-  it("an existing v3 db gains the reservation table; data kept", () => {
-    const s0 = env.open();
-    const r = s0.enqueue(env.job("a.ts"), roots());
-    s0.close();
-    const raw = new DatabaseSync(env.dbPath);
-    raw.exec("DROP TABLE proc_lease_reservation; PRAGMA user_version=3;");
-    raw.close();
-    const s = env.open();
-    expect(s.get(r.jobId)?.state).toBe("pending");
-    expect(s.reservedUntil("fake")).toBe(0);
-    s.close();
-  });
-
-  it("yield reserves the kind: non-requesters refused until it lapses, requesters accepted; yielding a lease we no longer hold reserves nothing", () => {
-    const s = env.open();
-    expect(s.acquireLease("fake", "rec", { pid: process.pid }).acquired).toBe(true);
-    expect(s.yieldLease("fake", "someone-else")).toBe(false);
-    expect(s.reservedUntil("fake")).toBe(0);
-    expect(s.yieldLease("fake", "rec", 1000)).toBe(true);
-    expect(s.getLease("fake")).toBeNull();
-    expect(s.acquireLease("fake", "rec2", { pid: process.pid }).acquired).toBe(false);
-    env.clock.t += 999;
-    expect(s.acquireLease("fake", "rec", { pid: process.pid }).acquired).toBe(false);
-    expect(s.acquireLease("fake", "serve", { pid: process.pid, requestHandover: true }).acquired).toBe(true);
-    expect(s.reservedUntil("fake")).toBe(0);
-    s.releaseLease("fake", "serve");
-    expect(s.acquireLease("fake", "rec2", { pid: process.pid }).acquired).toBe(true); // reservation gone
-    s.close();
-  });
-
-  it("a reservation that looks wrong after a backward clock jump is void (cannot block record for more than a lease)", () => {
-    const s = env.open();
-    s.acquireLease("fake", "rec", { pid: process.pid });
-    expect(s.yieldLease("fake", "rec")).toBe(true);
-    env.clock.t -= 60_000; // wall clock jumped back a minute
-    expect(s.reservedUntil("fake")).toBe(0);
-    expect(s.acquireLease("fake", "rec2", { pid: process.pid }).acquired).toBe(true);
-    s.close();
-  });
-});
-
-describe("v2 -> v3 migration + progress (plan 038 PR5)", () => {
-  it("an existing v2 db gains the progress column; old rows read it as null", () => {
-    const s0 = env.open();
-    const r = s0.enqueue(env.job("a.ts"), roots());
-    s0.close();
-    const raw = new DatabaseSync(env.dbPath);
-    raw.exec("ALTER TABLE proc_jobs DROP COLUMN progress; PRAGMA user_version=2;");
-    raw.close();
-    const s = env.open();
-    const cols = new Set((new DatabaseSync(env.dbPath).prepare("PRAGMA table_info(proc_jobs)").all() as Array<{ name: string }>).map((c) => c.name));
-    expect(cols.has("progress")).toBe(true);
-    expect(cols.has("seasonState")).toBe(true);
-    expect(s.get(r.jobId)?.progress).toBeNull();
-    expect(s.get(r.jobId)?.seasonState).toBeNull();
-    s.close();
-  });
-
-  it("progress is written only while running, cleared on the next claim, and malformed JSON reads as null", () => {
-    const s = env.open();
-    const id = s.enqueue(env.job("a.ts"), roots()).jobId;
-    const p = { doneBytes: 10, totalBytes: 100, bps: 5, at: 1 };
-    expect(s.setProgress(id, p)).toBe(false); // pending: not written
-    s.acquireLease("fake", "A", { pid: process.pid });
-    expect(s.claim({ kinds: ["fake"], owner: "A" })?.jobId).toBe(id);
-    expect(s.setProgress(id, p)).toBe(true);
-    expect(s.get(id)?.progress).toEqual(p);
-    const raw = new DatabaseSync(env.dbPath);
-    raw.prepare("UPDATE proc_jobs SET progress='{bad' WHERE jobId=?").run(id);
-    expect(s.get(id)?.progress).toBeNull();
-    // A row back in pending with stale progress: the next claim starts from a clean slate.
-    raw.prepare("UPDATE proc_jobs SET state='pending', claimedBy=NULL, progress=? WHERE jobId=?").run(JSON.stringify(p), id);
-    raw.close();
-    expect(s.claim({ kinds: ["fake"], owner: "A" })?.jobId).toBe(id);
-    expect(s.get(id)?.progress).toBeNull();
-    s.close();
-  });
-});
 
 describe("slot-busy requeue (plan 038 PR4)", () => {
   it("biliup running -> pending with backoff, no child-stopped proof; other kinds are refused", () => {

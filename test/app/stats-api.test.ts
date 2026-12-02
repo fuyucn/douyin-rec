@@ -33,7 +33,7 @@ interface StatsBody {
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "stats-api-"));
-  // stats handler 经 rootStatsDbPath() 读 <drecRoot>/db/room-stats.db,drecRoot() 现读 env;
+  // stats handler 经 rootStatsDbPath() 读 <drecRoot>/db/drec.db,drecRoot() 现读 env;
   // 测试把数据根指到临时目录,与 recordRoomSessions 落库同一路径。
   process.env.DOUYIN_REC_ROOT = dir;
   store = new TaskStore(":memory:");

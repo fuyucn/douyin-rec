@@ -57,16 +57,9 @@ export function rootConfigDir(): string {
   return join(drecRoot(), "config");
 }
 
-/**
- * <root>/config/hub.config.json(多节点编排全局「实际生效」配置;复制自 .example 后改)。
- * **兼容**:新路径不存在但旧 `hub-config.json` 在 → 返回旧路径(平滑迁移,老部署不中断)。
- */
+/** <root>/config/hub.config.json(多节点编排全局「实际生效」配置;复制自 .example 后改)。 */
 export function rootHubConfig(): string {
-  const d = rootConfigDir();
-  const cur = join(d, "hub.config.json");
-  const old = join(d, "hub-config.json");
-  if (!existsSync(cur) && existsSync(old)) return old; // 迁移兼容:只在新文件缺失时回退旧名
-  return cur;
+  return join(rootConfigDir(), "hub.config.json");
 }
 
 /** <root>/config/hub —— 每房间 hub 任务配置文件目录(一房间一 {roomSlug}.json)。 */
@@ -102,21 +95,6 @@ export function dbDir(): string {
 /** Default instance database for tasks, queues, receipts, statistics and limits. */
 export function rootDbPath(): string {
   return join(dbDir(), CONTROL_DB_NAME);
-}
-
-/**
- * 合并前的旧库(一次性迁移的输入;迁移后改名为 `<name>.merged-<ts>` 留着回滚,**不删**)。
- * - `douyin-rec.db`: tasks/settings/merge_jobs/hub_rules/upload_limits
- * - `douyin-rec-sync.db`: sync_* 7 表 + upload_limits
- * - `room-stats.db`: room_sessions
- */
-export function legacyDbPaths(): { main: string; sync: string; stats: string } {
-  const d = dbDir();
-  return {
-    main: join(d, "douyin-rec.db"),
-    sync: join(d, "douyin-rec-sync.db"),
-    stats: join(d, "room-stats.db"),
-  };
 }
 
 /** Processing tables use the same local database as the control tables. */

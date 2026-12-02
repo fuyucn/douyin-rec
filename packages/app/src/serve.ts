@@ -105,9 +105,9 @@ export async function runServe(o: ServeOpts, deps: ServeDeps): Promise<void> {
     const tz = applyTimezone(store);
     console.log(`[tz] 时区 = ${tz}(来自 config,已覆盖 host 环境变量)`);
 
-    // 数据根初始化时种一份多节点编排配置模板(<root>/config/hub-config.example.json,幂等)。
+    // 数据根初始化时种一份多节点编排配置模板(<root>/config/hub.config.example.json,幂等)。
     const seeded = ensureHubConfigExample();
-    if (seeded) console.log(`[hub] 已生成配置模板: ${seeded}(复制成同目录 hub-config.json 并改 host/cookies/uploadMode → serve --hub 自动加载)`);
+    if (seeded) console.log(`[hub] 已生成配置模板: ${seeded}(复制成同目录 hub.config.json 并改 host/cookies/uploadMode → serve --hub 自动加载)`);
 
     // 本节点稳定身份(<root>/config/node.json):首次启动生成,之后永久不变。
     // master 经 SSH `_node-id` 读到它作为 worker id(替代自分配 worker-N)—— 换 master/重启都不丢身份。
@@ -600,7 +600,7 @@ export async function runServe(o: ServeOpts, deps: ServeDeps): Promise<void> {
         hubConfigJson: resolveHubConfigJson(o.hubConfig, store),
         // T15:传原始入参,让 hubStarter 能热读「当前生效的那份」配置(见 HubStarter 注释)。
         hubConfigArg: o.hubConfig,
-        // 解析后的 db 路径(--db 省略+DOUYIN_REC_ROOT 时 → <root>/db/douyin-rec.db),
+        // 解析后的 db 路径(--db 省略+DOUYIN_REC_ROOT 时 → <root>/db/drec.db),
         // 使 hub 台账 <…>-sync.db 落数据根而非 cwd。
         dbPath,
         store,

@@ -18,7 +18,7 @@
  * 本模块**不做 IO**:store 由调用方注入(orchestrator 与 app 各自用自己的 sqlite 行)。
  */
 import { DatabaseSync } from "node:sqlite";
-import { migrateNodeDatabase } from "./node-database.js";
+import { assertTableColumns, initFreshDb, tableExists } from "./fresh-schema.js";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { isUploadRateLimited } from "./upload-contract.js";
@@ -105,8 +105,8 @@ export function sanitizeUploadLimitState(raw: unknown, now: number, windowMs: nu
  * 落点/表结构由调用方给路径参数;**master 与节点各自传自己的库路径**,不共享文件系统。
  *
  * 表结构 030 T19:按账号键分行 `upload_limits(key PK, blockedUntil, times, updatedAt)`。
- * **自动迁移 T8 的单行结构**(`id=1 CHECK(id=1)`、无 key 列)→ 把 `id=1` 那行搬到 `default` 键,
- * 老部署重启后冷却不丢。幂等;迁移异常向上抛(上层 fail-closed,不静默)。
+ * 旧 T8 的单行结构(`id=1 CHECK(id=1)`、无 key 列)**直接拒绝**,不再搬行;异常向上抛后
+ * 由调用方进入 fail-closed 保守冷却,绝不静默放行。
  */
 const CREATE_SQL = `CREATE TABLE IF NOT EXISTS upload_limits(
   key TEXT PRIMARY KEY,
@@ -117,18 +117,7 @@ const CREATE_SQL = `CREATE TABLE IF NOT EXISTS upload_limits(
 const UPSERT_SQL = `INSERT INTO upload_limits(key, blockedUntil, times, updatedAt) VALUES(?, ?, ?, ?)
   ON CONFLICT(key) DO UPDATE SET blockedUntil=excluded.blockedUntil, times=excluded.times, updatedAt=excluded.updatedAt`;
 
-function migrateLegacyUploadLimits(db: DatabaseSync, log: (m: string) => void): void {
-  const cols = db.prepare("PRAGMA table_info(upload_limits)").all() as Array<{ name?: string }>;
-  if (cols.length === 0 || cols.some((c) => c.name === "key")) return; // 无表 / 已是新结构
-  log("[upload-gate] 检测到 T8 单行表结构,迁移为按账号分键");
-  db.exec("ALTER TABLE upload_limits RENAME TO upload_limits_legacy");
-  db.exec(CREATE_SQL);
-  const row = db.prepare("SELECT blockedUntil, times FROM upload_limits_legacy WHERE id=1").get() as
-    | { blockedUntil?: unknown; times?: unknown }
-    | undefined;
-  if (row) db.prepare(UPSERT_SQL).run(UPLOAD_GATE_DEFAULT_KEY, Number(row.blockedUntil ?? 0), String(row.times ?? "[]"), Date.now());
-  db.exec("DROP TABLE upload_limits_legacy");
-}
+
 
 export interface OpenUploadLimitStoreOpts {
   /** 诊断日志(默认 console.error);存储异常必须留痕,绝不静默。 */
@@ -145,16 +134,22 @@ export function openUploadLimitStore(dbPath: string, opts: OpenUploadLimitStoreO
   const log = opts.log ?? ((m: string) => console.error(m));
   const now = opts.now ?? Date.now;
   let db: DatabaseSync;
+  let opened: DatabaseSync | undefined;
   try {
-    migrateNodeDatabase(dbPath);
     // 父目录不存在时 sqlite 报 `unable to open database file`,退化成 fail-closed 静默冷却
     // (实测节点首次跑时数据根尚未建库 → 整场卡在 30min 冷却)。主动建父目录,消除该静默失败。
     mkdirSync(dirname(dbPath), { recursive: true });
     db = new DatabaseSync(dbPath);
+    opened = db;
     db.exec("PRAGMA busy_timeout=3000");
-    migrateLegacyUploadLimits(db, log);
-    db.exec(CREATE_SQL);
+    initFreshDb(db, dbPath, () => {
+      if (tableExists(db, "upload_limits")) {
+        assertTableColumns(db, "upload_limits", ["key", "blockedUntil", "times", "updatedAt"]);
+      }
+      db.exec(CREATE_SQL);
+    });
   } catch (e) {
+    try { opened?.close(); } catch { /* preserve the original error */ }
     log(`[upload-gate] 打开 ${dbPath} 失败,进入保守限流: ${(e as Error).message}`);
     return unavailableUploadLimitStore(dbPath, log);
   }

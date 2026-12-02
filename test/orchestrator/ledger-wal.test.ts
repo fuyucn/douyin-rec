@@ -33,8 +33,7 @@ function journalMode(dbPath: string): string {
 }
 
 describe("SyncLedger WAL + busy_timeout(issue #428)", () => {
-  it("fresh 库构造后即 WAL(默认还是 rollback journal 的老库打开后也会被切过去) | 老库(rollback journal + 旧 schema)打开:数据保留、补列迁移照常、切 WAL、可继续写", async () => {
-  await (() => {
+  it("fresh 库构造后即 WAL", async () => {
     const { dir, dbPath } = freshDbPath();
     try {
       expect(journalMode(dbPath)).toBe("delete"); // DatabaseSync 新建文件默认非 WAL
@@ -47,32 +46,7 @@ describe("SyncLedger WAL + busy_timeout(issue #428)", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  })();
-  await (() => {
-    const { dir, dbPath } = freshDbPath();
-    try {
-      // 造一个「修复前的旧版本」库:无 fails/ackedAt 等后加列,且保持 rollback journal。
-      const db = new DatabaseSync(dbPath);
-      db.exec(`CREATE TABLE sync_jobs(streamKey TEXT PRIMARY KEY, state TEXT NOT NULL,
-        winnerWorker TEXT, bv TEXT, error TEXT, updatedAt INTEGER NOT NULL)`);
-      db.prepare("INSERT INTO sync_jobs(streamKey,state,updatedAt) VALUES(?,?,?)")
-        .run("douyin:1:2026-01-01", "done", 123);
-      db.close();
-      expect(journalMode(dbPath)).toBe("delete");
-
-      const ledger = new SyncLedger(dbPath);
-      try {
-        expect(journalMode(dbPath)).toBe("wal");
-        expect(ledger.get("douyin:1:2026-01-01")?.state).toBe("done");
-        expect(ledger.upsertPending("douyin:1:2026-02-01")).toEqual({ isNew: true });
-      } finally {
-        ledger.close();
-      }
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  })();
-}, 10000);
+  }, 10000);
 
   it("写端撞上他人写事务:busy_timeout 等锁,不抛 SQLITE_BUSY | 并发首开:他人持写事务时切 WAL 退避重试,构造不抛 database is locked", async () => {
   await (async () => {

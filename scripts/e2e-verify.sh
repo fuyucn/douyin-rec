@@ -52,10 +52,8 @@ GATE_OK=0  # 含 docker 只读断言,允许 docker 变更操作
 FAILS=0
 
 db_for_root() {
-  local root=$1 name
-  for name in "$DREC_DB_NAME" drec-control.db douyin-rec.db; do
-    if [[ -f "$root/db/$name" ]]; then printf '%s\n' "$root/db/$name"; return 0; fi
-  done
+  local root=$1
+  if [[ -f "$root/db/$DREC_DB_NAME" ]]; then printf '%s\n' "$root/db/$DREC_DB_NAME"; return 0; fi
   return 1
 }
 
@@ -427,7 +425,7 @@ chk_mirror_seed() {
   [[ $bad -eq 0 ]]
 }
 
-# 复制 prd → dev(只读源):快照 db → 清 webhook/合并历史/hub_rules → 任务全关 → controller 带全部任务,worker 只带 settings(cookies);
+# 复制 prd → dev(只读源):快照 db → 清 webhook/合并历史 → 任务全关 → controller 带全部任务,worker 只带 settings(cookies);
 # hub 规则文件 workers 改写成 local/node-1/node-2、upload.mode 一律 stage。不复制:biliup cookies、vps.key、.env、录像、stage、sync 库。
 mirror_seed() {
   [[ $GATE_A -eq 1 ]] || die "内部错误:mirror_seed 前须过静态断言"
@@ -442,13 +440,17 @@ mirror_seed() {
     # issue #750:库目录已搬到 named volume,宿主数据根下的 db/ 只剩遮住的旧文件 → 从卷里导一份快照。
     if docker volume inspect drec-db >/dev/null 2>&1; then
       docker run --rm -v drec-db:/db -v "$tmp":/out node:24-bookworm-slim \
-        sh -c "for f in /db/$DREC_DB_NAME /db/drec-control.db /db/douyin-rec.db; do [ -f \"\$f\" ] && cp -a \"\$f\" /out/seed.db && exit 0; done; exit 1" \
+        sh -c "cp -a /db/$DREC_DB_NAME /out/seed.db" \
         || { rm -rf "$tmp"; die "从卷 drec-db 导出 prd 数据库失败"; }
       srcdb="$tmp/seed.db"
     fi
   fi
   [[ -f $srcdb && -f $src/config/hub.config.json && -d $src/config/hub ]] \
-    || die "mirror 源数据根不完整: $src(需要 db/drec.db(或旧库)、config/hub.config.json、config/hub/;可设 DREC_MIRROR_SRC)"
+    || die "mirror 源数据根不完整: $src(需要 db/drec.db、config/hub.config.json、config/hub/;可设 DREC_MIRROR_SRC)"
+  local schema_ver
+  schema_ver=$(sqlite3 -readonly "$srcdb" "PRAGMA user_version;" 2>/dev/null || true)
+  [[ $schema_ver == "1" ]] \
+    || die "mirror 源库不是当前第一代 schema(user_version=${schema_ver:-unknown});先按 plans/063 升级源库或准备新库"
   [[ -f $tmp/seed.db ]] || sqlite3 -readonly "$srcdb" ".backup '$tmp/seed.db'" || { rm -rf "$tmp"; die "读取 prd 数据库失败: $srcdb"; }
   sqlite3 "$tmp/seed.db" >/dev/null <<'SQL' || { rm -rf "$tmp"; die "改写种子数据库失败"; }
 PRAGMA journal_mode=DELETE;
@@ -457,7 +459,6 @@ DELETE FROM settings WHERE key IN ('discordWebhook','notifWebhookToggles');
 -- prd 若写过该键,复制过来即线上 workers 配置,而 mirror 档放行外网 → 必须清掉。
 DELETE FROM settings WHERE key = 'hubConfig';
 DELETE FROM merge_jobs;
-DELETE FROM hub_rules;
 UPDATE tasks SET enabled=0, status='stopped', webhook=NULL, outDir=NULL, rollingUpload=0, rollingEffective=NULL;
 SQL
   local n

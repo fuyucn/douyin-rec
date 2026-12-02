@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { TaskStore } from "../../packages/app/src/store.js";
-import { openDb, migrate } from "../../packages/app/src/db.js";
+import { openDb } from "../../packages/app/src/db.js";
 
 describe("TaskStore", () => {
   let dir: string;
@@ -152,95 +152,6 @@ describe("TaskStore", () => {
     store.close();
   });
 
-  it("migrates an OLD db file (has rollingUpload, no rollingEffective) → 可空列自动补上,NULL 按旧开关迁移", () => {
-    const raw = new DatabaseSync(dbPath);
-    raw.exec(`
-      CREATE TABLE tasks (
-        id INTEGER PRIMARY KEY AUTOINCREMENT, room TEXT NOT NULL, name TEXT, quality TEXT DEFAULT 'origin',
-        danmu INTEGER DEFAULT 1, segmentSec INTEGER DEFAULT 1800, status TEXT DEFAULT 'stopped',
-        rollingUpload INTEGER DEFAULT 0, createdAt TEXT
-      );
-      CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
-    `);
-    raw.prepare(`INSERT INTO tasks (room, rollingUpload, createdAt) VALUES (?, ?, ?)`).run("on", 1, "2026-06-12T00:00:00.000Z");
-    raw.prepare(`INSERT INTO tasks (room, rollingUpload, createdAt) VALUES (?, ?, ?)`).run("off", 0, "2026-06-12T00:00:00.000Z");
-    const cols = (): string[] => (raw.prepare(`PRAGMA table_info(tasks)`).all() as Array<{ name: string }>).map((c) => c.name);
-    expect(cols()).not.toContain("rollingEffective");
-    migrate(raw);
-    migrate(raw); // 幂等
-    expect(cols()).toContain("rollingEffective");
-    raw.close();
-
-    const store = new TaskStore(dbPath);
-    const byRoom = (r: string) => store.listTasks().find((t) => t.room === r)!;
-    expect(byRoom("on").rollingEffective).toBe(true); // NULL → 旧开关迁移
-    expect(byRoom("off").rollingEffective).toBe(false);
-    expect(byRoom("on").rollingUpload).toBe(true); // 旧列不动
-    // plans/039 两列:旧库补列,存量行按默认(关 0 落盘 / 保留 spool 1)。
-    expect(byRoom("on").streamUpload).toBe(false);
-    expect(byRoom("on").streamUploadSpool).toBe(true);
-    // issue #331: the delivered zero-disk metadata column is added; existing rows have none (local behavior unchanged).
-    expect(byRoom("on").zeroDiskDelivery).toBeNull();
-    // issue #569: 「录完这场再停」intent column; old rows default to false (旧的停用=硬停行为不变).
-    expect(byRoom("on").drainRequested).toBe(false);
-    store.updateTask(byRoom("on").id, { drainRequested: true });
-    expect(store.getTask(byRoom("on").id)!.drainRequested).toBe(true);
-    const id = byRoom("on").id;
-    store.updateTask(id, { zeroDiskDelivery: "{\"v\":1}" });
-    expect(store.getTask(id)!.zeroDiskDelivery).toBe("{\"v\":1}");
-    store.updateTask(id, { zeroDiskDelivery: null });
-    expect(store.getTask(id)!.zeroDiskDelivery).toBeNull();
-    store.close();
-  });
-
-  it("migrates an OLD db (no useCookie column) → adds it with default 1 for existing rows", () => {
-    // Hand-build a pre-feature db: tasks table WITHOUT the useCookie column,
-    // plus an existing row. Then run migrate() and confirm the column is
-    // backfilled and existing rows read back as useCookie=true.
-    const raw = new DatabaseSync(dbPath);
-    raw.exec(`
-      CREATE TABLE tasks (
-        id           INTEGER PRIMARY KEY AUTOINCREMENT,
-        room         TEXT NOT NULL,
-        name         TEXT,
-        quality      TEXT DEFAULT 'origin',
-        recorder     TEXT DEFAULT 'bililive',
-        danmu        INTEGER DEFAULT 1,
-        segmentSec   INTEGER DEFAULT 1800,
-        cookies      TEXT,
-        outDir       TEXT,
-        scheduleStart TEXT,
-        scheduleEnd  TEXT,
-        status       TEXT DEFAULT 'stopped',
-        createdAt    TEXT
-      );
-      CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
-    `);
-    raw.prepare(`INSERT INTO tasks (room, createdAt) VALUES (?, ?)`).run(
-      "legacy",
-      "2026-06-12T00:00:00.000Z",
-    );
-    // Column absent before migration.
-    const before = raw.prepare(`PRAGMA table_info(tasks)`).all() as Array<{ name: string }>;
-    expect(before.some((c) => c.name === "useCookie")).toBe(false);
-
-    migrate(raw);
-
-    // Column present + idempotent (second migrate is a no-op, no throw).
-    migrate(raw);
-    raw.close();
-
-    const store = new TaskStore(dbPath);
-    const list = store.listTasks();
-    expect(list).toHaveLength(1);
-    expect(list[0].room).toBe("legacy");
-    expect(list[0].useCookie).toBe(true);
-    // New rows still default to true after migration.
-    const fresh = store.addTask({ room: "post-migrate" });
-    expect(fresh.useCookie).toBe(true);
-    store.close();
-  });
-
   it("updateTask updates only the provided fields, leaving others untouched", () => {
     const store = new TaskStore(dbPath);
     const t = store.addTask({
@@ -343,23 +254,37 @@ describe("TaskStore", () => {
     store.close();
   });
 
-  it("migration is idempotent — open twice, data persists", () => {
+  it("reopen is idempotent — open twice, data persists", () => {
     const store1 = new TaskStore(dbPath);
     const t = store1.addTask({ room: "persist-me" });
     store1.close();
 
-    // Reopen same file — migrate() runs again (CREATE TABLE IF NOT EXISTS).
+    // Reopen the same file; schema creation is idempotent.
     const store2 = new TaskStore(dbPath);
     const got = store2.getTask(t.id);
     expect(got).not.toBeNull();
     expect(got!.room).toBe("persist-me");
     store2.close();
 
-    // openDb directly twice on same path must not throw.
+    // openDb directly twice on same path must not throw, and both are first-generation.
     const d1 = openDb(dbPath);
+    expect((d1.prepare("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(1);
     d1.close();
     const d2 = openDb(dbPath);
     d2.close();
+  });
+
+  it("refuses an old tasks shape instead of adding columns", () => {
+    const old = new DatabaseSync(dbPath);
+    old.exec("CREATE TABLE tasks(id INTEGER PRIMARY KEY, room TEXT NOT NULL); PRAGMA user_version=1");
+    old.close();
+    expect(() => openDb(dbPath)).toThrow(/tasks is missing/);
+  });
+  it("refuses a populated database without a user_version marker", () => {
+    const old = new DatabaseSync(dbPath);
+    old.exec("CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT)");
+    old.close();
+    expect(() => openDb(dbPath)).toThrow(/user_version=0 but tables already exist/);
   });
 
   it("accepts an externally provided DatabaseSync", () => {

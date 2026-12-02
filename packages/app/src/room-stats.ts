@@ -3,7 +3,7 @@
  *
  * 解决的问题:节点上的录像源会被收尾清理删掉,`sync_candidates` 也只覆盖「已经跑过管线」的场次,
  * 于是「这个房间每天几点开播、录了多久、压在哪两个节点上」这类问题每次都得靠翻文件/SSH 临时拼。
- * 这里在 **master 对账拿到节点清单的那一刻**顺手落库(`<root>/db/room-stats.db`),历史不再随源文件消失。
+ * 这里在 **master 对账拿到节点清单的那一刻**顺手落库(`<root>/db/drec.db`),历史不再随源文件消失。
  *
  * 设计约束:
  * - **采集是旁路**:任何失败只记一行日志,绝不向对账流程抛(统计坏掉不能影响录制/上传)。
@@ -14,7 +14,7 @@
  *   口径改了不用回填历史。
  */
 import { DatabaseSync } from "node:sqlite";
-import { migrateNodeDatabase } from "@drec/core";
+import { assertTableColumns, assertTablePrimaryKey, enableWalMode, initFreshDb, tableExists } from "@drec/core";
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import {
@@ -88,72 +88,33 @@ CREATE TABLE IF NOT EXISTS room_sessions (
   sessionBase TEXT,
   firstSeenAt INTEGER NOT NULL,
   lastSeenAt  INTEGER NOT NULL,
-  -- 旧库(0.0.266 及更早,PK=startMs)由 openDb 一次性迁移到 sessionBase 主键
   PRIMARY KEY (workerId, platform, roomSlug, sessionBase)
 );
 CREATE INDEX IF NOT EXISTS room_sessions_start ON room_sessions(startMs);
 `;
 
-/**
- * 旧库迁移(0.0.266 及更早:PK=startMs)→ sessionBase 主键。
- * 旧库没有 sessionBase(对那些行)就用 startMs 派生稳定占位符(stage 不会伪造重复行,占位只用于保持旧行可见);
- * 新写入行一定带 sessionBase,ON CONFLICT 不再漂移。迁移只跑一次,幂等。
- */
-function migrateIfNeeded(db: DatabaseSync): void {
-  const pk = db.prepare("PRAGMA table_info(room_sessions)").all() as Array<{ pk: number; name: string }>;
-  const sessionBaseIsPk = pk.some((c) => c.name === "sessionBase" && c.pk > 0);
-  if (sessionBaseIsPk) return;
-  const oldColsExist = pk.some((c) => c.name === "sessionBase");
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    db.exec(`
-      CREATE TABLE IF NOT EXISTS room_sessions_new (
-        workerId TEXT NOT NULL,
-        platform TEXT NOT NULL,
-        roomSlug TEXT NOT NULL,
-        startMs INTEGER NOT NULL,
-        endMs INTEGER NOT NULL,
-        durationSec REAL NOT NULL DEFAULT 0,
-        gapSec REAL NOT NULL DEFAULT 0,
-        danmuCount INTEGER,
-        bytes INTEGER,
-        title TEXT,
-        sessionBase TEXT NOT NULL,
-        firstSeenAt INTEGER NOT NULL,
-        lastSeenAt INTEGER NOT NULL,
-        PRIMARY KEY (workerId, platform, roomSlug, sessionBase)
-      );
-    `);
-    // 合并同一 sessionBase 的旧行:startMs MIN,endMs MAX,durationSec MAX,其余取最新非空
-    db.exec(oldColsExist
-      ? `INSERT INTO room_sessions_new (workerId, platform, roomSlug, startMs, endMs, durationSec, gapSec, danmuCount, bytes, title, sessionBase, firstSeenAt, lastSeenAt)
-         SELECT workerId, platform, roomSlug, MIN(startMs), MAX(endMs), MAX(durationSec), MAX(gapSec),
-                MAX(danmuCount), MAX(bytes), MAX(title), COALESCE(sessionBase, printf('legacy_%d', MIN(startMs))),
-                MIN(firstSeenAt), MAX(lastSeenAt)
-         FROM room_sessions GROUP BY workerId, platform, roomSlug, COALESCE(sessionBase, printf('legacy_%d', MIN(startMs)))`
-      : `INSERT INTO room_sessions_new (workerId, platform, roomSlug, startMs, endMs, durationSec, gapSec, danmuCount, bytes, title, sessionBase, firstSeenAt, lastSeenAt)
-         SELECT workerId, platform, roomSlug, MIN(startMs), MAX(endMs), MAX(durationSec), MAX(gapSec),
-                MAX(danmuCount), MAX(bytes), MAX(title), printf('legacy_%d', MIN(startMs)), MIN(firstSeenAt), MAX(lastSeenAt)
-         FROM room_sessions GROUP BY workerId, platform, roomSlug`);
-    db.exec("DROP TABLE room_sessions");
-    db.exec("ALTER TABLE room_sessions_new RENAME TO room_sessions");
-    db.exec("CREATE INDEX IF NOT EXISTS room_sessions_start ON room_sessions(startMs)");
-    db.exec("COMMIT");
-  } catch (e) {
-    try { db.exec("ROLLBACK"); } catch { /* 事务已结束 */ }
-    throw e;
-  }
-}
 
 function openDb(path: string, readOnly: boolean): DatabaseSync {
-  if (!readOnly) migrateNodeDatabase(path);
   const db = new DatabaseSync(path, readOnly ? { readOnly: true } : {});
   if (!readOnly) {
-    // WAL 首开要排他锁,与被接管/并发进程偶发冲突时直接报错 —— 统计不做重试,失败即放弃本轮。
-    try { db.exec("PRAGMA journal_mode=WAL"); } catch { /* 已有 WAL/被占用:继续用当前模式 */ }
-    db.exec("PRAGMA busy_timeout=2000");
-    db.exec(SCHEMA);
-    migrateIfNeeded(db);
+    try {
+      db.exec("PRAGMA busy_timeout=2000");
+      initFreshDb(db, path, () => {
+        if (tableExists(db, "room_sessions")) {
+          assertTableColumns(db, "room_sessions", [
+            "workerId", "platform", "roomSlug", "startMs", "endMs", "durationSec", "gapSec",
+            "danmuCount", "bytes", "title", "sessionBase", "firstSeenAt", "lastSeenAt",
+          ]);
+          assertTablePrimaryKey(db, "room_sessions", ["workerId", "platform", "roomSlug", "sessionBase"]);
+        }
+        db.exec(SCHEMA);
+      });
+      // WAL 首开要排他锁,与被接管/并发进程偶发冲突时有界重试;失败即放弃本轮。
+      enableWalMode(db, { bestEffort: true });
+    } catch (error) {
+      try { db.close(); } catch { /* preserve the initialization error */ }
+      throw error;
+    }
   }
   return db;
 }

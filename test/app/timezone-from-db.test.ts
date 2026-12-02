@@ -31,13 +31,12 @@ describe("applyTimezoneFromDb 无库(issue #158)", () => {
       expect(existsSync(join(dir, "db"))).toBe(false);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
-  it("does not migrate a missing destination while reading timezone", () => {
+  it("does not create a database while reading timezone", () => {
     const dir = mkdtempSync(join(tmpdir(), "tz-no-migrate-"));
     try {
-      const db = new DatabaseSync(join(dir, "drec-control.db"));
-      try { db.exec("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT)"); } finally { db.close(); }
-      applyTimezoneFromDb(join(dir, "drec.db"));
-      expect(existsSync(join(dir, "drec.db"))).toBe(false);
+      const dbPath = join(dir, "drec.db");
+      applyTimezoneFromDb(dbPath);
+      expect(existsSync(dbPath)).toBe(false);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });
