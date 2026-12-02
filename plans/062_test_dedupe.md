@@ -56,7 +56,7 @@
 | 覆盖率 functions | 89.99% (3,274/3,638) | 89.97% (3,277/3,642) | 覆盖数 +3 |
 | 4-worker 全量 | 76.40s | 74.77s | 约 −2% |
 
-覆盖率口径：`--coverage.all=true --coverage.include='packages/**/src/**/*.ts' --coverage.exclude='**/*.test.ts'`，与 main 基线同口径。覆盖率总数差 16 行来自测试合并后 V8 统计的源码映射差异，覆盖行数一致。
+覆盖率口径：`--coverage.all=true`，只纳入 `packages/**/src/**/*.ts` 并排除测试文件，与 main 基线同口径。覆盖率总数差 16 行来自测试合并后 V8 统计的源码映射差异，覆盖行数一致。
 
 `pnpm typecheck`、`pnpm arch:check` 通过。
 
