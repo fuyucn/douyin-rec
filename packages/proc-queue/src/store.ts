@@ -11,13 +11,18 @@
  * 不扫目录(只 `stat` 回填文件标识)。
  */
 import { DatabaseSync } from "node:sqlite";
-import { existsSync, mkdirSync, statSync } from "node:fs";
-import { dirname } from "node:path";
+import { existsSync, lstatSync, mkdirSync, realpathSync, statSync } from "node:fs";
+import { dirname, isAbsolute, relative } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import {
   assertJobInvariants, canTransition, cancelOutcome, jobIdOf,
   PART_KINDS, type PartCtx,
   type EnqueueResult, type JobState, type ProcessJob, type TransitionReason, type UploadProgress,
   type UploadTargetState,
+  advancePartReceipt, archivePrefixHash, decodePartReceipt, interruptedObservationActiveMs, qualifyObservedPart,
+  type ArchiveRef, type ArchiveWriteFence, type ObservationPolicy, type ObservedPartReceipt,
+  type PartReceipt, type PartReceiptRead, type PartSubject, type PreparedPartReceipt, type PartMemberMetadata,
+  type ReceiptTransition, type SealedSource, type SubmittedPartReceipt,
 } from "@drec/core";
 import { migrateSchema } from "./schema.js";
 import { ProcLeaseStore } from "./lease.js";
@@ -54,8 +59,52 @@ import { LEASE_MS } from "./lease-types.js";
 import type { LeaseRow } from "./lease-types.js";
 export const GC_RETAIN_MS = 7 * 24 * 3600_000;
 
+export interface PartClaim {
+  owner: string;
+  attempts: number;
+  expectedRevision: number;
+}
+
+export interface PartReceiptEnrollment {
+  subject: PartSubject;
+  policy: ObservationPolicy | null;
+}
+
+function sourceStillSealed(source: SealedSource): boolean {
+  try {
+    const path = relative(source.root, source.path);
+    if (isAbsolute(path) || path === ".." || path.startsWith("../") || path.startsWith("..\\")
+      || realpathSync(source.path) !== source.path || realpathSync(source.root) !== source.root) return false;
+    const file = lstatSync(source.path), root = lstatSync(source.root);
+    return file.isFile() && root.isDirectory() && file.dev === source.fp.dev && file.ino === source.fp.ino
+      && file.size === source.fp.size && file.mtimeMs === source.fp.mtimeMs
+      && Number.isFinite(source.ctimeMs) && file.ctimeMs === source.ctimeMs
+      && root.dev === source.rootDev && root.ino === source.rootIno;
+  } catch { return false; }
+}
+
+function receiptMatchesJob(receipt: PartReceipt, job: ProcessJob): boolean {
+  const subject = receipt.subject, origin = subject.origin;
+  return job.kind === PART_KINDS.upload && subject.jobId === job.jobId
+    && origin.orderKey === job.orderKey && subject.index === job.seq
+    && (origin.kind === "hub" ? origin.planGeneration : origin.generation) === job.generation
+    && job.inputs.length === 1 && subject.source.path === job.inputs[0]
+    && (job.owner.streamKey === undefined || job.owner.streamKey === origin.orderKey);
+}
+
+function receiptArchive(receipt: PartReceipt): ArchiveRef | null {
+  if (receipt.stage !== "submitted") return receipt.stage === "rejected" ? receipt.intent.archive : null;
+  if (receipt.observation.state === "observed") return receipt.observation.ref;
+  return receipt.submission.state === "accepted" ? receipt.submission.ref : receipt.intent.archive;
+}
+
+function samePartOrigin(left: PartSubject, right: PartSubject): boolean {
+  return isDeepStrictEqual(left.origin, right.origin) && isDeepStrictEqual(left.account, right.account);
+}
+
 /** 任务行(契约字段 + 执行态)。 */
 export interface ProcJobRecord extends ProcessJob {
+  partReceipt: PartReceiptRead;
   state: JobState;
   attempts: number;
   claimedBy: string | null;
@@ -172,6 +221,7 @@ function toRecord(r: Row): ProcJobRecord {
     ? r.seasonState
     : null;
   const rec: ProcJobRecord = {
+    partReceipt: decodePartReceipt(r.partReceipt),
     jobId: String(r.jobId),
     kind: String(r.kind),
     logicalKey: String(r.logicalKey),
@@ -265,6 +315,8 @@ export class ProcQueueStore {
   private readonly migrateFn: (db: DatabaseSync) => void;
   /** Set by migrate(); false means the v6 column is missing and only legacy columns may be written. */
   private hasTargetState = false;
+  private hasPartReceipt = false;
+  private hasUploadTombstones = false;
 
   constructor(readonly dbPath: string, opts: ProcQueueStoreOpts = {}) {
     this.now = opts.now ?? Date.now;
@@ -275,6 +327,8 @@ export class ProcQueueStore {
       this.db = new DatabaseSync(dbPath, { readOnly: true });
       this.db.exec(`PRAGMA busy_timeout=${opts.busyTimeoutMs ?? 5000}`);
       this.leases = new ProcLeaseStore(this.db, { now: this.now, isPidAlive: this.isPidAlive });
+      this.hasPartReceipt = (this.db.prepare("PRAGMA table_info(proc_jobs)").all() as Row[]).some(row => row.name === "partReceipt");
+      this.hasUploadTombstones = !!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='proc_upload_tombstones'").get();
       return;
     }
     mkdirSync(dirname(dbPath), { recursive: true });
@@ -309,13 +363,16 @@ export class ProcQueueStore {
     try {
       this.migrateFn(this.db);
       this.hasTargetState = true;
+      this.hasPartReceipt = (this.db.prepare("PRAGMA table_info(proc_jobs)").all() as Row[]).some(row => row.name === "partReceipt");
     } catch (e) {
       // plans/049 §6.2: a failed ALTER must be loud but must not block the queue - legacy columns
       // stay authoritative, and the next open retries the migration.
       const msg = "[proc-queue] targetState 迁移失败,保持旧列读写: " + String((e as Error)?.message ?? e);
       (this.log ?? console.warn)(msg);
       this.hasTargetState = false;
+      this.hasPartReceipt = (this.db.prepare("PRAGMA table_info(proc_jobs)").all() as Row[]).some(row => row.name === "partReceipt");
     }
+    this.hasUploadTombstones = !!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='proc_upload_tombstones'").get();
   }
 
   /** `BEGIN IMMEDIATE` 事务;抛错回滚并重抛。 */
@@ -369,12 +426,25 @@ export class ProcQueueStore {
     return out;
   }
 
-  /** 下一代 generation(同 kind+logicalKey 已有最大代 +1;无则 1)。 */
+  private retiredUploadConflict(job: ProcessJob, logicalKey: string, enrolling = false): string | null {
+    if (job.kind !== PART_KINDS.upload) return null;
+    if (!this.hasUploadTombstones) return "Upload replay protection is unavailable; preserve history for manual review";
+    if (this.db.prepare("SELECT 1 FROM proc_upload_tombstones WHERE jobId=? OR logicalKey=? OR (orderKey=? AND seq=?) LIMIT 1")
+      .get(jobIdOf(job.kind, logicalKey, job.generation), logicalKey, job.orderKey ?? null, job.seq ?? null))
+      return "Retired upload identity cannot be re-enqueued or upgraded; source retained";
+    if (enrolling && job.orderKey && this.db.prepare("SELECT 1 FROM proc_upload_tombstones WHERE orderKey=? LIMIT 1").get(job.orderKey))
+      return "Historical upload order cannot acquire new qualified proof; manual review required";
+    return null;
+  }
+
+  /** Next generation includes compact upload identity history, never permission to replay it. */
   nextGeneration(kind: string, logicalKey: string): number {
     const r = this.db
       .prepare("SELECT MAX(generation) AS g FROM proc_jobs WHERE kind=? AND logicalKey=?")
       .get(kind, logicalKey) as Row;
-    return (r.g == null ? 0 : Number(r.g)) + 1;
+    const retired = kind === PART_KINDS.upload && this.hasUploadTombstones
+      ? this.db.prepare("SELECT MAX(generation) AS g FROM proc_upload_tombstones WHERE logicalKey=?").get(logicalKey) as Row : undefined;
+    return Math.max(Number(r.g ?? 0), Number(retired?.g ?? 0)) + 1;
   }
 
   /** Generation used by a live order; 1 when no rows exist. Unlike nextGeneration, repeated calls stay stable. */
@@ -382,7 +452,9 @@ export class ProcQueueStore {
     const r = this.db
       .prepare("SELECT MAX(generation) AS g FROM proc_jobs WHERE orderKey=?")
       .get(orderKey) as Row;
-    return r.g == null ? 1 : Number(r.g);
+    const retired = this.hasUploadTombstones
+      ? this.db.prepare("SELECT MAX(generation) AS g FROM proc_upload_tombstones WHERE orderKey=?").get(orderKey) as Row : undefined;
+    return Math.max(1, Number(r.g ?? 0), Number(retired?.g ?? 0));
   }
 
   // ───────────────────────── 入队 ─────────────────────────
@@ -393,7 +465,7 @@ export class ProcQueueStore {
    * 同 jobId 已存在:done 且产物缺失 → `stale`(附 `nextGeneration`);否则原样回报现态,**不改任何行**。
    * 返回的 `jobId` 是回填后的最终 id。
    */
-  enqueue(job: ProcessJob, opts: { allowedRoots: readonly string[] }): EnqueueResult {
+  enqueue(job: ProcessJob, opts: { allowedRoots: readonly string[]; partReceipt?: PartReceiptEnrollment }): EnqueueResult {
     try {
       assertJobInvariants(job, { allowedRoots: opts.allowedRoots });
     } catch (e) {
@@ -406,7 +478,7 @@ export class ProcQueueStore {
       return { jobId: job.jobId, state: "rejected", error: `inputs[0] cannot be stat-ed: ${(e as Error).message}` };
     }
     const logicalKey = job.logicalKey.endsWith(FILE_TAG_PLACEHOLDER) ? `${job.logicalKey}${tag}` : job.logicalKey;
-    return this.tx(() => this.enqueueTx(job, logicalKey));
+    return this.tx(() => this.enqueueTx(job, logicalKey, opts.partReceipt));
   }
 
   /**
@@ -456,6 +528,8 @@ export class ProcQueueStore {
     const logicalKey = job.logicalKey.endsWith(FILE_TAG_PLACEHOLDER) ? job.logicalKey + tag : job.logicalKey;
     const jobId = jobIdOf(job.kind, logicalKey, job.generation);
     return this.tx(() => {
+      const retired = this.retiredUploadConflict(job, logicalKey);
+      if (retired) return { jobId, state: "rejected", error: retired };
       const existing = this.get(jobId);
       if (existing) {
         if (existing.state === "skipped") return { jobId, state: "skipped" };
@@ -479,10 +553,28 @@ export class ProcQueueStore {
     });
   }
 
-  private enqueueTx(job: ProcessJob, logicalKey: string): EnqueueResult {
+  private enqueueTx(job: ProcessJob, logicalKey: string, enrollment?: PartReceiptEnrollment): EnqueueResult {
     const jobId = jobIdOf(job.kind, logicalKey, job.generation);
+    const retired = this.retiredUploadConflict(job, logicalKey, enrollment !== undefined);
+    if (retired) return { jobId, state: "rejected", error: retired };
     const existing = this.get(jobId);
     if (existing) {
+      if (enrollment || existing.partReceipt.kind !== "legacy-or-missing") {
+        if (existing.partReceipt.kind !== "qualified"
+          || !isDeepStrictEqual(existing.inputs, job.inputs) || !isDeepStrictEqual(existing.owner, job.owner)
+          || !isDeepStrictEqual(existing.params, job.params) || existing.orderKey !== (job.orderKey ?? null)
+          || existing.seq !== (job.seq ?? null)
+          || (enrollment && (!isDeepStrictEqual(existing.partReceipt.receipt.subject, enrollment.subject)
+            || !isDeepStrictEqual(existing.partReceipt.receipt.policy, enrollment.policy)))) {
+          return { jobId, state: "rejected", error: "Protected receipt enrollment conflicts or legacy proof is missing" };
+        }
+        if ((existing.partReceipt.receipt.stage === "queued" || existing.partReceipt.receipt.stage === "prepared")
+          && !sourceStillSealed(existing.partReceipt.receipt.subject.source))
+          return { jobId, state: "rejected", error: "Protected enrolled source changed; original proof retained" };
+        if (existing.state === "pending" || existing.state === "running" || existing.state === "reconciling" || existing.state === "done") {
+          return { jobId, state: existing.state, partReceipt: existing.partReceipt.receipt };
+        }
+      }
       switch (existing.state) {
         case "pending": return { jobId, state: "pending" };
         case "running":
@@ -502,6 +594,16 @@ export class ProcQueueStore {
           };
       }
     }
+    let receipt: PartReceipt | undefined;
+    if (enrollment) {
+      if (!this.hasPartReceipt) throw new Error("Qualified part receipt storage is unavailable");
+      if (this.db.prepare("SELECT 1 FROM proc_jobs WHERE kind=? AND orderKey=? AND generation<>? AND partReceipt IS NOT NULL LIMIT 1")
+        .get(PART_KINDS.upload, job.orderKey ?? null, job.generation)) throw new Error("Protected order generation cannot be replaced automatically");
+      const decoded = decodePartReceipt({ version: 1, revision: 1, stage: "queued", subject: enrollment.subject, policy: enrollment.policy });
+      if (decoded.kind !== "qualified" || !receiptMatchesJob(decoded.receipt, { ...job, jobId })
+        || !sourceStillSealed(decoded.receipt.subject.source)) throw new Error("Invalid sealed part enrollment");
+      receipt = decoded.receipt;
+    }
     const t = this.now();
     this.db.prepare(
       `INSERT INTO proc_jobs(jobId, kind, logicalKey, generation, state, inputs, outputs, params, replaceInputs,
@@ -513,10 +615,13 @@ export class ProcQueueStore {
       job.owner.taskId ?? null, job.owner.streamKey ?? null, t, t,
       job.orderKey ?? null, job.seq ?? null, job.notBefore ?? null, job.prepJobId ?? null,
     );
-    return { jobId, state: "pending" };
+    if (receipt) this.db.prepare("UPDATE proc_jobs SET partReceipt=? WHERE jobId=?").run(JSON.stringify(receipt), jobId);
+    return { jobId, state: "pending", ...(receipt ? { partReceipt: receipt } : {}) };
   }
 
   private insertPendingTx(job: ProcessJob, jobId: string): void {
+    const retired = this.retiredUploadConflict(job, job.logicalKey);
+    if (retired) throw new Error(retired);
     const t = this.now();
     this.db.prepare(
       `INSERT INTO proc_jobs(jobId, kind, logicalKey, generation, state, inputs, outputs, params, replaceInputs,
@@ -535,7 +640,9 @@ export class ProcQueueStore {
     const r = this.db
       .prepare("SELECT MAX(generation) AS g FROM proc_jobs WHERE orderKey=?")
       .get(orderKey) as Row;
-    return (r.g == null ? 0 : Number(r.g)) + 1;
+    const retired = this.hasUploadTombstones
+      ? this.db.prepare("SELECT MAX(generation) AS g FROM proc_upload_tombstones WHERE orderKey=?").get(orderKey) as Row : undefined;
+    return Math.max(Number(r.g ?? 0), Number(retired?.g ?? 0)) + 1;
   }
 
   /** Highest upload-part seq for one order key (restart/same-broadcast continuation; SQL, not a truncated list). */
@@ -543,7 +650,9 @@ export class ProcQueueStore {
     const r = this.db
       .prepare("SELECT MAX(seq) AS s FROM proc_jobs WHERE kind=? AND orderKey=?")
       .get(PART_KINDS.upload, orderKey) as Row;
-    return r.s == null ? 0 : Number(r.s);
+    const retired = this.hasUploadTombstones
+      ? this.db.prepare("SELECT MAX(seq) AS s FROM proc_upload_tombstones WHERE orderKey=?").get(orderKey) as Row : undefined;
+    return Math.max(Number(r.s ?? 0), Number(retired?.s ?? 0));
   }
 
   /**
@@ -562,11 +671,13 @@ export class ProcQueueStore {
       .all(kind, orderKey, seq, generation) as Row[]).map(toRecord);
   }
 
-  /** How many rows of one kind exist for an order key (any state). */
+  /** Historical identities of one kind, including compact retired upload identities. */
   countOrderRows(orderKey: string, kind: string = PART_KINDS.upload): number {
     const r = this.db.prepare("SELECT COUNT(*) AS n FROM proc_jobs WHERE kind=? AND orderKey=?")
       .get(kind, orderKey) as Row;
-    return r.n == null ? 0 : Number(r.n);
+    const retired = kind === PART_KINDS.upload && this.hasUploadTombstones
+      ? this.db.prepare("SELECT COUNT(*) AS n FROM proc_upload_tombstones WHERE orderKey=?").get(orderKey) as Row : undefined;
+    return Number(r.n ?? 0) + Number(retired?.n ?? 0);
   }
 
   /**
@@ -575,13 +686,15 @@ export class ProcQueueStore {
    * fully drained, the legacy path may continue without racing the runner, and waiting for the 7-day GC
    * would block a new session of the same broadcast for no reason (rework addendum 9).
    * failed / uncertain are included because they can still be requeued (runner or a human) and would
-   * then upload the same part twice.
+   * then upload the same part twice. Retired claimed failures keep that legacy rollback fence.
    */
   countOpenOrderRows(orderKey: string, kind: string = PART_KINDS.upload): number {
     const r = this.db.prepare(
       "SELECT COUNT(*) AS n FROM proc_jobs WHERE kind=? AND orderKey=? AND state NOT IN ('done','cancelled','skipped')",
     ).get(kind, orderKey) as Row;
-    return r.n == null ? 0 : Number(r.n);
+    const retired = kind === PART_KINDS.upload && this.hasUploadTombstones
+      ? this.db.prepare("SELECT COUNT(*) AS n FROM proc_upload_tombstones WHERE orderKey=? AND retiredState='failed'").get(orderKey) as Row : undefined;
+    return Number(r.n ?? 0) + Number(retired?.n ?? 0);
   }
 
   /**
@@ -589,7 +702,7 @@ export class ProcQueueStore {
    * Any `rejected` or `stale` throws `BatchRejected` and rolls back the whole transaction,
    * so an ordered session never gets a gap in its seq sequence.
    */
-  enqueueBatch(jobs: readonly ProcessJob[], opts: { allowedRoots: readonly string[] }): EnqueueResult[] {
+  enqueueBatch(jobs: readonly ProcessJob[], opts: { allowedRoots: readonly string[]; partReceipts?: ReadonlyMap<string, PartReceiptEnrollment> }): EnqueueResult[] {
     return this.tx(() => {
       const out: EnqueueResult[] = [];
       for (const job of jobs) {
@@ -606,7 +719,7 @@ export class ProcQueueStore {
           const err = new BatchRejected(`batch enqueue rejected (${job.jobId}): ${error}`, [...out, failed]);
           throw err;
         }
-        const r = this.enqueueTx(job, logicalKey);
+        const r = this.enqueueTx(job, logicalKey, opts.partReceipts?.get(job.jobId));
         if (r.state === "stale") {
           throw new BatchRejected(`batch enqueue hit stale (${r.jobId}): re-dispatch with a new generation`, [...out, r]);
         }
@@ -634,21 +747,246 @@ export class ProcQueueStore {
       .run(step, this.now(), jobId).changes > 0);
   }
 
+  readPartReceipt(jobId: string): PartReceiptRead {
+    return this.get(jobId)?.partReceipt ?? { kind: "legacy-or-missing" };
+  }
+
+  initializePartReceipt(job: ProcessJob, subject: PartSubject, policy: ObservationPolicy | null): void {
+    const result = this.enqueue(job, { allowedRoots: [subject.source.root], partReceipt: { subject, policy } });
+    if (!result.partReceipt) throw new Error(result.error ?? "Qualified part enrollment did not persist");
+  }
+
+  writeFenceForPart(jobId: string): ArchiveWriteFence | null {
+    const row = this.get(jobId);
+    if (!row || row.partReceipt.kind !== "qualified" || !receiptMatchesJob(row.partReceipt.receipt, row)) return null;
+    const subject = row.partReceipt.receipt.subject;
+    if (!this.hasUploadTombstones || this.db.prepare("SELECT 1 FROM proc_upload_tombstones WHERE orderKey=? LIMIT 1")
+      .get(row.orderKey)) return null;
+    const rows = (this.db.prepare("SELECT * FROM proc_jobs WHERE kind=? AND orderKey=? AND generation=? AND seq<? ORDER BY seq, jobId")
+      .all(PART_KINDS.upload, row.orderKey, row.generation, subject.index) as Row[]).map(toRecord);
+    const predecessors: Array<{ jobId: string; revision: number }> = [];
+    const prefix: Array<{ subject: PartSubject; nativePartKey: string; ref: ArchiveRef; member: PartMemberMetadata; transferSha256: string }> = [];
+    const keys: string[] = [];
+    let archive: ArchiveRef | null = null;
+    let expected = 1;
+    for (const previous of rows) {
+      if (previous.seq !== expected++) return null;
+      if (previous.cancelRequested || (previous.state !== "done" && previous.state !== "reconciling")) return null;
+      if (previous.partReceipt.kind !== "qualified" || !receiptMatchesJob(previous.partReceipt.receipt, previous)) return null;
+      const receipt = previous.partReceipt.receipt;
+      if (receipt.stage !== "submitted" || !samePartOrigin(receipt.subject, subject)) return null;
+      if (!isDeepStrictEqual(receipt.intent.requiredPredecessors, keys)
+        || !isDeepStrictEqual(receipt.intent.archive, archive)
+        || receipt.intent.prefixHash !== archivePrefixHash(prefix)) return null;
+      const observed = qualifyObservedPart(receipt, receipt.subject);
+      if (!observed && receipt.submission.state !== "accepted") return null;
+      const reference = receiptArchive(receipt);
+      if (!reference || (archive && !isDeepStrictEqual(reference, archive)) || keys.includes(receipt.nativePartKey)) return null;
+      archive = reference;
+      keys.push(receipt.nativePartKey);
+      prefix.push({ subject: receipt.subject, nativePartKey: receipt.nativePartKey, ref: reference,
+        member: receipt.member, transferSha256: receipt.transferSha256 });
+      predecessors.push({ jobId: previous.jobId, revision: receipt.revision });
+    }
+    if (expected !== subject.index) return null;
+    return { ref: archive, requiredPredecessors: keys, prefixHash: archivePrefixHash(prefix),
+      members: prefix.map(part => ({ nativePartKey: part.nativePartKey, ...part.member })), predecessorRevisions: predecessors };
+  }
+
+  assertPartReceiptCurrent(jobId: string, claim: PartClaim): PartReceipt {
+    const row = this.get(jobId);
+    if (!row || row.partReceipt.kind !== "qualified" || row.cancelRequested || row.attempts !== claim.attempts
+      || row.partReceipt.receipt.revision !== claim.expectedRevision || !receiptMatchesJob(row.partReceipt.receipt, row)
+      || !this.leaseValid(row.kind, claim.owner)
+      || (row.state === "running" ? row.claimedBy !== claim.owner : row.state !== "reconciling")) {
+      throw new Error("Part receipt owner, attempt, lease or revision is stale");
+    }
+    return row.partReceipt.receipt;
+  }
+
+  checkpointPartReceipt(jobId: string, claim: PartClaim, change: ReceiptTransition): PartReceipt {
+    let proposed: PartReceipt | undefined;
+    try {
+      return this.tx(() => {
+        const receipt = this.assertPartReceiptCurrent(jobId, claim);
+        const row = this.get(jobId)!;
+        const observationChange = change.kind === "observed" || change.kind === "reserve-observation-request" || change.kind.startsWith("observation-");
+        if (row.state === "reconciling" && !observationChange) throw new Error("Reconciliation is GET-only");
+        if ((change.kind === "prepared" || change.kind === "intent") && !sourceStillSealed(receipt.subject.source)) {
+          throw new Error("Sealed source changed; preserve original receipt");
+        }
+        if (change.kind === "intent") {
+          const fence = this.writeFenceForPart(jobId);
+          if (!fence || !isDeepStrictEqual(change.intent.archive, fence.ref)
+            || change.intent.prefixHash !== fence.prefixHash
+            || !isDeepStrictEqual(change.intent.requiredPredecessors, fence.requiredPredecessors)) {
+            throw new Error("Archive predecessor fence changed before metadata intent");
+          }
+        }
+        proposed = advancePartReceipt(receipt, change);
+        if (change.kind === "prepared") {
+          for (const raw of this.db.prepare("SELECT jobId, orderKey, partReceipt FROM proc_jobs WHERE partReceipt IS NOT NULL AND jobId<>?").all(jobId) as Row[]) {
+            const other = decodePartReceipt(raw.partReceipt);
+            if (other.kind === "invalid" && raw.orderKey === row.orderKey) throw new Error("Protected order native-key reservation is unreadable");
+            if (other.kind === "qualified" && other.receipt.stage !== "queued"
+              && isDeepStrictEqual(other.receipt.subject.account, receipt.subject.account)
+              && other.receipt.nativePartKey === change.nativePartKey) throw new Error("Native part key is reserved by another subject");
+          }
+        }
+        const reference = receiptArchive(proposed);
+        if (reference && row.bv && row.bv !== reference.id) throw new Error("Protected archive identity conflict");
+        const target = reference ? { targetId: reference.targetId, archiveId: reference.id, ...(row.seasonState ? { season: row.seasonState } : {}) } : row.targetState;
+        const raw = (this.db.prepare("SELECT partReceipt FROM proc_jobs WHERE jobId=?").get(jobId) as Row).partReceipt;
+        if (!this.leaseValid(row.kind, claim.owner)) throw new Error("Part receipt lease expired during write");
+        const heldReason = proposed.stage === "submitted" && proposed.observation.state === "held" ? proposed.observation.reason : row.error;
+        const result = this.db.prepare("UPDATE proc_jobs SET partReceipt=?, bv=?, targetState=?, error=?, updatedAt=? WHERE jobId=? AND partReceipt IS ? AND state=? AND attempts=? AND claimedBy IS ?")
+          .run(JSON.stringify(proposed), reference?.id ?? row.bv, target ? JSON.stringify(target) : null, heldReason, this.now(), jobId, raw as string,
+            row.state, claim.attempts, row.claimedBy);
+        if (Number(result.changes) !== 1) throw new Error("Part receipt compare-and-set failed");
+        return proposed;
+      });
+    } catch (error) {
+      if (proposed) {
+        try {
+          const persisted = this.assertPartReceiptCurrent(jobId, { ...claim, expectedRevision: proposed.revision });
+          if (isDeepStrictEqual(persisted, proposed)) return persisted;
+        } catch {}
+      }
+      throw error;
+    }
+  }
+
+  settlePartExecution(jobId: string, claim: PartClaim): void {
+    this.tx(() => this.settlePartExecutionTx(jobId, claim));
+  }
+
+  private settlePartExecutionTx(jobId: string, claim: PartClaim): void {
+    const receipt = this.assertPartReceiptCurrent(jobId, claim);
+    const observed = qualifyObservedPart(receipt, receipt.subject);
+    const state = observed ? "done" : receipt.stage === "submitted" ? "reconciling" : "uncertain";
+    const row = this.get(jobId)!;
+    if (row.state !== "running" && row.state !== "reconciling") throw new Error("Part execution has already settled");
+    const reason = state === "reconciling" ? (row.state === "reconciling" ? "reconcile-unknown" : "reconcile-start")
+      : state === "done" && row.state === "reconciling" ? "reconcile-yes" : undefined;
+    if (!canTransition(row.state, state, { reason })) throw new Error("Invalid protected part settlement");
+    this.db.prepare("UPDATE proc_jobs SET state=?, claimedBy=NULL, resultOutputs=?, finishedAt=?, updatedAt=?, error=? WHERE jobId=? AND state=? AND attempts=?")
+      .run(state, observed ? JSON.stringify(row.outputs ?? []) : null, state === "reconciling" ? null : this.now(), this.now(),
+        observed ? null : receipt.stage === "submitted" && receipt.observation.state === "held"
+          ? receipt.observation.reason : "Source retained pending qualified per-part observation", jobId, row.state, claim.attempts);
+  }
+
+  deferPreparedPart(jobId: string, claim: PartClaim, prepared: PreparedPartReceipt, nextAt: number): void {
+    if (prepared.stage !== "prepared") throw new Error("Only prepared work may use prepared deferral");
+    this.deferUnsubmittedPart(jobId, claim, prepared, nextAt);
+  }
+
+  deferUnsubmittedPart(jobId: string, claim: PartClaim, expected: PartReceipt, nextAt: number): void {
+    this.tx(() => {
+      const receipt = this.assertPartReceiptCurrent(jobId, claim);
+      const row = this.get(jobId)!;
+      if (row.state !== "running" || (receipt.stage !== "prepared" && receipt.stage !== "queued")
+        || !isDeepStrictEqual(receipt, expected) || !sourceStillSealed(receipt.subject.source)
+        || !Number.isFinite(nextAt) || nextAt < this.now()) throw new Error("Only sealed, never-submitted work may defer");
+      this.db.prepare("UPDATE proc_jobs SET state='pending', claimedBy=NULL, notBefore=?, updatedAt=? WHERE jobId=? AND state='running' AND attempts=?")
+        .run(nextAt, this.now(), jobId, claim.attempts);
+    });
+  }
+
+  listDuePartObservations(now: number): readonly SubmittedPartReceipt[] {
+    if (!this.hasPartReceipt) return [];
+    // Permanently held receipts are retained authority but never due again; excluding them in SQL keeps
+    // long-lived nodes from decoding every historical hold on each reconcile tick.
+    return (this.db.prepare("SELECT * FROM proc_jobs WHERE kind=? AND state='reconciling' AND partReceipt IS NOT NULL"
+      + " AND (json_valid(partReceipt)=0 OR json_extract(partReceipt,'$.receipt.observation.state') IS NOT 'held') ORDER BY updatedAt, jobId")
+      .all(PART_KINDS.upload) as Row[]).map(toRecord).flatMap(row => {
+      if (row.partReceipt.kind !== "qualified" || row.partReceipt.receipt.stage !== "submitted") return [];
+      const receipt = row.partReceipt.receipt;
+      return receipt.policy !== null && receipt.observation.state === "pending" && !receipt.observation.accounting.exhausted
+        && receipt.observation.accounting.activeDeadlineAt === null && receipt.observation.accounting.nextAt <= now ? [receipt] : [];
+    });
+  }
+
+  listObservedPartSettlements(): readonly ObservedPartReceipt[] {
+    if (!this.hasPartReceipt) return [];
+    return (this.db.prepare("SELECT * FROM proc_jobs WHERE kind=? AND state='reconciling' AND partReceipt IS NOT NULL"
+      + " AND (json_valid(partReceipt)=0 OR json_extract(partReceipt,'$.receipt.observation.state') IS NOT 'held') ORDER BY updatedAt, jobId")
+      .all(PART_KINDS.upload) as Row[]).map(toRecord).flatMap(row => {
+      if (row.partReceipt.kind !== "qualified") return [];
+      const proof = qualifyObservedPart(row.partReceipt.receipt, row.partReceipt.receipt.subject);
+      return proof ? [proof] : [];
+    });
+  }
+
+  resumePartObservations(owner: string): void {
+    if (!this.hasPartReceipt || !this.leaseValid(PART_KINDS.upload, owner)) return;
+    const rows = (this.db.prepare("SELECT * FROM proc_jobs WHERE kind=? AND state='reconciling' AND partReceipt IS NOT NULL").all(PART_KINDS.upload) as Row[]).map(toRecord);
+    for (const row of rows) {
+      if (row.partReceipt.kind !== "qualified" || row.partReceipt.receipt.stage !== "submitted") continue;
+      const receipt = row.partReceipt.receipt;
+      if (receipt.observation.state === "pending" && receipt.observation.accounting.activeDeadlineAt !== null) {
+        this.checkpointPartReceipt(row.jobId, { owner, attempts: row.attempts, expectedRevision: receipt.revision },
+          { kind: "observation-unresolved", now: this.now(), activeMs: interruptedObservationActiveMs(receipt, this.now()) });
+      }
+    }
+  }
+
+  observedForCleanup(cleanupJob: ProcessJob): ObservedPartReceipt | null {
+    const context = cleanupJob.params.ctx as PartCtx | undefined;
+    if (cleanupJob.kind !== PART_KINDS.cleanup || !context) return null;
+    const rows = this.rowsForOrderSeq(context.orderKey, context.index, PART_KINDS.upload, cleanupJob.generation);
+    if (rows.length !== 1) return null;
+    const predecessor = rows[0]!;
+    if (predecessor.state !== "done" || predecessor.partReceipt.kind !== "qualified") return null;
+    const proof = qualifyObservedPart(predecessor.partReceipt.receipt, predecessor.partReceipt.receipt.subject);
+    if (!proof || !receiptMatchesJob(proof, predecessor) || proof.subject.source.path !== context.file
+      || proof.subject.source.fp.size !== context.fp.size || proof.subject.source.fp.mtimeMs !== context.fp.mtimeMs
+      || !sourceStillSealed(proof.subject.source)) return null;
+    return proof;
+  }
+
+  completeObservedAndChain(jobId: string, claim: PartClaim, proof: ObservedPartReceipt): void {
+    const receipt = this.assertPartReceiptCurrent(jobId, claim);
+    if (!isDeepStrictEqual(receipt, proof) || !qualifyObservedPart(receipt, receipt.subject)) throw new Error("Cleanup requires current persisted observation");
+    const row = this.get(jobId)!;
+    const workflow = row.params.partWorkflow;
+    if (workflow !== "rolling" && workflow !== "live-pump") { this.settlePartExecution(jobId, claim); return; }
+    const context = row.params.ctx as PartCtx;
+    const result = this.completeAndChain(jobId, claim.owner, { state: "done", outputs: [] }, {
+      logicalKey: row.logicalKey, generation: row.generation, ctx: context, owner: row.owner,
+    }, { allowedRoots: [proof.subject.source.root], attempts: claim.attempts, receiptRevision: proof.revision });
+    if (!result.ok) throw new Error(result.error);
+  }
+
+
   /** Target checkpoint as stored (null = legacy row or a malformed blob). */
   targetState(jobId: string): UploadTargetState | null {
     const row = this.db.prepare("SELECT targetState FROM proc_jobs WHERE jobId=?").get(jobId) as Row | undefined;
     return row ? parseTargetState(row.targetState) : null;
   }
 
+  private assertCompatiblePartArchive(jobId: string, archiveId: string, targetId?: string): void {
+    const receipt = this.readPartReceipt(jobId);
+    if (receipt.kind === "legacy-or-missing") return;
+    if (receipt.kind !== "qualified") throw new Error("Protected receipt is malformed");
+    const reference = receiptArchive(receipt.receipt);
+    if (!reference || reference.id !== archiveId || (targetId !== undefined && targetId !== reference.targetId)) {
+      throw new Error("Legacy checkpoint cannot change protected archive identity");
+    }
+  }
+
   /** Write the checkpoint and mirror it into the legacy columns (dual-write, plans/049 §6.1). */
   setTargetState(jobId: string, state: UploadTargetState): boolean {
-    return this.tx(() => this.db.prepare(
+    return this.tx(() => {
+      this.assertCompatiblePartArchive(jobId, state.archiveId, state.targetId);
+      return this.db.prepare(
       "UPDATE proc_jobs SET targetState=?, bv=?, seasonState=?, updatedAt=? WHERE jobId=?",
-    ).run(JSON.stringify(state), state.archiveId, state.season ?? null, this.now(), jobId).changes > 0);
+      ).run(JSON.stringify(state), state.archiveId, state.season ?? null, this.now(), jobId).changes > 0;
+    });
   }
 
   setBv(jobId: string, bv: string): boolean {
     return this.tx(() => {
+      this.assertCompatiblePartArchive(jobId, bv);
       if (!this.hasTargetState) {
         return this.db.prepare("UPDATE proc_jobs SET bv=?, updatedAt=? WHERE jobId=?")
           .run(bv, this.now(), jobId).changes > 0;
@@ -662,6 +1000,7 @@ export class ProcQueueStore {
   /** Persist a newly created BV together with its season intent in one row update. */
   setBvAndSeasonState(jobId: string, bv: string, state: "pending" | "done" | "failed" | null): boolean {
     return this.tx(() => {
+      this.assertCompatiblePartArchive(jobId, bv);
       if (!this.hasTargetState) {
         return this.db.prepare("UPDATE proc_jobs SET bv=?, seasonState=?, updatedAt=? WHERE jobId=?")
           .run(bv, state, this.now(), jobId).changes > 0;
@@ -699,6 +1038,7 @@ export class ProcQueueStore {
     return this.tx(() => {
       const row = this.get(jobId);
       if (!row || row.state !== "running" || row.claimedBy !== owner) return false;
+      if (!this.partMayReturnToPending(row)) return false;
       if (!canTransition("running", "pending", {
         reason: "transfer-retry", kind: row.kind, step: row.step, childConfirmedStopped,
       })) return false;
@@ -717,6 +1057,7 @@ export class ProcQueueStore {
     return this.tx(() => {
       const row = this.get(jobId);
       if (!row || row.state !== "running" || row.claimedBy !== owner) return false;
+      if (!this.partMayReturnToPending(row)) return false;
       if (!canTransition("running", "pending", { reason: "slot-busy", kind: row.kind })) return false;
       this.db.prepare(
         "UPDATE proc_jobs SET state='pending', claimedBy=NULL, notBefore=?, updatedAt=?, progress=NULL WHERE jobId=? AND state='running'",
@@ -778,10 +1119,6 @@ export class ProcQueueStore {
         `SELECT j.* FROM proc_jobs j JOIN proc_runner_lease l ON l.kind=j.kind AND l.owner=? AND l.expiresAt>?
          WHERE j.state='pending' AND j.kind IN (${marks})
            AND (j.notBefore IS NULL OR j.notBefore<=?)
-           AND (j.orderKey IS NULL OR NOT EXISTS (
-             SELECT 1 FROM proc_jobs p
-             WHERE p.orderKey=j.orderKey AND p.generation=j.generation
-               AND p.seq<j.seq AND p.state NOT IN ('done','skipped')))
            AND (j.prepJobId IS NULL OR EXISTS (
              SELECT 1 FROM proc_jobs q WHERE q.jobId=j.prepJobId AND q.state='done'))
          ORDER BY COALESCE((SELECT c.lastClaimedAt FROM proc_order_cursor c
@@ -790,6 +1127,16 @@ export class ProcQueueStore {
       ).all(o.owner, t, ...o.kinds, t) as Row[];
       for (const c of cands) {
         const rec = toRecord(c);
+        if (this.retiredUploadConflict(rec, rec.logicalKey, rec.partReceipt.kind === "qualified")) continue;
+        if (rec.orderKey) {
+          if (this.hasUploadTombstones && this.db.prepare("SELECT 1 FROM proc_upload_tombstones WHERE orderKey=? AND generation=? AND seq<? AND retiredState IN ('failed','cancelled') LIMIT 1")
+            .get(rec.orderKey, rec.generation, rec.seq)) continue;
+          const blocking = this.db.prepare("SELECT jobId, kind FROM proc_jobs WHERE orderKey=? AND generation=? AND seq<? AND state NOT IN ('done','skipped')")
+            .all(rec.orderKey, rec.generation, rec.seq) as Row[];
+          const qualified = rec.kind === PART_KINDS.upload && rec.partReceipt.kind === "qualified";
+          if (qualified && blocking.some(previous => previous.kind !== PART_KINDS.upload)) continue;
+          if ((blocking.length > 0 || qualified) && (!qualified || !this.writeFenceForPart(rec.jobId))) continue;
+        }
         if (rec.cancelRequested) {
           const to = cancelOutcome(rec.kind, false);
           this.db.prepare(
@@ -865,6 +1212,7 @@ export class ProcQueueStore {
     return this.tx(() => {
       const row = this.get(jobId);
       if (!row || row.state !== "reconciling" || !this.leaseValid(row.kind, owner)) return false;
+      if (row.kind === PART_KINDS.upload) return false;
       let to: JobState;
       let reason: TransitionReason;
       if (outcome === "yes") { to = "done"; reason = "reconcile-yes"; }
@@ -898,7 +1246,7 @@ export class ProcQueueStore {
     owner: string,
     _finish: { state: "done"; outputs: string[]; note?: string },
     next: ChainJob,
-    opts: { allowedRoots: readonly string[]; attempts?: number },
+    opts: { allowedRoots: readonly string[]; attempts?: number; receiptRevision?: number },
   ): CompleteAndChainResult {
     if (!Number.isSafeInteger(next.generation) || next.generation < 1) return { ok: false, error: "invalid generation" };
     const nextJobId = jobIdOf(PART_KINDS.cleanup, next.logicalKey, next.generation);
@@ -912,13 +1260,17 @@ export class ProcQueueStore {
       const row = this.get(jobId);
       const successor = this.get(nextJobId);
       if (!row) return { ok: false, error: "unknown job" };
+      const proof = row.partReceipt.kind === "qualified" ? qualifyObservedPart(row.partReceipt.receipt, row.partReceipt.receipt.subject) : null;
       if (row.state === "done") {
-        return { ok: false, error: successor
-          ? "Historical done and successor lack qualified per-part observation; preserve history for manual review"
-          : "done without successor" };
+        if (!successor) return { ok: false, error: "done without successor" };
+        if (!proof || proof.revision !== opts.receiptRevision || !receiptMatchesJob(proof, row)) {
+          return { ok: false, error: "Cleanup requires current persisted qualified per-part observation" };
+        }
+        return successor && isDeepStrictEqual(successor.params.ctx, { ...next.ctx, bv: row.bv })
+          ? { ok: true, nextJobId, chained: false } : { ok: false, error: "done without matching observed successor" };
       }
-      if (row.state !== "running") return { ok: false, error: "job is not running or done" };
-      if (row.claimedBy !== owner) return { ok: false, error: "lease owner mismatch" };
+      if (row.state !== "running" && row.state !== "reconciling") return { ok: false, error: "job is not running or done" };
+      if (row.state === "running" && row.claimedBy !== owner) return { ok: false, error: "lease owner mismatch" };
       if (opts.attempts !== undefined && row.attempts !== opts.attempts) return { ok: false, error: "generation CAS mismatch" };
       if (!this.leaseValid(row.kind, owner)) return { ok: false, error: "lease invalid or expired" };
       if (successor) return { ok: false, error: "successor exists while predecessor is still running" };
@@ -936,11 +1288,20 @@ export class ProcQueueStore {
       } catch (e) {
         return { ok: false, error: (e as Error).message };
       }
-      return { ok: false, error: "Queued upload completion lacks qualified per-part observation; preserve sources for manual review" };
+      if (!proof || proof.revision !== opts.receiptRevision || !receiptMatchesJob(proof, row)) {
+        return { ok: false, error: "Cleanup requires current persisted qualified per-part observation" };
+      }
+      if (row.cancelRequested || !sourceStillSealed(proof.subject.source)) return { ok: false, error: "Observed source changed or cancelled" };
+      this.settlePartExecutionTx(jobId, { owner, attempts: row.attempts, expectedRevision: proof.revision });
+      next.beforeInsert?.();
+      this.insertPendingTx(finalNext, nextJobId);
+      return { ok: true, nextJobId, chained: true };
     });
   }
 
   private applyFinish(row: ProcJobRecord, outcome: FinishOutcome): boolean {
+    if (row.kind === PART_KINDS.upload && row.partReceipt.kind !== "legacy-or-missing" && outcome.state === "done"
+      && (row.partReceipt.kind !== "qualified" || !qualifyObservedPart(row.partReceipt.receipt, row.partReceipt.receipt.subject))) return false;
     const t = this.now();
     let to: JobState = outcome.state;
     if (outcome.state === "cancelled") to = cancelOutcome(row.kind, outcome.hasIntent ?? false);
@@ -968,10 +1329,19 @@ export class ProcQueueStore {
    * running → pending(关停 abort):只允许 `interruptible` 的 job;`attempts` 回退(关停不算一次尝试)。
    * 校验持有者。返回是否成功。
    */
+  private partMayReturnToPending(row: ProcJobRecord): boolean {
+    if (row.kind !== PART_KINDS.upload) return true;
+    return row.partReceipt.kind === "qualified"
+      && (row.partReceipt.receipt.stage === "queued" || row.partReceipt.receipt.stage === "prepared")
+      && this.leaseValid(row.kind, row.claimedBy ?? "")
+      && sourceStillSealed(row.partReceipt.receipt.subject.source);
+  }
+
   releaseForShutdown(jobId: string, owner: string, interruptible: boolean, ctx: { kind?: string; step?: string | null } = {}): boolean {
     return this.tx(() => {
       const row = this.get(jobId);
       if (!row || row.state !== "running" || row.claimedBy !== owner) return false;
+      if (!this.partMayReturnToPending(row)) return false;
       const shutdownAllowed = interruptible
         || (ctx.kind === "biliup" && (ctx.step === "gate_wait" || ctx.step === "transfer"));
       if (!canTransition("running", "pending", { reason: "shutdown-abort", interruptible: shutdownAllowed })) return false;
@@ -999,6 +1369,24 @@ export class ProcQueueStore {
       // 本持有者名下的行默认拒绝(可能正在跑);仅 runner 确认「已被 fence、不在执行」时 allowSelf(F2)。
       if (row.claimedBy === newOwner && !info.allowSelf) return false;
       if (!this.leaseValid(row.kind, newOwner)) return false;
+      if (row.kind === PART_KINDS.upload && row.partReceipt.kind === "qualified") {
+        let receipt = row.partReceipt.receipt;
+        if (receipt.stage === "submitted" && receipt.observation.state === "pending"
+          && receipt.observation.accounting.activeDeadlineAt !== null) {
+          receipt = advancePartReceipt(receipt, { kind: "observation-unresolved", now: this.now(),
+            activeMs: interruptedObservationActiveMs(receipt, this.now()) });
+          this.db.prepare("UPDATE proc_jobs SET partReceipt=? WHERE jobId=?").run(JSON.stringify(receipt), jobId);
+        }
+        const observed = qualifyObservedPart(receipt, receipt.subject);
+        const state = observed ? "done" : receipt.stage === "submitted" ? "reconciling"
+          : (receipt.stage === "queued" || receipt.stage === "prepared") && sourceStillSealed(receipt.subject.source) ? "pending" : "uncertain";
+        this.db.prepare("UPDATE proc_jobs SET state=?, claimedBy=NULL, finishedAt=?, updatedAt=?, error=? WHERE jobId=? AND state='running' AND attempts=?")
+          .run(state, state === "done" || state === "uncertain" ? this.now() : null, this.now(),
+            state === "uncertain" ? "Protected part recovery requires manual review" : null, jobId, row.attempts);
+        return true;
+      }
+      if (row.kind === PART_KINDS.upload) return this.applyFinish(row,
+        { state: "uncertain", error: "Legacy or malformed part proof requires manual review; source retained" });
       if (outcome === "rerun") {
         if (!canTransition("running", "pending", { reason: "lease-expired-rerun" })) return false;
         this.db.prepare("UPDATE proc_jobs SET state='pending', claimedBy=NULL, updatedAt=? WHERE jobId=?").run(this.now(), jobId);
@@ -1020,6 +1408,7 @@ export class ProcQueueStore {
     if (o.retryable === false) return false;
     return this.tx(() => {
       const row = this.get(jobId);
+      if (row?.partReceipt.kind !== "legacy-or-missing") return false;
       if (!row || !canTransition(row.state, "pending", { reason: "requeue" })) return false;
       this.db.prepare(
         `UPDATE proc_jobs SET state='pending', claimedBy=NULL, error=NULL, finishedAt=NULL, updatedAt=? WHERE jobId=?`,
@@ -1032,6 +1421,7 @@ export class ProcQueueStore {
   ackUncertain(jobId: string): boolean {
     return this.tx(() => {
       const row = this.get(jobId);
+      if (row?.partReceipt.kind !== "legacy-or-missing") return false;
       if (!row || !canTransition(row.state, "failed", { reason: "ack-uncertain" })) return false;
       this.db.prepare("UPDATE proc_jobs SET state='failed', updatedAt=? WHERE jobId=?").run(this.now(), jobId);
       return true;
@@ -1076,11 +1466,17 @@ export class ProcQueueStore {
    */
   gc(o: { retainMs?: number; purgeFailed?: boolean } = {}): number {
     const cutoff = this.now() - (o.retainMs ?? GC_RETAIN_MS);
-    let n = Number(
-      this.db.prepare("DELETE FROM proc_jobs WHERE state IN ('done','cancelled','skipped') AND finishedAt IS NOT NULL AND finishedAt<?")
-        .run(cutoff).changes,
-    );
-    if (o.purgeFailed) n += Number(this.db.prepare("DELETE FROM proc_jobs WHERE state='failed'").run().changes);
-    return n;
+    const eligible = "((state IN ('done','cancelled','skipped') AND finishedAt IS NOT NULL AND finishedAt<?)"
+      + (o.purgeFailed ? " OR state='failed')" : ")") + (this.hasPartReceipt ? " AND partReceipt IS NULL" : "");
+    const canRetire = this.hasUploadTombstones && this.hasPartReceipt;
+    return this.tx(() => {
+      // A raw non-null receipt, even malformed, remains full prefix/intent authority. Only legacy
+      // claimed uploads compact; their deterministic identities never expire or become native proof.
+      if (canRetire) this.db.prepare("INSERT INTO proc_upload_tombstones(jobId,logicalKey,generation,orderKey,seq,retiredState,retiredAt) "
+        + "SELECT jobId,logicalKey,generation,orderKey,seq,state,? FROM proc_jobs WHERE " + eligible
+        + " AND kind='upload-part' AND everClaimed=1").run(this.now(), cutoff);
+      return Number(this.db.prepare("DELETE FROM proc_jobs WHERE " + eligible
+        + (canRetire ? "" : " AND NOT (kind='upload-part' AND everClaimed=1)")).run(cutoff).changes);
+    });
   }
 }

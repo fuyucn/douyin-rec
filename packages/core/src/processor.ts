@@ -10,6 +10,8 @@
  */
 
 import { isAbsolute, relative, resolve } from "node:path";
+import type { ObservedPartReceipt, PartReceipt, PartReceiptPort } from "./part-receipt.js";
+import type { ArchiveWriteFence, DeliverPartResult } from "./part-delivery.js";
 import type { UploadProgressDTO } from "./api-types.js";
 import type { UploadTargetState } from "./upload-target.js";
 import { isVideoFileName } from "./output-format.js";
@@ -139,6 +141,9 @@ export interface ProcessJob {
 
 /** 处理器运行期上下文(由 runner 注入;处理器只经它感知租约/取消,不直接碰任务表)。 */
 export interface ProcessContext {
+  partDelivery?: PartReceiptPort;
+  partWriteFence?: ArchiveWriteFence;
+  observedPart?: () => ObservedPartReceipt | null;
   /** 取消/关停信号(interruptible 处理器应响应并清理临时文件)。 */
   signal: AbortSignal;
   /** 租约已丢(被接管/fencing)时抛错;处理器在删 inputs 等不可逆动作前必须调用。 */
@@ -165,6 +170,7 @@ export interface ProcessContext {
 export type UploadProgress = UploadProgressDTO;
 
 export interface ProcessResult {
+  partDelivery?: DeliverPartResult;
   /** 实际产物绝对路径。 */
   outputs: string[];
   /** 人类可读备注(入表 / 展示)。 */
@@ -197,6 +203,7 @@ export interface Processor {
   validate(job: ProcessJob): string | null;
   estimateDiskBytes(job: ProcessJob): number;
   run(job: ProcessJob, ctx: ProcessContext): Promise<ProcessResult>;
+  observePart?(job: ProcessJob, ctx: ProcessContext): Promise<ProcessResult>;
   /** 接管中断的 running job 时判定:重跑 / 已完成 / 无法判定(→ uncertain)。 */
   recover?(job: ProcessJob, ctx: ProcessContext): Promise<"rerun" | "done" | "uncertain">;
   /** Shutdown verification: may this running row safely return to pending? */
@@ -519,6 +526,7 @@ export interface EnqueueRequest {
 export type EnqueueState = "pending" | "running" | "reconciling" | "skipped" | "done" | "stale" | "rejected";
 
 export interface EnqueueResult {
+  partReceipt?: PartReceipt;
   jobId: string;
   state: EnqueueState;
   /** 仅 state=stale:节点 store 算出的下一代,派发方原样以此作 generation 重发(N1)。 */
@@ -537,6 +545,7 @@ export interface EnqueueResponse {
 
 /** `_proc-status` 回执。 */
 export interface ProcessReceipt {
+  partReceipt?: PartReceipt;
   jobId: string;
   state: JobState;
   /** Node-local durable state timestamp; lets masters discard out-of-order status snapshots. */

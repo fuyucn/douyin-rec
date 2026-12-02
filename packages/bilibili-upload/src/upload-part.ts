@@ -1,10 +1,15 @@
-/**
- * Built-in upload-part execution is held until a qualified per-part observer exists.
- * Workflow policy, legacy ACKs and persisted history cannot authorize submission or cleanup.
- */
-import { PART_KINDS, PART_WORKFLOW_TEMPLATES, type ProcessContext, type ProcessJob, type ProcessResult, type Processor } from "@drec/core";
+import { basename, dirname } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import {
+  PART_KINDS, PART_WORKFLOW_TEMPLATES, QUALIFIED_PART_RECEIPT_CAPABILITY, RETRY_BACKOFF_MS,
+  assertJobInvariants, decodePartReceipt, formatPartTitle, validObservationPolicy,
+  type PartCtx, type PartReceipt, type ProcessContext, type ProcessJob, type ProcessResult,
+  type Processor, type UploadTarget,
+} from "@drec/core";
 import type { addArchiveToSeasonIfConfigured } from "@drec/bilibili-api";
-import type { BiliupDeps, Supervisor } from "./biliup.js";
+import { UposRateLimited } from "@drec/zero-upload";
+import { cookiesOf, params, type BiliupDeps, type Supervisor } from "./biliup.js";
+import { UPOS_TARGET_ID } from "./upos-target.js";
 
 /** Explicit workflow mode in job.params; missing/invalid = no chaining (fail-closed). */
 export const PART_WORKFLOW_PARAM = "partWorkflow";
@@ -12,10 +17,9 @@ export const PART_WORKFLOW_PARAM = "partWorkflow";
 const UPLOAD_PART_PROOF_HOLD = "upload-part executor has no qualified per-part observation; preserve source and history for manual review";
 
 export interface UploadPartDeps extends BiliupDeps {
-  /** Retained injection contract; held execution does not inspect the file fingerprint. */
+  targetFor?: (job: ProcessJob) => UploadTarget;
   stat?: (path: string) => { size: number; mtimeMs: number };
   now?: () => number;
-  /** Retained injection contract; held execution does not associate a season. */
   addSeason?: typeof addArchiveToSeasonIfConfigured;
 }
 
@@ -30,23 +34,126 @@ export function shouldChainCleanup(job: ProcessJob): boolean {
   return mode !== null && PART_WORKFLOW_TEMPLATES[mode].cleanupAt === "part-confirmed";
 }
 
-/** Preserve the direct-entry contract without allowing a bypass around processor admission. */
 export async function runOneBiliupPart(
-  _job: ProcessJob, _context: ProcessContext, _deps: UploadPartDeps, _supervisor: Supervisor,
+  job: ProcessJob, context: ProcessContext, deps: UploadPartDeps, _supervisor: Supervisor,
 ): Promise<ProcessResult> {
-  throw new Error(UPLOAD_PART_PROOF_HOLD);
+  return executePart(job, context, deps, false);
 }
 
-export function makeUploadPartProcessor(_deps: UploadPartDeps = {}): Processor {
+function validateQualified(job: ProcessJob): string | null {
+  const raw = Object.getOwnPropertyDescriptor(job, "params")?.value as ProcessJob["params"] | undefined;
+  if (raw?.partReceiptVersion !== 1 || raw.partWorkflow !== "whole-order") return UPLOAD_PART_PROOF_HOLD;
+  if (raw.observationPolicy !== null && !validObservationPolicy(raw.observationPolicy))
+    return "Explicit null or a valid selected observation policy is required; source retained";
+  const origin = raw.partOrigin as import("@drec/core").PartOrigin | undefined;
+  if (!origin || origin.orderKey !== job.orderKey
+    || (origin.kind === "hub" ? origin.planGeneration : origin.kind === "local" ? origin.generation : 0) !== job.generation)
+    return "Pinned fresh part origin is required; source retained";
+  if (raw.targetId !== undefined && raw.targetId !== UPOS_TARGET_ID) return "Qualified native upload target required; source retained";
+  if (job.inputs.length !== 1 || job.replaceInputs || job.kind !== PART_KINDS.upload)
+    return "Qualified part requires exactly one retained source";
+  try { assertJobInvariants(job, { allowedRoots: [dirname(job.inputs[0]!)] }); }
+  catch (error) { return String((error as Error).message); }
+  return null;
+}
+
+function currentReceipt(job: ProcessJob, context: ProcessContext): PartReceipt {
+  const decoded = decodePartReceipt(context.partDelivery?.current());
+  if (decoded.kind !== "qualified") throw new Error(UPLOAD_PART_PROOF_HOLD);
+  const receipt = decoded.receipt;
+  const part = job.params.ctx as PartCtx;
+  if (receipt.subject.jobId !== job.jobId || receipt.subject.index !== job.seq
+    || receipt.subject.index !== part.index || receipt.subject.source.path !== job.inputs[0]
+    || part.file !== receipt.subject.source.path || part.orderKey !== receipt.subject.origin.orderKey
+    || part.fp.size !== receipt.subject.source.fp.size || part.fp.mtimeMs !== receipt.subject.source.fp.mtimeMs
+    || !isDeepStrictEqual(receipt.subject.origin, job.params.partOrigin)
+    || !isDeepStrictEqual(receipt.policy, job.params.observationPolicy))
+    throw new Error("Qualified receipt does not match the original job; source retained");
+  context.partDelivery!.assertCurrent(receipt.revision);
+  return receipt;
+}
+
+async function executePart(job: ProcessJob, context: ProcessContext, deps: UploadPartDeps, observeOnly: boolean): Promise<ProcessResult> {
+  const invalid = validateQualified(job);
+  if (invalid) throw new Error(invalid);
+  const receipt = currentReceipt(job, context);
+  const target = deps.targetFor?.(job);
+  if (target?.id !== UPOS_TARGET_ID || !target.deliverPart || receipt.subject.account.targetId !== target.id)
+    throw new Error("Qualified native target unavailable; source retained");
+  const selected = params(job);
+  const cookies = cookiesOf(selected, deps);
+  const cred = target.resolveCredential({ dataRoot: "", explicitPath: cookies });
+  if (!cookies || cred.locator !== cookies || cred.targetId !== receipt.subject.account.targetId)
+    throw new Error("Original selected native credentials unavailable; source retained");
+  const base = { cred, checkpoint: context.partDelivery!, signal: context.signal, assertOwner: () => {
+    context.assertLease(); context.signal.throwIfAborted();
+  } };
+  if (receipt.stage === "submitted") {
+    const partDelivery = await target.deliverPart({ ...base, mode: "observe", receipt });
+    return { outputs: [], partDelivery };
+  }
+  if (observeOnly || receipt.stage === "rejected") throw new Error("No protected submission to observe; source retained");
+  const fence = context.partWriteFence;
+  if (!fence) throw new Error("Complete immutable accepted archive prefix unavailable; source retained");
+  let title = basename(receipt.subject.source.path);
+  if (selected.partTitleTemplate && selected.titleCtx)
+    title = formatPartTitle(selected.partTitleTemplate, { ...selected.titleCtx, partIndex: receipt.subject.index }, "plain") ?? title;
+  let safePreuploadRejection = false;
+  const deliver = async (): Promise<ProcessResult> => {
+    base.assertOwner();
+    try {
+      const partDelivery = await target.deliverPart!({
+        ...base, assertOwner: () => { base.assertOwner(); deps.slot?.touch(); context.markProgress(); },
+        mode: "submit", receipt, fence,
+        file: { path: receipt.subject.source.path, size: receipt.subject.source.fp.size, title },
+        archive: { title: selected.title, ...(selected.tid > 0 ? { tid: selected.tid } : {}),
+          tags: selected.tag.split(",").filter(Boolean), desc: selected.desc ?? "",
+          policy: { visibility: selected.public === true ? "public" : "private", watermark: false, copyright: "self" } },
+      });
+      return { outputs: [], partDelivery };
+    } catch (error) {
+      if (error instanceof UposRateLimited && [601, 406].includes(Number(error.detail.code))) {
+        const current = currentReceipt(job, context);
+        if (current.stage === "queued" || current.stage === "prepared") {
+          safePreuploadRejection = true;
+          throw new Error("upload rate limit; explicit preupload rejection before metadata intent; source retained");
+        }
+      }
+      throw error;
+    }
+  };
+  base.assertOwner();
+  context.setState?.({ step: "gate_wait" });
+  const slot = deps.slot;
+  if (slot && !(await slot.acquire("queue", deps.slotWaitMs ?? 6 * 3600_000)))
+    return { outputs: [], retry: { reason: "slot-busy", notBefore: (deps.now ?? Date.now)() + RETRY_BACKOFF_MS } };
+  try {
+    base.assertOwner();
+    const gate = deps.gate?.();
+    return gate ? await gate.run(deps.accountKey?.(cookies) ?? "", deliver) : await deliver();
+  } catch (error) {
+    if (safePreuploadRejection) {
+      const current = currentReceipt(job, context);
+      if (current.stage === "queued" || current.stage === "prepared")
+        return { outputs: [], retry: { reason: "transfer-retry", notBefore: (deps.now ?? Date.now)() + RETRY_BACKOFF_MS } };
+    }
+    throw error;
+  } finally { slot?.release(); }
+}
+
+export function makeUploadPartProcessor(deps: UploadPartDeps = {}): Processor {
+  const supported = typeof Object.getOwnPropertyDescriptor(deps, "targetFor")?.value === "function";
   return {
     kind: PART_KINDS.upload,
     resource: "upload",
     lane: "biliup",
     retryable: false,
     interruptible: false,
-    validate(): string { return UPLOAD_PART_PROOF_HOLD; },
+    capabilities: supported ? [QUALIFIED_PART_RECEIPT_CAPABILITY] : [],
+    validate: validateQualified,
     estimateDiskBytes(): number { return 0; },
-    async run(): Promise<ProcessResult> { throw new Error(UPLOAD_PART_PROOF_HOLD); },
+    run: (job, context) => executePart(job, context, deps, false),
+    observePart: (job, context) => executePart(job, context, deps, true),
     verifyStopped(): Promise<"safe" | "uncertain"> { return Promise.resolve("uncertain"); },
     recover(): Promise<"uncertain"> { return Promise.resolve("uncertain"); },
   };

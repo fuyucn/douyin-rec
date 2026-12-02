@@ -14,7 +14,7 @@ import {
 import type { HubStarter } from "@drec/app";
 import type { PipelineCfg } from "@drec/orchestrator";
 import { createBiliupFileTarget, readVideoParts } from "@drec/bilibili-upload";
-import { isUploadingMode, listProcessors, platformForRoom, registerChild, resolveDiskMinGB, resolveJobLogPath, throwIfAborted, ttlMemoAsync } from "@drec/core";
+import { advertisedCapabilities, isUploadingMode, platformForRoom, registerChild, resolveDiskMinGB, resolveJobLogPath, throwIfAborted, ttlMemoAsync } from "@drec/core";
 import { normalizeSeasonSectionId, resolveSeasonSectionId } from "@drec/bilibili-api";
 import type { EnqueueRequest, HubResources, RecordingWorkerStatusDTO, RemoteTaskSpec, RollingDeliveryDTO, WorkerStatus } from "@drec/core";
 import {
@@ -179,7 +179,7 @@ export function createHubStarter(deps: HubStarterDeps): HubStarter {
         listTasks: () => listNodeTasks(opts.store),
         // 处理任务表通道(T9a):local worker 与远端 `_enqueue` / `_proc-status` 同一执行体(无派发方,仅可被调用)。
         procChannel: {
-          enqueue: (dataRoot, req) => handleEnqueue(dataRoot, req, { dbPath: opts.dbPath, capabilities: listProcessors().map((p) => p.kind) }),
+          enqueue: (dataRoot, req) => handleEnqueue(dataRoot, req, { dbPath: opts.dbPath, capabilities: advertisedCapabilities() }),
           procStatus: (dataRoot, ids) => handleProcStatus(dataRoot, ids, opts.dbPath),
           procCancel: (dataRoot, ids) => handleProcCancel(dataRoot, ids, opts.dbPath),
         },
@@ -389,7 +389,7 @@ export function createHubStarter(deps: HubStarterDeps): HubStarter {
         onMemShortage: (message) => { opts.warn(message); opts.onEvent({ kind: "error", stage: "memory", message }); },
       });
       // plan 038: queue-managed upload settings; absent/invalid = safe defaults (blocking, nothing polled).
-      const nodeUploadCfg = parseNodeUploadConfig((hubCfg as { nodeUpload?: unknown }).nodeUpload);
+      const nodeUploadCfg = parseNodeUploadConfig((hubCfg as { nodeUpload?: unknown }).nodeUpload, opts.warn);
       const pipelineDeps = {
         transports,
         ledger,

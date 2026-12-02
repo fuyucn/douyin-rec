@@ -119,6 +119,19 @@ describe("tryQueueUpload", () => {
     expect(JSON.parse(b.ledger.getUploadPlan(KEY)!)).toMatchObject({ v: 1 });
   });
 
+  it("qualified whole-order parts carry the explicitly selected observation policy (absent stays null)", async () => {
+    const caps = ["upload-prep", "biliup", "biliup-queue", "upload-part", "upload-part-receipt-v1"];
+    const policy = { maxAttempts: 3, maxActiveMs: 120_000, delaysMs: [5_000, 15_000] };
+    const cap = node(caps);
+    const a = args(cap.t, { ...QUEUE, partChain: true, observationPolicy: policy });
+    expect(await tryQueueUpload(a, caps)).toEqual({ state: "syncing" });
+    expect(JSON.parse(a.ledger.getUploadPlan(KEY)!).partProof).toMatchObject({ version: 1, workflow: "whole-order", observationPolicy: policy });
+    const noPolicy = node(caps);
+    const b = args(noPolicy.t, { ...QUEUE, partChain: true });
+    expect(await tryQueueUpload(b, caps)).toEqual({ state: "syncing" });
+    expect(JSON.parse(b.ledger.getUploadPlan(KEY)!).partProof).toMatchObject({ observationPolicy: null });
+  });
+
   it("tryNodeSideUpload: once a plan exists no blocking upload is ever started", async () => {
     const worker = node();
     const input = args(worker.t, QUEUE);

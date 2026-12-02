@@ -9,13 +9,17 @@
  * - **realpath 校验**:core 的路径判定是纯字符串、不跟符号链接,`<root>/link -> /etc` 下的路径会放行。
  *   这里把 inputs/outputs 与根都解到真实路径(不存在的路径取「存在的最深祖先 realpath + 余下段」)后再判一次。
  */
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, parse, resolve } from "node:path";
+import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, parse, relative, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import {
   assertJobInvariants, getProcessor, stageSessionDir, type EnqueueRequest, type EnqueueResponse, type EnqueueResult, type ProcessJob,
   PART_KINDS, type PartCtx, type ProcessReceipt, type Processor,
+  QUALIFIED_PART_RECEIPT_CAPABILITY, validObservationPolicy, type PartOrigin,
 } from "@drec/core";
-import { BatchRejected, ProcQueueStore, procQueueDbPath } from "@drec/proc-queue";
+import { BatchRejected, ProcQueueStore, procQueueDbPath, type PartReceiptEnrollment, type ProcJobRecord } from "@drec/proc-queue";
+import { readLivePumpAccountIdentity } from "@drec/zero-upload";
+import { UPOS_TARGET_ID } from "@drec/bilibili-upload";
 import { effectiveHubConfig } from "./disk-gate.js";
 import { readOutputLayout, rootStageDir } from "./paths.js";
 import { TaskStore } from "./store.js";
@@ -147,14 +151,65 @@ export function localizePrepStage(job: ProcessJob): ProcessJob {
  * The master cannot stat the node's stage files. The node fills the exact fingerprint at enqueue time;
  * the processor later re-checks it after the transfer before confirming the part.
  */
-export function localizeUploadPart(job: ProcessJob): ProcessJob {
+export function localizeUploadPart(job: ProcessJob, existing?: ProcJobRecord | null): ProcessJob {
   if (job.kind !== PART_KINDS.upload) return job;
   const file = realpathDeep(job.inputs[0]);
   if (!file) throw new Error("upload-part requires one input");
-  const st = statSync(file);
+  const st = existing?.partReceipt.kind === "qualified" ? existing.partReceipt.receipt.subject.source.fp : statSync(file);
   const raw: unknown = job.params.ctx;
   const ctx = typeof raw === "object" && raw !== null && !Array.isArray(raw) ? raw as Partial<PartCtx> : {};
-  return { ...job, params: { ...job.params, ctx: { ...ctx, file, fp: { size: st.size, mtimeMs: st.mtimeMs } } } };
+  return { ...job, params: { ...job.params,
+    ctx: { ...ctx, file, fp: { size: st.size, mtimeMs: st.mtimeMs } } } };
+}
+
+function enrollPart(job: ProcessJob, roots: readonly string[], dataRoot: string, opts: HandleEnqueueOpts, existing?: ProcJobRecord | null): PartReceiptEnrollment | undefined {
+  if (job.kind !== PART_KINDS.upload) return undefined;
+  if (job.params.partReceipt !== undefined) throw new Error("Caller-supplied part proof is forbidden");
+  if (job.params.partReceiptVersion !== 1 || job.params.partWorkflow !== "whole-order") {
+    if (job.params.partReceiptVersion === undefined && job.params.partOrigin === undefined
+      && existing?.partReceipt.kind !== "qualified") return undefined;
+    throw new Error("Fresh pinned whole-order part receipt version is required");
+  }
+  if (!opts.capabilities?.includes(QUALIFIED_PART_RECEIPT_CAPABILITY)) {
+    throw new Error("Qualified part receipt capability is unavailable");
+  }
+  const selectedPolicy = job.params.observationPolicy;
+  if (selectedPolicy !== null && !validObservationPolicy(selectedPolicy)) {
+    throw new Error("Explicit null or a valid selected observation policy is required");
+  }
+  const local = process.env.BILIUP_COOKIE ?? join(dataRoot, "config", "biliup", "cookies.json");
+  const cookies = existsSync(local) ? local : String(job.params.cookies ?? "");
+  const targetId = job.params.targetId === undefined ? UPOS_TARGET_ID : job.params.targetId;
+  if (targetId !== UPOS_TARGET_ID) throw new Error("Selected target does not support qualified native part receipts");
+  const account = readLivePumpAccountIdentity(cookies, targetId);
+  if (existing && existing.partReceipt.kind !== "qualified")
+    throw new Error("Original sealed source identity is unqualified; legacy work requires manual review");
+  if (existing?.partReceipt.kind === "qualified") {
+    const original = existing.partReceipt.receipt;
+    if (!isDeepStrictEqual(original.subject.origin, job.params.partOrigin)
+      || !isDeepStrictEqual(original.policy, selectedPolicy)
+      || !isDeepStrictEqual(original.subject.account, account)) throw new Error("Protected enrollment inputs or selected account changed");
+    return { subject: original.subject, policy: original.policy };
+  }
+  const origin = job.params.partOrigin as PartOrigin | undefined;
+  if (!origin || origin.orderKey !== job.orderKey
+    || (origin.kind === "hub" ? origin.planGeneration : origin.kind === "local" ? origin.generation : 0) !== job.generation) {
+    throw new Error("Pinned part origin is required before upload enrollment");
+  }
+  const file = realpathSync(job.inputs[0]!);
+  const root = roots.map(realpathDeep).filter(candidate => {
+    const suffix = relative(candidate, file);
+    return suffix !== ".." && !suffix.startsWith("../") && !suffix.startsWith("..\\") && !isAbsolute(suffix);
+  }).sort((left, right) => right.length - left.length)[0];
+  if (!root) throw new Error("Sealed source has no allowed root");
+  const source = lstatSync(file), sourceRoot = lstatSync(root);
+  if (!source.isFile() || !sourceRoot.isDirectory()) throw new Error("Upload source or root is not sealed");
+  return {
+    subject: { jobId: job.jobId, index: job.seq!, origin, account,
+      source: { path: file, root, rootDev: sourceRoot.dev, rootIno: sourceRoot.ino, ctimeMs: source.ctimeMs,
+        fp: { dev: source.dev, ino: source.ino, size: source.size, mtimeMs: source.mtimeMs } } },
+    policy: selectedPolicy,
+  };
 }
 
 /** `_enqueue` 执行体:逐 job 受理,单个 job 的拒绝不影响其余。库打不开 → 抛错(命令非零退出,派发方当失败)。 */
@@ -167,11 +222,16 @@ export function handleEnqueue(dataRoot: string, req: EnqueueRequest, opts: Handl
       try {
         const kinds = opts.remoteKinds ?? remoteEnqueueKinds(opts.capabilities);
         const jobs: ProcessJob[] = [];
+        const partReceipts = new Map<string, PartReceiptEnrollment>();
         for (const job of req.jobs) {
           if (!kinds.includes(job.kind)) throw new Error(`remote enqueue does not accept kind=${job.kind}`);
-          jobs.push(assertJobInvariantsReal(localizeUploadPart(localizePrepStage(job)), roots));
+          const existing = store.get(job.jobId);
+          const real = assertJobInvariantsReal(localizeUploadPart(localizePrepStage(job), existing), roots);
+          const enrollment = enrollPart(real, roots, dataRoot, opts, existing);
+          if (enrollment) partReceipts.set(real.jobId, enrollment);
+          jobs.push(real);
         }
-        return { v: 1, results: store.enqueueBatch(jobs, { allowedRoots: roots.map(realpathDeep) }) };
+        return { v: 1, results: store.enqueueBatch(jobs, { allowedRoots: roots.map(realpathDeep), partReceipts }) };
       } catch (e) {
         // A batch is all-or-nothing. Surface a normal rejected receipt so master maps it to needs_manual
         // instead of treating a permanent item error as an unreachable node and retrying forever.
@@ -184,8 +244,11 @@ export function handleEnqueue(dataRoot: string, req: EnqueueRequest, opts: Handl
       const kinds = opts.remoteKinds ?? remoteEnqueueKinds(opts.capabilities);
       if (!kinds.includes(job.kind)) return reject(`remote enqueue does not accept kind=${job.kind}`);
       let real: ProcessJob;
+      let partReceipt: PartReceiptEnrollment | undefined;
       try {
-        real = assertJobInvariantsReal(localizeUploadPart(localizePrepStage(job)), roots);
+        const existing = store.get(job.jobId);
+        real = assertJobInvariantsReal(localizeUploadPart(localizePrepStage(job), existing), roots);
+        partReceipt = enrollPart(real, roots, dataRoot, opts, existing);
       } catch (e) {
         return reject((e as Error).message);
       }
@@ -194,7 +257,8 @@ export function handleEnqueue(dataRoot: string, req: EnqueueRequest, opts: Handl
       const why = proc.validate(real);
       if (why) return reject(why);
       // 入队真实路径版 job + 真实路径根:store 内部的字面校验与 realpath 口径一致。
-      return store.enqueue(real, { allowedRoots: roots.map(realpathDeep) });
+      try { return store.enqueue(real, { allowedRoots: roots.map(realpathDeep), partReceipt }); }
+      catch (error) { return reject(String((error as Error).message)); }
     });
     return { v: 1, results };
   } finally {
@@ -237,6 +301,7 @@ export function handleProcStatus(dataRoot: string, jobIds: string[], dbPath?: st
         jobId: id, state: row.state, stateUpdatedAt: row.updatedAt, ...(row.error ? { error: row.error } : {}), ...(row.bv ? { bv: row.bv } : {}), ...(row.step ? { step: row.step } : {}),
         ...(row.state === "done" && row.resultOutputs ? { outputs: row.resultOutputs } : {}), leaseAlive: store.leaseAlive(row.kind),
         ...(row.targetState ? { targetState: row.targetState } : {}),
+        ...(row.partReceipt.kind === "qualified" ? { partReceipt: row.partReceipt.receipt } : {}),
         // Display-only fields for the master queue page (plan 038 PR5).
         attempts: row.attempts, notBefore: row.notBefore, heartbeatAt: store.getLease(row.kind)?.heartbeatAt ?? null,
         ...(row.state === "running" && row.progress ? { progress: row.progress } : {}),

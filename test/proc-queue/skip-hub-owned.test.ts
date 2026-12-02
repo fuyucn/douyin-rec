@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, statSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PART_KINDS, jobIdOf, type PartCtx, type ProcessJob } from "@drec/core";
@@ -33,6 +33,30 @@ const part = (path: string, seq: number, over: Partial<ProcessJob> = {}): Proces
 const allowed = () => ({ allowedRoots: [join(root, "recordings")] });
 
 describe("skipped(hub-owned) queue rows (plan 046 PR7)", () => {
+  it("refuses to skip qualified native enrollment and preserves the missing-prefix HOLD across GC/reopen", () => {
+    const first = file("legacy_000.ts");
+    expect(store.enqueueSkipped(part(first, 1), allowed()).state).toBe("skipped");
+    const second = realpathSync(file("native_001.ts")), source = statSync(second);
+    const canonicalRoot = realpathSync(join(root, "recordings")), directory = statSync(canonicalRoot);
+    const job = part(second, 2, { params: { partWorkflow: "whole-order",
+      ctx: { v: 1, orderKey: "same-broadcast", index: 2, file: second, fp: { size: source.size, mtimeMs: source.mtimeMs } } } });
+    const enrolled = store.enqueue(job, { allowedRoots: [canonicalRoot], partReceipt: { policy: null, subject: {
+      jobId: job.jobId, index: 2, origin: { kind: "local", orderKey: "same-broadcast", generation: 1 },
+      account: { targetId: "bilibili-upos", accountHash: "a".repeat(64) },
+      source: { path: second, root: canonicalRoot, rootDev: directory.dev, rootIno: directory.ino, ctimeMs: source.ctimeMs,
+        fp: { dev: source.dev, ino: source.ino, size: source.size, mtimeMs: source.mtimeMs } },
+    } } });
+    expect(enrolled.partReceipt).toBeDefined();
+    expect(store.enqueueSkipped(job, { allowedRoots: [canonicalRoot] }).state).toBe("rejected");
+    expect(store.writeFenceForPart(job.jobId)).toBeNull();
+    clock += 10;
+    expect(store.gc({ retainMs: 0 })).toBe(1);
+    store.close(); store = new ProcQueueStore(join(root, "db", "drec.db"), { now: () => clock });
+    expect(store.get(job.jobId)?.state).toBe("pending");
+    expect(store.readPartReceipt(job.jobId)).toEqual({ kind: "qualified", receipt: enrolled.partReceipt });
+    expect(store.writeFenceForPart(job.jobId)).toBeNull();
+    expect(store.list({ kind: PART_KINDS.cleanup })).toEqual([]);
+  });
   it("writes a terminal skipped row, never claims it, and creates no cleanup successor", () => {
     const p = file("a_000.ts");
     const r = store.enqueueSkipped(part(p, 1), allowed());
@@ -43,7 +67,7 @@ describe("skipped(hub-owned) queue rows (plan 046 PR7)", () => {
     expect(store.claim({ kinds: [PART_KINDS.upload], owner: "A" })).toBeNull();
   });
 
-  it("a skipped earlier seq does not block a later pending part, including after gc", () => {
+  it("a legacy skipped seq permits legacy scheduling while GC compacts claimed history without replay across reopen", () => {
     const p1 = file("a_000.ts");
     const p2 = file("a_001.ts");
     expect(store.enqueueSkipped(part(p1, 1), allowed()).state).toBe("skipped");
@@ -56,6 +80,15 @@ describe("skipped(hub-owned) queue rows (plan 046 PR7)", () => {
     expect(store.enqueue(part(p3, 3), allowed()).state).toBe("pending");
     clock += 10;
     expect(store.gc({ retainMs: 0 })).toBe(2);
+    expect(store.get(part(p1, 1).jobId)).toBeNull();
+    expect(store.get(claimed!.jobId)).toBeNull();
+    expect(store.countOrderRows("same-broadcast")).toBe(2);
+    store.close();
+    store = new ProcQueueStore(join(root, "db", "drec.db"), { now: () => clock });
+    expect(store.get(claimed!.jobId)).toBeNull();
+    expect(store.enqueue(part(p2, 2), allowed())).toMatchObject({ state: "rejected", error: expect.stringContaining("Retired upload identity") });
+    expect(store.enqueueSkipped(part(p2, 2), allowed()).state).toBe("rejected");
+    expect(store.maxPartSeq("same-broadcast")).toBe(3);
     expect(store.claim({ kinds: [PART_KINDS.upload], owner: "A" })?.seq).toBe(3);
   });
 

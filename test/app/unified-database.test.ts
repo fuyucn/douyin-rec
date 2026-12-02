@@ -3,10 +3,10 @@ import { DatabaseSync } from "node:sqlite";
 import { existsSync, linkSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { migrateNodeDatabase, nodeDbPath } from "@drec/core";
+import { jobIdOf, migrateNodeDatabase, nodeDbPath, PART_KINDS, partLogicalKey, type ProcessJob } from "@drec/core";
 import { ProcQueueStore, procQueueDbPath } from "@drec/proc-queue";
 import { openDb } from "../../packages/app/src/db.js";
-import { migrateSchema } from "../../packages/proc-queue/src/schema.js";
+import { migrateSchema, SCHEMA_VERSION } from "../../packages/proc-queue/src/schema.js";
 
 let directory: string;
 let destination: string;
@@ -34,7 +34,7 @@ describe("one local drec.db", () => {
     try {
       const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map((row) => row.name);
       expect(tables).toEqual(expect.arrayContaining(["tasks", "settings", "proc_jobs", "proc_runner_lease"]));
-      expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 6 });
+      expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: SCHEMA_VERSION });
     } finally { db.close(); }
     expect(existsSync(join(directory, "proc-queue.db"))).toBe(false);
     expect(existsSync(join(directory, "drec-control.db"))).toBe(false);
@@ -54,7 +54,7 @@ describe("one local drec.db", () => {
       expect(db.prepare("SELECT state,bv,targetState FROM proc_jobs").get()).toEqual({ state: "uncertain", bv: "accepted-ref", targetState: '{"archiveId":"accepted-ref"}' });
       expect(db.prepare("SELECT * FROM proc_order_cursor").get()).toEqual({ orderKey: "order", generation: 3, lastClaimedAt: 100 });
       expect(db.prepare("INSERT INTO receipts(ref) VALUES ('next') RETURNING id").get()).toEqual({ id: 91 });
-      expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 6 });
+      expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: SCHEMA_VERSION });
     } finally { db.close(); }
     expect(existsSync(queuePath)).toBe(true);
     expect(existsSync(join(directory, "drec-control.db"))).toBe(true);
@@ -70,6 +70,45 @@ describe("one local drec.db", () => {
     try {
       expect(db.prepare("SELECT streamKey,state FROM sync_jobs").get()).toEqual({ streamKey: "session", state: "done" });
     } finally { db.close(); }
+  });
+
+  it.each(["drec.db", "custom.db", "drec-control.db"])("carries compact upload identity fences, indexes and triggers into %s", name => {
+    destination = join(directory, name);
+    const file = join(directory, "source.ts"), orderKey = "retired-order", logicalKey = partLogicalKey(orderKey, 1);
+    writeFileSync(file, "source");
+    const job: ProcessJob = {
+      kind: PART_KINDS.upload, jobId: jobIdOf(PART_KINDS.upload, logicalKey, 3), logicalKey, generation: 3,
+      inputs: [file], params: { ctx: { v: 1, orderKey, index: 1, file, fp: { size: 6, mtimeMs: 1 } } },
+      replaceInputs: false, owner: { streamKey: orderKey }, createdAt: 1, orderKey, seq: 1,
+    };
+    const source = new DatabaseSync(join(directory, "proc-queue.db"));
+    try {
+      migrateSchema(source);
+      source.prepare("INSERT INTO proc_upload_tombstones(jobId,logicalKey,generation,orderKey,seq,retiredState,retiredAt) VALUES(?,?,?,?,?,'failed',?)")
+        .run(job.jobId, job.logicalKey, job.generation, job.orderKey!, job.seq!, 10);
+    } finally { source.close(); }
+    migrateNodeDatabase(destination);
+    const migrated = new DatabaseSync(destination);
+    try {
+      expect(migrated.prepare("PRAGMA user_version").get()).toEqual({ user_version: SCHEMA_VERSION });
+      expect(migrated.prepare("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
+      expect(migrated.prepare("SELECT jobId,retiredState FROM proc_upload_tombstones").all()).toEqual([{ jobId: job.jobId, retiredState: "failed" }]);
+      expect(migrated.prepare("SELECT name FROM sqlite_master WHERE type='index'").all().map(row => row.name))
+        .toEqual(expect.arrayContaining(["idx_proc_upload_retired_logical", "idx_proc_upload_retired_order"]));
+      expect(() => migrated.prepare("INSERT INTO proc_jobs(jobId,kind,logicalKey,generation,state,inputs,params,replaceInputs,createdAt,updatedAt) VALUES(?,?,?,?,'pending','[]','{}',0,0,0)")
+        .run(job.jobId, job.kind, job.logicalKey, job.generation)).toThrow(/Retired upload identity/);
+    } finally { migrated.close(); }
+    const store = new ProcQueueStore(destination);
+    try {
+      expect(store.get(job.jobId)).toBeNull();
+      expect(store.enqueue(job, { allowedRoots: [directory] }).state).toBe("rejected");
+      expect(store.enqueueSkipped(job, { allowedRoots: [directory] }).state).toBe("rejected");
+      expect(store.nextGeneration(PART_KINDS.upload, logicalKey)).toBe(4);
+      expect(store.countOpenOrderRows(orderKey)).toBe(1);
+    } finally { store.close(); }
+    expect(existsSync(file)).toBe(true);
+    expect(existsSync(join(directory, "proc-queue.db"))).toBe(true);
+    expect(existsSync(join(directory, "notify-outbox.db"))).toBe(false);
   });
 
   it("reads committed WAL data, not just the old main file", () => {

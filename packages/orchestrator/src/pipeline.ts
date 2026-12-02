@@ -1,5 +1,5 @@
 import path from "node:path";
-import { blockUploadFinalization, hasUploadFinalizationHistory } from "./upload-finalization.js";
+import { blockUploadFinalization, hasUploadFinalizationHistory, ownedNodeUploadState } from "./upload-finalization.js";
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, rmdirSync } from "node:fs";
 import type { Broadcast } from "./identity.js";
 import type { NodeRecording, Transport } from "./transport.js";
@@ -932,6 +932,8 @@ async function runPipelineInner(
   jlog: (msg: string) => void,
 ): Promise<{ state: JobState; bv?: string; stageReady?: true }> {
   const { transports, ledger, notify, cfg } = deps;
+  const owned = ownedNodeUploadState(ledger, b.streamKey);
+  if (owned) return owned;
   const existing = ledger.get(b.streamKey);
   if (existing?.state === "needs_manual" && hasUploadFinalizationHistory(ledger, b.streamKey)) {
     return { state: "needs_manual", bv: existing.bv };

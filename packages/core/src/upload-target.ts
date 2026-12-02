@@ -202,6 +202,7 @@ export interface PublishStreamedResult {
 }
 
 export interface UploadTarget {
+  deliverPart?(input: import("./part-delivery.js").DeliverPartInput): Promise<import("./part-delivery.js").DeliverPartResult>;
   readonly id: string;
   readonly platformIds: readonly string[];
 

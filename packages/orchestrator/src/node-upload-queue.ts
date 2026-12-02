@@ -9,15 +9,17 @@
  * master restart) reuses them and the node's idempotent enqueue answers instead of creating a second job.
  * This module never uploads directly, never deletes anything and never calls `_node-abort`.
  */
-import { jobIdOf, PART_KINDS, type EnqueueResult, type PartCtx, type ProcessJob, type ProcessReceipt, type TitleContext } from "@drec/core";
+import { jobIdOf, PART_KINDS, QUALIFIED_PART_RECEIPT_CAPABILITY, validObservationPolicy, type ObservationPolicy, type PartSubject, type EnqueueResult, type PartCtx, type ProcessJob, type ProcessReceipt, type TitleContext } from "@drec/core";
 import type { SyncLedger } from "./ledger.js";
 import { ProcUnsupported, type Transport } from "./transport.js";
+import { hasPinnedPartProof, partOriginForPlan, plannedPartReceipt, sameUploadEvidence, validPartEnrollmentPlan } from "./node-upload-proof.js";
 
 /** Everything needed to enqueue both phases; persisted so the poller can finish an order after a master restart. */
 export interface UploadInput {
   prep: PrepSpec;
   meta: BiliupMeta;
   owner: ProcessJob["owner"];
+  observationPolicy?: ObservationPolicy | null | false;
 }
 
 export interface UploadPlan {
@@ -32,6 +34,14 @@ export interface UploadPlan {
   uploadJobIds?: string[];
   mode?: "part-chain";
   input: UploadInput;
+  partProof?: {
+    version: 1;
+    capability: typeof QUALIFIED_PART_RECEIPT_CAPABILITY;
+    workflow: "whole-order";
+    journalGeneration: string;
+    observationPolicy: ObservationPolicy | null;
+  };
+  enrollment?: { jobs: ProcessJob[]; subjects: PartSubject[]; attempted: boolean };
 }
 
 export interface PrepSpec {
@@ -64,7 +74,7 @@ export type UploadDispatch =
   | { phase: "prep-enqueued"; result: EnqueueResult }
   | { phase: "prep-waiting"; state: ProcessReceipt["state"] }
   | { phase: "prep-failed"; state: ProcessReceipt["state"]; error?: string }
-  | { phase: "blocked"; reason: string }
+  | { phase: "blocked"; reason: string; receipts?: ProcessReceipt[] }
   | { phase: "biliup-enqueued"; result: EnqueueResult }
   | { phase: "biliup"; receipt: ProcessReceipt }
   | { phase: "part-chain-enqueued"; results: EnqueueResult[] }
@@ -73,6 +83,17 @@ export type UploadDispatch =
   | { phase: "part-chain"; receipts: ProcessReceipt[] };
 
 type LedgerPlanApi = Pick<SyncLedger, "getUploadPlan" | "claimUploadPlan" | "setUploadPlan">;
+
+export function uploadPlanCheckpoint(
+  ledger: Pick<SyncLedger, "compareAndSetUploadPlan">, streamKey: string, original: UploadPlan,
+): { current(): UploadPlan; persist(plan: UploadPlan): void; assertCurrent(): void } {
+  let current = original;
+  const persist = (next: UploadPlan): void => {
+    ledger.compareAndSetUploadPlan(streamKey, JSON.stringify(current), JSON.stringify(next));
+    current = next;
+  };
+  return { current: () => current, persist, assertCurrent: () => persist(current) };
+}
 
 export function planJobIds(orderKey: string, generation: number): Pick<UploadPlan, "prepJobId" | "biliupJobId"> {
   return {
@@ -102,7 +123,7 @@ function parsePlan(json: string): UploadPlan {
  */
 export function ensureUploadPlan(
   ledger: LedgerPlanApi, streamKey: string, nodeId: string, input: UploadInput, generation = 1,
-  opts: { partChain?: boolean } = {},
+  opts: { partChain?: boolean; qualified?: { journalGeneration: string; capabilities: readonly string[] } } = {},
 ): UploadPlan {
   const existing = ledger.getUploadPlan(streamKey);
   if (existing) return checkPinned(parsePlan(existing), nodeId);
@@ -112,6 +133,15 @@ export function ensureUploadPlan(
   const plan: UploadPlan = opts.partChain
     ? { v: 2, mode: "part-chain", nodeId, orderKey: streamKey, generation, prepJobId: ids.prepJobId, biliupJobId: "", uploadJobIds: [], input }
     : { v: 1, nodeId, orderKey: streamKey, generation, ...ids, input };
+  if (opts.qualified) {
+    if (!opts.partChain || !opts.qualified.capabilities.includes(QUALIFIED_PART_RECEIPT_CAPABILITY)
+      || !opts.qualified.journalGeneration) throw new Error("Fresh native part proof capability and journal generation are required");
+    const selected = input.observationPolicy;
+    const policy = selected === undefined || selected === false ? null : selected;
+    if (policy !== null && !validObservationPolicy(policy)) throw new Error("Invalid selected observation policy");
+    plan.partProof = { version: 1, capability: QUALIFIED_PART_RECEIPT_CAPABILITY, workflow: "whole-order",
+      journalGeneration: opts.qualified.journalGeneration, observationPolicy: policy };
+  }
   if (!ledger.claimUploadPlan(streamKey, JSON.stringify(plan))) {
     const raced = ledger.getUploadPlan(streamKey);
     if (!raced) throw new Error(`no ledger row for ${streamKey}; cannot persist uploadPlan`);
@@ -148,9 +178,74 @@ function uploadPartJob(plan: UploadPlan, meta: BiliupMeta, file: string, index: 
   const ctx: PartCtx = { v: 1, orderKey: plan.orderKey, index, file, fp: { size: 0, mtimeMs: 0 } };
   return {
     jobId, kind: PART_KINDS.upload, logicalKey, generation: plan.generation, inputs: [file],
-    params: { ...meta, partWorkflow: "whole-order", ctx }, replaceInputs: false, owner, createdAt: now,
+    params: { ...meta, partWorkflow: "whole-order", ctx,
+      ...(hasPinnedPartProof(plan) ? { partReceiptVersion: 1, partOrigin: partOriginForPlan(plan),
+        observationPolicy: plan.partProof!.observationPolicy } : {}) }, replaceInputs: false, owner, createdAt: now,
     orderKey: plan.orderKey, seq: index, prepJobId: plan.prepJobId,
   };
+}
+
+async function advanceQualifiedPartChain(
+  transport: Transport, original: UploadPlan, now: number, persist?: (plan: UploadPlan) => void,
+): Promise<UploadDispatch> {
+  let plan = original;
+  const hold = (reason: string, receipts?: ProcessReceipt[]): UploadDispatch => ({ phase: "blocked", reason, ...(receipts ? { receipts } : {}) });
+  if (!persist) return hold("Qualified node upload requires durable plan CAS before any enqueue");
+  const save = (next: UploadPlan): void => {
+    if (!persist) throw new Error("Qualified upload enrollment requires durable plan CAS before enqueue");
+    persist(next);
+    plan = next;
+  };
+  const ids = plan.uploadJobIds ?? [];
+  if (plan.enrollment === undefined && ids.length === 0) {
+    const prepRows = await transport.procStatus!([plan.prepJobId]);
+    if (prepRows.length > 1 || prepRows.some(row => row.jobId !== plan.prepJobId)) return hold("Conflicting upload preparation receipts");
+    const prep = prepRows[0];
+    if (!prep) return { phase: "prep-enqueued", result: await enqueueOne(transport, prepJob(plan, plan.input.prep, plan.input.owner, now)) };
+    if (prep.state === "pending" || prep.state === "running") return { phase: "prep-waiting", state: prep.state };
+    if (prep.state !== "done") return { phase: "prep-failed", state: prep.state, error: prep.error };
+    if (!prep.outputs?.length || new Set(prep.outputs).size !== prep.outputs.length) return hold("Preparation has no exact unique part outputs");
+    const jobs = prep.outputs.map((file, offset) => uploadPartJob(plan, plan.input.meta, file, offset + 1, plan.input.owner, now));
+    save({ ...plan, uploadJobIds: jobs.map(job => job.jobId), enrollment: { jobs, subjects: [], attempted: false } });
+  }
+  if (!validPartEnrollmentPlan(plan)) return hold("Malformed or historical native enrollment; source and history retained");
+  if (!plan.enrollment!.attempted) {
+    save({ ...plan, enrollment: { ...plan.enrollment!, attempted: true } });
+    if (!transport.enqueue) throw new ProcUnsupported("transport has no enqueue channel");
+    const response = await transport.enqueue({ v: 1, jobs: structuredClone(plan.enrollment!.jobs), batch: true });
+    const expected = plan.uploadJobIds!;
+    if (response.results.length !== expected.length || new Set(response.results.map(row => row.jobId)).size !== expected.length
+      || response.results.some(row => !expected.includes(row.jobId))) return hold("Ambiguous native enrollment acknowledgement; inspect original node rows");
+    const bad = response.results.find(row => row.state === "rejected" || row.state === "stale");
+    if (bad) return { phase: "part-chain-failed", state: bad.state, error: bad.error };
+    const subjects: PartSubject[] = [];
+    for (const jobId of expected) {
+      const row = response.results.find(item => item.jobId === jobId)!;
+      const receipt = plannedPartReceipt({ ...plan, enrollment: { ...plan.enrollment!, subjects } }, jobId, row.partReceipt, false);
+      if (!receipt) return hold("Node did not return the original qualified enrollment identity");
+      subjects.push(receipt.subject);
+    }
+    save({ ...plan, enrollment: { ...plan.enrollment!, subjects } });
+    return { phase: "part-chain-enqueued", results: response.results };
+  }
+  const receipts = await transport.procStatus!(plan.uploadJobIds!);
+  const expected = plan.uploadJobIds!;
+  let unsafe = receipts.length !== expected.length || new Set(receipts.map(row => row.jobId)).size !== expected.length
+    || receipts.some(row => !expected.includes(row.jobId));
+  let subjects = [...plan.enrollment!.subjects];
+  for (const jobId of expected) {
+    const matches = receipts.filter(item => item.jobId === jobId);
+    if (matches.length !== 1) { unsafe = true; continue; }
+    const row = matches[0]!;
+    const receipt = plannedPartReceipt({ ...plan, enrollment: { ...plan.enrollment!, subjects } }, jobId, row.partReceipt, false);
+    if (!receipt) { unsafe = true; continue; }
+    if (!subjects.some(subject => subject.jobId === jobId)) subjects.push(receipt.subject);
+  }
+  subjects = expected.flatMap(jobId => subjects.filter(subject => subject.jobId === jobId));
+  if (!sameUploadEvidence(subjects, plan.enrollment!.subjects)) save({ ...plan, enrollment: { ...plan.enrollment!, subjects } });
+  if (unsafe) return hold("Original node enrollment is missing or conflicting; never rebind or replay submission", receipts);
+  const ordered = expected.map(jobId => receipts.find(row => row.jobId === jobId)!);
+  return { phase: ordered.every(row => row.state === "done") ? "part-chain" : "part-chain-waiting", receipts: ordered };
 }
 
 async function advancePartChain(
@@ -202,6 +297,10 @@ export async function advanceUpload(
   if (!t.procStatus) throw new ProcUnsupported("transport has no status channel");
   const { prep: prepSpec, meta, owner } = plan.input;
   const now = (opts.now ?? Date.now)();
+  if (plan.partProof !== undefined) {
+    if (!hasPinnedPartProof(plan)) return { phase: "blocked", reason: "Invalid native proof pin; preserve historical work" };
+    return advanceQualifiedPartChain(t, plan, now, opts.persist);
+  }
   if (plan.v === 2) return advancePartChain(t, plan, now, opts.persist);
   const receipts = await t.procStatus([plan.prepJobId, plan.biliupJobId]);
   const byId = new Map(receipts.map((r) => [r.jobId, r]));

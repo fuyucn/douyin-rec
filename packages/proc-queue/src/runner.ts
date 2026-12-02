@@ -9,6 +9,7 @@ import { dirname, resolve } from "node:path";
 import {
   classifyRetryableFailure, freeBytesOf, isSameChild, isUncertainOutcome, listProcessors, PART_KINDS,
   probeChild, retryBackoffMs, STUCK_ALERT_MS,
+  qualifyObservedPart,
   type ChildFingerprint, type PartCtx, type ProcActiveDTO, type ProcessContext, type Processor,
 } from "@drec/core";
 
@@ -140,6 +141,17 @@ export class ProcRunner {
   /** 收到 handover 请求、正在让出的 kind(不再认领,跑完当前 job 就删租约)。 */
   private readonly yielding = new Set<string>();
   private readonly inflight = new Map<string, Inflight>();
+  private readonly partObservers = new Map<string, { job: ProcJobRecord; ac: AbortController; active: boolean; startedAt: number; consumedAtStart: number }>();
+  private readonly partHoldAlerted = new Set<string>();
+  /**
+   * Bounded, process-local retry delay for observation attempts that failed **before** a GET
+   * reservation existed (source digest / credential resolution / transport setup). Without it the
+   * same due row is selected every reconcile tick and can starve every other part. Lost on runner
+   * restart by design; the persisted receipt still carries attempts and active-time accounting.
+   */
+  private readonly observationBackoff = new Map<string, { notBefore: number; failures: number }>();
+  /** Retry state for an interrupted-observation repair whose first write failed after a restart. */
+  private observationRecovery: { notBefore: number; failures: number } | null = null;
   private readonly diskAlerted = new Set<string>();
   /**
    * Continuous-failure tracking for the generic retry policy. **In-memory only:** the
@@ -362,6 +374,7 @@ export class ProcRunner {
   private finishYields(): void {
     for (const kind of [...this.yielding]) {
       if ([...this.inflight.values()].some((f) => f.job.kind === kind)) continue;
+      if (kind === PART_KINDS.upload) this.cancelPartObservers();
       // Reserved for the requester for one lease period (DB-wide, so sibling record processes
       // cannot grab it either); if the requester never comes, any runner may take it afterwards.
       try {
@@ -380,6 +393,7 @@ export class ProcRunner {
 
   /** 失租:abort 该 kind 全部 job(收尾不写表 —— 行已不归我们),不再认领。 */
   private fence(kind: string, why: string): void {
+    if (kind === PART_KINDS.upload) this.cancelPartObservers();
     this.log(`${kind}: ${why},abort 本进程该类全部 job`);
     this.held.delete(kind);
     this.yielding.delete(kind);
@@ -419,6 +433,13 @@ export class ProcRunner {
       }
       if (!r.acquired) continue;
       this.held.add(p.kind);
+      if (p.kind === PART_KINDS.upload) {
+        try { this.o.store.resumePartObservations(this.o.owner); this.observationRecovery = null; }
+        catch (error) {
+          this.log(`upload: qualified observation recovery held: ${String(error)}`);
+          this.deferObservationRecovery();
+        }
+      }
       this.log(`${p.kind}: 取得租约${r.takeover ? "(接管)" : ""}`);
       // recover 完成后立刻再跑一轮认领(rerun 的行才能马上被接走,不必等下一个 tickMs)。catch 必须在链尾。
       void this.recoverKind(p)
@@ -438,6 +459,9 @@ export class ProcRunner {
   }
 
   private reconcileTick(): void {
+    this.maybeResumePartObservations();
+    try { this.tickPartObservations(); }
+    catch (error) { this.log("Qualified observation scan held: " + String(error)); }
     const shadowMode = this.o.reconcileShadowMode !== false;
     const maxMs = this.o.reconcileMaxMs ?? DEFAULT_RECONCILE_MAX_MS;
     const now = Date.now();
@@ -445,6 +469,10 @@ export class ProcRunner {
     try { rows = this.o.store.listReconciling(); }
     catch (e) { this.log("[proc] reconciling scan failed: " + String(e)); return; }
     for (const row of rows) {
+      if (row.kind === PART_KINDS.upload) {
+        this.notePartHold(row.jobId);
+        continue;
+      }
       const confirmedAt = Number(row.params.confirmedAt ?? row.params.ackedAt ?? row.updatedAt ?? now);
       const timedOut = Number.isFinite(confirmedAt) && now - confirmedAt >= maxMs;
       if (!timedOut) this.reconcileTimeoutAlerted.delete(row.jobId);
@@ -473,6 +501,131 @@ export class ProcRunner {
       }).catch((e: unknown) => this.log("[proc] reconcile query failed: " + String(e)));
     }
   }
+
+  private finishPartObserver(jobId: string): void {
+    const observer = this.partObservers.get(jobId);
+    if (!observer) return;
+    observer.active = false;
+    observer.ac.abort();
+    this.partObservers.delete(jobId);
+    try {
+      const row = this.o.store.get(jobId);
+      if (!row || row.partReceipt.kind !== "qualified" || row.partReceipt.receipt.stage !== "submitted") return;
+      const receipt = row.partReceipt.receipt;
+      if (receipt.observation.state === "pending" && receipt.observation.accounting.activeDeadlineAt !== null) {
+        const alreadyCharged = receipt.observation.accounting.consumedActiveMs - observer.consumedAtStart;
+        this.o.store.checkpointPartReceipt(jobId, { owner: this.o.owner, attempts: observer.job.attempts, expectedRevision: receipt.revision }, {
+          kind: "observation-unresolved", now: this.now(), activeMs: Math.max(0, performance.now() - observer.startedAt - alreadyCharged),
+        });
+      }
+      this.notePartHold(jobId);
+    } catch (error) { this.log(jobId + ": observation pause checkpoint held: " + String(error)); }
+  }
+
+  private cancelPartObservers(): void {
+    for (const jobId of [...this.partObservers.keys()]) this.finishPartObserver(jobId);
+  }
+
+  private notePartHold(jobId: string): void {
+    const row = this.o.store.get(jobId);
+    if (!row || row.partReceipt.kind !== "qualified" || row.partReceipt.receipt.stage !== "submitted") return;
+    const receipt = row.partReceipt.receipt;
+    if (receipt.observation.state !== "held") return;
+    const key = jobId + ":" + receipt.observation.reason;
+    if (this.partHoldAlerted.has(key)) return;
+    if (receipt.policy === null) this.log(jobId + ": " + receipt.observation.reason);
+    else if (!this.alertSafely(row, receipt.observation.reason)) return;
+    // Held receipts are permanent and exempt from GC; keep the in-process alert dedupe bounded
+    // rather than growing one key per held part for the life of the process.
+    if (this.partHoldAlerted.size >= 4096) this.partHoldAlerted.clear();
+    this.partHoldAlerted.add(key);
+  }
+
+  /** Persist a repair retry after a transient failure while this runner still owns the upload lease. */
+  private deferObservationRecovery(): void {
+    const failures = (this.observationRecovery?.failures ?? 0) + 1;
+    const delay = Math.min(10 * 60_000, 30_000 * 2 ** Math.min(failures - 1, 5));
+    this.observationRecovery = { notBefore: this.now() + delay, failures };
+  }
+
+  private maybeResumePartObservations(): void {
+    if (this.observationRecovery === null || this.now() < this.observationRecovery.notBefore) return;
+    if (!this.leaseOk(PART_KINDS.upload) || this.partObservers.size > 0) return;
+    try {
+      this.o.store.resumePartObservations(this.o.owner);
+      this.observationRecovery = null;
+    } catch (error) {
+      this.log(`upload: qualified observation recovery retry held: ${String(error)}`);
+      this.deferObservationRecovery();
+    }
+  }
+
+  private tickPartObservations(): void {
+    if (!this.started || this.stopping || !this.leaseOk(PART_KINDS.upload)
+      || this.yielding.has(PART_KINDS.upload)) return;
+    for (const proof of this.o.store.listObservedPartSettlements()) {
+      if (this.partObservers.has(proof.subject.jobId) || this.inflight.has(proof.subject.jobId)) continue;
+      const row = this.o.store.get(proof.subject.jobId);
+      if (!row || row.partReceipt.kind !== "qualified" || row.partReceipt.receipt.revision !== proof.revision) continue;
+      try {
+        this.o.store.completeObservedAndChain(row.jobId,
+          { owner: this.o.owner, attempts: row.attempts, expectedRevision: proof.revision }, proof);
+      } catch (error) { this.log(row.jobId + ": local observed settlement held: " + String(error)); }
+    }
+    if (this.partObservers.size > 0) return;
+    const processor = listProcessors().find(candidate => candidate.kind === PART_KINDS.upload);
+    if (!processor?.observePart) return;
+    for (const receipt of this.o.store.listDuePartObservations(this.now())) {
+      if (receipt.policy === null) continue;
+      const row = this.o.store.get(receipt.subject.jobId);
+      if (!row || row.partReceipt.kind !== "qualified" || row.partReceipt.receipt.revision !== receipt.revision) continue;
+      const backoff = this.observationBackoff.get(row.jobId);
+      if (backoff && backoff.notBefore > this.now()) continue;
+      const ac = new AbortController();
+      const observer = { job: row, ac, active: true, startedAt: performance.now(), consumedAtStart: receipt.observation.accounting.consumedActiveMs };
+      this.partObservers.set(row.jobId, observer);
+      const active = () => observer.active && this.partObservers.get(row.jobId) === observer;
+      const context = this.ctxFor(row, ac, active);
+      const remaining = receipt.policy.maxActiveMs - receipt.observation.accounting.consumedActiveMs;
+      const timer = setTimeout(() => ac.abort(), Math.min(remaining, 2_147_483_647));
+      timer.unref?.();
+      const cancelled = new Promise<never>((_resolve, reject) => {
+        ac.signal.addEventListener("abort", () => reject(new Error("Qualified observation stopped or active budget exhausted")), { once: true });
+      });
+      void Promise.race([Promise.resolve().then(() => processor.observePart!(row, context)), cancelled]).then(() => {
+        if (!active() || !this.leaseOk(PART_KINDS.upload)) return;
+        const current = this.o.store.get(row.jobId);
+        if (!current || current.partReceipt.kind !== "qualified") return;
+        const observed = qualifyObservedPart(current.partReceipt.receipt, current.partReceipt.receipt.subject);
+        if (observed) {
+          this.observationBackoff.delete(row.jobId);
+          this.o.store.completeObservedAndChain(row.jobId,
+            { owner: this.o.owner, attempts: row.attempts, expectedRevision: observed.revision }, observed);
+        }
+      }).catch((error: unknown) => {
+        if (active()) {
+          this.log(row.jobId + ": qualified observation held: " + String(error));
+          // A failure before the GET reservation leaves the receipt due at the same nextAt. Back it off
+          // locally so one permanently failing digest/credential cannot monopolize the observer slot.
+          try {
+            const current = this.o.store.get(row.jobId);
+            const receipt = current?.partReceipt.kind === "qualified" ? current.partReceipt.receipt : null;
+            if (receipt?.stage === "submitted" && receipt.observation.state === "pending"
+              && receipt.observation.accounting.activeDeadlineAt === null) {
+              const failures = (this.observationBackoff.get(row.jobId)?.failures ?? 0) + 1;
+              const delay = Math.min(15 * 60_000, 30_000 * 2 ** Math.min(failures - 1, 5));
+              this.observationBackoff.set(row.jobId, { notBefore: this.now() + delay, failures });
+            }
+          } catch (checkpointError) { this.log(row.jobId + ": observation backoff not saved: " + String(checkpointError)); }
+        }
+      }).finally(() => {
+        clearTimeout(timer);
+        if (this.partObservers.get(row.jobId) === observer) this.finishPartObserver(row.jobId);
+      });
+      break;
+    }
+  }
+
 
   private claimLoop(p: Processor): void {
     const lane = p.lane ?? "default";
@@ -534,15 +687,20 @@ export class ProcRunner {
     this.o.alert(d.job.owner.taskId, d.msg);
   }
 
-  private ctxFor(job: ProcJobRecord, ac: AbortController): ProcessContext {
-    return {
+  private ctxFor(job: ProcJobRecord, ac: AbortController, active: () => boolean = () => true): ProcessContext {
+    const context: ProcessContext = {
       signal: ac.signal,
       assertLease: () => {
+        if (job.partReceipt.kind === "qualified") {
+          ac.signal.throwIfAborted();
+          if (!this.started || this.stopping || !active()) throw new Error("Part delivery lifecycle is no longer active");
+        }
         // 被 fence 的 job 即便同一持有者之后重获租约也不得再做不可逆动作(N2:行已按孤儿处置)。
         if (this.inflight.get(job.jobId)?.reason === "fenced" || !this.leaseOk(job.kind)) throw new Error(`[proc] 租约已丢,拒绝执行不可逆动作 (${job.jobId})`);
       },
       markProgress: () => {},
       setState: (patch) => {
+        if (job.partReceipt.kind === "qualified") context.assertLease();
         if (patch.step !== undefined) this.o.store.updateStep(job.jobId, patch.step);
         if (patch.targetState) {
           // The checkpoint supersedes the legacy pair: setTargetState mirrors bv / seasonState itself.
@@ -565,6 +723,35 @@ export class ProcRunner {
       log: (m) => this.log(`${job.jobId}: ${m}`),
       alert: (m) => this.o.alert(job.owner.taskId, m),
     };
+    if (job.kind === PART_KINDS.cleanup) context.observedPart = () => {
+      context.assertLease();
+      ac.signal.throwIfAborted();
+      return this.o.store.observedForCleanup(job);
+    };
+    if (job.kind === PART_KINDS.upload && job.partReceipt.kind === "qualified") {
+      let revision = job.partReceipt.receipt.revision;
+      const current = () => {
+        context.assertLease();
+        return this.o.store.assertPartReceiptCurrent(job.jobId, { owner: this.o.owner, attempts: job.attempts, expectedRevision: revision });
+      };
+      context.partDelivery = {
+        current,
+        assertCurrent: expected => {
+          if (expected !== revision) throw new Error("Part delivery callback revision is stale");
+          current();
+        },
+        commit: (expected, change) => {
+          if (expected !== revision) throw new Error("Part delivery transition revision is stale");
+          current();
+          const next = this.o.store.checkpointPartReceipt(job.jobId,
+            { owner: this.o.owner, attempts: job.attempts, expectedRevision: expected }, change);
+          revision = next.revision;
+          return next;
+        },
+      };
+      context.partWriteFence = this.o.store.writeFenceForPart(job.jobId) ?? undefined;
+    }
+    return context;
   }
 
   private launch(proc: Processor, job: ProcJobRecord, release: () => void): void {
@@ -633,6 +820,11 @@ export class ProcRunner {
 
   private holdUploadOnShutdown(job: ProcJobRecord): boolean {
     if (job.kind !== PART_KINDS.upload) return false;
+    const current = this.o.store.get(job.jobId);
+    if (current?.partReceipt.kind === "qualified") {
+      this.o.store.settleOrphan(job.jobId, this.o.owner, "uncertain", { allowSelf: true, attempts: job.attempts });
+      return true;
+    }
     try {
       this.holdUnqualifiedUpload(job);
     } catch (error) {
@@ -644,11 +836,13 @@ export class ProcRunner {
   private async execute(f: Inflight): Promise<void> {
     const { job, proc, ac } = f;
     const { store, owner } = this.o;
-    if (job.kind === PART_KINDS.upload) {
+    const qualifiedPart = job.kind === PART_KINDS.upload && job.partReceipt.kind === "qualified";
+    if (job.kind === PART_KINDS.upload && !qualifiedPart) {
       this.holdUnqualifiedUpload(job);
       return;
     }
-    const ctx = this.ctxFor(job, ac);
+    let executionActive = true;
+    const ctx = this.ctxFor(job, ac, () => executionActive);
     let unqualifiedUpload: { bv?: string } | undefined;
     try {
       const bad = proc.validate(job);
@@ -658,8 +852,24 @@ export class ProcRunner {
         this.o.alert(job.owner.taskId, `${job.kind} 任务被拒: ${bad}`);
         return;
       }
-      if (job.kind === PART_KINDS.upload) this.inheritPartBv(job);
+      if (job.kind === PART_KINDS.upload && !qualifiedPart) this.inheritPartBv(job);
       const res = await proc.run(job, ctx);
+      if (qualifiedPart) {
+        if (f.reason === "fenced") return;
+        const current = store.get(job.jobId);
+        if (!current || current.partReceipt.kind !== "qualified") throw new Error("Qualified part receipt disappeared");
+        const receipt = current.partReceipt.receipt;
+        const claim = { owner, attempts: job.attempts, expectedRevision: receipt.revision };
+        const observed = qualifyObservedPart(receipt, receipt.subject);
+        if (observed) store.completeObservedAndChain(job.jobId, claim, observed);
+        else if (res.retry && (receipt.stage === "queued" || receipt.stage === "prepared")) {
+          store.deferUnsubmittedPart(job.jobId, claim, receipt, res.retry.notBefore);
+        } else if (res.partDelivery?.kind === "deferred-before-submit" && receipt.stage === "prepared") {
+          store.deferPreparedPart(job.jobId, claim, receipt, res.partDelivery.nextAt);
+        } else store.settlePartExecution(job.jobId, claim);
+        this.notePartHold(job.jobId);
+        return;
+      }
       if (job.kind === PART_KINDS.upload && !res.retry) unqualifiedUpload = res;
       if (f.reason === "fenced") return; // 已失租:行不归我们,不写表
       if (res.bv) store.setBv(job.jobId, res.bv);
@@ -689,6 +899,16 @@ export class ProcRunner {
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       if (f.reason === "fenced") return;
+      if (qualifiedPart) {
+        try {
+          const current = store.get(job.jobId);
+          if (current?.state === "running" && current.partReceipt.kind === "qualified") {
+            store.settlePartExecution(job.jobId, { owner, attempts: job.attempts, expectedRevision: current.partReceipt.receipt.revision });
+          }
+        } catch (error) { this.log(job.jobId + ": protected settlement held: " + String(error)); }
+        this.alertSafely(job, "Qualified part source and intent retained: " + msg);
+        return;
+      }
       if (unqualifiedUpload) {
         const error = "Queued upload result requires observation; only checkpoint repair is permitted: " + msg;
         try {
@@ -718,6 +938,8 @@ export class ProcRunner {
         return;
       }
       this.finishGeneralFailure(job, proc, e);
+    } finally {
+      executionActive = false;
     }
   }
 
@@ -755,6 +977,12 @@ export class ProcRunner {
 
   private async settleOrphanRowInner(p: Processor, row: ProcJobRecord, allowSelf: boolean): Promise<boolean> {
     const { store, owner } = this.o;
+    if (row.kind === PART_KINDS.upload && row.partReceipt.kind === "qualified") {
+      const settled = store.settleOrphan(row.jobId, owner, "uncertain", { allowSelf, attempts: row.attempts });
+      if (!settled) this.log(row.jobId + ": protected orphan owner or attempt changed");
+      else this.notePartHold(row.jobId);
+      return this.leaseOk(p.kind);
+    }
     let outcome: "rerun" | "done" | "uncertain" = "uncertain";
     let why = "该处理器未实现 recover";
     if (row.kind === PART_KINDS.upload) {
@@ -813,6 +1041,7 @@ export class ProcRunner {
     if (this.stopping && !this.started) return;
     this.stopping = true;
     this.started = false;
+    this.cancelPartObservers();
     for (const h of this.timers) clearInterval(h);
     this.timers = [];
     for (const h of this.retryTimers) clearTimeout(h);
