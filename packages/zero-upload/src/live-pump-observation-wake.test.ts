@@ -205,10 +205,14 @@ describe("live-pump original-executor observation wake", () => {
     } finally { test.release.release(); await running; }
   });
 
-  it.each([
+  it("fences late positive $phase results after $stop stop (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([
     { stop: "method", phase: "fetch" }, { stop: "method", phase: "body" },
     { stop: "signal", phase: "fetch" }, { stop: "signal", phase: "body" },
-  ] as const)("fences late positive $phase results after $stop stop", async ({ stop, phase }) => {
+  ] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async ({ stop, phase }) => {
     const test = fixture({ phase }); test.transport.block = true; test.transport.positive = true;
     const controller = new AbortController(); const { wake, onObserved } = worker(test, controller.signal);
     const before = evidence(durable(test)); const running = wake.tick();
@@ -223,7 +227,15 @@ describe("live-pump original-executor observation wake", () => {
       expect(test.submitter.observeStreamedPart).not.toHaveBeenCalled(); expect(onObserved).not.toHaveBeenCalled();
       await wake.tick(); expect(test.reads).toHaveLength(1); retained(test); noPublication(test);
     } finally { wake.stop(); test.release.release(); await running; }
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("keeps exhausted work stopped without charging more active time or scheduling a busy loop", async () => {
     const test = fixture(); test.options.observationPolicy = { ...policy, maxAttempts: 1 };

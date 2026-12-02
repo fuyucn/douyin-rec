@@ -23,13 +23,37 @@ function dbWith(value: string | null): string {
 }
 
 describe("rollingQueueModeEnabled (H-974 strict parse, fail closed)", () => {
-  it.each(["enble", "maybe", "", "off", "0", "none", "2", "NOPE"])("stored %j → false", (v) => {
+  it("stored case → false (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["enble", "maybe", "", "off", "0", "none", "2", "NOPE"]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await (((v) => {
     expect(rollingQueueModeEnabled(dbWith(v))).toBe(false);
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each(["TRUE", " on ", "y", "1", "yes"])("stored %j → true", (v) => {
+  it("stored case → true (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["TRUE", " on ", "y", "1", "yes"]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await (((v) => {
     expect(rollingQueueModeEnabled(dbWith(v))).toBe(true);
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("missing key → false", () => {
     expect(rollingQueueModeEnabled(dbWith(null))).toBe(false);

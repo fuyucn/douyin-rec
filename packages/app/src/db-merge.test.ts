@@ -32,16 +32,16 @@ function makeLegacy(path: string, ddl: string, rows: Array<{ sql: string; args?:
 }
 
 describe("mergeLegacyDatabases", () => {
-  it("没有旧库 → 什么都不做", () => {
+  it("没有旧库 → 什么都不做 | 三库都有数据 → 全部并入控制库,旧库仍在原处,重复执行不重复写", async () => {
+  await (() => {
     const s = scene();
     const db = new DatabaseSync(s.control);
     migrate(db);
     const out = mergeLegacyDatabases({ db, controlPath: s.control, legacy: s.legacy });
     expect(out).toBeUndefined();
     db.close();
-  });
-
-  it("三库都有数据 → 全部并入控制库,旧库仍在原处,重复执行不重复写", () => {
+  })();
+  await (() => {
     const s = scene();
     makeLegacy(s.legacy.main, `CREATE TABLE tasks(id INTEGER PRIMARY KEY AUTOINCREMENT, room TEXT NOT NULL, platform TEXT NOT NULL DEFAULT 'douyin');
       CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT);
@@ -92,9 +92,11 @@ describe("mergeLegacyDatabases", () => {
     expect(Number((legacyDb.prepare(`SELECT COUNT(*) AS n FROM tasks`).get() as { n: number }).n)).toBe(1);
     legacyDb.close();
     db.close();
-  });
+  })();
+}, 10000);
 
-it("显式 --db 自定义库:控制库自己不当 legacy 附加,但同目录 custom-sync.db 会迁入", () => {
+it("显式 --db 自定义库:控制库自己不当 legacy 附加,但同目录 custom-sync.db 会迁入 | 老 schema upload_limits(单行 id=1 无 key)归一化成 default,且目标侧更严格的冷却不被放宽", async () => {
+  await (() => {
     const dir = mkdtempSync(join(tmpdir(), "db-merge-custom-"));
     const control = join(dir, "custom.db");
     makeLegacy(control, `CREATE TABLE tasks(id INTEGER PRIMARY KEY AUTOINCREMENT, room TEXT NOT NULL);`,
@@ -115,9 +117,8 @@ it("显式 --db 自定义库:控制库自己不当 legacy 附加,但同目录 cu
     expect(Number((db.prepare(`SELECT COUNT(*) AS n FROM sync_jobs`).get() as { n: number }).n)).toBe(1);
     expect(Number((db.prepare(`SELECT COUNT(*) AS n FROM tasks`).get() as { n: number }).n)).toBe(1);
     db.close();
-  });
-
-  it("老 schema upload_limits(单行 id=1 无 key)归一化成 default,且目标侧更严格的冷却不被放宽", () => {
+  })();
+  await (() => {
     const s = scene();
     makeLegacy(s.legacy.main, `CREATE TABLE upload_limits(id INTEGER PRIMARY KEY CHECK (id = 1), blockedUntil INTEGER NOT NULL DEFAULT 0,
       times TEXT NOT NULL DEFAULT '[]', updatedAt INTEGER NOT NULL DEFAULT 0);`,
@@ -137,9 +138,11 @@ it("显式 --db 自定义库:控制库自己不当 legacy 附加,但同目录 cu
     expect(JSON.parse(lim.times)).toEqual([10, 900]);
     expect(lim.updatedAt).toBe(900);
     db.close();
-  });
+  })();
+}, 10000);
 
-  it("源表同时有 engine 与 recorder:不覆盖已有的 engine", () => {
+  it("源表同时有 engine 与 recorder:不覆盖已有的 engine | 目标库自己还是老单行 upload_limits 时也能迁(先归一化目标)", async () => {
+  await (() => {
     const s = scene();
     makeLegacy(s.legacy.main, `CREATE TABLE tasks(id INTEGER PRIMARY KEY AUTOINCREMENT, room TEXT NOT NULL, engine TEXT, recorder TEXT);`,
       [{ sql: `INSERT INTO tasks(room,engine,recorder) VALUES ('douyin:roomJ','mesio',NULL)` }]);
@@ -148,9 +151,8 @@ it("显式 --db 自定义库:控制库自己不当 legacy 附加,但同目录 cu
     mergeLegacyDatabases({ db, controlPath: s.control, legacy: s.legacy });
     expect((db.prepare(`SELECT engine FROM tasks WHERE room='douyin:roomJ'`).get() as { engine: string }).engine).toBe("mesio");
     db.close();
-  });
-
-  it("目标库自己还是老单行 upload_limits 时也能迁(先归一化目标)", () => {
+  })();
+  await (() => {
     const s = scene();
     makeLegacy(s.legacy.main, `CREATE TABLE upload_limits(id INTEGER PRIMARY KEY CHECK (id = 1), blockedUntil INTEGER NOT NULL DEFAULT 0,
       times TEXT NOT NULL DEFAULT '[]', updatedAt INTEGER NOT NULL DEFAULT 0);`,
@@ -165,9 +167,11 @@ it("显式 --db 自定义库:控制库自己不当 legacy 附加,但同目录 cu
     expect(lim.blockedUntil).toBe(700);
     expect(JSON.parse(lim.times)).toEqual([70]);
     db.close();
-  });
+  })();
+}, 10000);
 
-  it("tasks 的 AUTOINCREMENT 高水位跟着迁(删过的高 ID 不会被重用)", () => {
+  it("tasks 的 AUTOINCREMENT 高水位跟着迁(删过的高 ID 不会被重用) | 老库只有 recorder 列 → 迁入后 engine 按 recorder 语义落值(mesio 不丢)", async () => {
+  await (() => {
     const s = scene();
     makeLegacy(s.legacy.main, `CREATE TABLE tasks(id INTEGER PRIMARY KEY AUTOINCREMENT, room TEXT NOT NULL);`,
       [
@@ -182,9 +186,8 @@ it("显式 --db 自定义库:控制库自己不当 legacy 附加,但同目录 cu
     const ids = (db.prepare(`SELECT id FROM tasks ORDER BY id`).all() as Array<{ id: number }>).map((r) => r.id);
     expect(ids[ids.length - 1]).toBeGreaterThan(100);
     db.close();
-  });
-
-  it("老库只有 recorder 列 → 迁入后 engine 按 recorder 语义落值(mesio 不丢)", () => {
+  })();
+  await (() => {
     const s = scene();
     makeLegacy(s.legacy.main, `CREATE TABLE tasks(id INTEGER PRIMARY KEY AUTOINCREMENT, room TEXT NOT NULL, recorder TEXT);`,
       [
@@ -197,9 +200,11 @@ it("显式 --db 自定义库:控制库自己不当 legacy 附加,但同目录 cu
     const rows = db.prepare(`SELECT room, engine FROM tasks WHERE room IN ('douyin:roomG','douyin:roomH') ORDER BY room`).all() as Array<{ room: string; engine: string }>;
     expect(rows).toEqual([{ room: "douyin:roomG", engine: "mesio" }, { room: "douyin:roomH", engine: "ffmpeg" }]);
     db.close();
-  });
+  })();
+}, 10000);
 
-  it("迁移中途失败 → 整体回滚(不留半迁移状态与 marker),重试能全量迁完", () => {
+  it("迁移中途失败 → 整体回滚(不留半迁移状态与 marker),重试能全量迁完 | 源表缺列也按列交集搬(老 schema 不丢行)", async () => {
+  await (() => {
     const s = scene();
     makeLegacy(s.legacy.main, `CREATE TABLE tasks(id INTEGER PRIMARY KEY AUTOINCREMENT, room TEXT NOT NULL);`,
       [{ sql: `INSERT INTO tasks(room) VALUES ('douyin:roomI')` }]);
@@ -217,9 +222,8 @@ it("显式 --db 自定义库:控制库自己不当 legacy 附加,但同目录 cu
     expect(out).toBeDefined();
     expect(Number((db.prepare(`SELECT COUNT(*) AS n FROM tasks`).get() as { n: number }).n)).toBe(1);
     db.close();
-  });
-
-  it("源表缺列也按列交集搬(老 schema 不丢行)", () => {
+  })();
+  await (() => {
     const s = scene();
     makeLegacy(s.legacy.main, `CREATE TABLE tasks(id INTEGER PRIMARY KEY AUTOINCREMENT, room TEXT NOT NULL);`,
       [{ sql: `INSERT INTO tasks(room) VALUES ('douyin:roomB')` }]);
@@ -231,5 +235,6 @@ it("显式 --db 自定义库:控制库自己不当 legacy 附加,但同目录 cu
     // 没搬到的列走默认值
     expect((db.prepare(`SELECT platform FROM tasks WHERE room='douyin:roomB'`).get() as { platform: string }).platform).toBe("douyin");
     db.close();
-  });
+  })();
+}, 10000);
 });

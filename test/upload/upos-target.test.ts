@@ -115,7 +115,8 @@ function fakeNet(o: {
 }
 
 describe("upos target: create", () => {
-  it("submits the complete() stem and keeps the hard policy", async () => {
+  it("submits the complete() stem and keeps the hard policy | only an explicit public policy publishes", async () => {
+  await (async () => {
     const net = fakeNet({});
     const t = netTarget(net, 6);
     const r = await t.create({
@@ -146,25 +147,25 @@ describe("upos target: create", () => {
     expect(b.tag).toBe("t1,t2");
     // 2 chunks of 4 bytes for a 6-byte file, all before the submit.
     expect(net.calls.filter((c) => c.method === "PUT")).toHaveLength(2);
-  });
-
-  it("only an explicit public policy publishes", async () => {
+  })();
+  await (async () => {
     const net = fakeNet({});
     const t = netTarget(net, 4);
     await t.create({ cred: CRED, title: "标题", files: [{ path: "/tmp/a.mp4" }], policy: PUBLIC });
     const submit = net.calls.find((c) => c.url.includes("/x/vu/web/add/v3"));
     expect((submit!.body as { is_only_self: number }).is_only_self).toBe(0);
-  });
+  })();
+}, 10000);
 
-  it("an ok submit without a bvid is unknown, and is never retried", async () => {
+  it("an ok submit without a bvid is unknown, and is never retried | maps a submit rejection to rate-limited so the driver cools down instead of guessing", async () => {
+  await (async () => {
     const net = fakeNet({ submit: () => json({ code: 0, data: {} }) });
     const t = netTarget(net, 4);
     const r = await t.create({ cred: CRED, title: "标题", files: [{ path: "/tmp/a.mp4" }], policy: POLICY });
     expect(r).toEqual({ proof: "unknown", ref: null });
     expect(net.calls.filter((c) => c.url.includes("/x/vu/web/add/v3"))).toHaveLength(1);
-  });
-
-  it("maps a submit rejection to rate-limited so the driver cools down instead of guessing", async () => {
+  })();
+  await (async () => {
     const net = fakeNet({ submit: () => json({ code: 21566, message: "投稿过于频繁" }) });
     const t = netTarget(net, 4);
     let thrown: unknown;
@@ -175,18 +176,19 @@ describe("upos target: create", () => {
     }
     expect(thrown).toBeTruthy();
     expect(t.classifyError(thrown).kind).toBe("rate-limited");
-  });
+  })();
+}, 10000);
 
-  it("a create rejection that only mentions timeout is unknown", async () => {
+  it("a create rejection that only mentions timeout is unknown | a transport error on the create POST is unknown, never retried", async () => {
+  await (async () => {
     // Raw text matching turned such a body into a transient create and retried it five times.
     const net = fakeNet({ submit: () => json({ code: -400, message: "upstream timeout" }) });
     const t = netTarget(net, 4);
     const r = await t.create({ cred: CRED, title: "标题", files: [{ path: "/tmp/a.mp4" }], policy: POLICY });
     expect(r).toEqual({ proof: "unknown", ref: null });
     expect(net.calls.filter((c) => c.url.includes("/x/vu/web/add/v3"))).toHaveLength(1);
-  });
-
-  it("a transport error on the create POST is unknown, never retried", async () => {
+  })();
+  await (async () => {
     // submitStudio wraps the POST in a 60s timeout: a thrown transport error after the request
     // may already have built the archive. Classifying it as transient would POST again.
     const net = fakeNet({ throwOnSubmit: new Error("socket hang up") });
@@ -194,9 +196,11 @@ describe("upos target: create", () => {
     const r = await t.create({ cred: CRED, title: "标题", files: [{ path: "/tmp/a.mp4" }], policy: POLICY });
     expect(r).toEqual({ proof: "unknown", ref: null });
     expect(net.calls.filter((c) => c.url.includes("/x/vu/web/add/v3"))).toHaveLength(1);
-  });
+  })();
+}, 10000);
 
-  it("a chunk failure never reaches the submit", async () => {
+  it("a chunk failure never reaches the submit | uploads in-memory bytes without touching the disk", async () => {
+  await (async () => {
     // 400 = a rejection the retry loop treats as final; 5xx would sleep through 1+2+3s retries.
     const net = fakeNet({ chunk: () => new Response("boom", { status: 400 }) });
     const t = netTarget(net, 8);
@@ -210,9 +214,8 @@ describe("upos target: create", () => {
     expect(String((thrown as Error).message)).toContain("分块");
     expect(net.calls.some((c) => c.url.includes("/x/vu/web/add/v3"))).toBe(false);
     expect(t.classifyError(thrown).kind).toBe("permanent");
-  });
-
-  it("uploads in-memory bytes without touching the disk", async () => {
+  })();
+  await (async () => {
     const reads: Array<[number, number]> = [];
     const net = fakeNet({});
     const t = createUposTarget({
@@ -240,11 +243,13 @@ describe("upos target: create", () => {
     });
     expect(r.proof).toBe("created");
     expect(reads).toEqual([[0, 4], [1, 2]]);
-  });
+  })();
+}, 10000);
 });
 
 describe("upos target: append", () => {
-  it("merges the new part into the existing list instead of replacing it", async () => {
+  it("merges the new part into the existing list instead of replacing it | an already-present stem is idempotent and posts no edit", async () => {
+  await (async () => {
     const net = fakeNet({});
     const t = netTarget(net, 4);
     const r = await t.append({
@@ -258,9 +263,8 @@ describe("upos target: append", () => {
     const videos = (edit!.body as { videos: Array<{ filename: string }>; aid: number }).videos;
     expect(videos.map((v) => v.filename)).toEqual(["stem0", "stem1"]);
     expect((edit!.body as { aid: number }).aid).toBe(FAKE_AID);
-  });
-
-  it("an already-present stem is idempotent and posts no edit", async () => {
+  })();
+  await (async () => {
     const net = fakeNet({
       view: () => json({ code: 0, data: {
         archive: { aid: FAKE_AID, bvid: FAKE_BV, title: "t", tid: 21, tag: "x", is_only_self: 1 },
@@ -276,9 +280,11 @@ describe("upos target: append", () => {
     });
     expect(r.proof).toBe("observed");
     expect(net.calls.some((c) => c.url.includes("/x/vu/web/edit"))).toBe(false);
-  });
+  })();
+}, 10000);
 
-  it("a transport failure during submit is unknown, never retried", async () => {
+  it("a transport failure during submit is unknown, never retried | a rejected append whose text mentions timeout is unknown, not a retry", async () => {
+  await (async () => {
     const net = fakeNet({ throwOnSubmit: new Error("socket hang up") });
     const t = netTarget(net, 4);
     const r = await t.append({
@@ -289,9 +295,8 @@ describe("upos target: append", () => {
     });
     expect(r.proof).toBe("unknown");
     expect(net.calls.filter((c) => c.url.includes("/x/vu/web/edit"))).toHaveLength(1);
-  });
-
-  it("a rejected append whose text mentions timeout is unknown, not a retry", async () => {
+  })();
+  await (async () => {
     const net = fakeNet({ edit: () => json({ code: -400, message: "timeout" }) });
     const t = netTarget(net, 4);
     const r = await t.append({
@@ -302,7 +307,8 @@ describe("upos target: append", () => {
     });
     expect(r.proof).toBe("unknown");
     expect(net.calls.filter((c) => c.url.includes("/x/vu/web/edit"))).toHaveLength(1);
-  });
+  })();
+}, 10000);
 
   it("a rejected second part after a landed first one is unknown, not a retry", async () => {
     let edits = 0;
@@ -327,7 +333,8 @@ describe("upos target: append", () => {
 });
 
 describe("upos target: inspect and findRecent", () => {
-  it("inspect reports the private flag and the part list", async () => {
+  it("inspect reports the private flag and the part list | inspect returns null when the archive cannot be read", async () => {
+  await (async () => {
     const net = fakeNet({});
     const t = createUposTarget({ fetchImpl: net.fetchImpl });
     const info = await t.inspect({ ref: { targetId: UPOS_TARGET_ID, id: FAKE_BV }, cred: CRED });
@@ -335,15 +342,16 @@ describe("upos target: inspect and findRecent", () => {
     expect(info!.visibility).toBe("private");
     expect(info!.partCount).toBe(1);
     expect(info!.parts).toEqual([{ index: 1, name: "stem0", title: "P1" }]);
-  });
-
-  it("inspect returns null when the archive cannot be read", async () => {
+  })();
+  await (async () => {
     const net = fakeNet({ view: () => json({ code: -404 }, 200) });
     const t = createUposTarget({ fetchImpl: net.fetchImpl });
     expect(await t.inspect({ ref: { targetId: UPOS_TARGET_ID, id: FAKE_BV }, cred: CRED })).toBeNull();
-  });
+  })();
+}, 10000);
 
-  it("findRecent distinguishes none, one and many", async () => {
+  it("findRecent distinguishes none, one and many | findRecent never returns none when the list could not be read", async () => {
+  await (async () => {
     const none = createUposTarget({
       fetchImpl: fakeNet({ list: () => json({ code: 0, data: { archives: [] } }) }).fetchImpl,
     });
@@ -366,17 +374,18 @@ describe("upos target: inspect and findRecent", () => {
       }).fetchImpl,
     });
     expect(await many.findRecent({ cred: CRED, title: "标题" })).toBe("unknown");
-  });
-
-  it("findRecent never returns none when the list could not be read", async () => {
+  })();
+  await (async () => {
     const net = fakeNet({ list: () => new Response("nope", { status: 500 }) });
     const t = createUposTarget({ fetchImpl: net.fetchImpl });
     expect(await t.findRecent({ cred: CRED, title: "标题" })).toBe("unknown");
-  });
+  })();
+}, 10000);
 });
 
 describe("upos target: contract surface", () => {
-  it("declares a single-part append granularity and the bilibili defaults", () => {
+  it("declares a single-part append granularity and the bilibili defaults | resolves credentials explicit > env > data root, and refuses a missing file", async () => {
+  await (() => {
     const t = createUposTarget({ statSize: () => 1 });
     expect(t.id).toBe(UPOS_TARGET_ID);
     expect(t.platformIds).toEqual(["bilibili"]);
@@ -384,9 +393,8 @@ describe("upos target: contract surface", () => {
     expect(t.hardPolicy()).toEqual({ visibility: "private", watermark: false, copyright: "self" });
     expect(t.defaults().tid).toBe(21);
     expect(t.defaults().titleMaxLength).toBe(80);
-  });
-
-  it("resolves credentials explicit > env > data root, and refuses a missing file", () => {
+  })();
+  await (() => {
     const t = createUposTarget({
       exists: (p) => p === "/x/ck.json",
       env: () => "/y/ck.json",
@@ -394,7 +402,8 @@ describe("upos target: contract surface", () => {
     expect(t.resolveCredential({ dataRoot: "/root", explicitPath: "/x/ck.json" }).locator).toBe("/x/ck.json");
     const missing = createUposTarget({ exists: () => false });
     expect(() => missing.resolveCredential({ dataRoot: "/root" })).toThrow(/凭据/);
-  });
+  })();
+}, 10000);
 
   it("accountKey is stable per account even when the path changes", () => {
     const text = JSON.stringify({ cookie_info: { cookies: [{ name: "DedeUserID", value: "42" }] } });
@@ -407,7 +416,8 @@ describe("upos target: contract surface", () => {
 
 
 describe("upos target: publishStreamed (stage 2b-2b)", () => {
-  it("creates without uploading the bytes again", async () => {
+  it("creates without uploading the bytes again | appends a part with metadata only", async () => {
+  await (async () => {
     const net = fakeNet({});
     const t = netTarget(net, 6);
     expect(t.capabilities.streamPublish).toBe(true);
@@ -422,9 +432,8 @@ describe("upos target: publishStreamed (stage 2b-2b)", () => {
     expect(net.calls.some((c) => c.url.includes("/preupload"))).toBe(false);
     expect(net.calls.some((c) => c.method === "PUT")).toBe(false);
     expect(net.calls.filter((c) => c.url.includes("/x/vu/web/add/v3"))).toHaveLength(1);
-  });
-
-  it("appends a part with metadata only", async () => {
+  })();
+  await (async () => {
     const net = fakeNet({});
     const t = netTarget(net, 6);
     const ref = { targetId: UPOS_TARGET_ID, id: FAKE_BV };
@@ -432,7 +441,8 @@ describe("upos target: publishStreamed (stage 2b-2b)", () => {
     expect(r).toEqual({ proof: "accepted", ref });
     expect(net.calls.some((c) => c.url.includes("preupload"))).toBe(false);
     expect(net.calls.filter((c) => c.url.includes("/x/vu/web/edit"))).toHaveLength(1);
-  });
+  })();
+}, 10000);
 
   it("a rejected edit is unknown too: never retried with the same payload", async () => {
     // The legacy path stops on any non-rate-limited rejection. "confirmed-not-submitted" is a

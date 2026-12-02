@@ -42,7 +42,8 @@ describe("多进程", () => {
   let env: Env;
   const fresh = (): Env => (env = makeEnv());
 
-  it("并发首开迁移幂等:3 进程 × 40 轮,全部成功(F3:修前 2 进程 100 轮约 43 轮 database is locked)", async () => {
+  it("并发首开迁移幂等:3 进程 × 40 轮,全部成功(F3:修前 2 进程 100 轮约 43 轮 database is locked) | 并发 claim:4 进程抢 24 行,每行恰好被认领一次(attempts=1)", async () => {
+  await (async () => {
     for (let round = 0; round < 40; round++) {
       fresh();
       try {
@@ -55,9 +56,8 @@ describe("多进程", () => {
         env.cleanup();
       }
     }
-  }, 120_000);
-
-  it("并发 claim:4 进程抢 24 行,每行恰好被认领一次(attempts=1)", async () => {
+  })();
+  await (async () => {
     fresh();
     try {
       const s = env.open();
@@ -74,7 +74,8 @@ describe("多进程", () => {
     } finally {
       env.cleanup();
     }
-  }, 60_000);
+  })();
+}, 240000);
 
   it("并发 acquireLease:两进程同时抢同一个空 kind,恰一个 acquired(#432:读-判定-写在事务内)", async () => {
     for (let round = 0; round < 5; round++) {

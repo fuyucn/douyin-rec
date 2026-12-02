@@ -27,14 +27,15 @@ describe("T16 sync receipt wiring", () => {
 
 
 
-  it("_apply-tasks forwards the payload through applyTasksPayload", () => {
+  it("_apply-tasks forwards the payload through applyTasksPayload | _node-status reports appVersionAtApply from the snapshot", async () => {
+  await (() => {
     expect(nodeCommands).toContain("applyTasksPayload(store, b64, undefined");
-  });
-
-  it("_node-status reports appVersionAtApply from the snapshot", () => {
+  })();
+  await (() => {
     expect(cli).toContain("appVersionAtApply = st?.appVersion ?? null");
     expect(nodeCommands).toContain("appVersionAtApply = st.appVersion ?? null");
-  });
+  })();
+}, 10000);
 
   // Issue #563: the push decision is the silent-failure guard (record the fingerprint only when the node
   // really applied everything). Pin the call sites so a refactor cannot quietly drop it.
@@ -71,7 +72,8 @@ describe("T16 sync receipt wiring", () => {
 
   // Plan 050.5: a move that forgets to re-bind would make every /retry and /stop answer "hub 未启动",
   // which staring at the starter alone would not reveal.
-  it("hub starter binds the operator actions and unbinds them on stop", () => {
+  it("hub starter binds the operator actions and unbinds them on stop | node applies the credential push through the single write path", async () => {
+  await (() => {
     expect(hubStarter).toContain("createHubActions({");
     expect(hubStarter).toContain("hubActions.install(reconciler);");
     expect(hubActions).toContain("setRetryNode(");
@@ -83,9 +85,9 @@ describe("T16 sync receipt wiring", () => {
     // The verdict text lives in hub-actions only: a copy left behind in the starter means a second
     // retry implementation still exists.
     expect(hubStarter).not.toContain("不可重跑的节点");
-  });
-
-  it("node applies the credential push through the single write path", () => {
+  })();
+  await (() => {
     expect(nodeCommands).toContain("applyPlatformCookies(store, decodeApplyCookies(b64))");
-  });
+  })();
+}, 10000);
 });

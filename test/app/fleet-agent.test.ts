@@ -142,17 +142,26 @@ describe("fleet agent", () => {
     expect(m.sockets.length).toBe(2);
   });
 
-  it.each([["unauthorized", FLEET_CLOSE.unauthorized], ["protocol", FLEET_CLOSE.protocol]])(
-    "%s close → does not reconnect soon",
-    async (_name, code) => {
+  it("case close → does not reconnect soon (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([["unauthorized", FLEET_CLOSE.unauthorized], ["protocol", FLEET_CLOSE.protocol]]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (_name, code) => {
       const m = await startMaster();
       agent(m.url);
       await m.next("hello");
       m.sockets[0].close(code);
       await new Promise((r) => setTimeout(r, 1500));
       expect(m.sockets.length).toBe(1);
-    },
-  );
+    }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("a heartbeat command that never settles is skipped, later heartbeats still flow", async () => {
     const m = await startMaster();

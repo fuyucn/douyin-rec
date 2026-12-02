@@ -135,7 +135,8 @@ describe("finalization ledger snapshot and atomic negative hold", () => {
     fixtureState.untouched();
   });
 
-  it.each([
+  it("refuses stale case evidence without changing the concurrent writer's state (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([
     ["archive", "UPDATE sync_jobs SET bv='concurrent-archive' WHERE streamKey=?"],
     ["journal", "UPDATE sync_jobs SET uploadJournal='concurrent-journal' WHERE streamKey=?"],
     ["plan", "UPDATE sync_jobs SET uploadPlan='concurrent-plan' WHERE streamKey=?"],
@@ -144,7 +145,10 @@ describe("finalization ledger snapshot and atomic negative hold", () => {
     ["node", "UPDATE sync_node_states SET attempts=attempts+1 WHERE streamKey=?"],
     ["step", "UPDATE sync_job_steps SET detail='concurrent-step' WHERE streamKey=?"],
     ["event", "UPDATE sync_job_events SET at=at+1 WHERE streamKey=?"],
-  ])("refuses stale %s evidence without changing the concurrent writer's state", (_label, statement) => {
+  ]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await (((_label, statement) => {
     const fixtureState = fixture();
     const snapshot = fixtureState.ledger.captureFinalizationSnapshot(KEY);
     fixtureState.database.prepare(statement).run(KEY);
@@ -152,9 +156,21 @@ describe("finalization ledger snapshot and atomic negative hold", () => {
     expect(fixtureState.ledger.holdUnqualifiedFinalization(snapshot, UPLOAD_FINALIZATION_HOLD)).toBe("changed");
     expect(fixtureState.raw()).toEqual(concurrent);
     fixtureState.untouched();
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each(["update", "event"])("rolls back a failing %s, then remains usable for a fresh hold", (failure) => {
+  it("rolls back a failing case, then remains usable for a fresh hold (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["update", "event"]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await (((failure) => {
     const fixtureState = fixture();
     fixtureState.database.exec(failure === "update"
       ? "CREATE TRIGGER fail_hold BEFORE UPDATE ON sync_jobs WHEN NEW.state='needs_manual' BEGIN SELECT RAISE(ABORT,'hold failed'); END"
@@ -168,7 +184,15 @@ describe("finalization ledger snapshot and atomic negative hold", () => {
     fixtureState.database.exec("DROP TRIGGER fail_hold");
     expect(fixtureState.ledger.holdUnqualifiedFinalization(snapshot, UPLOAD_FINALIZATION_HOLD)).toBe("held");
     fixtureState.untouched();
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("does not recreate a job removed after its snapshot", () => {
     const fixtureState = fixture();
@@ -217,7 +241,11 @@ describe("finalization ledger snapshot and atomic negative hold", () => {
 });
 
 describe("direct exported finalizers have no count or request-receipt cleanup authority", () => {
-  it.each(["matching", "missing-count", "missing-baseline", "unknown", "throws"])("blocks %s before every readback, commit and cleanup callback", async (mode) => {
+  it("blocks case before every readback, commit and cleanup callback (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["matching", "missing-count", "missing-baseline", "unknown", "throws"]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (mode) => {
     const fixtureState = fixture();
     if (mode === "missing-count") delete fixtureState.deps.countParts;
     if (mode === "missing-baseline") fixtureState.database.prepare("DELETE FROM sync_parts WHERE streamKey=?").run(KEY);
@@ -235,9 +263,21 @@ describe("direct exported finalizers have no count or request-receipt cleanup au
     expect(commitDone).not.toHaveBeenCalled();
     expect(cleanupSources).not.toHaveBeenCalled();
     fixtureState.untouched();
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each(["created", "observed"])("preserves factual %s request evidence without promoting it to native proof", async (proof) => {
+  it("preserves factual case request evidence without promoting it to native proof (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["created", "observed"]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (proof) => {
     const fixtureState = fixture();
     const journal = JSON.parse(fixtureState.ledger.get(KEY)!.uploadJournal!);
     journal.entries[0].proof = proof;
@@ -250,7 +290,15 @@ describe("direct exported finalizers have no count or request-receipt cleanup au
       expect(fixtureState.facts()).toEqual(before);
       fixtureState.untouched();
     }
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("empty stage and failed hold persistence still block without cleanup or false done", async () => {
     const fixtureState = fixture();
@@ -282,7 +330,11 @@ describe("direct exported finalizers have no count or request-receipt cleanup au
     fixtureState.untouched();
   });
 
-  it.each(["bv", "journal", "plan", "status", "node", "part", "step", "done"])("shared cleanup refuses persisted %s history before source or stage removal", async (history) => {
+  it("shared cleanup refuses persisted case history before source or stage removal (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["bv", "journal", "plan", "status", "node", "part", "step", "done"]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (history) => {
     const fixtureState = fixture(false);
     if (history === "bv") fixtureState.ledger.setBv(KEY, ARCHIVE);
     if (history === "journal") fixtureState.ledger.saveUploadJournal(KEY, null, '{"entries":[]}');
@@ -300,7 +352,15 @@ describe("direct exported finalizers have no count or request-receipt cleanup au
     expect(result.ok).toBe(false);
     expect(fixtureState.facts()).toEqual(before);
     fixtureState.untouched();
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("a missing master row cannot authorize direct shared cleanup", async () => {
     const fixtureState = fixture();
@@ -315,7 +375,11 @@ describe("direct exported finalizers have no count or request-receipt cleanup au
     fixtureState.untouched();
   });
 
-  it.each(["pending", "skipped"] as const)("an upload node that is only %s does not invent upload history", async (state) => {
+  it("an upload node that is only case does not invent upload history (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["pending", "skipped"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (state) => {
     const fixtureState = fixture(false);
     fixtureState.ledger.syncNodeState(KEY, "upload_plain", state);
     expect(hasUploadFinalizationHistory(fixtureState.ledger, KEY)).toBe(false);
@@ -326,7 +390,15 @@ describe("direct exported finalizers have no count or request-receipt cleanup au
     expect(fixtureState.cleanup).toHaveBeenCalledTimes(1);
     expect(fixtureState.run).not.toHaveBeenCalled();
     expect(fixtureState.countParts).not.toHaveBeenCalled();
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("stage-only cleanup without upload history keeps its existing positive contract", async () => {
     const fixtureState = fixture(false);
@@ -340,14 +412,26 @@ describe("direct exported finalizers have no count or request-receipt cleanup au
     expect(fixtureState.countParts).not.toHaveBeenCalled();
   });
 
-  it.each([false, true])("pending season helper blocks before network, reconcileFirst=%s", async (reconcileFirst) => {
+  it("pending season helper blocks before network, reconcileFirst=case (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([false, true]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (reconcileFirst) => {
     const fixtureState = fixture();
     const before = fixtureState.facts();
     await associateSeasonForJob(fixtureState.ledger, fixtureState.deps.cfg, KEY, vi.fn(), { reconcileFirst });
     expect(fixtureState.ledger.get(KEY)).toMatchObject({ state: "needs_manual", seasonState: "pending", bv: ARCHIVE });
     expect(fixtureState.facts()).toEqual(before);
     fixtureState.untouched();
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("direct segment entry cannot resume a historical done job or its pending season", async () => {
     const fixtureState = fixture();
@@ -359,7 +443,11 @@ describe("direct exported finalizers have no count or request-receipt cleanup au
     fixtureState.untouched();
   });
 
-  it.each(["upload", "stage"] as const)("direct segment reentry preserves an already-held upload owner exactly in %s mode", async (uploadMode) => {
+  it("direct segment reentry preserves an already-held upload owner exactly in case mode (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["upload", "stage"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (uploadMode) => {
     const fixtureState = fixture();
     const snapshot = fixtureState.ledger.captureFinalizationSnapshot(KEY);
     expect(fixtureState.ledger.holdUnqualifiedFinalization(snapshot, UPLOAD_FINALIZATION_HOLD)).toBe("held");
@@ -376,7 +464,15 @@ describe("direct exported finalizers have no count or request-receipt cleanup au
     expect(log).not.toHaveBeenCalled();
     expect(segmentDuration).not.toHaveBeenCalled();
     fixtureState.untouched();
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("an explicit retrying owner still reaches segment validation without granting submission authority", async () => {
     const fixtureState = fixture();

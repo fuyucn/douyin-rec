@@ -145,7 +145,11 @@ describe("live-pump opt-in account binding", () => {
     expect(readFileSync(test.input.spoolPath + ".alias", "utf8")).toBe("data");
   });
 
-  it.each(["empty", "captured", "accepted", "observed"] as const)("never upgrades historical %s state from the current login", async kind => {
+  it("never upgrades historical case state from the current login (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["empty", "captured", "accepted", "observed"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async kind => {
     const test = fixture(); const state = await seed(test, kind === "observed" ? "observed" : "accepted");
     delete state.submissionAccount;
     if (kind === "empty" || kind === "captured") {
@@ -161,9 +165,21 @@ describe("live-pump opt-in account binding", () => {
     expect(readFileSync(test.statePath, "utf8")).toBe(before);
     expect(test.fetchMock).not.toHaveBeenCalled(); expect(test.submitter.observeStreamedPart).not.toHaveBeenCalled();
     noPublication(test); retained(test);
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each(["missing", "unknown", "malformed", "target", "throws"] as const)("holds an unsupported %s identity capability", async kind => {
+  it("holds an unsupported case identity capability (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["missing", "unknown", "malformed", "target", "throws"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async kind => {
     const test = fixture();
     const accountIdentity = kind === "missing" ? undefined : vi.fn(() => {
       if (kind === "throws") throw new Error("synthetic unavailable identity");
@@ -174,7 +190,15 @@ describe("live-pump opt-in account binding", () => {
     expect(await session.submitPart(test.input)).toMatchObject({ ok: false, needsManual: true });
     expect(test.fetchMock).not.toHaveBeenCalled(); expect(test.submitter.observeStreamedPart).not.toHaveBeenCalled();
     noPublication(test); retained(test);
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("keeps unqualified no-opt-in compatibility without fabricating an account certificate", async () => {
     const test = fixture();
@@ -202,7 +226,11 @@ describe("live-pump opt-in account binding", () => {
     expect(test.fetchMock).not.toHaveBeenCalled(); expect(test.submitter.observeStreamedPart).not.toHaveBeenCalled(); retained(test);
   });
 
-  it.each(["response", "body"] as const)("rejects account drift during the recovery %s await", async phase => {
+  it("rejects account drift during the recovery case await (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["response", "body"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async phase => {
     const test = fixture(); await seed(test, "accepted"); const before = readFileSync(test.statePath, "utf8");
     const entered = deferred<void>(); const release = deferred<void>();
     test.fetchMock.mockImplementationOnce(async () => {
@@ -215,9 +243,21 @@ describe("live-pump opt-in account binding", () => {
     expect(test.fetchMock).toHaveBeenCalledTimes(1);
     expect(readFileSync(test.statePath, "utf8")).toBe(before);
     expect(test.submitter.observeStreamedPart).not.toHaveBeenCalled(); noPublication(test); retained(test);
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each(["response", "body"] as const)("latches newer durable inventory despite account drift during the %s await", async phase => {
+  it("latches newer durable inventory despite account drift during the case await (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["response", "body"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async phase => {
     const test = fixture(); const state = await seed(test, "accepted"); state.seasonState = "pending";
     writeLivePumpState(test.statePath, state);
     const entered = deferred<void>(); const release = deferred<void>();
@@ -267,7 +307,15 @@ describe("live-pump opt-in account binding", () => {
       expect(readFileSync(path, "utf8")).toBe("next"); expect(fingerprint(path)).toEqual(nextFp);
     }
     expect(test.submitter.observeStreamedPart).not.toHaveBeenCalled(); noPublication(test); retained(test);
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("rejects a repeated observed success under another account before callbacks or cleanup", async () => {
     const test = fixture(); await seed(test, "observed"); const before = readFileSync(test.statePath, "utf8");
@@ -287,7 +335,11 @@ describe("live-pump opt-in account binding", () => {
     expect(test.fetchMock).not.toHaveBeenCalled(); noPublication(test); retained(test);
   });
 
-  it.each(["before", "callback"] as const)("does not overwrite conflicting durable account evidence changed %s a repeat", async phase => {
+  it("does not overwrite conflicting durable account evidence changed case a repeat (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["before", "callback"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async phase => {
     const test = fixture(); const state = await seed(test, "observed"); const session = new LivePumpSession(test.options);
     let changed = "";
     const tamper = () => {
@@ -299,7 +351,15 @@ describe("live-pump opt-in account binding", () => {
     expect(readFileSync(test.statePath, "utf8")).toBe(changed);
     expect(test.submitter.observeStreamedPart).toHaveBeenCalledTimes(phase === "before" ? 0 : 1);
     expect(test.fetchMock).not.toHaveBeenCalled(); noPublication(test); retained(test);
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("does not clean a newly observed source after its callback changes the account", async () => {
     const test = fixture(); const session = new LivePumpSession(test.options);
@@ -311,7 +371,11 @@ describe("live-pump opt-in account binding", () => {
     retained(test);
   });
 
-  it.each(["capability", "login"] as const)("independently rejects a changed %s before observed replay", async kind => {
+  it("independently rejects a changed case before observed replay (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["capability", "login"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async kind => {
     const test = fixture(); await seed(test, "observed"); const before = readFileSync(test.statePath, "utf8");
     const session = new LivePumpSession(test.options);
     if (kind === "login") writeLogin(test.cookiesPath, "account-secondary");
@@ -323,10 +387,21 @@ describe("live-pump opt-in account binding", () => {
     expect(readFileSync(test.statePath, "utf8")).toBe(before);
     expect(test.fetchMock).not.toHaveBeenCalled(); expect(test.submitter.observeStreamedPart).not.toHaveBeenCalled();
     noPublication(test); retained(test);
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each(["removed", "substituted", "malformed", "target", "room", "created-at", "missing-wal", "corrupt-wal"] as const)(
-    "does not reinitialize or overwrite %s durable binding after the first persist", async kind => {
+  it("does not reinitialize or overwrite case durable binding after the first persist (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["removed", "substituted", "malformed", "target", "room", "created-at", "missing-wal", "corrupt-wal"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async kind => {
       const test = fixture(); const session = new LivePumpSession(test.options);
       expect(session.noteUnconfirmedPart({ ...test.input, sealed: true, validated: true })).toEqual({ ok: true });
       const state = readLivePumpState(test.statePath)!;
@@ -350,9 +425,21 @@ describe("live-pump opt-in account binding", () => {
       expect(bytes()).toBe(before); expect(session.snapshot().submissionAccount).toEqual(test.account);
       expect(test.fetchMock).not.toHaveBeenCalled(); expect(test.submitter.observeStreamedPart).not.toHaveBeenCalled();
       noPublication(test); retained(test);
-    });
+    }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each(["accepted", "observed"] as const)("rejects top-level-only account substitution across restart for %s rows", async proof => {
+  it("rejects top-level-only account substitution across restart for case rows (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["accepted", "observed"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async proof => {
     const test = fixture(); const state = await seed(test, proof);
     test.changeAccount();
     state.submissionAccount = readLivePumpAccountIdentity(test.cookiesPath, targetId);
@@ -364,11 +451,23 @@ describe("live-pump opt-in account binding", () => {
     expect(readLivePumpState(test.statePath)?.parts[0]?.submissionAccount).toEqual(test.account);
     expect(test.fetchMock).not.toHaveBeenCalled(); expect(test.submitter.observeStreamedPart).not.toHaveBeenCalled();
     noPublication(test); retained(test);
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each([
+  it("holds a missing $row account marker on an actual $proof publication (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([
     { proof: "accepted", row: "pending" }, { proof: "accepted", row: "part" }, { proof: "observed", row: "part" },
-  ] as const)("holds a missing $row account marker on an actual $proof publication", async ({ proof, row }) => {
+  ] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async ({ proof, row }) => {
     const test = fixture(); const state = await seed(test, proof);
     if (row === "pending") delete state.pending!.submissionAccount;
     else delete state.parts[0]!.submissionAccount;
@@ -379,9 +478,21 @@ describe("live-pump opt-in account binding", () => {
     expect(readFileSync(test.statePath, "utf8")).toBe(before);
     expect(test.fetchMock).not.toHaveBeenCalled(); expect(test.submitter.observeStreamedPart).not.toHaveBeenCalled();
     noPublication(test); retained(test);
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each(["accepted", "observed"] as const)("rejects account drift on a persisted %s part while top-level binding remains intact", async proof => {
+  it("rejects account drift on a persisted case part while top-level binding remains intact (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["accepted", "observed"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async proof => {
     const test = fixture(); const state = await seed(test, proof);
     state.parts[0]!.submissionAccount = { ...test.account, accountHash: "0".repeat(64) };
     writeLivePumpState(test.statePath, state); const before = readFileSync(test.statePath, "utf8");
@@ -390,7 +501,15 @@ describe("live-pump opt-in account binding", () => {
     expect(readFileSync(test.statePath, "utf8")).toBe(before);
     expect(test.fetchMock).not.toHaveBeenCalled(); expect(test.submitter.observeStreamedPart).not.toHaveBeenCalled();
     noPublication(test); retained(test);
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("does not downgrade persisted part binding when top-level binding and the opt-in are removed", async () => {
     const test = fixture(); const state = await seed(test, "observed"); delete state.submissionAccount;

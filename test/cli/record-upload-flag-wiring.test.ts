@@ -58,44 +58,70 @@ function record(args: string[], timeoutMs = 8_000): Promise<Result> {
 }
 
 describe("record upload switches through the real cli entry (H-974)", () => {
-  it.each([
+  it("typo case enble exits 2 with [rec] prefix and the full vocabulary list (table cases) | valid on-words (case, case) are case/whitespace-insensitive and still hit the gate (table cases)", async () => {
+  await (async () => {
+    for (const [__caseIndex, __caseRow] of ([
     ["--rolling-upload", "--stream-upload"],
     ["--stream-upload", "--rolling-upload"],
-  ])("typo %s enble exits 2 with [rec] prefix and the full vocabulary list", async (flag, other) => {
+  ]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (flag, other) => {
     const r = await record([flag, "enble", other, "1"]);
     expect(r.code, r.stderr || r.stdout).toBe(2);
     expect(r.stderr).toContain(`[rec] ${flag} 取值无效: "enble"`);
     expect(r.stderr).toContain(VOCAB);
     expect(r.stderr).not.toContain("互斥");
     expect(r.stdout).not.toContain("边录边传已开启");
-  }, 12_000);
-
-  it.each([
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  })();
+  await (async () => {
+    for (const [__caseIndex, __caseRow] of ([
     ["TRUE", " On "],
     ["Yes", "y"],
     ["\ton\n", "1"],
-  ])("valid on-words (%j, %j) are case/whitespace-insensitive and still hit the gate", async (a, b) => {
+  ]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (a, b) => {
     const r = await record(["--rolling-upload", a, "--stream-upload", b]);
     expect(r.code, r.stderr || r.stdout).toBe(2);
     expect(r.stderr).toContain("互斥");
     expect(r.stderr).not.toContain("取值无效");
-  }, 12_000);
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  })();
+}, 48000);
 
-  it("invalid stream value next to an odd-case valid rolling value reports only the stream error", async () => {
+  it("invalid stream value next to an odd-case valid rolling value reports only the stream error | --stream-upload-spool none is still rejected first, before the strict parse error", async () => {
+  await (async () => {
     const r = await record(["--rolling-upload", " YES ", "--stream-upload", "enble"]);
     expect(r.code, r.stderr || r.stdout).toBe(2);
     expect(r.stderr).toContain('--stream-upload 取值无效: "enble"');
     expect(r.stderr).not.toContain("--rolling-upload 取值无效");
     expect(r.stderr).not.toContain("互斥");
     expect(r.stdout).not.toContain("边录边传已开启");
-  }, 12_000);
-
-  it("--stream-upload-spool none is still rejected first, before the strict parse error", async () => {
+  })();
+  await (async () => {
     const r = await record([
       "--stream-upload-spool", "none", "--rolling-upload", "enble", "--stream-upload", "1",
     ]);
     expect(r.code, r.stderr || r.stdout).toBe(2);
     expect(r.stderr).toContain("--stream-upload-spool none 已禁用");
     expect(r.stderr).not.toContain("取值无效");
-  }, 12_000);
+  })();
+}, 24000);
 });

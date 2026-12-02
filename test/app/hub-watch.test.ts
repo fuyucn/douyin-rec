@@ -37,7 +37,8 @@ function makeDb(): { dbPath: string; db: DatabaseSync } {
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 describe("computeVersionFingerprint", () => {
-  it("issue #312: review marks change the fingerprint; an old ledger without the columns still fingerprints", () => {
+  it("issue #312: review marks change the fingerprint; an old ledger without the columns still fingerprints | db 文件不存在 → 纯 mtime 指纹且不抛", async () => {
+  await (() => {
     const { dbPath, db } = makeDb();
     db.prepare("INSERT INTO sync_jobs(streamKey,state,fails,updatedAt) VALUES(?,?,0,?)").run("douyin:1:2026-10-01", "needs_manual", 1000);
     const old = computeVersionFingerprint(dbPath);
@@ -54,17 +55,18 @@ describe("computeVersionFingerprint", () => {
     db.prepare("UPDATE sync_jobs SET ackedAt=NULL, ackNote=NULL").run();
     expect(computeVersionFingerprint(dbPath).jobsAckSig).toBe(none);
     db.close();
-  });
-
-  it("db 文件不存在 → 纯 mtime 指纹且不抛", () => {
+  })();
+  await (() => {
     const fp = computeVersionFingerprint("/nonexistent/nope-sync.db");
     expect(fp.mtimeMs).toBe(-1);
     expect(fp.jobsMaxUpdatedAt).toBeNull();
     // 两次取样必须完全相等,否则「无变更」会变成「每 tick 推一次」。
     expect(fingerprintEquals(fp, computeVersionFingerprint("/nonexistent/nope-sync.db"))).toBe(true);
-  });
+  })();
+}, 10000);
 
-  it("空台账取到 null 聚合值(不是 0);写入后指纹变化", () => {
+  it("空台账取到 null 聚合值(不是 0);写入后指纹变化 | steps 追加(不动 sync_jobs)也算变更 —— MAX(rowid) 抓得到", async () => {
+  await (() => {
     const { dbPath, db } = makeDb();
     const empty = computeVersionFingerprint(dbPath);
     expect(empty.jobsMaxUpdatedAt).toBeNull();
@@ -77,9 +79,8 @@ describe("computeVersionFingerprint", () => {
     expect(after.jobsMaxUpdatedAt).toBe(1000);
     expect(after.jobsMaxRowid).toBe(1);
     expect(fingerprintEquals(empty, after)).toBe(false);
-  });
-
-  it("steps 追加(不动 sync_jobs)也算变更 —— MAX(rowid) 抓得到", () => {
+  })();
+  await (() => {
     const { dbPath, db } = makeDb();
     db.prepare("INSERT INTO sync_jobs(streamKey,state,fails,updatedAt) VALUES(?,?,0,?)")
       .run("douyin:1:2026-10-01", "merging", 1000);
@@ -91,9 +92,11 @@ describe("computeVersionFingerprint", () => {
     expect(after.jobsMaxUpdatedAt).toBe(before.jobsMaxUpdatedAt); // jobs 没动
     expect(after.stepsMaxRowid).not.toBe(before.stepsMaxRowid);     // steps 抓到了
     expect(fingerprintEquals(before, after)).toBe(false);
-  });
+  })();
+}, 10000);
 
-  it("node_states 原地更新(同 rowid,updatedAt 变)也算变更", () => {
+  it("node_states 原地更新(同 rowid,updatedAt 变)也算变更 | 旧库缺表 → 稳定降级,不抛,且两次取样相等", async () => {
+  await (() => {
     const { dbPath, db } = makeDb();
     db.prepare("INSERT INTO sync_node_states(streamKey,node,state,attempts,updatedAt) VALUES(?,?,?,1,?)")
       .run("douyin:1:2026-10-01", "merge", "running", 2000);
@@ -104,9 +107,8 @@ describe("computeVersionFingerprint", () => {
     const after = computeVersionFingerprint(dbPath);
     expect(after.nodeStatesMaxUpdatedAt).toBe(3000);
     expect(fingerprintEquals(before, after)).toBe(false);
-  });
-
-  it("旧库缺表 → 稳定降级,不抛,且两次取样相等", () => {
+  })();
+  await (() => {
     const dir = mkdtempSync(join(tmpdir(), "hubwatch-old-"));
     const dbPath = join(dir, "old-sync.db");
     const db = new DatabaseSync(dbPath);
@@ -116,14 +118,16 @@ describe("computeVersionFingerprint", () => {
     const b = computeVersionFingerprint(dbPath);
     expect(a.stepsMaxRowid).toBeNull();
     expect(fingerprintEquals(a, b)).toBe(true);
-  });
+  })();
+}, 10000);
 });
 
 describe("HubWatch", () => {
   // T17:台账指纹看不见「录制状态」变化(那在 tasks 表 / TaskManager 内存里),
   // 所以录制侧必须能主动喊一声 —— 否则房间页在开播/收播那几秒是陈旧的。
   describe("notifyChanged(外部主动触发)", () => {
-    it("台账**无**任何变化时,notifyChanged 仍能推动一次通知", async () => {
+    it("台账**无**任何变化时,notifyChanged 仍能推动一次通知 | 走去抖:窗口内连喊多次只推一次(否则一次开播会连推十几帧)", async () => {
+  await (async () => {
       const { dbPath } = makeDb();
       const watch = new HubWatch(dbPath, { debounceMs: 5 });
       const fn = vi.fn();
@@ -133,9 +137,8 @@ describe("HubWatch", () => {
       await sleep(30);
       expect(fn).toHaveBeenCalledTimes(1);
       watch.stop();
-    });
-
-    it("走去抖:窗口内连喊多次只推一次(否则一次开播会连推十几帧)", async () => {
+    })();
+  await (async () => {
       const { dbPath } = makeDb();
       const watch = new HubWatch(dbPath, { debounceMs: 30 });
       const fn = vi.fn();
@@ -146,17 +149,18 @@ describe("HubWatch", () => {
       await sleep(60);
       expect(fn).toHaveBeenCalledTimes(1);
       watch.stop();
-    });
+    })();
+}, 10000);
 
-    it("无订阅者时不排定时器(没人听就别白转)", async () => {
+    it("无订阅者时不排定时器(没人听就别白转) | 退订后再 notify 不再通知(没有幽灵订阅者)", async () => {
+  await (async () => {
       const { dbPath } = makeDb();
       const watch = new HubWatch(dbPath, { debounceMs: 5 });
       // 不 subscribe 直接调:不得抛错(否则 TaskManager 的状态变更会被带崩)
       expect(() => watch.notifyChanged()).not.toThrow();
       watch.stop();
-    });
-
-    it("退订后再 notify 不再通知(没有幽灵订阅者)", async () => {
+    })();
+  await (async () => {
       const { dbPath } = makeDb();
       const watch = new HubWatch(dbPath, { debounceMs: 5 });
       const fn = vi.fn();
@@ -167,10 +171,12 @@ describe("HubWatch", () => {
       expect(fn).not.toHaveBeenCalled();
       expect(watch.subscriberCount).toBe(0);
       watch.stop();
-    });
+    })();
+}, 10000);
   });
 
-  it("变更推送一次;无变更不推", async () => {
+  it("变更推送一次;无变更不推 | 去抖:窗口内连续多次变更合并成一次推送", async () => {
+  await (async () => {
     const { dbPath, db } = makeDb();
     const watch = new HubWatch(dbPath, { debounceMs: 10 });
     const fn = vi.fn();
@@ -191,9 +197,8 @@ describe("HubWatch", () => {
     expect(fn).toHaveBeenCalledTimes(1); // 不因重复 check 而多推
     db.close();
     watch.stop();
-  });
-
-  it("去抖:窗口内连续多次变更合并成一次推送", async () => {
+  })();
+  await (async () => {
     const { dbPath, db } = makeDb();
     const watch = new HubWatch(dbPath, { debounceMs: 40 });
     const fn = vi.fn();
@@ -208,9 +213,11 @@ describe("HubWatch", () => {
     expect(fn).toHaveBeenCalledTimes(1); // 5 次写入 = 1 次推送
     db.close();
     watch.stop();
-  });
+  })();
+}, 10000);
 
-  it("退订后不再收到;退订幂等;subscriberCount 回落(无泄漏)", async () => {
+  it("退订后不再收到;退订幂等;subscriberCount 回落(无泄漏) | 一个订阅者抛错不带走其他订阅者,且不被静默吞掉(有日志)", async () => {
+  await (async () => {
     const { dbPath, db } = makeDb();
     const watch = new HubWatch(dbPath, { debounceMs: 5 });
     const fn = vi.fn();
@@ -228,9 +235,8 @@ describe("HubWatch", () => {
     expect(fn).not.toHaveBeenCalled();
     db.close();
     watch.stop();
-  });
-
-  it("一个订阅者抛错不带走其他订阅者,且不被静默吞掉(有日志)", async () => {
+  })();
+  await (async () => {
     const { dbPath, db } = makeDb();
     const logs: string[] = [];
     const watch = new HubWatch(dbPath, { debounceMs: 5, log: (m) => logs.push(m) });
@@ -248,9 +254,11 @@ describe("HubWatch", () => {
     expect(logs.some((l) => l.includes("抛错"))).toBe(true); // 不是静默失败
     db.close();
     watch.stop();
-  });
+  })();
+}, 10000);
 
-  it("无人订阅时不推也不抛(空订阅不该产生副作用)", async () => {
+  it("无人订阅时不推也不抛(空订阅不该产生副作用) | start 幂等(不叠加定时器);stop 后不再检查", async () => {
+  await (async () => {
     const { dbPath, db } = makeDb();
     const watch = new HubWatch(dbPath, { debounceMs: 5 });
     db.prepare("INSERT INTO sync_jobs(streamKey,state,fails,updatedAt) VALUES(?,?,0,?)")
@@ -259,9 +267,8 @@ describe("HubWatch", () => {
     await sleep(30);
     db.close();
     watch.stop();
-  });
-
-  it("start 幂等(不叠加定时器);stop 后不再检查", async () => {
+  })();
+  await (async () => {
     vi.useFakeTimers();
     try {
       const { dbPath, db } = makeDb();
@@ -283,24 +290,26 @@ describe("HubWatch", () => {
     } finally {
       vi.useRealTimers();
     }
-  });
+  })();
+}, 10000);
 });
 
 describe("SSE 帧", () => {
-  it("sseFrame 输出 event:/data:/空行 结构", () => {
+  it("sseFrame 输出 event:/data:/空行 结构 | data 内的换行被转义,不会破坏帧结构(裸换行会让 SSE 提前截断该帧)", async () => {
+  await (() => {
     const f = sseFrame("changed", { at: 123 });
     expect(f).toBe('event: changed\ndata: {"at":123}\n\n');
     expect(f.endsWith("\n\n")).toBe(true);
     expect(f.split("\n")[0].startsWith("event: ")).toBe(true);
     expect(f.split("\n")[1].startsWith("data: ")).toBe(true);
-  });
-
-  it("data 内的换行被转义,不会破坏帧结构(裸换行会让 SSE 提前截断该帧)", () => {
+  })();
+  await (() => {
     const f = sseFrame("changed", { msg: "a\nb" });
     // 唯一允许的裸换行是帧尾的\n\n;data 行本身必须单行(第 3 行不是 data → 提前截断)。
     expect(f.split("\n")).toEqual(['event: changed', 'data: {"msg":"a\\nb"}', "", ""]);
     expect(f).toBe('event: changed\ndata: {"msg":"a\\nb"}\n\n');
-  });
+  })();
+}, 10000);
 
   it("心跳是注释帧(EventSource 忽略,且不是 data 帧)", () => {
     const c = sseComment();
@@ -330,12 +339,12 @@ class MockManager implements ManagerLike {
 }
 
 describe("GET /api/hub/stream(SSE)", () => {
-  it("路由命中 hubStream(不进 dispatch 的 JSON 路径)", () => {
+  it("路由命中 hubStream(不进 dispatch 的 JSON 路径) | 未注入 hubWatch → 503 显式不可用(不是静默 404/空流)", async () => {
+  await (() => {
     expect(matchRoute("GET", "/api/hub/stream")).toMatchObject({ name: "hubStream" });
     expect(matchRoute("POST", "/api/hub/stream")).toBeNull();
-  });
-
-  it("未注入 hubWatch → 503 显式不可用(不是静默 404/空流)", async () => {
+  })();
+  await (async () => {
     const store = new TaskStore(":memory:");
     const server = createWebServer({ store, manager: new MockManager() });
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -348,7 +357,8 @@ describe("GET /api/hub/stream(SSE)", () => {
       server.close();
       store.close();
     }
-  });
+  })();
+}, 10000);
 
   it("变更推 changed 帧 + 断开后退订(subscriberCount 回落)", async () => {
     const { dbPath, db } = makeDb();

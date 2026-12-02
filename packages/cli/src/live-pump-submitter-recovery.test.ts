@@ -96,12 +96,16 @@ describe("default live-pump driver legacy identity recovery", () => {
     expect(existsSync(input.spoolPath)).toBe(true);
   });
 
-  it.each([
+  it("preserves state and spool on case without submitting (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([
     ["different aid", () => archiveResponse(8), ["/x/vupre/web/archive/view?aid=7"]],
     ["missing bvid", () => archiveResponse(7, ""), ["/x/vupre/web/archive/view?aid=7"]],
     ["unreadable archive", () => Response.json({ code: -404 }),
       ["/x/vupre/web/archive/view?aid=7", "/x/client/archive/view?aid=7"]],
-  ] as const)("preserves state and spool on %s without submitting", async (_name, response, expectedReads) => {
+  ] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (_name, response, expectedReads) => {
     const fetchImpl = vi.fn<typeof fetch>(async () => response());
     const { session, input, statePath, append } = legacySession(fetchImpl, false, true);
     const before = readFileSync(statePath, "utf8");
@@ -114,7 +118,15 @@ describe("default live-pump driver legacy identity recovery", () => {
       return url.pathname + url.search;
     })).toEqual(expectedReads);
     expect(fetchImpl.mock.calls.every(([, init]) => !init?.method || init.method === "GET")).toBe(true);
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("rejects a mismatched pending-append identity before reconciling its stem", async () => {
     const fetchImpl: typeof fetch = async () => Response.json({ code: 0, data: {

@@ -4,7 +4,8 @@ import { ChildRecorderProcess, type ExitInfo } from "../../packages/app/src/proc
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 describe("ChildRecorderProcess.stopGraceful (SIGUSR2)", () => {
-  it("SIGUSR2 → 子进程优雅退出，标记 expected", async () => {
+  it("SIGUSR2 → 子进程优雅退出，标记 expected | stopGraceful 幂等：重复调用只退出一次", async () => {
+  await (async () => {
     // 子进程首行就注册 SIGUSR2 handler（收到 → 干净退出 0），然后挂起。
     const proc = new ChildRecorderProcess({
       taskId: 1,
@@ -20,9 +21,8 @@ describe("ChildRecorderProcess.stopGraceful (SIGUSR2)", () => {
     expect(info).not.toBeNull();
     expect(info!.expected).toBe(true);     // 排空属于预期退出（非崩溃）
     expect(info!.code).toBe(0);            // handler 干净退出
-  });
-
-  it("stopGraceful 幂等：重复调用只退出一次", async () => {
+  })();
+  await (async () => {
     const proc = new ChildRecorderProcess({
       taskId: 2,
       command: process.execPath,
@@ -35,5 +35,6 @@ describe("ChildRecorderProcess.stopGraceful (SIGUSR2)", () => {
 
     await Promise.all([proc.stopGraceful(), proc.stopGraceful(), proc.stopGraceful()]);
     expect(exits).toBe(1);
-  });
+  })();
+}, 10000);
 });

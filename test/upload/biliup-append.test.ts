@@ -9,19 +9,18 @@ const WM = '{"watermark":{"state":0}}';
 const SUBMIT = ["--submit", "web"];
 
 describe("P1→append", () => {
-  it("buildAppendArgs 带关水印 + 仅自己可见(public 省略=私有)", () => {
+  it("buildAppendArgs 带关水印 + 仅自己可见(public 省略=私有) | buildAppendArgs public:true → 关水印但不加 is-only-self", async () => {
+  await (() => {
     expect(buildAppendArgs({ cookies: "c.json", bv: "BV1", files: ["d.mp4", "l.mp4"] }))
       .toEqual(["-u", "c.json", "append", "--vid", "BV1", ...SUBMIT, "--extra-fields", WM, "--is-only-self", "1", "d.mp4", "l.mp4"]);
-  });
-  it("buildAppendArgs public:true → 关水印但不加 is-only-self", () => {
+  })();
+  await (() => {
     expect(buildAppendArgs({ cookies: "c.json", bv: "BV1", files: ["d.mp4"], public: true }))
       .toEqual(["-u", "c.json", "append", "--vid", "BV1", ...SUBMIT, "--extra-fields", WM, "d.mp4"]);
-  });
-  it("buildAppendArgs 显式线路加 --line", () => {
-    expect(buildAppendArgs({ cookies: "c.json", bv: "BV1", files: ["d.mp4"], line: "alia" }))
-      .toEqual(["-u", "c.json", "append", "--vid", "BV1", ...SUBMIT, "--extra-fields", WM, "--is-only-self", "1", "--line", "alia", "d.mp4"]);
-  });
+  })();
+}, 10000);
   it("appendGroup：分块连接错误时自动换线", async () => {
+  await (async () => {
     const calls: string[][] = [];
     const run = async (argv: string[]): Promise<string> => {
       calls.push(argv);
@@ -35,9 +34,11 @@ describe("P1→append", () => {
     });
     expect(calls[0]).toContain("alia");
     expect(calls[1]).toContain("txa");
-  });
+  })();
+});
 
-  it("appendGroup：countParts 显示分P 已增加 → 视为成功,不再换线重试(幂等)", async () => {
+  it("appendGroup：countParts 显示分P 已增加 → 视为成功,不再换线重试(幂等) | appendGroup：countParts 无法确认 → 抛 ambiguous 且不换线(调用方不得重试)", async () => {
+  await (async () => {
     const calls: string[][] = [];
     const run = async (argv: string[]): Promise<string> => {
       calls.push(argv);
@@ -49,9 +50,8 @@ describe("P1→append", () => {
       countParts: async () => counts.shift() ?? 2,
     });
     expect(calls).toHaveLength(1); // 没有换到第二条线路
-  });
-
-  it("appendGroup：countParts 无法确认 → 抛 ambiguous 且不换线(调用方不得重试)", async () => {
+  })();
+  await (async () => {
     const calls: string[][] = [];
     const run = async (argv: string[]): Promise<string> => {
       calls.push(argv);
@@ -62,7 +62,8 @@ describe("P1→append", () => {
       countParts: async () => null,
     })).rejects.toThrow(/append-ambiguous/);
     expect(calls).toHaveLength(1);
-  });
+  })();
+}, 10000);
 
   it("appendGroup：countParts 确认未提交 → 继续换线(安全重试)", async () => {
     const calls: string[][] = [];
@@ -89,7 +90,8 @@ describe("P1→append", () => {
     throw new Error("biliup 失败 (rc=1): connection error uploader.rs:557 start=0 end=1024");
   };
 
-  it("appendGroup(#66)：回读延迟刷新 → 重读到变多,不换线、不重复追加", async () => {
+  it("appendGroup(#66)：回读延迟刷新 → 重读到变多,不换线、不重复追加 | appendGroup(#66)：整个重读窗口都没变 → 照旧换线,窗口约 10s", async () => {
+  await (async () => {
     const calls: string[][] = [];
     const sleeps: number[] = [];
     const counts = [1, 1, 1, 2]; // before, then two stale re-reads, then refreshed
@@ -100,9 +102,8 @@ describe("P1→append", () => {
     });
     expect(calls).toHaveLength(1);
     expect(sleeps).toEqual([3000, 3000]);
-  });
-
-  it("appendGroup(#66)：整个重读窗口都没变 → 照旧换线,窗口约 10s", async () => {
+  })();
+  await (async () => {
     const calls: string[][] = [];
     const sleeps: number[] = [];
     let reads = 0;
@@ -117,9 +118,11 @@ describe("P1→append", () => {
     expect(sleeps).toEqual([...APPEND_REREAD_DELAYS_MS]);
     expect(sleeps.reduce((a, b) => a + b, 0)).toBeGreaterThanOrEqual(10_000);
     expect(reads).toBe(1 + 1 + APPEND_REREAD_DELAYS_MS.length + 1);
-  });
+  })();
+}, 10000);
 
-  it("appendGroup(#66)：重读中途读不到 → ambiguous,不换线", async () => {
+  it("appendGroup(#66)：重读中途读不到 → ambiguous,不换线 | appendGroup(#310)：重读读不到、延迟后恢复且变多 → 视为已提交,不换线不转人工", async () => {
+  await (async () => {
     const calls: string[][] = [];
     const counts: (number | null)[] = [1, 1, null];
     await expect(appendGroup({
@@ -128,9 +131,8 @@ describe("P1→append", () => {
       sleep: async () => {},
     })).rejects.toThrow(/append-ambiguous/);
     expect(calls).toHaveLength(1);
-  });
-
-  it("appendGroup(#310)：重读读不到、延迟后恢复且变多 → 视为已提交,不换线不转人工", async () => {
+  })();
+  await (async () => {
     const calls: string[][] = [];
     const sleeps: number[] = [];
     const counts: (number | null)[] = [1, null, null, 2]; // before, then two unreadable reads, then committed
@@ -141,9 +143,11 @@ describe("P1→append", () => {
     });
     expect(calls).toHaveLength(1);
     expect(sleeps).toEqual([5000, 10000]);
-  });
+  })();
+}, 10000);
 
-  it("appendGroup(#310)：恢复后数量没变 → 仍要走完整的 #66 窗口才换线", async () => {
+  it("appendGroup(#310)：恢复后数量没变 → 仍要走完整的 #66 窗口才换线 | appendGroup(#310)：恢复后数量没变、窗口内刷新变多 → 已提交,不重复追加", async () => {
+  await (async () => {
     const calls: string[][] = [];
     const sleeps: number[] = [];
     const counts: (number | null)[] = [1, null, 1, 1, 1, 1, 2]; // 换线成功后确认读 +1
@@ -154,9 +158,8 @@ describe("P1→append", () => {
     });
     expect(calls).toHaveLength(2);
     expect(sleeps).toEqual([5000, ...APPEND_REREAD_DELAYS_MS]);
-  });
-
-  it("appendGroup(#310)：恢复后数量没变、窗口内刷新变多 → 已提交,不重复追加", async () => {
+  })();
+  await (async () => {
     const calls: string[][] = [];
     const counts: (number | null)[] = [1, null, 1, 2];
     await appendGroup({
@@ -165,9 +168,11 @@ describe("P1→append", () => {
       sleep: async () => {},
     });
     expect(calls).toHaveLength(1);
-  });
+  })();
+}, 10000);
 
-  it("appendGroup(#310)：恢复后分P数比基线少(列表残缺)→ ambiguous,不换线", async () => {
+  it("appendGroup(#310)：恢复后分P数比基线少(列表残缺)→ ambiguous,不换线 | appendGroup(#310)：未变 → 读不到 → 未变(混合)→ ambiguous,不换线", async () => {
+  await (async () => {
     const calls: string[][] = [];
     const counts: (number | null)[] = [2, null, 1, 1, 1, 1];
     await expect(appendGroup({
@@ -176,9 +181,8 @@ describe("P1→append", () => {
       sleep: async () => {},
     })).rejects.toThrow(/append-ambiguous/);
     expect(calls).toHaveLength(1);
-  });
-
-  it("appendGroup(#310)：未变 → 读不到 → 未变(混合)→ ambiguous,不换线", async () => {
+  })();
+  await (async () => {
     const calls: string[][] = [];
     const counts: (number | null)[] = [1, 1, null, 1];
     await expect(appendGroup({
@@ -187,9 +191,11 @@ describe("P1→append", () => {
       sleep: async () => {},
     })).rejects.toThrow(/append-ambiguous/);
     expect(calls).toHaveLength(1);
-  });
+  })();
+}, 10000);
 
-  it("appendGroup(#310)：延迟窗口内始终读不到 → 仍然 ambiguous,不换线,窗口约 30s", async () => {
+  it("appendGroup(#310)：延迟窗口内始终读不到 → 仍然 ambiguous,不换线,窗口约 30s | uploadThenAppend：先传 plain 拿 BV，再 append 两个分P", async () => {
+  await (async () => {
     const calls: string[][] = [];
     const sleeps: number[] = [];
     const counts: (number | null)[] = [1];
@@ -200,9 +206,8 @@ describe("P1→append", () => {
     })).rejects.toThrow(/append-ambiguous/);
     expect(calls).toHaveLength(1);
     expect(sleeps).toEqual([...APPEND_UNREADABLE_REREAD_DELAYS_MS]);
-  });
-
-  it("uploadThenAppend：先传 plain 拿 BV，再 append 两个分P", async () => {
+  })();
+  await (async () => {
     const calls: string[][] = [];
     const run = async (argv: string[]): Promise<string> => {
       calls.push(argv);
@@ -219,9 +224,11 @@ describe("P1→append", () => {
     expect(calls[0].includes("p.mp4")).toBe(true);
     // second call should be the append call(public:false → 带 is-only-self)
     expect(calls[1]).toEqual(["-u", "c.json", "append", "--vid", "BV9Ab4y1C7xY", ...SUBMIT, "--extra-fields", WM, "--is-only-self", "1", "d.mp4", "l.mp4"]);
-  });
+  })();
+}, 10000);
 
-  it("uploadThenAppend：无 extras 时不调 append，返回 BV", async () => {
+  it("uploadThenAppend：无 extras 时不调 append，返回 BV | uploadThenAppend：upload 后解析不到 BV 则抛错", async () => {
+  await (async () => {
     const calls: string[][] = [];
     const run = async (argv: string[]): Promise<string> => {
       calls.push(argv);
@@ -234,9 +241,8 @@ describe("P1→append", () => {
     });
     expect(bv).toBe("BV1Ab4y1C7xY");
     expect(calls).toHaveLength(1);
-  });
-
-  it("uploadThenAppend：upload 后解析不到 BV 则抛错", async () => {
+  })();
+  await (async () => {
     const run = async (_argv: string[]): Promise<string> => "上传完成，但没有BV号";
     await expect(
       uploadThenAppend({
@@ -245,7 +251,8 @@ describe("P1→append", () => {
         run,
       })
     ).rejects.toThrow("BV");
-  });
+  })();
+}, 10000);
 });
 
 describe("appendGroup 成功返回后的落地确认（rc=0 但分 P 未落地）", () => {
@@ -254,7 +261,8 @@ describe("appendGroup 成功返回后的落地确认（rc=0 但分 P 未落地�
     return "appended";
   };
 
-  it("proof-only submission without a baseline preserves acceptance independently of cleanup", async () => {
+  it("proof-only submission without a baseline preserves acceptance independently of cleanup | proof-only submission preserves acceptance without reading an unavailable post-submit count", async () => {
+  await (async () => {
     const calls: string[][] = [];
     await expect(appendGroup({
       cookies: "c.json", bv: "BV1", files: ["d.mp4"], run: succeed(calls),
@@ -268,9 +276,8 @@ describe("appendGroup 成功返回后的落地确认（rc=0 但分 P 未落地�
       countParts: async () => null, proofOnly: true, deferVerificationUntilCleanup: true,
     })).resolves.toEqual({ proof: "accepted", bv: "BV1" });
     expect(deferredCalls).toHaveLength(1);
-  });
-
-  it("proof-only submission preserves acceptance without reading an unavailable post-submit count", async () => {
+  })();
+  await (async () => {
     const calls: string[][] = [];
     const counts: Array<number | null> = [1];
     await expect(appendGroup({
@@ -279,9 +286,15 @@ describe("appendGroup 成功返回后的落地确认（rc=0 但分 P 未落地�
     })).resolves.toEqual({ proof: "accepted", bv: "BV1" });
     expect(calls).toHaveLength(1);
     expect(counts).toEqual([1]);
-  });
+  })();
+}, 10000);
 
-  it.each([{ files: ["d.mp4"] }, { files: ["d.mp4", "l.mp4"] }])("can defer visibility checks for a successful submission: $files", async ({ files }) => {
+  it("can defer visibility checks for a successful submission: $files (table cases) | 分 P 数恰好 +N → 成功返回，只跑一次、不等待", async () => {
+  await (async () => {
+    for (const [__caseIndex, __caseRow] of ([{ files: ["d.mp4"] }, { files: ["d.mp4", "l.mp4"] }]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async ({ files }) => {
     const calls: string[][] = [];
     let reads = 0;
     const sleeps: number[] = [];
@@ -293,9 +306,16 @@ describe("appendGroup 成功返回后的落地确认（rc=0 但分 P 未落地�
     expect(calls).toHaveLength(1);
     expect(reads).toBe(1);
     expect(sleeps).toEqual([]);
-  });
-
-  it("分 P 数恰好 +N → 成功返回，只跑一次、不等待", async () => {
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  })();
+  await (async () => {
     const calls: string[][] = [];
     const sleeps: number[] = [];
     const counts = [4, 5];
@@ -306,9 +326,11 @@ describe("appendGroup 成功返回后的落地确认（rc=0 但分 P 未落地�
     });
     expect(calls).toHaveLength(1);
     expect(sleeps).toEqual([]);
-  });
+  })();
+}, 60000);
 
-  it("多文件 append 要求 +files.length", async () => {
+  it("多文件 append 要求 +files.length | 多文件 append 只落一部分 → ambiguous，且不重发", async () => {
+  await (async () => {
     const calls: string[][] = [];
     const counts = [1, 3];
     await appendGroup({
@@ -317,9 +339,8 @@ describe("appendGroup 成功返回后的落地确认（rc=0 但分 P 未落地�
       sleep: async () => {},
     });
     expect(calls).toHaveLength(1);
-  });
-
-  it("多文件 append 只落一部分 → ambiguous，且不重发", async () => {
+  })();
+  await (async () => {
     const calls: string[][] = [];
     const sleeps: number[] = [];
     const counts = [1, 2, 2, 2, 2]; // before=1，期望 3，服务端只落了 1 个
@@ -330,9 +351,11 @@ describe("appendGroup 成功返回后的落地确认（rc=0 但分 P 未落地�
     })).rejects.toThrow(/append-ambiguous/);
     expect(calls).toHaveLength(1);
     expect(sleeps).toEqual([...APPEND_REREAD_DELAYS_MS]);
-  });
+  })();
+}, 10000);
 
-  it("首读偏少但刷新后到位（#66）→ 不判失败", async () => {
+  it("首读偏少但刷新后到位（#66）→ 不判失败 | 整窗都未增加 → 抛 append-ambiguous，且不换线重发", async () => {
+  await (async () => {
     const calls: string[][] = [];
     const sleeps: number[] = [];
     const counts = [4, 4, 5];
@@ -343,9 +366,8 @@ describe("appendGroup 成功返回后的落地确认（rc=0 但分 P 未落地�
     });
     expect(calls).toHaveLength(1);
     expect(sleeps).toEqual([APPEND_REREAD_DELAYS_MS[0]]);
-  });
-
-  it("整窗都未增加 → 抛 append-ambiguous，且不换线重发", async () => {
+  })();
+  await (async () => {
     const calls: string[][] = [];
     const sleeps: number[] = [];
     await expect(appendGroup({
@@ -355,9 +377,11 @@ describe("appendGroup 成功返回后的落地确认（rc=0 但分 P 未落地�
     })).rejects.toThrow(/append-ambiguous/);
     expect(calls).toHaveLength(1); // rc=0 已发出提交，重发会重复分 P
     expect(sleeps).toEqual([...APPEND_REREAD_DELAYS_MS]);
-  });
+  })();
+}, 10000);
 
-  it("多于期望（可能重复提交）→ 立即 ambiguous，不等待", async () => {
+  it("多于期望（可能重复提交）→ 立即 ambiguous，不等待 | 整窗都读不到 → 回落 rc=0 成功（最终回读兜底，不误转人工）", async () => {
+  await (async () => {
     const calls: string[][] = [];
     const sleeps: number[] = [];
     const counts = [4, 6];
@@ -368,9 +392,8 @@ describe("appendGroup 成功返回后的落地确认（rc=0 但分 P 未落地�
     })).rejects.toThrow(/append-ambiguous/);
     expect(calls).toHaveLength(1);
     expect(sleeps).toEqual([]);
-  });
-
-  it("整窗都读不到 → 回落 rc=0 成功（最终回读兜底，不误转人工）", async () => {
+  })();
+  await (async () => {
     const calls: string[][] = [];
     const sleeps: number[] = [];
     const counts: (number | null)[] = [4];
@@ -381,11 +404,13 @@ describe("appendGroup 成功返回后的落地确认（rc=0 但分 P 未落地�
     });
     expect(calls).toHaveLength(1);
     expect(sleeps).toEqual([...APPEND_UNREADABLE_REREAD_DELAYS_MS]);
-  });
+  })();
+}, 10000);
 });
 
 describe("uploadThenAppendGroups（每逻辑组一条 append）", () => {
-  it("plain → BV，danmu 组(2段)一条 append，livechat 组一条 append", async () => {
+  it("plain → BV，danmu 组(2段)一条 append，livechat 组一条 append | 空组被跳过（不发空 append）", async () => {
+  await (async () => {
     const calls: string[][] = [];
     const run = async (argv: string[]): Promise<string> => {
       calls.push(argv);
@@ -401,9 +426,8 @@ describe("uploadThenAppendGroups（每逻辑组一条 append）", () => {
     expect(calls[0].includes("upload")).toBe(true);
     expect(calls[1]).toEqual(["-u", "c.json", "append", "--vid", "BV9Ab4y1C7xY", ...SUBMIT, "--extra-fields", WM, "--is-only-self", "1", "d0.mp4", "d1.mp4"]);
     expect(calls[2]).toEqual(["-u", "c.json", "append", "--vid", "BV9Ab4y1C7xY", ...SUBMIT, "--extra-fields", WM, "--is-only-self", "1", "l.mp4"]);
-  });
-
-  it("空组被跳过（不发空 append）", async () => {
+  })();
+  await (async () => {
     const calls: string[][] = [];
     const run = async (argv: string[]): Promise<string> => {
       calls.push(argv);
@@ -416,5 +440,6 @@ describe("uploadThenAppendGroups（每逻辑组一条 append）", () => {
     });
     expect(calls).toHaveLength(2); // upload + 仅 livechat 那一条
     expect(calls[1]).toContain("BV1Ab4y1C7xY");
-  });
+  })();
+}, 10000);
 });

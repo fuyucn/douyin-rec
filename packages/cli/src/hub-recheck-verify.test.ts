@@ -21,7 +21,8 @@ function fakeLedger(jobs: Record<string, { state: string; bv?: string; error?: s
 const VERIFY_ERR = "产物核验失败:期望 3 个分 P、实际 1 个(bv=BV1),已保留全部源";
 
 describe("recheckNeedsManual(护栏)", () => {
-  it("B站实查与台账一致 → flip-to-done(这正是线上那 13 个的成因)", async () => {
+  it("B站实查与台账一致 → flip-to-done(这正是线上那 13 个的成因) | 护栏①:真故障(`rsync rc=12`)→ skip,绝不翻", async () => {
+  await (async () => {
     const deps: RecheckDeps = {
       ledger: fakeLedger(
         { k: { state: "needs_manual", bv: "BV1", error: VERIFY_ERR } },
@@ -34,9 +35,8 @@ describe("recheckNeedsManual(护栏)", () => {
     expect(r.verdict).toBe("flip-to-done");
     expect(r.expected).toBe(3);
     expect(r.actual).toBe(3);
-  });
-
-  it("护栏①:真故障(`rsync rc=12`)→ skip,绝不翻", async () => {
+  })();
+  await (async () => {
     const deps: RecheckDeps = {
       ledger: fakeLedger({ k: { state: "needs_manual", bv: "BV1", error: "rsync rc=12" } }, { k: { plain: [0] } }),
       countParts: async () => 99, // 就算 B站 数够,也不该翻
@@ -45,9 +45,11 @@ describe("recheckNeedsManual(护栏)", () => {
     const [r] = await recheckNeedsManual(["k"], deps);
     expect(r.verdict).toBe("skip");
     expect(r.why).toContain("非核验失败");
-  });
+  })();
+}, 10000);
 
-  it("护栏①:非 needs_manual 状态 → skip", async () => {
+  it("护栏①:非 needs_manual 状态 → skip | 护栏②:无 bv → skip(未建稿,无从核验)", async () => {
+  await (async () => {
     const deps: RecheckDeps = {
       ledger: fakeLedger({ k: { state: "done", bv: "BV1", error: VERIFY_ERR } }, { k: { plain: [0] } }),
       countParts: async () => 3,
@@ -55,9 +57,8 @@ describe("recheckNeedsManual(护栏)", () => {
     };
     const [r] = await recheckNeedsManual(["k"], deps);
     expect(r.verdict).toBe("skip");
-  });
-
-  it("护栏②:无 bv → skip(未建稿,无从核验)", async () => {
+  })();
+  await (async () => {
     const deps: RecheckDeps = {
       ledger: fakeLedger({ k: { state: "needs_manual", error: VERIFY_ERR } }, { k: { plain: [0, 1] } }),
       countParts: async () => 2,
@@ -66,9 +67,11 @@ describe("recheckNeedsManual(护栏)", () => {
     const [r] = await recheckNeedsManual(["k"], deps);
     expect(r.verdict).toBe("skip");
     expect(r.why).toContain("无 bv");
-  });
+  })();
+}, 10000);
 
-  it("护栏②:无 plain 基线 → skip(期望值算不出来)", async () => {
+  it("护栏②:无 plain 基线 → skip(期望值算不出来) | 护栏③:第一次查不一致、重查后一致 → flip-to-done(与 verifyUploaded 同口径)", async () => {
+  await (async () => {
     const deps: RecheckDeps = {
       ledger: fakeLedger({ k: { state: "needs_manual", bv: "BV1", error: VERIFY_ERR } }, { k: { append_danmu: [0] } }),
       countParts: async () => 2,
@@ -76,9 +79,8 @@ describe("recheckNeedsManual(护栏)", () => {
     };
     const [r] = await recheckNeedsManual(["k"], deps);
     expect(r.verdict).toBe("skip");
-  });
-
-  it("护栏③:第一次查不一致、重查后一致 → flip-to-done(与 verifyUploaded 同口径)", async () => {
+  })();
+  await (async () => {
     let n = 0;
     const deps: RecheckDeps = {
       ledger: fakeLedger({ k: { state: "needs_manual", bv: "BV1", error: VERIFY_ERR } }, { k: { plain: [0, 1, 2] } }),
@@ -88,9 +90,11 @@ describe("recheckNeedsManual(护栏)", () => {
     const [r] = await recheckNeedsManual(["k"], deps);
     expect(r.verdict).toBe("flip-to-done");
     expect(n).toBe(2);
-  });
+  })();
+}, 10000);
 
-  it("护栏③:重查到底仍不符 → still-mismatch(是真问题,保持 needs_manual)", async () => {
+  it("护栏③:重查到底仍不符 → still-mismatch(是真问题,保持 needs_manual) | 查不到实际分P数(null)→ unknown(不翻,留人工)", async () => {
+  await (async () => {
     const deps: RecheckDeps = {
       ledger: fakeLedger({ k: { state: "needs_manual", bv: "BV1", error: VERIFY_ERR } }, { k: { plain: [0, 1, 2] } }),
       countParts: async () => 1,
@@ -100,9 +104,8 @@ describe("recheckNeedsManual(护栏)", () => {
     const [r] = await recheckNeedsManual(["k"], deps);
     expect(r.verdict).toBe("still-mismatch");
     expect(r.actual).toBe(1);
-  });
-
-  it("查不到实际分P数(null)→ unknown(不翻,留人工)", async () => {
+  })();
+  await (async () => {
     const deps: RecheckDeps = {
       ledger: fakeLedger({ k: { state: "needs_manual", bv: "BV1", error: VERIFY_ERR } }, { k: { plain: [0, 1] } }),
       countParts: async () => null,
@@ -111,7 +114,8 @@ describe("recheckNeedsManual(护栏)", () => {
     };
     const [r] = await recheckNeedsManual(["k"], deps);
     expect(r.verdict).toBe("unknown");
-  });
+  })();
+}, 10000);
 
   it("danmu/livechat 组计入期望(与 pipeline 的 on 口径一致)", async () => {
     const deps: RecheckDeps = {

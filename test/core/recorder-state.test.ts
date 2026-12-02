@@ -41,27 +41,87 @@ afterEach(() => {
 describe("recorderActivity", () => {
   const live: RecorderPhase[] = ["polling", "recording", "finalizing"];
 
-  it.each(live)("%s: same pid start time and boot id → active", (phase) => {
+  it("case: same pid start time and boot id → active (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (live).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await (((phase) => {
     expect(recorderActivity(state({ phase }), NOW, probe())).toBe("active");
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each(live)("%s: pid gone → dead", (phase) => {
+  it("case: pid gone → dead (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (live).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await (((phase) => {
     expect(recorderActivity(state({ phase }), NOW, probe({ ticks: null }))).toBe("dead");
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each(live)("%s: pid reused (start time differs) → dead", (phase) => {
+  it("case: pid reused (start time differs) → dead (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (live).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await (((phase) => {
     expect(recorderActivity(state({ phase }), NOW, probe({ ticks: TICKS + 1 }))).toBe("dead");
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each(live)("%s: reboot (boot id differs) → dead", (phase) => {
+  it("case: reboot (boot id differs) → dead (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (live).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await (((phase) => {
     expect(recorderActivity(state({ phase }), NOW, probe({ boot: "boot-b" }))).toBe("dead");
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each(live)("%s: non-Linux file (null ticks / boot id) → dead (cannot verify)", (phase) => {
+  it("case: non-Linux file (null ticks / boot id) → dead (cannot verify) (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (live).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await (((phase) => {
     expect(recorderActivity(state({ phase, owner: { pid: 1, startTicks: null, bootId: null } }), NOW, probe())).toBe("dead");
     expect(recorderActivity(state({ phase, owner: { pid: 1, startTicks: TICKS, bootId: null } }), NOW, probe())).toBe("dead");
     expect(recorderActivity(state({ phase, owner: { pid: 1, startTicks: null, bootId: BOOT } }), NOW, probe())).toBe("dead");
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("exited → ended regardless of the process facts", () => {
     const exited = state({ phase: "exited", exit: { code: 0, signal: null, at: NOW, draining: false } });

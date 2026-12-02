@@ -10,7 +10,8 @@ const dbPath = (): string => join(mkdtempSync(join(tmpdir(), "slot-")), "drec.db
 const alive = (startedAt: string) => () => ({ pid: process.pid, startedAt, cmdline: "x" });
 
 describe("upload slot", () => {
-  it("only one holder per index across two connections (two processes)", async () => {
+  it("only one holder per index across two connections (two processes) | two slots let both in, and release is idempotent", async () => {
+  await (async () => {
     const p = dbPath();
     const a = openUploadSlot(p, { concurrency: 1, probe: alive("t1") });
     const b = openUploadSlot(p, { concurrency: 1, probe: alive("t1") });
@@ -22,9 +23,8 @@ describe("upload slot", () => {
     expect(await b.acquire("queue", 10)).toBe(true);
     expect(b.index).toBe(0);
     a.close(); b.close();
-  });
-
-  it("two slots let both in, and release is idempotent", async () => {
+  })();
+  await (async () => {
     const p = dbPath();
     const a = openUploadSlot(p, { concurrency: 2, probe: alive("t1") });
     const b = openUploadSlot(p, { concurrency: 2, probe: alive("t1") });
@@ -35,7 +35,8 @@ describe("upload slot", () => {
     const c = openUploadSlot(p, { concurrency: 2, probe: alive("t1") });
     expect(await c.acquire("queue", 10)).toBe(true);
     a.close(); b.close(); c.close();
-  });
+  })();
+}, 10000);
 
   /** A fake clock whose sleeps advance it, so waiting code can actually reach its deadline. */
   function fakeClock(t = 0) {
@@ -47,7 +48,8 @@ describe("upload slot", () => {
     };
   }
 
-  it("a dead holder's slot is reclaimed; a holder whose pid is still alive keeps it", async () => {
+  it("a dead holder's slot is reclaimed; a holder whose pid is still alive keeps it | a live holder keeps its slot even past the lease (missed heartbeats are not stealing)", async () => {
+  await (async () => {
     const p = dbPath();
     const { clock, now } = fakeClock(1_000_000);
     const dead = openUploadSlot(p, { concurrency: 1, now, probe: () => null, leaseMs: 100, sleep: (ms) => { clock.t += ms; return Promise.resolve(); } } as never);
@@ -64,9 +66,8 @@ describe("upload slot", () => {
     expect(gone.index).toBe(0);
     gone.close();
     dead.close(); other.close();
-  });
-
-  it("a live holder keeps its slot even past the lease (missed heartbeats are not stealing)", async () => {
+  })();
+  await (async () => {
     const p = dbPath();
     const { clock, now } = fakeClock(0);
     const probe = (): { pid: number; startedAt: string; cmdline: string } => ({ pid: process.pid, startedAt: "same", cmdline: "x" });
@@ -79,9 +80,11 @@ describe("upload slot", () => {
     clock.t += 1;
     expect(await b.acquire("queue", 1)).toBe(false);
     a.close(); b.close();
-  });
+  })();
+}, 10000);
 
-  it("touch only refreshes our own slot; a holder that lost the row cannot release someone else's", async () => {
+  it("touch only refreshes our own slot; a holder that lost the row cannot release someone else's | does not silently bypass a failed legacy-path database migration", async () => {
+  await (async () => {
     const p = dbPath();
     const store = openUploadSlotStore(p)!;
     const slot = openUploadSlot(p, { concurrency: 1, probe: alive("t1"), leaseMs: 100 });
@@ -92,28 +95,29 @@ describe("upload slot", () => {
     slot.release();
     expect(store.holders().get(0)?.pid).toBe(999_999); // not deleted by a non-owner
     store.close(); slot.close();
-  });
-
-  it("does not silently bypass a failed legacy-path database migration", () => {
+  })();
+  await (() => {
     const parent = dbPath();
     writeFileSync(parent, "not a directory");
     expect(() => openUploadSlot(join(parent, "proc-queue.db"), { log: () => {} })).toThrow();
-  });
+  })();
+}, 10000);
 
-  it("does not silently bypass a failed canonical database migration", () => {
+  it("does not silently bypass a failed canonical database migration | serialises concurrent attempts inside one process to at most `concurrency`", async () => {
+  await (() => {
     const parent = dbPath();
     writeFileSync(parent, "not a directory");
     expect(() => openUploadSlot(join(parent, "drec.db"), { log: () => {} })).toThrow();
-  });
-
-  it("serialises concurrent attempts inside one process to at most `concurrency`", async () => {
+  })();
+  await (async () => {
     const p = dbPath();
     const slots = Array.from({ length: 5 }, () => openUploadSlot(p, { concurrency: 1, probe: alive("t1") }));
     const got = await Promise.all(slots.map((s) => s.acquire("queue", 30).then((ok) => (ok ? s : null))));
     expect(got.filter(Boolean)).toHaveLength(1);
     expect(got.filter(Boolean)[0]!.index).toBe(0);
     for (const s of slots) s.close();
-  });
+  })();
+}, 10000);
 
   it("two processes racing for the last slot grant it to exactly one", async () => {
     const p = dbPath();

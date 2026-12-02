@@ -91,7 +91,11 @@ function expectSourcesUnchanged(sources: ReturnType<typeof snapshotSources>) {
 }
 
 describe("live publication proof", () => {
-  it.each(["corrupt", "future-proof-version"] as const)("preserves %s state and refuses to initialize a fresh archive", (kind) => {
+  it("preserves case state and refuses to initialize a fresh archive (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["corrupt", "future-proof-version"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await (((kind) => {
     const test = fixture();
     const state = new LivePumpSession(test.options).snapshot();
     const original = kind === "corrupt" ? "{unfinished upload state" : JSON.stringify({ ...state, submissionProofVersion: 2 });
@@ -102,7 +106,15 @@ describe("live publication proof", () => {
     expect(readdirSync(test.root).filter((name) => name.includes(".archived"))).toEqual([]);
     expect(readFileSync(test.spoolPath, "utf8")).toBe("data");
     expect(test.writes).not.toHaveBeenCalled();
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("retains observed sources without an archive identity and refuses another POST", async () => {
     const test = fixture();
@@ -234,7 +246,11 @@ describe("live publication proof", () => {
     expect(test.writes).toHaveBeenCalledTimes(1);
   });
 
-  it.each(["content", "mtime"] as const)("retains the source when its %s changes after submission", async (change) => {
+  it("retains the source when its case changes after submission (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["content", "mtime"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (change) => {
     const test = fixture();
     const sourceFp = sourceFingerprint(test.spoolPath);
     expect((await new LivePumpSession(test.options).submitPart(test.input)).ok).toBe(false);
@@ -251,7 +267,15 @@ describe("live publication proof", () => {
     expect(observed.sourceFp).toEqual(sourceFp);
     expect(readFileSync(test.spoolPath, "utf8")).toBe(change === "content" ? "edit" : "data");
     expect(test.writes).toHaveBeenCalledTimes(1);
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("never invents a missing historical source fingerprint for an observed row", async () => {
     const test = fixture();
@@ -367,10 +391,14 @@ describe("live publication proof", () => {
 });
 
 describe("observed local source binding", () => {
-  it.each([
+  it("holds a same-index repeat with different case across restart (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([
     "native stem", "source path", "hard-link alias", "bytes",
     "source size", "source mtime", "source inode",
-  ] as const)("holds a same-index repeat with different %s across restart", async (change) => {
+  ] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (change) => {
     const test = await observedFixture();
     const aliasPath = join(test.root, "alias.ts");
     linkSync(test.spoolPath, aliasPath);
@@ -415,9 +443,21 @@ describe("observed local source binding", () => {
     expect(test.submitter.observeStreamedPart).not.toHaveBeenCalled();
     expect(readFileSync(test.statePath, "utf8")).toBe(durable);
     expectSourcesUnchanged(sources);
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each(["identical", "different source and native key"] as const)("holds %s duplicate observed indexes before any success", async (change) => {
+  it("holds case duplicate observed indexes before any success (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["identical", "different source and native key"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (change) => {
     const test = await observedFixture();
     const aliasPath = join(test.root, "alias.ts");
     linkSync(test.spoolPath, aliasPath);
@@ -439,9 +479,21 @@ describe("observed local source binding", () => {
     expect(test.submitter.observeStreamedPart).not.toHaveBeenCalled();
     expect(readFileSync(test.statePath, "utf8")).toBe(durable);
     expectSourcesUnchanged(sources);
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each(["present", "already deleted"] as const)("keeps an exact observed repeat idempotent with its source %s", async (source) => {
+  it("keeps an exact observed repeat idempotent with its source case (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["present", "already deleted"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (source) => {
     const test = await observedFixture();
     const durable = readFileSync(test.statePath, "utf8");
     if (source === "already deleted") rmSync(test.spoolPath);
@@ -458,9 +510,21 @@ describe("observed local source binding", () => {
     });
     expectNoPublication(test);
     expect(readFileSync(test.statePath, "utf8")).toBe(durable);
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each(["historical", "current"] as const)("allows an exact %s repeat missing both fingerprints without cleanup", async (version) => {
+  it("allows an exact case repeat missing both fingerprints without cleanup (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["historical", "current"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (version) => {
     const test = await observedFixture();
     const aliasPath = join(test.root, "alias.ts");
     linkSync(test.spoolPath, aliasPath);
@@ -479,16 +543,27 @@ describe("observed local source binding", () => {
     expectNoPublication(test);
     expect(readFileSync(test.statePath, "utf8")).toBe(durable);
     expectSourcesUnchanged(sources);
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each([
+  it("holds preexisting durable $conflict before observing with cleanup $cleanup (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([
     "native key", "source path", "hard-link path", "bytes", "observation time",
     "fingerprint", "missing fingerprint", "duplicate index", "missing row",
     "pending other index", "extra accepted row", "extra observed row", "queue-managed hold", "delivery-deferred hold",
     "room", "creation time", "archive id", "archive aid", "proof version",
     "missing state", "unreadable state",
-  ].flatMap(conflict => [false, true].map(cleanup => ({ conflict, cleanup }))))(
-    "holds preexisting durable $conflict before observing with cleanup $cleanup", async ({ conflict, cleanup }) => {
+  ].flatMap(conflict => [false, true].map(cleanup => ({ conflict, cleanup })))).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async ({ conflict, cleanup }) => {
       const test = await observedFixture();
       test.options.cleanupConfirmedSpool = cleanup;
       const aliasPath = join(test.root, "alias.ts");
@@ -537,17 +612,27 @@ describe("observed local source binding", () => {
       expect(existsSync(test.statePath)).toBe(durable !== undefined);
       if (durable !== undefined) expect(readFileSync(test.statePath, "utf8")).toBe(durable);
       expectSourcesUnchanged(sources);
-    },
-  );
+    }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 });
 
 describe("observed cleanup owner binding", () => {
-  it.each(["owner", "durable"].flatMap(side => [
+  it("retains all sources when the $side row has conflicting $conflict (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["owner", "durable"].flatMap(side => [
     "native key", "source path", "hard-link path", "bytes", "observation time",
     "fingerprint size", "fingerprint mtimeMs", "fingerprint dev", "fingerprint ino",
     "duplicate index", "unsealed", "incomplete",
-  ].map(conflict => ({ side, conflict }))))(
-    "retains all sources when the $side row has conflicting $conflict", async ({ side, conflict }) => {
+  ].map(conflict => ({ side, conflict })))).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async ({ side, conflict }) => {
       const test = await observedFixture();
       const aliasPath = join(test.root, "alias.ts");
       const otherPath = join(test.root, "another.ts");
@@ -591,18 +676,28 @@ describe("observed cleanup owner binding", () => {
         expect(readFileSync(test.statePath, "utf8")).toBe(durable);
         expectSourcesUnchanged(sources);
       }
-    },
-  );
+    }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each([
+  it("holds $phase callback durable $conflict with cleanup $cleanup without overwriting evidence (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([
     { phase: "restoration", cleanup: false, calls: 1 },
     { phase: "restoration", cleanup: true, calls: 1 },
     { phase: "cleanup", cleanup: true, calls: 2 },
   ].flatMap(stage => [
     "native key", "source path", "fingerprint", "duplicate index", "missing state",
     "pending other index", "extra accepted row", "extra observed row",
-  ].map(conflict => ({ ...stage, conflict }))))(
-    "holds $phase callback durable $conflict with cleanup $cleanup without overwriting evidence", async ({ conflict, cleanup, calls }) => {
+  ].map(conflict => ({ ...stage, conflict })))).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async ({ conflict, cleanup, calls }) => {
       const test = await observedFixture();
       test.options.cleanupConfirmedSpool = cleanup;
       const aliasPath = join(test.root, "alias.ts");
@@ -659,8 +754,15 @@ describe("observed cleanup owner binding", () => {
       expect(existsSync(test.statePath)).toBe(conflict !== "missing state");
       if (tampered !== undefined) expect(readFileSync(test.statePath, "utf8")).toBe(tampered);
       expectSourcesUnchanged(sources);
-    },
-  );
+    }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("rechecks a same-size source mutation after the cleanup observer before unlink", async () => {
     const test = await observedFixture();
@@ -697,12 +799,16 @@ describe("observed cleanup owner binding", () => {
     expect(readFileSync(test.statePath, "utf8")).toBe(durable);
   });
 
-  it.each([
+  it("holds a dangling source symlink $phase with cleanup $cleanup (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([
     { phase: "before observation", cleanup: true, calls: 0 },
     { phase: "restoration callback", cleanup: false, calls: 1 },
     { phase: "restoration callback", cleanup: true, calls: 1 },
     { phase: "cleanup callback", cleanup: true, calls: 2 },
-  ])("holds a dangling source symlink $phase with cleanup $cleanup", async ({ cleanup, calls }) => {
+  ]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async ({ cleanup, calls }) => {
     const test = await observedFixture();
     test.options.cleanupConfirmedSpool = cleanup;
     const aliasPath = join(test.root, "alias.ts");
@@ -743,5 +849,13 @@ describe("observed cleanup owner binding", () => {
     expect(readlinkSync(test.spoolPath)).toBe(missingPath);
     expect(readFileSync(originalPath, "utf8")).toBe("data");
     expect(readFileSync(aliasPath, "utf8")).toBe("data");
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 });

@@ -26,14 +26,26 @@ function uploadingLedger(dbPath = join(mkdtempSync(join(tmpdir(), "nuc-")), "j.d
 }
 
 describe("mapUploadOutcome", () => {
-  it.each([
+  it("$phase does not promote historical part ACKs into completion or a BV checkpoint (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([
     { phase: "part-chain-enqueued", results: [{ jobId: "part", state: "done" }] },
     { phase: "part-chain-waiting", receipts: [receipt({ state: "done", bv: BV }), receipt({ jobId: "pending", state: "pending" })] },
     { phase: "part-chain", receipts: [receipt({ state: "done", bv: BV })] },
-  ] satisfies UploadDispatch[])("$phase does not promote historical part ACKs into completion or a BV checkpoint", (dispatch) => {
+  ] satisfies UploadDispatch[]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await (((dispatch) => {
     expect(mapUploadOutcome(dispatch)).toEqual({ action: "needs_manual", reason: expect.stringContaining("qualified per-part observation") });
     expect(mapUploadOutcome(dispatch)).not.toHaveProperty("bv");
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("done with a BV remains unverified until qualified observation; done without a BV needs a human", () => {
     expect(mapUploadOutcome(biliup({ state: "done", bv: BV }))).toEqual({
@@ -47,7 +59,11 @@ describe("mapUploadOutcome", () => {
     expect(mapUploadOutcome(biliup({ state: "pending" }))).toEqual({ action: "none" });
   });
 
-  it.each(["failed", "uncertain", "cancelled"] as const)("%s needs a human and keeps the error, step and draft hint", (state) => {
+  it("case needs a human and keeps the error, step and draft hint (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["failed", "uncertain", "cancelled"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await (((state) => {
     const o = mapUploadOutcome(biliup({ state, error: "boom", step: "submit", bv: BV }));
     expect(o).toMatchObject({ action: "needs_manual" });
     const reason = (o as { reason: string }).reason;
@@ -55,7 +71,15 @@ describe("mapUploadOutcome", () => {
     expect(reason).toContain("boom");
     expect(reason).toContain("submit");
     expect(reason).toContain("recover-order --bv");
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("prep failure, blocked prep and rejected/stale enqueues need a human; in-progress phases do nothing", () => {
     expect(mapUploadOutcome({ phase: "prep-failed", state: "failed", error: "x" })).toMatchObject({ action: "needs_manual", reason: expect.stringContaining("recover-order --prep") });
@@ -185,11 +209,15 @@ describe("queue completion never touches recordings", () => {
     expect(JSON.parse(l.get(KEY)!.uploadJournal!).nodeReceipts).toMatchObject([{ jobId: "part-1" }]);
   });
 
-  it.each([
+  it("holds $name without forwarding an uncovered checkpoint (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([
     { name: "unexpected id", receipts: ["part-1", "unexpected"] },
     { name: "missing id", receipts: ["part-1"] },
     { name: "duplicate id", receipts: ["part-1", "part-1"] },
-  ])("holds $name without forwarding an uncovered checkpoint", ({ receipts: receiptIds }) => {
+  ]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((({ receipts: receiptIds }) => {
     const l = uploadingLedger();
     prepareMasterUpload(l, KEY);
     const plan = {
@@ -213,7 +241,15 @@ describe("queue completion never touches recordings", () => {
       expect(r).not.toHaveProperty("targetState");
       expect(r).not.toHaveProperty("partReceipt");
     }
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("accepts an all-valid dispatch replay without changing persisted coverage", () => {
     const l = uploadingLedger();
@@ -396,7 +432,8 @@ describe("node receipt journal CAS", () => {
     for (const group of Object.values(PART_GROUP_CANONICAL)) expect(concurrent.doneParts(KEY, group).size).toBe(0);
   });
 
-  it.each([
+  it("rejects a $name mutation by another connection between the read and journal CAS (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([
     { name: "node identity", change: (plan: UploadPlan) => JSON.stringify({ ...plan, nodeId: "other-node" }) },
     { name: "generation", change: (plan: UploadPlan) => JSON.stringify({ ...plan, generation: plan.generation + 1 }) },
     { name: "order identity", change: (plan: UploadPlan) => JSON.stringify({ ...plan, orderKey: KEY + ":other" }) },
@@ -405,7 +442,10 @@ describe("node receipt journal CAS", () => {
     { name: "upload membership", change: (plan: UploadPlan) => JSON.stringify({ ...plan, uploadJobIds: ["other-part"] }) },
     { name: "input metadata only", change: (plan: UploadPlan) => JSON.stringify({ ...plan, input: { ...plan.input, meta: { ...plan.input.meta, title: "changed" } } }) },
     { name: "serialized plan image only", change: (plan: UploadPlan) => JSON.stringify(plan, null, 2) },
-  ])("rejects a $name mutation by another connection between the read and journal CAS", ({ change }) => {
+  ]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((({ change }) => {
     const { ledger, concurrent, plan, nodeReceipt } = fixture();
     const previous = ledger.get(KEY)!.uploadJournal!;
     const changedPlan = change(plan);
@@ -418,9 +458,21 @@ describe("node receipt journal CAS", () => {
     expect(recordNodeUploadReceipt(ledger, KEY, plan.nodeId, plan.generation, plan.biliupJobId, nodeReceipt, 300)).toBe(false);
     expect(journalWrite).toHaveBeenCalledTimes(1);
     expect(concurrent.get(KEY)).toMatchObject({ state: "uploading", uploadJournal: previous, bv: null, uploadPlan: changedPlan });
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each(["before read", "before CAS"])("rejects a conflicting existing BV written %s without changing the journal", (timing) => {
+  it("rejects a conflicting existing BV written case without changing the journal (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["before read", "before CAS"]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await (((timing) => {
     const { ledger, concurrent, plan, nodeReceipt } = fixture();
     const previous = ledger.get(KEY)!.uploadJournal!;
     if (timing === "before read") concurrent.setBv(KEY, conflictingBv);
@@ -433,9 +485,21 @@ describe("node receipt journal CAS", () => {
     expect(recordNodeUploadReceipt(ledger, KEY, plan.nodeId, plan.generation, plan.biliupJobId, nodeReceipt, 300)).toBe(false);
     if (timing === "before CAS") expect(journalWrite).toHaveBeenCalledTimes(1);
     expect(concurrent.get(KEY)).toMatchObject({ state: "uploading", uploadJournal: previous, bv: conflictingBv });
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each(["exact", "changed plan", "changed BV", "missing BV", "changed receipt"])("accepts lost-ACK readback only for an exact current plan, BV and receipt: %s", (readback) => {
+  it("accepts lost-ACK readback only for an exact current plan, BV and receipt: case (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["exact", "changed plan", "changed BV", "missing BV", "changed receipt"]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await (((readback) => {
     const { ledger, concurrent, plan, nodeReceipt } = fixture();
     const save = ledger.saveUploadJournal.bind(ledger);
     let persisted: ReturnType<SyncLedger["get"]> | undefined = undefined;
@@ -459,7 +523,15 @@ describe("node receipt journal CAS", () => {
     const expectedBv = readback === "missing BV" ? "" : readback === "changed BV" ? conflictingBv : BV;
     expect(persisted).toMatchObject({ state: "uploading", bv: expectedBv });
     expect(JSON.parse(persisted!.uploadJournal!).nodeReceipts).toMatchObject([{ archiveId: BV, proof: "accepted", state: "running" }]);
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("retains the persisted node timestamp on a timestamp-less same-state replay and rejects a later stale snapshot", () => {
     const { ledger, plan, nodeReceipt } = fixture();

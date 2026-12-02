@@ -85,8 +85,11 @@ function retained(test: Fixture) {
 }
 
 describe("default bound live-pump append dispatch ownership", () => {
-  it.each(["account", "missing-account", "room", "created-at"] as const)(
-    "does not dispatch edit POST after %s changes during the archive GET", async kind => {
+  it("does not dispatch edit POST after case changes during the archive GET (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["account", "missing-account", "room", "created-at"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async kind => {
       const test = fixture(); const cookies = readFileSync(test.cookiesPath, "utf8");
       expect(test.submitter.accountIdentity?.()).toEqual(test.account);
       const result = test.append(); await test.entered.promise;
@@ -105,7 +108,15 @@ describe("default bound live-pump append dispatch ownership", () => {
       expect(readFileSync(test.cookiesPath, "utf8")).toBe(cookies);
       expect(readLivePumpAccountIdentity(test.cookiesPath, test.account.targetId)).toEqual(test.account);
       retained(test);
-    });
+    }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("permits a correctly bound concurrent capture row without freezing the whole inventory", async () => {
     const test = fixture(); const result = test.append(); await test.entered.promise;

@@ -146,10 +146,14 @@ async function cancel(test: Fixture, controller: AbortController, kind: "caller"
 }
 
 describe("live-pump observation cancellation", () => {
-  it.each([
+  it("holds pre-aborted $entry / legacy=$legacy without GETs or attempts (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([
     { legacy: false, entry: "direct" }, { legacy: false, entry: "session" },
     { legacy: true, entry: "direct" }, { legacy: true, entry: "session" },
-  ])("holds pre-aborted $entry / legacy=$legacy without GETs or attempts", async ({ legacy, entry }) => {
+  ]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async ({ legacy, entry }) => {
     const test = fixture({ legacy });
     const before = evidence(durable(test));
     const controller = new AbortController();
@@ -157,14 +161,26 @@ describe("live-pump observation cancellation", () => {
     await held(test, entry === "direct" ? direct(test, controller.signal) : start(test, controller.signal), before);
     expect(test.fetchMock).not.toHaveBeenCalled();
     expect(durable(test).observation?.attempts ?? 0).toBe(0);
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each([
+  it("cancels the actual $mode GET via $kind at $phase and rejects late success (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([
     { mode: "pending", kind: "caller", phase: "cooperative" }, { mode: "pending", kind: "pause", phase: "cooperative" },
     { mode: "pending", kind: "caller", phase: "fetch" }, { mode: "pending", kind: "pause", phase: "fetch" },
     { mode: "pending", kind: "caller", phase: "body" }, { mode: "pending", kind: "pause", phase: "body" },
     { mode: "submit", kind: "caller", phase: "fetch" }, { mode: "submit", kind: "pause", phase: "body" },
-  ] as const)("cancels the actual $mode GET via $kind at $phase and rejects late success", async ({ mode, kind, phase }) => {
+  ] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async ({ mode, kind, phase }) => {
     const test = fixture({ mode, phase });
     const controller = new AbortController();
     const running = start(test, controller.signal);
@@ -180,10 +196,21 @@ describe("live-pump observation cancellation", () => {
       expect(test.reads).toHaveLength(1);
       expect(durable(test).observation).toMatchObject({ attempts: 1, nextAt: 1010, exhausted: false });
     } finally { test.release(); await running; }
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each([{ kind: "caller", phase: "fetch" }, { kind: "pause", phase: "body" }] as const)(
-    "keeps legacy reads cancellable via $kind at $phase without inventing a budget", async ({ kind, phase }) => {
+  it("keeps legacy reads cancellable via $kind at $phase without inventing a budget (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([{ kind: "caller", phase: "fetch" }, { kind: "pause", phase: "body" }] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async ({ kind, phase }) => {
       const test = fixture({ legacy: true, phase });
       const controller = new AbortController();
       const before = evidence(durable(test));
@@ -197,9 +224,21 @@ describe("live-pump observation cancellation", () => {
         expect(test.reads).toHaveLength(1);
         expect(durable(test).observation).toBeUndefined();
       } finally { test.release(); await running; }
-    });
+    }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each(["caller", "pause"] as const)("does not issue a fallback GET after %s and a late network error", async (kind) => {
+  it("does not issue a fallback GET after case and a late network error (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["caller", "pause"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (kind) => {
     const test = fixture();
     test.transport.rejectLate = true;
     const controller = new AbortController();
@@ -214,7 +253,15 @@ describe("live-pump observation cancellation", () => {
       expect(test.reads).toHaveLength(1);
       expect(durable(test).observation?.attempts).toBe(1);
     } finally { test.release(); await running; }
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("still cancels the GET and drains when persisting pause accounting fails", async () => {
     const test = fixture({ phase: "body" });
@@ -262,7 +309,11 @@ describe("live-pump observation cancellation", () => {
     expect(readFileSync(test.input.spoolPath + ".alias", "utf8")).toBe("data");
   });
 
-  it.each(["caller", "pause"] as const)("keeps budgeted single-flight after %s and permits a fresh valid round", async (kind) => {
+  it("keeps budgeted single-flight after case and permits a fresh valid round (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["caller", "pause"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (kind) => {
     const test = fixture();
     const controller = new AbortController();
     const before = evidence(durable(test));
@@ -286,9 +337,21 @@ describe("live-pump observation cancellation", () => {
     expect(test.posts).not.toHaveBeenCalled();
     expect(existsSync(test.input.spoolPath)).toBe(false);
     expect(readFileSync(test.input.spoolPath + ".alias", "utf8")).toBe("data");
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each(["request", "init"] as const)("composes an existing %s signal with the owned round signal", async (kind) => {
+  it("composes an existing case signal with the owned round signal (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["request", "init"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (kind) => {
     const test = fixture();
     const supplied = new AbortController();
     vi.spyOn(recovery, "resolveInterruptedPublication").mockImplementationOnce(async (options) => {
@@ -308,7 +371,15 @@ describe("live-pump observation cancellation", () => {
       await held(test, running, before);
       expect(test.reads).toHaveLength(1);
     } finally { test.release(); await running; }
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("allows a second legacy recovery to complete while the original read is still pending", async () => {
     const test = fixture({ legacy: true });
@@ -349,8 +420,11 @@ describe("live-pump observation cancellation", () => {
     } finally { test.release(); await Promise.all([first, second]); }
   });
 
-  it.each([{ mode: "pending", kind: "caller" }, { mode: "submit", kind: "pause" }] as const)(
-    "rejects a resolved positive before the $mode consumer commits after $kind", async ({ mode, kind }) => {
+  it("rejects a resolved positive before the $mode consumer commits after $kind (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([{ mode: "pending", kind: "caller" }, { mode: "submit", kind: "pause" }] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async ({ mode, kind }) => {
       const test = fixture({ mode });
       test.transport.blocking = false;
       const controller = new AbortController();
@@ -370,9 +444,21 @@ describe("live-pump observation cancellation", () => {
       await running;
       await held(test, running, before);
       expect(test.reads).toHaveLength(1);
-    });
+    }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each(["caller", "pause"] as const)("stops title discovery after %s during the first listing body", async (kind) => {
+  it("stops title discovery after case during the first listing body (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["caller", "pause"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (kind) => {
     const test = fixture({ mode: "create", phase: "body" });
     const controller = new AbortController();
     const before = evidence(durable(test));
@@ -387,9 +473,21 @@ describe("live-pump observation cancellation", () => {
       expect(test.reads).toHaveLength(1);
       expect(durable(test).observation?.attempts).toBe(1);
     } finally { test.release(); await running; }
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each([false, true])("preserves uncancelled positive cleanup compatibility, legacy=%s", async (legacy) => {
+  it("preserves uncancelled positive cleanup compatibility, legacy=case (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([false, true]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (legacy) => {
     const test = fixture({ legacy });
     test.transport.blocking = false;
     test.submitter.observeStreamedPart.mockImplementation(() => {
@@ -407,5 +505,13 @@ describe("live-pump observation cancellation", () => {
     expect(existsSync(test.input.spoolPath)).toBe(false);
     expect(fingerprint(test.input.spoolPath + ".alias")).toEqual(test.sourceFp);
     expect(readFileSync(test.input.spoolPath + ".alias", "utf8")).toBe("data");
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 });

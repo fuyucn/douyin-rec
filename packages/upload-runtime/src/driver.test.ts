@@ -113,48 +113,50 @@ function driver(o: Parameters<typeof fakeTarget>[0], extra: { attempts?: number 
 const FILES = [{ path: "/tmp/a.mp4", title: "P1", size: 6, mtimeMs: 7 }];
 
 describe("upload driver: ensureArchive", () => {
-  it("creates when findRecent is empty, then stores a checkpoint", async () => {
+  it("creates when findRecent is empty, then stores a checkpoint | reuses an existing archive without creating", async () => {
+  await (async () => {
     const { d, store, calls } = driver({});
     const out = await d.ensureArchive({ cred: CRED, title: "标题", files: FILES, policy: POLICY });
     expect(out.reused).toBe(false);
     expect(out.ref).toEqual(REF);
     expect(calls.create).toBe(1);
     expect(store.saved).toEqual([{ targetId: "t", archiveId: "a1", parts: [] }]);
-  });
-
-  it("reuses an existing archive without creating", async () => {
+  })();
+  await (async () => {
     const { d, calls } = driver({
       findRecent: async () => ({ ref: REF, title: "标题", partCount: 2 }),
     });
     const out = await d.ensureArchive({ cred: CRED, title: "标题", files: FILES, policy: POLICY });
     expect(out).toEqual({ ref: REF, reused: true });
     expect(calls.create).toBe(0);
-  });
+  })();
+}, 10000);
 
-  it("an unreadable dedupe lookup is needs-manual, not a new archive", async () => {
+  it("an unreadable dedupe lookup is needs-manual, not a new archive | create proof unknown is needs-manual and is not retried", async () => {
+  await (async () => {
     const { d, calls } = driver({ findRecent: async () => "unknown" });
     await expect(d.ensureArchive({ cred: CRED, title: "标题", files: FILES, policy: POLICY }))
       .rejects.toMatchObject({ failure: "needs-manual" });
     expect(calls.create).toBe(0);
-  });
-
-  it("create proof unknown is needs-manual and is not retried", async () => {
+  })();
+  await (async () => {
     const { d, calls } = driver({ create: async () => ({ proof: "unknown", ref: null }) });
     await expect(d.ensureArchive({ cred: CRED, title: "标题", files: FILES, policy: POLICY }))
       .rejects.toMatchObject({ failure: "needs-manual" });
     expect(calls.create).toBe(1);
-  });
+  })();
+}, 10000);
 
-  it("create proof unknown with a readable ref is still needs-manual", async () => {
+  it("create proof unknown with a readable ref is still needs-manual | retries transient failures with a growing backoff", async () => {
+  await (async () => {
     // A ref alone does not prove the archive exists; publishing again would build a second one.
     const { d, calls, store } = driver({ create: async () => ({ proof: "unknown", ref: REF }) });
     await expect(d.ensureArchive({ cred: CRED, title: "标题", files: FILES, policy: POLICY }))
       .rejects.toMatchObject({ failure: "needs-manual" });
     expect(calls.create).toBe(1);
     expect(store.saved).toHaveLength(0);
-  });
-
-  it("retries transient failures with a growing backoff", async () => {
+  })();
+  await (async () => {
     let n = 0;
     const { d, sleeps, calls } = driver({
       create: async () => {
@@ -167,9 +169,11 @@ describe("upload driver: ensureArchive", () => {
     expect(out.reused).toBe(false);
     expect(calls.create).toBe(3);
     expect(sleeps).toEqual([1_000, 2_000]);
-  });
+  })();
+}, 10000);
 
-  it("honours the rate-limit hint instead of the backoff", async () => {
+  it("honours the rate-limit hint instead of the backoff | a permanent failure stops immediately", async () => {
+  await (async () => {
     let n = 0;
     const { d, sleeps } = driver({
       create: async () => {
@@ -180,9 +184,8 @@ describe("upload driver: ensureArchive", () => {
     });
     await d.ensureArchive({ cred: CRED, title: "标题", files: FILES, policy: POLICY });
     expect(sleeps).toEqual([7]);
-  });
-
-  it("a permanent failure stops immediately", async () => {
+  })();
+  await (async () => {
     const { d, sleeps, calls } = driver({
       create: async () => {
         throw new Error("21001 参数错误");
@@ -192,7 +195,8 @@ describe("upload driver: ensureArchive", () => {
       .rejects.toMatchObject({ failure: "fatal" });
     expect(calls.create).toBe(1);
     expect(sleeps).toEqual([]);
-  });
+  })();
+}, 10000);
 
   it("gives up after the attempt budget", async () => {
     const { d, calls } = driver(
@@ -206,7 +210,8 @@ describe("upload driver: ensureArchive", () => {
 });
 
 describe("upload driver: appendParts", () => {
-  it("confirms the files with continuing part numbers", async () => {
+  it("confirms the files with continuing part numbers | proof unknown is needs-manual and records no part", async () => {
+  await (async () => {
     const { d, store } = driver({});
     const first = await d.appendParts({ cred: CRED, ref: REF, files: FILES, policy: POLICY });
     expect(first.confirmed).toEqual([1]);
@@ -218,24 +223,24 @@ describe("upload driver: appendParts", () => {
     });
     expect(second.confirmed).toEqual([2]);
     expect(store.parts.map((p) => [p.index, p.size])).toEqual([[1, 6], [2, 4]]);
-  });
-
-  it("proof unknown is needs-manual and records no part", async () => {
+  })();
+  await (async () => {
     const { d, store } = driver({ append: async () => ({ proof: "unknown" }) });
     await expect(d.appendParts({ cred: CRED, ref: REF, files: FILES, policy: POLICY }))
       .rejects.toMatchObject({ failure: "needs-manual" });
     expect(store.parts).toEqual([]);
-  });
+  })();
+}, 10000);
 
-  it("does not confirm an accepted part without final-readback ownership", async () => {
+  it("does not confirm an accepted part without final-readback ownership | retries only when the target proved nothing was submitted", async () => {
+  await (async () => {
     const { d: uploadDriver, store, calls } = driver({ append: async () => ({ proof: "accepted" }) });
     await expect(uploadDriver.appendParts({ cred: CRED, ref: REF, files: FILES, policy: POLICY }))
       .rejects.toMatchObject({ failure: "needs-manual" });
     expect(store.parts).toEqual([]);
     expect(calls.append).toBe(1);
-  });
-
-  it("retries only when the target proved nothing was submitted", async () => {
+  })();
+  await (async () => {
     let n = 0;
     const { d, sleeps } = driver({
       append: async () => {
@@ -246,7 +251,8 @@ describe("upload driver: appendParts", () => {
     const out = await d.appendParts({ cred: CRED, ref: REF, files: FILES, policy: POLICY });
     expect(out.confirmed).toEqual([1]);
     expect(sleeps).toEqual([1_000]);
-  });
+  })();
+}, 10000);
 
   it("an ambiguous error is needs-manual on the first attempt", async () => {
     const { d, calls } = driver({
@@ -260,16 +266,17 @@ describe("upload driver: appendParts", () => {
 });
 
 describe("upload driver: verify", () => {
-  it("compares the observed count with the expected one", async () => {
+  it("compares the observed count with the expected one | an unreadable archive is not a pass", async () => {
+  await (async () => {
     const { d } = driver({ inspect: async () => ({ ref: REF, title: "x", partCount: 3 }) });
     expect(await d.verify({ cred: CRED, ref: REF, expectedParts: 3 })).toEqual({ ok: true, observedParts: 3 });
     expect(await d.verify({ cred: CRED, ref: REF, expectedParts: 4 })).toEqual({ ok: false, observedParts: 3 });
-  });
-
-  it("an unreadable archive is not a pass", async () => {
+  })();
+  await (async () => {
     const { d } = driver({ inspect: async () => null });
     expect(await d.verify({ cred: CRED, ref: REF, expectedParts: null }))
       .toEqual({ ok: false, observedParts: null });
-  });
+  })();
+}, 10000);
 });
 

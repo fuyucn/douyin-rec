@@ -148,7 +148,11 @@ async function seed(test: Fixture, proof: "accepted" | "observed") {
 }
 
 describe("live-pump runtime account-binding passthrough", () => {
-  it.each([undefined, targetId])("binds a fresh opted-in real run with target %j before publication", async target => {
+  it("binds a fresh opted-in real run with target case before publication (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([undefined, targetId]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async target => {
     const test = fixture(); test.options.submitterTargetId = target;
     const execution = runtime(test);
     expect(test.account.accountHash).toMatch(/^[a-f0-9]{64}$/);
@@ -165,9 +169,21 @@ describe("live-pump runtime account-binding passthrough", () => {
     observed(test, true);
     expect(readLivePumpState(test.statePath)?.parts[0]?.observation).toBeUndefined();
     expect(vi.getTimerCount()).toBe(0);
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each(["missing-capability", "account-mismatch"])("holds %s before stream or metadata reads", async kind => {
+  it("holds case before stream or metadata reads (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["missing-capability", "account-mismatch"]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async kind => {
     const test = fixture();
     if (kind === "missing-capability") test.options.submitter = { ...test.submitter, accountIdentity: undefined };
     else {
@@ -183,9 +199,21 @@ describe("live-pump runtime account-binding passthrough", () => {
     expect(existsSync(test.statePath)).toBe(false);
     retained(test); noPublication(test);
     expect(vi.getTimerCount()).toBe(0);
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each(["accepted", "observed"] as const)("never upgrades historical unbound %s inventory when run opts in", async proof => {
+  it("never upgrades historical unbound case inventory when run opts in (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["accepted", "observed"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async proof => {
     const test = fixture(); test.options.requireAccountBinding = false;
     await seed(test, proof);
     const original = readFileSync(test.statePath);
@@ -199,9 +227,21 @@ describe("live-pump runtime account-binding passthrough", () => {
     expect(readFileSync(test.statePath)).toEqual(original);
     retained(test); noPublication(test);
     expect(vi.getTimerCount()).toBe(0);
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each(["absent", "false"])("keeps %s opt-in compatible with an unbound successful run", async mode => {
+  it("keeps case opt-in compatible with an unbound successful run (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["absent", "false"]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async mode => {
     const test = fixture();
     if (mode === "absent") delete test.options.requireAccountBinding;
     else test.options.requireAccountBinding = false;
@@ -217,7 +257,15 @@ describe("live-pump runtime account-binding passthrough", () => {
     observed(test, false);
     expect(readLivePumpState(test.statePath)?.parts[0]?.observation).toBeUndefined();
     expect(vi.getTimerCount()).toBe(0);
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("recovers real accepted bound state through run/startup without rebinding or replay", async () => {
     const test = fixture(); const prior = await seed(test, "accepted");

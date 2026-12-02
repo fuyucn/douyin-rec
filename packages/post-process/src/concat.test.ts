@@ -6,11 +6,12 @@ import { join } from "node:path";
 import { groupSessions, groupSessionsInDir, sortSegments } from "./concat.js";
 
 describe("会话分组 / 分段排序", () => {
-  it("sortSegments 按段号数字排序（非字典序）", () => {
+  it("sortSegments 按段号数字排序（非字典序） | groupSessions 按会话基名聚合 .ts 与 .xml", async () => {
+  await (() => {
     const files = ["a_PART010.ts", "a_PART002.ts", "a_PART000.ts"];
     expect(sortSegments(files)).toEqual(["a_PART000.ts", "a_PART002.ts", "a_PART010.ts"]);
-  });
-  it("groupSessions 按会话基名聚合 .ts 与 .xml", () => {
+  })();
+  await (() => {
     const g = groupSessions([
       "野原_2026-06-10_00-23-33-PART000.ts",
       "野原_2026-06-10_00-23-33-PART001.ts",
@@ -21,9 +22,11 @@ describe("会话分组 / 分段排序", () => {
     expect(g["野原_2026-06-10_00-23-33"].xml).toBe("野原_2026-06-10_00-23-33.xml");
     expect(g["野原_2026-06-10_00-23-33"].segmentXmls).toEqual([]);
     expect(g["别人_2026-06-10_01-00-00"].ts).toHaveLength(1);
-  });
+  })();
+}, 10000);
 
-  it("groupSessions 收集 DLR per-segment xml，与 ts 按段号对齐", () => {
+  it("groupSessions 收集 DLR per-segment xml，与 ts 按段号对齐 | groupSessions 认 .flv 分段（mesio 引擎,低配无 ffmpeg 路径）", async () => {
+  await (() => {
     const g = groupSessions([
       "主播_2026-06-11_15-01-27_002.ts",
       "主播_2026-06-11_15-01-27_000.ts",
@@ -44,9 +47,8 @@ describe("会话分组 / 分段排序", () => {
       "主播_2026-06-11_15-01-27_002.xml",
     ]);
     expect(s.xml).toBeNull(); // 无会话级 {base}.xml
-  });
-
-  it("groupSessions 认 .flv 分段（mesio 引擎,低配无 ffmpeg 路径）", () => {
+  })();
+  await (() => {
     const g = groupSessions([
       "mesio测试_2026-06-15_21-09-37_001.flv",
       "mesio测试_2026-06-15_21-09-37_000.flv",
@@ -58,14 +60,15 @@ describe("会话分组 / 分段排序", () => {
       "mesio测试_2026-06-15_21-09-37_001.flv",
       "mesio测试_2026-06-15_21-09-37_002.flv",
     ]);
-  });
+  })();
+}, 10000);
 
-  it("sortSegments 对 .flv 同样按段号排序", () => {
+  it("sortSegments 对 .flv 同样按段号排序 | groupSessions 同时存在会话级 xml 与 per-segment xml（向后兼容）", async () => {
+  await (() => {
     const files = ["a_010.flv", "a_002.flv", "a_000.flv"];
     expect(sortSegments(files)).toEqual(["a_000.flv", "a_002.flv", "a_010.flv"]);
-  });
-
-  it("groupSessions 同时存在会话级 xml 与 per-segment xml（向后兼容）", () => {
+  })();
+  await (() => {
     const g = groupSessions([
       "主播_2026-06-11_15-01-27_000.ts",
       "主播_2026-06-11_15-01-27_000.xml",
@@ -74,7 +77,8 @@ describe("会话分组 / 分段排序", () => {
     const s = g["主播_2026-06-11_15-01-27"];
     expect(s.xml).toBe("主播_2026-06-11_15-01-27.xml");
     expect(s.segmentXmls).toEqual(["主播_2026-06-11_15-01-27_000.xml"]);
-  });
+  })();
+}, 10000);
 
   it("后缀大小写混写(-part / _Part)与 PART 归同一会话并按段号数字排序", () => {
     const g = groupSessions([
@@ -104,15 +108,16 @@ describe("groupSessionsInDir(issue #143:目录上分组读边车声明)", () => 
     return dir;
   };
 
-  it("混合容器:边车声明 mkv → 已转换会话与原生 .ts 会话都被认领", () => {
+  it("混合容器:边车声明 mkv → 已转换会话与原生 .ts 会话都被认领 | 无边车 → 与裸 groupSessions 一致:mkv 不被认领(旧行为,不静默变宽)", async () => {
+  await (() => {
     const g = groupSessionsInDir(mk({ nodeFormat: "mkv" }));
     expect(g[A]?.ts).toEqual([`${A}.mkv`]);
     expect(g[B]?.ts).toEqual([`${B}.ts`]);
-  });
-
-  it("无边车 → 与裸 groupSessions 一致:mkv 不被认领(旧行为,不静默变宽)", () => {
+  })();
+  await (() => {
     const g = groupSessionsInDir(mk(null));
     expect(g[A]).toBeUndefined();
     expect(g[B]?.ts).toEqual([`${B}.ts`]);
-  });
+  })();
+}, 10000);
 });

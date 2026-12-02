@@ -5,14 +5,14 @@ import { decorateTaskNotifyEvent } from "../../packages/app/src/task-notify-cont
 describe("decorateTaskNotifyEvent (#734)", () => {
   const task = { room: "https://live.douyin.com/room-a", name: null, anchorName: "房间甲" };
 
-  it("fills the authoritative task identity for legacy child errors without context", () => {
+  it("fills the authoritative task identity for legacy child errors without context | rejects mismatched room labels but preserves actionable context fields", async () => {
+  await (() => {
     const result = decorateTaskNotifyEvent({ kind: "error", stage: "直播直传", message: "failed" }, task);
     expect(result).toMatchObject({
       ctx: { name: "房间甲", nameSource: "cached", platform: "douyin", roomSlug: "room-a" },
     });
-  });
-
-  it("rejects mismatched room labels but preserves actionable context fields", () => {
+  })();
+  await (() => {
     const event = {
       kind: "error", stage: "直播直传", message: "failed",
       ctx: { name: "房间乙", nameSource: "cached", platform: "douyin", roomSlug: "room-b", next: "retry" },
@@ -21,7 +21,8 @@ describe("decorateTaskNotifyEvent (#734)", () => {
     expect(result.ctx).toMatchObject({
       name: "房间甲", nameSource: "cached", platform: "douyin", roomSlug: "room-a", next: "retry",
     });
-  });
+  })();
+}, 10000);
 
   it("keeps live context when it matches the task's room", () => {
     const event = {

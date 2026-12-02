@@ -51,13 +51,17 @@ describe("默认数据根（生产约定）", () => {
 });
 
 describe("serve database path resolution", () => {
-  it.each([
+  it("$0 (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([
     ["默认根", undefined, undefined, undefined],
     ["仅 DOUYIN_REC_ROOT", undefined, undefined, "root-only"],
     ["仅 DOUYIN_REC_DB", undefined, "db-only.db", undefined],
     ["仅 serve --db", "serve.db", undefined, undefined],
     ["--db 优先于 env", "explicit.db", "ignored.db", undefined],
-  ] as const)("$0", (_label, serveDb, envDb, rootName) => {
+  ] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await (((_label, serveDb, envDb, rootName) => {
     if (envDb) process.env.DOUYIN_REC_DB = join(temp, envDb);
     if (rootName) process.env.DOUYIN_REC_ROOT = join(temp, rootName);
     const explicit = serveDb ? join(temp, serveDb) : undefined;
@@ -70,7 +74,15 @@ describe("serve database path resolution", () => {
           : resolve(DEFAULT_ROOT, "db/drec.db");
     expect(resolveServeDbPath(explicit)).toBe(expected);
     expect(resolveDbPath(explicit)).toBe(explicit ?? (envDb ? join(temp, envDb) : rootName ? join(temp, rootName, "db/drec.db") : join(DEFAULT_ROOT, "db/drec.db")));
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("fake recording child receives serve's resolved path without mutating the parent env", async () => {
     const childDb = resolveServeDbPath(join(temp, "serve.db"));

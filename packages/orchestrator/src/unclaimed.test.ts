@@ -5,15 +5,15 @@ import { classifyUnclaimedFiles, inferRoomFromSiblings, segmentSecByAnchorOf } f
 const BASE = "a_2026-06-20_01-02-03";
 
 describe("classifyUnclaimedFiles", () => {
-  it("returns stamped + indexed mp4/mkv segments that are not claimed, sorted by name", () => {
+  it("returns stamped + indexed mp4/mkv segments that are not claimed, sorted by name | ignores native containers, products without stamp/index, burn products and claimed files", async () => {
+  await (() => {
     const hits = classifyUnclaimedFiles([`${BASE}_001.mkv`, `${BASE}_000.mp4`], new Set());
     expect(hits).toEqual([
       { file: `${BASE}_000.mp4`, sessionBase: BASE, segmentIndex: 0 },
       { file: `${BASE}_001.mkv`, sessionBase: BASE, segmentIndex: 1 },
     ]);
-  });
-
-  it("ignores native containers, products without stamp/index, burn products and claimed files", () => {
+  })();
+  await (() => {
     const files = [
       `${BASE}_000.ts`, `${BASE}_001.flv`,
       `${BASE}_part1.mp4`,
@@ -23,13 +23,14 @@ describe("classifyUnclaimedFiles", () => {
       `${BASE}_002.mp4`,
     ];
     expect(classifyUnclaimedFiles(files, new Set([`${BASE}_002.mp4`]))).toEqual([]);
-  });
+  })();
+}, 10000);
 
-  it("claimed set is honoured: the same name is reported when not claimed", () => {
+  it("claimed set is honoured: the same name is reported when not claimed | ignores runner/suspect intermediates, sidecar temps and atomic temps", async () => {
+  await (() => {
     expect(classifyUnclaimedFiles([`${BASE}_002.mp4`], new Set())).toHaveLength(1);
-  });
-
-  it("ignores runner/suspect intermediates, sidecar temps and atomic temps", () => {
+  })();
+  await (() => {
     const files = [
       `${BASE}_000.mp4.serve:12:42-123.drec-remux`,
       `${BASE}_000.mp4.drec-suspect`,
@@ -38,28 +39,30 @@ describe("classifyUnclaimedFiles", () => {
       `.${BASE}_000.part.mp4`,
     ];
     expect(classifyUnclaimedFiles(files, new Set())).toEqual([]);
-  });
+  })();
+}, 10000);
 });
 
 describe("inferRoomFromSiblings", () => {
-  it("returns the pair when every sibling agrees", () => {
+  it("returns the pair when every sibling agrees | returns null on disagreement, empty input or a sibling missing roomSlug", async () => {
+  await (() => {
     const s = { platform: "douyin", roomSlug: "1" };
     expect(inferRoomFromSiblings([s, { ...s }])).toEqual(s);
-  });
-
-  it("returns null on disagreement, empty input or a sibling missing roomSlug", () => {
+  })();
+  await (() => {
     expect(inferRoomFromSiblings([{ platform: "douyin", roomSlug: "1" }, { platform: "douyin", roomSlug: "2" }])).toBeNull();
     expect(inferRoomFromSiblings([])).toBeNull();
     expect(inferRoomFromSiblings([{ platform: "douyin", roomSlug: "1" }, { platform: "douyin" }])).toBeNull();
-  });
+  })();
+}, 10000);
 });
 
 describe("segmentSecByAnchorOf", () => {
-  it("maps both name and anchorName to segmentSec", () => {
+  it("maps both name and anchorName to segmentSec | skips null/empty names and unusable segmentSec (missing, null, 0, negative, NaN, Infinity)", async () => {
+  await (() => {
     expect(segmentSecByAnchorOf([{ name: "n", anchorName: "a", segmentSec: 600 }])).toEqual({ n: 600, a: 600 });
-  });
-
-  it("skips null/empty names and unusable segmentSec (missing, null, 0, negative, NaN, Infinity)", () => {
+  })();
+  await (() => {
     const tasks = [
       { name: null, anchorName: "", segmentSec: 900 },
       { name: "missing", anchorName: null },
@@ -70,7 +73,8 @@ describe("segmentSecByAnchorOf", () => {
       { name: "inf", anchorName: null, segmentSec: Number.POSITIVE_INFINITY },
     ];
     expect(segmentSecByAnchorOf(tasks)).toEqual({});
-  });
+  })();
+}, 10000);
 
   it("returns an empty map for no tasks", () => {
     expect(segmentSecByAnchorOf([])).toEqual({});

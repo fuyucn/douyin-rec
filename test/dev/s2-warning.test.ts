@@ -95,7 +95,12 @@ sc_summary
 `;
 
 describe("S2 inventory warning timing", () => {
-  it.each(["stop", "pause"])("keeps early and delayed warnings valid for %s without extending budgets", (mode) => {
+  it("keeps early and delayed warnings valid for case without extending budgets (table cases) | still rejects an absent case warning even when the alert arrives (table cases)", async () => {
+  await (async () => {
+    for (const [__caseIndex, __caseRow] of (["stop", "pause"]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await (((mode) => {
     for (const timing of ["early", "delayed"]) {
       const result = spawnSync("bash", ["-c", harness, "s2-warning", mode, timing], { encoding: "utf8", timeout: 5000 });
       expect(result.status, result.stdout + result.stderr).toBe(0);
@@ -105,14 +110,34 @@ describe("S2 inventory warning timing", () => {
       expect(result.stdout.includes("WAIT 120 have_lost")).toBe(mode === "stop");
       expect(result.stdout).toContain("WAIT 180 another_blocked_round");
     }
-  });
-
-  it.each(["stop", "pause"])("still rejects an absent %s warning even when the alert arrives", (mode) => {
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  })();
+  await (async () => {
+    for (const [__caseIndex, __caseRow] of (["stop", "pause"]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await (((mode) => {
     const result = spawnSync("bash", ["-c", harness, "s2-warning", mode, "missing"], { encoding: "utf8", timeout: 5000 });
     expect(result.status, result.stdout + result.stderr).toBe(1);
     expect(result.stdout).toContain("FAIL   [S2] " + mode + "/log:");
     expect(result.stdout).toContain("FAIL=1");
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  })();
+}, 60000);
 
   it.each(["stop", "pause"])("accepts a normal long reconcile round before restoring the worker for %s", (mode) => {
     const result = spawnSync("bash", ["-c", harness, "s2-warning", mode, "long"], { encoding: "utf8", timeout: 5000 });
@@ -149,4 +174,5 @@ SECONDS=0; wait_for 70 probe; echo OLD=$?
     expect(result.stdout).toMatch(/FAIL[^\n]*失联期间该场不建 job/);
     expect(result.stdout).toContain("state='needs_manual'");
   });
+
 });

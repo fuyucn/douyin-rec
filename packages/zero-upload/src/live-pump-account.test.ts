@@ -41,12 +41,24 @@ async function expectPrivateRejection(action: () => Promise<unknown>, test: Retu
 }
 
 describe("live-pump account credential binding", () => {
-  it.each(["wrapped", "bare"] as const)("hashes the known account key from a %s login snapshot", shape => {
+  it("hashes the known account key from a case login snapshot (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["wrapped", "bare"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((shape => {
     const test = fixture();
     writeFileSync(test.cookiesPath, JSON.stringify(shape === "wrapped" ? { cookie_info: { cookies: credentials() } } : { cookies: credentials() }));
     expect(readLivePumpAccountIdentity(test.cookiesPath, targetId)).toEqual(identity());
     expect(identity().accountHash).toHaveLength(64);
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("retains identity when the same login moves to a different path", async () => {
     const test = fixture(); const expected = readLivePumpAccountIdentity(test.cookiesPath, targetId)!;
@@ -64,27 +76,63 @@ describe("live-pump account credential binding", () => {
     expect(readLivePumpAccountIdentity(test.cookiesPath, targetId)).not.toEqual(before);
   });
 
-  it.each(["missing", "malformed", "empty", "without-account", "blank-account"] as const)("does not turn %s credentials into an account certificate", shape => {
+  it("does not turn case credentials into an account certificate (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["missing", "malformed", "empty", "without-account", "blank-account"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((shape => {
     const test = fixture();
     if (shape === "missing") rmSync(test.cookiesPath);
     else writeFileSync(test.cookiesPath, shape === "malformed" ? "not-json" : JSON.stringify(
       shape === "empty" ? {} : { cookies: shape === "without-account" ? credentials().slice(1) : credentials(" ") }));
     expect(() => readLivePumpAccountIdentity(test.cookiesPath, targetId)).toThrow();
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each(["record", "headers", "request"] as const)("checks the actual Cookie from %s before member dispatch", async shape => {
+  it("checks the actual Cookie from case before member dispatch (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["record", "headers", "request"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async shape => {
     const test = fixture(); const bound = bindLivePumpAccountFetch(test.cookiesPath, identity(), test.fetchMock);
     const url = "https://member.bilibili.com/x/vu/web/add/v3";
     if (shape === "request") await bound(new Request(url, memberRequest(cookie())));
     else await bound(url, { method: "POST", headers: shape === "headers" ? new Headers({ cookie: cookie() }) : { Cookie: cookie() } });
     expect(test.fetchMock).toHaveBeenCalledTimes(1);
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each(["different", "missing", "unknown"] as const)("rejects an actual %s Cookie account despite an unchanged login file", async shape => {
+  it("rejects an actual case Cookie account despite an unchanged login file (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["different", "missing", "unknown"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async shape => {
     const test = fixture(); const bound = bindLivePumpAccountFetch(test.cookiesPath, identity(), test.fetchMock);
     const header = shape === "different" ? cookie(secondary) : shape === "unknown" ? ["SESSDATA", "synthetic-session"].join("=") : undefined;
     await expectPrivateRejection(() => bound("https://member.bilibili.com/x/vu/web/add/v3", memberRequest(header)), test);
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("uses init headers over an existing Request Cookie", async () => {
     const test = fixture(); const bound = bindLivePumpAccountFetch(test.cookiesPath, identity(), test.fetchMock);
@@ -106,16 +154,40 @@ describe("live-pump account credential binding", () => {
     expect(JSON.parse(readFileSync(test.cookiesPath, "utf8"))).toMatchObject({ cookie_info: { cookies: credentials() } });
   });
 
-  it.each(["equal", "different"] as const)("rejects %s duplicate account fields in the actual request Cookie", async kind => {
+  it("rejects case duplicate account fields in the actual request Cookie (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["equal", "different"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async kind => {
     const test = fixture(); const bound = bindLivePumpAccountFetch(test.cookiesPath, identity(), test.fetchMock);
     const duplicate = cookie() + "; DedeUserID=" + (kind === "equal" ? primary : secondary);
     await expectPrivateRejection(() => bound("https://member.bilibili.com/x/vu/web/add/v3", memberRequest(duplicate)), test);
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each(["equal", "different"] as const)("does not qualify %s duplicate account fields in the login file", kind => {
+  it("does not qualify case duplicate account fields in the login file (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["equal", "different"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((kind => {
     const test = fixture();
     writeFileSync(test.cookiesPath, JSON.stringify({ cookies: [...credentials(),
       { name: "DedeUserID", value: kind === "equal" ? primary : secondary }] }));
     expect(() => readLivePumpAccountIdentity(test.cookiesPath, targetId)).toThrow();
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 });

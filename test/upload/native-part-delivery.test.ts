@@ -47,11 +47,15 @@ describe("qualified native delivery through the real same-row receipt store", ()
     expect(existsSync(job.inputs[0]!)).toBe(true);
   });
 
-  it.each([
+  it("HOLDs unusable strict archive metadata case=case before edit (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([
     ["is_only_self", undefined], ["is_only_self", null], ["is_only_self", false], ["is_only_self", 2],
     ["is_only_self", "private"], ["is_only_self", {}], ["desc", undefined], ["desc", null], ["desc", 12],
     ["tag", undefined], ["tag", null], ["tag", ["tag"]],
-  ])("HOLDs unusable strict archive metadata %s=%j before edit", async (field, invalid) => {
+  ]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (field, invalid) => {
     const value = fixture(), first = value.enrolled(), next = value.enrolled(2);
     value.claim(first); await value.submit(first); value.settle(first); value.claim(next);
     value.net.viewOverride = () => json({ code: 0, data: { archive: {
@@ -62,9 +66,21 @@ describe("qualified native delivery through the real same-row receipt store", ()
     expect(posts(value)).toHaveLength(1);
     expect(value.receiptOf(next).stage).toBe("prepared");
     expect(existsSync(next.inputs[0]!)).toBe(true);
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each([0, 1, "0", "1"])("preserves recognized visibility %j and explicit archive description/tags", async visibility => {
+  it("preserves recognized visibility case and explicit archive description/tags (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([0, 1, "0", "1"]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async visibility => {
     const value = fixture(), first = value.enrolled(), next = value.enrolled(2);
     value.claim(first); await value.submit(first); value.settle(first); value.claim(next);
     value.net.viewOverride = () => json({ code: 0, data: { archive: {
@@ -74,7 +90,15 @@ describe("qualified native delivery through the real same-row receipt store", ()
     await value.submit(next);
     expect(posts(value)[1]!.body).toMatchObject({ is_only_self: Number(visibility),
       tag: visibility === 0 ? "kept-tag" : "", desc: visibility === 0 ? "kept-description" : "" });
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("binds the exact completion stem and unique transferred bytes before durable intent and metadata POST", async () => {
     const value = fixture(), job = value.enrolled();
@@ -108,7 +132,11 @@ describe("qualified native delivery through the real same-row receipt store", ()
     expect(posts(value)).toHaveLength(1);
   });
 
-  it.each(["prepared", "intent"] as const)("makes zero metadata POSTs when the %s checkpoint fails", async failure => {
+  it("makes zero metadata POSTs when the case checkpoint fails (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["prepared", "intent"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async failure => {
     const value = fixture(), job = value.enrolled();
     value.claim(job);
     const port = value.portFor(job, value.store, change => { if (change.kind === failure) throw new Error("Injected checkpoint failure"); });
@@ -116,7 +144,15 @@ describe("qualified native delivery through the real same-row receipt store", ()
     expect(posts(value)).toHaveLength(0);
     expect(value.receiptOf(job).stage).toBe(failure === "prepared" ? "queued" : "prepared");
     expect(existsSync(job.inputs[0]!)).toBe(true);
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("retains durable intent after lost acceptance-write ACK and never repeats create on reopen", async () => {
     const value = fixture(nativePolicy), job = value.enrolled();
@@ -182,7 +218,11 @@ describe("qualified native delivery through the real same-row receipt store", ()
     expect(value.net.transfers).toBe(1);
   });
 
-  it.each(["intent", "accepted", "unknown"] as const)("resumes ref-known %s with only GET, never transfer or metadata replay", async state => {
+  it("resumes ref-known case with only GET, never transfer or metadata replay (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["intent", "accepted", "unknown"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async state => {
     const value = fixture(nativePolicy), first = value.enrolled(), next = value.enrolled(2);
     value.claim(first); await value.submit(first); value.settle(first); value.claim(next);
     if (state === "unknown") value.net.metadataOverride = () => { throw new TypeError("Lost edit response"); };
@@ -198,7 +238,15 @@ describe("qualified native delivery through the real same-row receipt store", ()
     expect(value.net.calls.slice(before).map(call => call.method)).toEqual(["GET"]);
     expect(posts(value)).toHaveLength(2);
     expect(value.net.transfers).toBe(2);
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("continues an immutable accepted prefix while GET visibility is empty, without asserting observation", async () => {
     const value = fixture(), first = value.enrolled(), next = value.enrolled(2);
@@ -219,8 +267,11 @@ describe("qualified native delivery through the real same-row receipt store", ()
     expect(existsSync(next.inputs[0]!)).toBe(true);
   });
 
-  it.each(["foreign", "duplicate", "wrong-title", "wrong-description", "wrong-account", "wrong-archive", "malformed"] as const)(
-    "holds %s remote replacement state with zero edit POST", async conflict => {
+  it("holds case remote replacement state with zero edit POST (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["foreign", "duplicate", "wrong-title", "wrong-description", "wrong-account", "wrong-archive", "malformed"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async conflict => {
       const value = fixture(), first = value.enrolled(), next = value.enrolled(2);
       value.claim(first); await value.submit(first); value.settle(first); value.claim(next);
       const own = { filename: "native-1", title: "Part 1", desc: "" };
@@ -237,8 +288,15 @@ describe("qualified native delivery through the real same-row receipt store", ()
       expect(posts(value)).toHaveLength(1);
       expect(value.receiptOf(next).stage).toBe("prepared");
       expect(existsSync(next.inputs[0]!)).toBe(true);
-    },
-  );
+    }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("rechecks the account immediately before metadata dispatch rather than trusting the cookie path", async () => {
     const value = fixture(), job = value.enrolled();
@@ -405,8 +463,11 @@ describe("GET-only native member observation", () => {
     expect(value.receiptOf(job)).toMatchObject({ observation: { accounting: { attempts: 2 } } });
   });
 
-  it.each(["duplicate", "malformed", "wrong-key", "wrong-title", "wrong-archive", "wrong-account"] as const)(
-    "does not observe %s responses or infer proof from part count", async conflict => {
+  it("does not observe case responses or infer proof from part count (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["duplicate", "malformed", "wrong-key", "wrong-title", "wrong-archive", "wrong-account"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async conflict => {
       const value = fixture(nativePolicy), job = value.enrolled(); value.claim(job); await value.submit(job); value.settle(job);
       const own = { filename: "native-1", title: "Part 1" };
       value.net.viewOverride = () => json({ code: 0, data: { archive: {
@@ -419,8 +480,15 @@ describe("GET-only native member observation", () => {
       expect((value.receiptOf(job) as SubmittedPartReceipt).observation.state).not.toBe("observed");
       expect(posts(value)).toHaveLength(1);
       expect(existsSync(job.inputs[0]!)).toBe(true);
-    },
-  );
+    }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("does not adopt an unqualified account after a same-path cookie replacement", async () => {
     const value = fixture(nativePolicy), job = value.enrolled(); value.claim(job); await value.submit(job); value.settle(job);

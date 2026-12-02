@@ -25,17 +25,19 @@ const fakeTarget: UploadTarget = {
 };
 
 describe("upload-target 契约", () => {
-  it("假目标一行注册即可被平台查到", () => {
+  it("假目标一行注册即可被平台查到 | 硬策略由目标自己给出:水印关闭、投稿类型自制", async () => {
+  await (() => {
     const registry = createUploadTargetRegistry();
     registry.register(fakeTarget);
     expect(registry.forPlatform("fake-platform")).toBe(fakeTarget);
-  });
-
-  it("硬策略由目标自己给出:水印关闭、投稿类型自制", () => {
+  })();
+  await (() => {
     expect(fakeTarget.hardPolicy()).toEqual({ visibility: "private", watermark: false, copyright: "self" });
-  });
+  })();
+}, 10000);
 
-  it("建稿与 append 都必须带 proof", async () => {
+  it("建稿与 append 都必须带 proof | 状态存储可按接口注入(驱动不直接开库)", async () => {
+  await (async () => {
     const created = await fakeTarget.create({
       cred: fakeTarget.resolveCredential({ dataRoot: "/tmp" }),
       title: "t",
@@ -51,9 +53,8 @@ describe("upload-target 契约", () => {
       policy: fakeTarget.hardPolicy(),
     });
     expect(appended.proof).toBe("observed");
-  });
-
-  it("状态存储可按接口注入(驱动不直接开库)", () => {
+  })();
+  await (() => {
     const mem = new Map<string, UploadCheckpoint>();
     const store: UploadStateStore = {
       load: (key) => mem.get(key) ?? null,
@@ -78,5 +79,6 @@ describe("upload-target 契约", () => {
     store.confirmPart("k", { index: 1, size: 10, mtimeMs: 20 });
     expect(store.load("k")?.parts).toEqual([{ index: 1, size: 10, mtimeMs: 20 }]);
     expect(store.load("missing")).toBeNull();
-  });
+  })();
+}, 10000);
 });

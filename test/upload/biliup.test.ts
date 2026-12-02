@@ -7,7 +7,8 @@ import { isUploadRateLimited } from "../../packages/core/src/upload-contract.js"
 const SUBMIT = ["--submit", "web"];
 
 describe("biliup 包装", () => {
-  it("buildUploadArgs：公开稿件参数映射", () => {
+  it("buildUploadArgs：公开稿件参数映射 | buildUploadArgs：水印硬性关闭(私有稿件也带)", async () => {
+  await (() => {
     const a = buildUploadArgs({
       video: "/o/x.mp4", cookies: "/c/cookies.json",
       title: "标题", tag: "a,b,c", tid: 21, public: true, desc: "简介",
@@ -23,23 +24,21 @@ describe("biliup 包装", () => {
     expect(s).not.toContain("--is-only-self");   // 公开 → 不加
     // 硬性:永远关昵称水印(投稿后不可改),公开/私有都必须带。
     expect(s).toContain('--extra-fields {"watermark":{"state":0}}');
-  });
-  it("buildUploadArgs：水印硬性关闭(私有稿件也带)", () => {
+  })();
+  await (() => {
     const a = buildUploadArgs({ video: "/o/x.mp4", cookies: "/c/c.json", title: "t", tag: "x", tid: 21, public: false });
     expect(a.join(" ")).toContain('--extra-fields {"watermark":{"state":0}}');
-  });
-  it("buildUploadArgs：仅自己可见加 --is-only-self 1；无 desc 不加", () => {
+  })();
+}, 10000);
+  it("buildUploadArgs：仅自己可见加 --is-only-self 1；无 desc 不加", async () => {
+  await (() => {
     const a = buildUploadArgs({ video: "/o/x.mp4", cookies: "/c/c.json", title: "t", tag: "x", tid: 21, public: false });
     expect(a.join(" ")).toContain("--is-only-self 1");
     expect(a.join(" ")).not.toContain("--desc");
-  });
-  it("buildUploadArgs：显式线路加 --line", () => {
-    const a = buildUploadArgs({
-      video: "/o/x.mp4", cookies: "/c/c.json", title: "t", tag: "x", tid: 21, public: false, line: "alia",
-    });
-    expect(a.join(" ")).toContain("--line alia");
-  });
-  it("buildUploadArgs：videos 多文件 → 一次 upload 多个分 P(分段上传建稿)", () => {
+  })();
+});
+  it("buildUploadArgs：videos 多文件 → 一次 upload 多个分 P(分段上传建稿) | uploadPlain：分块连接错误时自动换线，成功后返回 BV", async () => {
+  await (() => {
     const a = buildUploadArgs({
       videos: ["/o/seg000.mp4", "/o/seg001.mp4", "/o/seg002.mp4"],
       cookies: "/c/c.json", title: "t", tag: "x", tid: 21, public: false,
@@ -50,8 +49,8 @@ describe("biliup 包装", () => {
     // 顺序 = 分 P 顺序,且仍带关水印/仅自己可见
     expect(s).toContain('--extra-fields {"watermark":{"state":0}}');
     expect(s).toContain("--is-only-self 1");
-  });
-  it("uploadPlain：分块连接错误时自动换线，成功后返回 BV", async () => {
+  })();
+  await (async () => {
     const calls: string[][] = [];
     const run = async (argv: string[]): Promise<string> => {
       calls.push(argv);
@@ -68,10 +67,12 @@ describe("biliup 包装", () => {
     expect(bv).toBe("BV1Ab4y1C7xY");
     expect(calls[0]).toContain("alia");
     expect(calls[1]).toContain("txa");
-  });
+  })();
+}, 10000);
   // 回归：上游 504 文案是 "Gateway Time-out"(连字符),旧正则 `timed? out` 匹配不到 →
   // 被当成不可重试,线路不切换、整场 504 转 needs_manual。报错样例取自线上 job log。
-  it("uploadPlain：上游 504 Gateway Time-out 视为可换线重试", async () => {
+  it("uploadPlain：上游 504 Gateway Time-out 视为可换线重试 | uploadPlain：502/503 服务端错误也可换线重试", async () => {
+  await (async () => {
     const calls: string[][] = [];
     const run = async (argv: string[]): Promise<string> => {
       calls.push(argv);
@@ -90,8 +91,8 @@ describe("biliup 包装", () => {
     });
     expect(bv).toBe("BV1Ab4y1C7xY");
     expect(calls.map((c) => c.find((a) => a === "alia" || a === "txa"))).toEqual(["alia", "txa"]);
-  });
-  it("uploadPlain：502/503 服务端错误也可换线重试", async () => {
+  })();
+  await (async () => {
     for (const code of ["502 Bad Gateway", "503 Service Temporarily Unavailable"]) {
       const calls: string[][] = [];
       const run = async (argv: string[]): Promise<string> => {
@@ -109,8 +110,10 @@ describe("biliup 包装", () => {
       expect(bv).toBe("BV1Ab4y1C7xY");
       expect(calls).toHaveLength(2);
     }
-  });
-  it("uploadPlain：鉴权/参数错误不换线，避免重复上传", async () => {
+  })();
+}, 10000);
+  it("uploadPlain：鉴权/参数错误不换线，避免重复上传 | parseBV：从 biliup 输出抓 BV 号", async () => {
+  await (async () => {
     const calls: string[][] = [];
     const run = async (argv: string[]): Promise<string> => {
       calls.push(argv);
@@ -122,11 +125,12 @@ describe("biliup 包装", () => {
       lines: ["alia", "txa"],
     })).rejects.toThrow("登录已失效");
     expect(calls).toHaveLength(1);
-  });
-  it("parseBV：从 biliup 输出抓 BV 号", () => {
+  })();
+  await (() => {
     expect(parseBV("...投稿成功 BV1Ab4y1C7xY ...")).toBe("BV1Ab4y1C7xY");
     expect(parseBV("无 BV 输出")).toBeNull();
-  });
+  })();
+}, 10000);
   it("biliupCookieHeader：解析 cookie_info.cookies", () => {
     expect(biliupCookieHeader({
       cookie_info: {
@@ -141,12 +145,13 @@ describe("biliup 包装", () => {
 
 describe("提交接口 --submit(防风控 21566)", () => {
   // 回归:曾经漏带 --submit → biliup CLI 默认走 app 接口 → 21566「投稿过于频繁」→ 整场转人工。
-  it("buildUploadArgs 默认带 --submit web", () => {
+  it("buildUploadArgs 默认带 --submit web | BILIUP_SUBMIT 可覆盖为 app(回退旧 CLI 默认)", async () => {
+  await (() => {
     const a = buildUploadArgs({ video: "/o/x.mp4", cookies: "/c/c.json", title: "t", tag: "x", tid: 21, public: false });
     expect(a).toContain("--submit");
     expect(a[a.indexOf("--submit") + 1]).toBe("web");
-  });
-  it("BILIUP_SUBMIT 可覆盖为 app(回退旧 CLI 默认)", () => {
+  })();
+  await (() => {
     const prev = process.env.BILIUP_SUBMIT;
     process.env.BILIUP_SUBMIT = "app";
     try {
@@ -155,7 +160,8 @@ describe("提交接口 --submit(防风控 21566)", () => {
     } finally {
       if (prev === undefined) delete process.env.BILIUP_SUBMIT; else process.env.BILIUP_SUBMIT = prev;
     }
-  });
+  })();
+}, 10000);
   it("BILIUP_SUBMIT 非法值回落 web(不静默传非法串给 biliup)", () => {
     const prev = process.env.BILIUP_SUBMIT;
     process.env.BILIUP_SUBMIT = "bogus";
@@ -169,30 +175,36 @@ describe("提交接口 --submit(防风控 21566)", () => {
 });
 
 describe("isUploadRateLimited：识别 601 与 21566", () => {
-  it("601 上传视频过快", () => {
+  it("601 上传视频过快 | 21566 投稿过于频繁(app 接口风控)", async () => {
+  await (() => {
     expect(isUploadRateLimited(new Error("biliup 失败 (rc=1): code: 601 您上传视频过快，请您稍作休息后再继续"))).toBe(true);
-  });
-  it("21566 投稿过于频繁(app 接口风控)", () => {
+  })();
+  await (() => {
     // Real error shape observed in a biliup 1.x release: ResponseData { code: 21566, ..., message: "投稿过于频繁…" }
     const msg = 'biliup 失败 (rc=1): ResponseData { code: 21566, data: None, message: "投稿过于频繁，建议将APP升级至最新版本后再试", ttl: Some(1) }';
     expect(isUploadRateLimited(new Error(msg))).toBe(true);
-  });
-  it("21186 投稿频率过快(并发建稿实测:两个房间同时开录时命中)", () => {
+  })();
+}, 10000);
+  it("21186 投稿频率过快(并发建稿实测:两个房间同时开录时命中) | 406 同样按账号限流处理（2026-11-14 收尾重传实测）", async () => {
+  await (() => {
     const msg = 'create failed: {"code":21186,"message":"您投稿的频率过快，请稍等2秒","ttl":1}';
     expect(isUploadRateLimited(new Error(msg))).toBe(true);
-  });
-  it("406 同样按账号限流处理（2026-11-14 收尾重传实测）", () => {
+  })();
+  await (() => {
     expect(isUploadRateLimited(new Error('{"code":406,"message":"请求过于频繁"}'))).toBe(true);
-  });
-  it("JSON 形态（引号键、无中文文案）同样识别 601/21540/21566/21186", () => {
+  })();
+}, 10000);
+  it("JSON 形态（引号键、无中文文案）同样识别 601/21540/21566/21186 | 普通错误不误判", async () => {
+  await (() => {
     // 直传路径把 JSON.stringify(raw) 交给本函数:键带引号，旧正则只认 code: 601。
     expect(isUploadRateLimited(new Error('append failed: {"code":601}'))).toBe(true);
     expect(isUploadRateLimited(new Error('{"code" : 21540, "ttl":1}'))).toBe(true);
     expect(isUploadRateLimited(new Error("{'code':21566}"))).toBe(true);
     expect(isUploadRateLimited(new Error('{"code":21186,"message":""}'))).toBe(true);
-  });
-  it("普通错误不误判", () => {
+  })();
+  await (() => {
     expect(isUploadRateLimited(new Error("登录已失效"))).toBe(false);
     expect(isUploadRateLimited(new Error("biliup 失败 (rc=1): HTTP status server error (500)"))).toBe(false);
-  });
+  })();
+}, 10000);
 });

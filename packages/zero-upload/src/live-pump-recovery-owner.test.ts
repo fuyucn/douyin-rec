@@ -196,52 +196,116 @@ const handoffs: Change[] = [
 
 describe("live-pump pending recovery owner", () => {
   describe.each(["memory", "disk"] as const)("%s-only drift", (side) => {
-    it.each(drifts)("holds $name after a positive read without rewriting evidence", async ({ change }) => {
+    it("holds $name after a positive read without rewriting evidence (table cases)", async () => {
+      for (const [__caseIndex, __caseRow] of (drifts).entries()) {
+        try {
+          const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+          await ((async ({ change }) => {
       const test = fixture();
       await holdDuringObservation(test, () => mutate(test, side, change));
-    });
+    }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+        } catch (__caseError) {
+          if (__caseError instanceof Error) {
+            __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+          }
+          throw __caseError;
+        }
+      }
+    }, 60000);
   });
 
-  it.each(handoffs)("holds matching current memory/disk $name against the captured owner", async ({ change }) => {
+  it("holds matching current memory/disk $name against the captured owner (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (handoffs).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async ({ change }) => {
     const test = fixture();
     await holdDuringObservation(test, () => mutate(test, "both", change), false);
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("retains a durable-only additional capture row and rejects later stale writes", async () => {
     const test = fixture();
     await holdDuringObservation(test, () => mutate(test, "disk", (state) => { state.parts.push(test.rows[1]!); }));
   });
 
-  it.each(["missing", "invalid JSON", "malformed parts"])("holds %s WAL without recreating it", async (kind) => {
+  it("holds case WAL without recreating it (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["missing", "invalid JSON", "malformed parts"]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (kind) => {
     const test = fixture();
     await holdDuringObservation(test, () => {
       if (kind === "missing") rmSync(test.statePath);
       else writeFileSync(test.statePath, kind === "invalid JSON" ? "{" : JSON.stringify({ ...test.session.snapshot(), parts: [null] }));
     });
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each([
+  it("contains the actual accepted submit path: $side / $drift.name (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([
     { side: "memory" as const, drift: drifts[0]! },
     { side: "disk" as const, drift: drifts[2]! },
     { side: "disk" as const, drift: drifts[7]! },
     { side: "both" as const, drift: handoffs[1]! },
-  ])("contains the actual accepted submit path: $side / $drift.name", async ({ side, drift }) => {
+  ]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async ({ side, drift }) => {
     const test = fixture("submit");
     await holdDuringObservation(test, () => {
       expect(test.session.snapshot().pending).toMatchObject({ submissionState: "accepted", acceptedBvid: archive.bvid, acceptedAid: archive.aid });
       expect(readLivePumpState(test.statePath)?.parts[0]?.proof).toBe("accepted");
       mutate(test, side, drift.change);
     }, side !== "both");
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   describe.each(["pending", "submit"] as const)("%s observation failure", (mode) => {
-    it.each(["missing-stem", "read-failure", "fetch-error"] as const)("latches disk drift even after %s", async (outcome) => {
+    it("latches disk drift even after case (table cases)", async () => {
+      for (const [__caseIndex, __caseRow] of (["missing-stem", "read-failure", "fetch-error"] as const).entries()) {
+        try {
+          const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+          await ((async (outcome) => {
       const test = fixture(mode, outcome);
       await holdDuringObservation(test, () => mutate(test, "disk", (state) => { state.parts.push(test.rows[1]!); }));
-    });
+    }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+        } catch (__caseError) {
+          if (__caseError instanceof Error) {
+            __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+          }
+          throw __caseError;
+        }
+      }
+    }, 60000);
   });
 
-  it.each(["archive", "extra row"])("rejects disk-only %s drift before accepted intent reconstruction", async (kind) => {
+  it("rejects disk-only case drift before accepted intent reconstruction (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["archive", "extra row"]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (kind) => {
     const test = fixture("accepted");
     mutate(test, "disk", (state) => {
       if (kind === "archive") state.bvid = "new-archive";
@@ -252,7 +316,15 @@ describe("live-pump pending recovery owner", () => {
     await expectHeld(test, start(test), before);
     expect(test.fetchMock).not.toHaveBeenCalled();
     expectWritesHeld(test);
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("does not let stale R1 clear P2 after R2 succeeds, or poison the current owner's writes", async () => {
     const test = fixture();
@@ -279,7 +351,11 @@ describe("live-pump pending recovery owner", () => {
     } finally { test.release(); await running; }
   });
 
-  it.each(["pending", "accepted", "create", "submit"] as const)("merges concurrent capture and delivery deferral for %s", async (mode) => {
+  it("merges concurrent capture and delivery deferral for case (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["pending", "accepted", "create", "submit"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (mode) => {
     const test = fixture(mode);
     const running = start(test);
     try {
@@ -300,7 +376,15 @@ describe("live-pump pending recovery owner", () => {
       expectPublication(test);
       expectSources(test, [0]);
     } finally { test.release(); await running; }
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("tolerates a metadata-only season write failure during lookup and allows the next part", async () => {
     const test = fixture();

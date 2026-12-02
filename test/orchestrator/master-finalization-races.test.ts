@@ -107,7 +107,11 @@ describe("finalization negatives survive operation replacement and failed persis
     fixtureState.retained();
   });
 
-  it.each(["throws", "rejects", "reenters"] as const)("notification %s cannot escape into readback, commit or cleanup", async (mode) => {
+  it("notification case cannot escape into readback, commit or cleanup (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["throws", "rejects", "reenters"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (mode) => {
     const fixtureState = fixture();
     const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
     const cleanupSources = vi.fn(async () => ({ ok: true, failed: [] }));
@@ -131,9 +135,21 @@ describe("finalization negatives survive operation replacement and failed persis
     expect(commitDone).not.toHaveBeenCalled();
     expect(fixtureState.run).not.toHaveBeenCalled();
     fixtureState.retained();
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each(["resolves", "rejects"] as const)("holds the notification latch through asynchronous %s and then permits a fresh alert", async (mode) => {
+  it("holds the notification latch through asynchronous case and then permits a fresh alert (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["resolves", "rejects"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (mode) => {
     const fixtureState = fixture();
     const original = fixtureState.raw();
     vi.spyOn(fixtureState.ledger, "holdUnqualifiedFinalization").mockReturnValue("unconfirmed");
@@ -168,9 +184,21 @@ describe("finalization negatives survive operation replacement and failed persis
     expect(fixtureState.cleanup).not.toHaveBeenCalled();
     expect(fixtureState.nextCleanup).not.toHaveBeenCalled();
     expect(fixtureState.rmStage).not.toHaveBeenCalled();
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each(["changed", "missing", "unconfirmed", "throws"] as const)("alerts honestly for %s persistence and blocks notification reentry", (mode) => {
+  it("alerts honestly for case persistence and blocks notification reentry (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["changed", "missing", "unconfirmed", "throws"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await (((mode) => {
     const fixtureState = fixture();
     const original = fixtureState.raw();
     vi.spyOn(fixtureState.ledger, "holdUnqualifiedFinalization").mockImplementation(() => {
@@ -193,9 +221,21 @@ describe("finalization negatives survive operation replacement and failed persis
     expect(fixtureState.nextCleanup).not.toHaveBeenCalled();
     expect(fixtureState.rmStage).not.toHaveBeenCalled();
     fixtureState.retained();
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each([true, false])("pins the original operation across a capability await, usable=%s", async (usable) => {
+  it("pins the original operation across a capability await, usable=case (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([true, false]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (usable) => {
     const fixtureState = fixture();
     let concurrent: ReturnType<typeof fixtureState.raw> | undefined;
     fixtureState.transport.nodeCapabilities = vi.fn(async () => {
@@ -214,11 +254,23 @@ describe("finalization negatives survive operation replacement and failed persis
     expect(fixtureState.cleanup).not.toHaveBeenCalled();
     expect(fixtureState.rmStage).not.toHaveBeenCalled();
     fixtureState.retained();
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each([
+  it("stops after the case cleanup await when the hold is case (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([
     ["node", "changed"], ["node", "throw"], ["stage", "changed"], ["stage", "throw"],
-  ] as const)("stops after the %s cleanup await when the hold is %s", async (phase, failure) => {
+  ] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (phase, failure) => {
     const fixtureState = fixture();
     let concurrent: ReturnType<typeof fixtureState.raw> | undefined;
     const replace = async () => { await Promise.resolve(); concurrent = fixtureState.replace(); };
@@ -243,9 +295,21 @@ describe("finalization negatives survive operation replacement and failed persis
     expect(fixtureState.rmStage).toHaveBeenCalledTimes(phase === "stage" ? 1 : 0);
     expect(fixtureState.run).not.toHaveBeenCalled();
     fixtureState.retained();
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each(["changed", "unconfirmed", "throw"] as const)("keeps an all-done DAG negative after %s hold and history-free replacement", async (failure) => {
+  it("keeps an all-done DAG negative after case hold and history-free replacement (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["changed", "unconfirmed", "throw"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (failure) => {
     const fixtureState = fixture();
     fixtureState.ledger.setBv(KEY, ARCHIVE);
     fixtureState.ledger.setSeasonState(KEY, "pending");
@@ -273,9 +337,21 @@ describe("finalization negatives survive operation replacement and failed persis
     for (const node of workflow.nodes) expect(node.run).not.toHaveBeenCalled();
     for (const callback of [fixtureState.run, fixtureState.cleanup, fixtureState.nextCleanup, fixtureState.rmStage]) expect(callback).not.toHaveBeenCalled();
     fixtureState.retained();
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each(["done", "needs_manual", "missing"] as const)("rejects direct create and append for a %s owner before target dispatch", async (state) => {
+  it("rejects direct create and append for a case owner before target dispatch (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["done", "needs_manual", "missing"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (state) => {
     const fixtureState = fixture();
     if (state === "missing") fixtureState.database.prepare("DELETE FROM sync_jobs WHERE streamKey=?").run(KEY);
     else fixtureState.database.prepare("UPDATE sync_jobs SET state=? WHERE streamKey=?").run(state, KEY);
@@ -287,9 +363,21 @@ describe("finalization negatives survive operation replacement and failed persis
     expect(fixtureState.raw()).toEqual(before);
     expect(fixtureState.run).not.toHaveBeenCalled();
     fixtureState.retained();
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each(["done", "needs_manual"] as const)("rechecks a %s owner after actual asynchronous source fingerprinting", async (state) => {
+  it("rechecks a case owner after actual asynchronous source fingerprinting (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["done", "needs_manual"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (state) => {
     const fixtureState = fixture();
     prepareMasterUpload(fixtureState.ledger, KEY);
     const accountKey = fixtureState.target.accountKey!.bind(fixtureState.target);
@@ -309,5 +397,13 @@ describe("finalization negatives survive operation replacement and failed persis
     expect(JSON.parse(fixtureState.ledger.get(KEY)!.uploadJournal!).entries).toEqual([]);
     expect(fixtureState.run).not.toHaveBeenCalled();
     fixtureState.retained();
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 });

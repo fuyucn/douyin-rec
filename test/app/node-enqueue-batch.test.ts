@@ -26,14 +26,14 @@ const job = (root: string, kind: string, name: string, gen = 1) => {
 };
 
 describe("remote enqueue capabilities and batch (plan 038 T10a)", () => {
-  it("capability list gates upload-prep/biliup;remux always allowed", () => {
+  it("capability list gates upload-prep/biliup;remux always allowed | batch: one invalid job enqueues none", async () => {
+  await (() => {
     expect(remoteEnqueueKinds([])).toEqual(["remux"]);
     expect(remoteEnqueueKinds(["upload-prep"])).toContain("upload-prep");
     expect(remoteEnqueueKinds(["upload-prep"])).not.toContain("biliup");
     expect(remoteEnqueueKinds(["upload-prep", "biliup"])).toContain("biliup");
-  });
-
-  it("batch: one invalid job enqueues none", () => {
+  })();
+  await (() => {
     _resetProcessors();
     registerProcessor(proc("biliup"));
     const root = env();
@@ -42,24 +42,26 @@ describe("remote enqueue capabilities and batch (plan 038 T10a)", () => {
     const r = handleEnqueue(root, { v: 1, jobs: [good, bad] }, { batch: true, capabilities: ["biliup"], getProcessor: () => proc("biliup") });
     expect(r.results.map((x) => x.state)).toEqual(["rejected", "rejected"]);
     expect(handleProcStatus(root, [good.jobId])).toEqual([]);
-  });
+  })();
+}, 10000);
 
-  it("batch: all valid → all pending", () => {
+  it("batch: all valid → all pending | cancel pending → cancelled;status includes bv/step", async () => {
+  await (() => {
     const root = env();
     const a = job(root, "biliup", "a.mp4");
     const b = job(root, "biliup", "b.mp4", 1);
     const res = handleEnqueue(root, { v: 1, jobs: [a, b] }, { batch: true, capabilities: ["biliup"], getProcessor: () => proc("biliup") });
     expect(res.results.map((r) => r.state)).toEqual(["pending", "pending"]);
-  });
-
-  it("cancel pending → cancelled;status includes bv/step", () => {
+  })();
+  await (() => {
     const root = env();
     const a = job(root, "biliup", "a.mp4");
     handleEnqueue(root, { v: 1, jobs: [a] }, { batch: true, capabilities: ["biliup"], getProcessor: () => proc("biliup") });
     handleProcCancel(root, [a.jobId]);
     const st = handleProcStatus(root, [a.jobId]);
     expect(st[0]?.state).toBe("cancelled");
-  });
+  })();
+}, 10000);
 
   it("status exposes outputs only for done rows", () => {
     const root = env();

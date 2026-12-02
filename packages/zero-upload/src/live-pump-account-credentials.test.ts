@@ -31,7 +31,11 @@ function login(account: string, csrf: string) {
 }
 
 describe("Studio publication credential snapshot", () => {
-  it.each(["create", "edit"] as const)("takes Cookie and CSRF from one login read for %s", async kind => {
+  it("takes Cookie and CSRF from one login read for case (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["create", "edit"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async kind => {
     const root = mkdtempSync(join(tmpdir(), "live-account-snapshot-")); roots.push(root);
     const cookiesPath = join(root, "cookies.json");
     writeFileSync(cookiesPath, login("account-primary", "csrf-primary"));
@@ -53,5 +57,13 @@ describe("Studio publication credential snapshot", () => {
     expect(requests[0]?.body).toMatchObject({ title: "snapshot-title", videos: [{ filename: "snapshot-native" }] });
     credentialRead.path = "";
     expect(readFileSync(cookiesPath, "utf8")).toBe(credentialRead.replacement);
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 });

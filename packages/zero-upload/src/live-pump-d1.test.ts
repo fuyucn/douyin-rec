@@ -1893,8 +1893,11 @@ describe("LivePumpSession: one durable archive, append as parts finish", () => {
   beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "live-pump-session-")); });
   afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true }); });
 
-  it.each(["confirmed", "journal-only", "stale unconfirmed", "empty queue marker", "empty deferred marker", "archive-only"] as const)(
-    "quarantines legacy %s before rollover without journal merge or marker clearing", (history) => {
+  it("quarantines legacy case before rollover without journal merge or marker clearing (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["confirmed", "journal-only", "stale unconfirmed", "empty queue marker", "empty deferred marker", "archive-only"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await (((history) => {
       const file = join(dir, "old.ts");
       writeFileSync(file, "old");
       utimesSync(file, new Date(1_000), new Date(1_000));
@@ -1925,8 +1928,15 @@ describe("LivePumpSession: one durable archive, append as parts finish", () => {
       expect(readFileSync(statePath + ".confirmed", "utf-8")).toBe(journal);
       expect(readFileSync(file, "utf-8")).toBe("old");
       expect(readdirSync(dir).filter(name => name.includes(".archived-"))).toEqual([]);
-    },
-  );
+    }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("refuses a wrong-room legacy state before rollover and preserves its source and journal", () => {
     const file = join(dir, "wrong-room.ts");
@@ -2896,7 +2906,11 @@ describe("runStream: cutting and stopping", () => {
     expect(readFileSync(res.finalPart!.sink.spoolPath).subarray(-100).equals(Buffer.alloc(100, 0xaa))).toBe(true);
   });
 
-  it.each(["full", "none"] as const)("[%s] a session that never arrives: full keeps the spool for a whole-file upload, none overflows loudly", async (spoolMode) => {
+  it("[case] a session that never arrives: full keeps the spool for a whole-file upload, none overflows loudly (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["full", "none"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (spoolMode) => {
     const late: Array<{ lossy: boolean }> = [];
     let abandoned = 0;
     const sink = new PartSink({
@@ -2919,7 +2933,15 @@ describe("runStream: cutting and stopping", () => {
     } else {
       expect(res.backpressured).toBe(true);
     }
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("a PTS jump inside a part does not cut it early", async () => {
     // 24 GOPs of ~133ms; a +10h timestamp reset in the middle.

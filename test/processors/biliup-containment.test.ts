@@ -66,7 +66,11 @@ function fixture() {
 }
 
 describe("node biliup uncertain containment", () => {
-  it.each([null, 0, 1, 3, 99])("persisted archive does not use remote count %s to append or declare completion", async count => {
+  it("persisted archive does not use remote count case to append or declare completion (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([null, 0, 1, 3, 99]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async count => {
     const test = fixture();
     test.job.bv = archiveId;
     test.job.seasonState = "pending";
@@ -82,7 +86,15 @@ describe("node biliup uncertain containment", () => {
     expect(test.lookup).not.toHaveBeenCalled();
     expect(test.checkpoint).not.toHaveBeenCalled();
     expect(fetchImpl).not.toHaveBeenCalled();
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("a throwing counter and explicit params archive cannot bypass persisted-row hold", async () => {
     const test = fixture();
@@ -97,7 +109,11 @@ describe("node biliup uncertain containment", () => {
     expect(test.job.bv).toBe(archiveId);
   });
 
-  it.each(["negative", "unavailable"])("verifyStopped stays uncertain without consulting %s archive lookup", async proof => {
+  it("verifyStopped stays uncertain without consulting case archive lookup (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["negative", "unavailable"]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async proof => {
     const test = fixture();
     if (proof === "unavailable") test.lookup.mockRejectedValue(new Error("lookup unavailable"));
     expect(await test.processor().verifyStopped!(test.job, test.context)).toBe("uncertain");
@@ -106,7 +122,15 @@ describe("node biliup uncertain containment", () => {
     expect(test.run).not.toHaveBeenCalled();
     expect(test.checkpoint).not.toHaveBeenCalled();
     test.assertRetained();
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("zero-dispatch explicit append can yield a busy slot without inventing an uncertain submission", async () => {
     const test = fixture();
@@ -158,7 +182,11 @@ describe("node biliup uncertain containment", () => {
     expect(test.countParts).not.toHaveBeenCalled();
   });
 
-  it.each(['{"code":601}; connection reset after submit', '{"code":21566}; network response missing'])("post-dispatch mixed error %s cannot escape as retryable", async message => {
+  it("post-dispatch mixed error case cannot escape as retryable (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (['{"code":601}; connection reset after submit', '{"code":21566}; network response missing']).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async message => {
     const test = fixture();
     const originalError = new Error(message);
     expect(classifyRetryableFailure(originalError)).toEqual({
@@ -174,7 +202,15 @@ describe("node biliup uncertain containment", () => {
     expect(String(outcome)).toContain(message);
     expect(test.countParts).not.toHaveBeenCalled();
     expect(test.lookup).toHaveBeenCalledTimes(3);
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("create ACK survives a throwing slot release before any append can start", async () => {
     const test = fixture();
@@ -204,7 +240,11 @@ describe("node biliup uncertain containment", () => {
     expect(test.countParts).not.toHaveBeenCalled();
   });
 
-  it.each([false, true])("checkpoint failure after create ACK remains uncertain when persistent=%s", async persistent => {
+  it("checkpoint failure after create ACK remains uncertain when persistent=case (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([false, true]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async persistent => {
     const test = fixture();
     let archiveWrites = 0;
     test.checkpoint.mockImplementation(patch => {
@@ -217,7 +257,15 @@ describe("node biliup uncertain containment", () => {
     expect(test.state.bv).toBe(persistent ? undefined : archiveId);
     expect(test.countParts).not.toHaveBeenCalled();
     if (persistent) expect(String(outcome)).toMatch(/archive checkpoint repair failed.*checkpoint unavailable/);
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("lost lease blocks BV repair after a durable create checkpoint without losing known facts", async () => {
     const test = fixture();

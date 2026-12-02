@@ -62,8 +62,11 @@ function fixture(qualifiedDelivery = true) {
 }
 
 describe("actual StreamCapture empty-tail discard", () => {
-  it.each(["regular", "symlink"].flatMap(replacement => [false, true].map(alreadyClosed => ({ replacement, alreadyClosed }))))(
-    "rejects $replacement replacement with alreadyClosed=$alreadyClosed and drains only its owned child", async ({ replacement, alreadyClosed }) => {
+  it("rejects $replacement replacement with alreadyClosed=$alreadyClosed and drains only its owned child (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["regular", "symlink"].flatMap(replacement => [false, true].map(alreadyClosed => ({ replacement, alreadyClosed })))).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async ({ replacement, alreadyClosed }) => {
       const test = fixture(), original = join(test.root, "tail-original.ts"), alias = join(test.root, "tail.alias");
       const target = join(test.root, "foreign.ts"), stateBefore = readFileSync(test.statePath);
       let markDiscard!: () => void, before: unknown, settled = false;
@@ -119,9 +122,21 @@ describe("actual StreamCapture empty-tail discard", () => {
         expect(readFileSync(target, "utf8")).toBe("foreign target");
       } else expect(readFileSync(test.sinks[1]!.spoolPath, "utf8")).toBe("foreign replacement");
       await Promise.all(test.sinks.map(sink => sink.finished));
-    });
+    }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each([true, false])("still discards a matching empty tail with qualifiedDelivery=%s", async qualifiedDelivery => {
+  it("still discards a matching empty tail with qualifiedDelivery=case (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([true, false]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async qualifiedDelivery => {
     const test = fixture(qualifiedDelivery), stateBefore = readFileSync(test.statePath);
     const openNext = vi.fn(() => {
       const tail = test.open(), discard = tail.discard.bind(tail);
@@ -141,5 +156,13 @@ describe("actual StreamCapture empty-tail discard", () => {
     expect(openNext).toHaveBeenCalledTimes(1);
     expect(test.process.child.kill).not.toHaveBeenCalled();
     await Promise.all(test.sinks.map(sink => sink.finished));
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 });

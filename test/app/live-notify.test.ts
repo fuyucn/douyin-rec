@@ -2,26 +2,30 @@ import { describe, expect, it } from "vitest";
 import { masterNotifiesLive, masterSendsTransition, roomIsLive, workerProbeUsable } from "../../packages/app/src/live-notify.js";
 
 describe("roomIsLive", () => {
-  it("is live when any worker reports recording", () => {
+  it("is live when any worker reports recording | is not live when nobody records", async () => {
+  await (() => {
     expect(roomIsLive(false, [{ state: "not_recording" }, { state: "recording" }])).toBe(true);
-  });
-  it("is not live when nobody records", () => {
+  })();
+  await (() => {
     expect(roomIsLive(false, [{ state: "not_recording" }, { state: "unavailable" }])).toBe(false);
     expect(roomIsLive(false, [])).toBe(false);
-  });
+  })();
+}, 10000);
   it("prefers the local recorder", () => {
     expect(roomIsLive(true, [])).toBe(true);
   });
 });
 
 describe("masterNotifiesLive", () => {
-  it("covers live-direct even when it runs locally", () => {
+  it("covers live-direct even when it runs locally | covers rooms recorded on a worker", async () => {
+  await (() => {
     expect(masterNotifiesLive(true, true)).toBe(true);
-  });
-  it("covers rooms recorded on a worker", () => {
+  })();
+  await (() => {
     expect(masterNotifiesLive(false, false)).toBe(true);
     expect(masterNotifiesLive(false, true)).toBe(true);
-  });
+  })();
+}, 10000);
   it("leaves local file recording to the child, so it is not sent twice", () => {
     expect(masterNotifiesLive(true, false)).toBe(false);
   });
@@ -29,14 +33,16 @@ describe("masterNotifiesLive", () => {
 
 describe("masterSendsTransition", () => {
   const localFile = { local: true, streamUpload: false };
-  it("gives a local file recording end back to the child (no duplicate)", () => {
+  it("gives a local file recording end back to the child (no duplicate) | keeps live-direct and worker rooms on the master for both ends", async () => {
+  await (() => {
     // The end tick already lost `local`: the recorder clears its flag before the process exits.
     expect(masterSendsTransition({ ...localFile, live: true }, { local: false, streamUpload: false, live: false })).toBe(false);
-  });
-  it("keeps live-direct and worker rooms on the master for both ends", () => {
+  })();
+  await (() => {
     expect(masterSendsTransition({ live: true, local: true, streamUpload: true }, { live: false, local: true, streamUpload: true })).toBe(true);
     expect(masterSendsTransition({ live: true, local: false, streamUpload: false }, { live: false, local: false, streamUpload: false })).toBe(true);
-  });
+  })();
+}, 10000);
   it("decides the start from the new session, and the end from the session that ended", () => {
     const idle = { live: false, local: false, streamUpload: false };
     // Start: nothing was live before, the new local file session owns it.

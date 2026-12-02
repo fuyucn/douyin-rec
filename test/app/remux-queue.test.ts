@@ -294,7 +294,11 @@ describe("入队被拒于已有终态行 → 不回落,只告警(#160 第 4 项)
     try { db.prepare("UPDATE proc_jobs SET state=?").run(state); } finally { db.close(); }
   };
 
-  it.each(["uncertain", "failed", "cancelled"])("同段已有 %s 行,再次封口 → 不转换、只告警一次、原文件不动、行不变", async (state) => {
+  it("同段已有 case 行,再次封口 → 不转换、只告警一次、原文件不动、行不变 (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["uncertain", "failed", "cancelled"]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (state) => {
     const q = openQueue(); // 无处理器注册:首次入队后行停在 pending
     const a = seg(0), b = seg(1);
     const h1 = hookOf(q, { budget: 30 });
@@ -316,7 +320,15 @@ describe("入队被拒于已有终态行 → 不回落,只告警(#160 第 4 项)
     expect(mine).toHaveLength(2); // 每段一条(同一段只一次)
     expect(mine[0]).toContain(`state=${state}`);
     expect(mine[0]).toContain(`${B}_000.ts`);
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("正常首次入队不受影响:无告警、行 pending", async () => {
     const q = openQueue();

@@ -342,7 +342,11 @@ describe("T9b survivor remux: upload containment and history-free stage controls
     h.deps.ledger.close();
   });
 
-  it.each(["upload", "stage"] as const)("held upload reentry in %s mode preserves exact submission evidence and part checkpoints", async (mode) => {
+  it("held upload reentry in case mode preserves exact submission evidence and part checkpoints (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["upload", "stage"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (mode) => {
     const h = makeHarness({ outputFormat: "mkv", cleanup: { stageAfterDone: true } });
     h.deps.ledger.upsertPending(STREAM_KEY);
     await runPipeline(broadcast(tsFiles), h.deps);
@@ -369,7 +373,15 @@ describe("T9b survivor remux: upload containment and history-free stage controls
     expect(readdirSync(h.stageSub).filter((name) => name !== "job.log").map((name) => [name, readFileSync(join(h.stageSub, name), "utf8")])).toEqual(files);
     expect(h.appendGroup).toHaveBeenCalledTimes(appendCalls);
     h.deps.ledger.close();
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("history-free stage delivery returns stageReady without awaiting a real hanging remux enqueue", async () => {
     const harness = makeHarness({ outputFormat: "mkv", uploadMode: "stage" }, { hang: true });
@@ -387,9 +399,11 @@ describe("T9b survivor remux: upload containment and history-free stage controls
     harness.deps.ledger.close();
   });
 
-  it.each([["original", true], [undefined, true], ["mkv", false]] as const)(
-    "history-free stage delivery preserves format selection without remux: %s, finalizer=%s",
-    async (format, finalize) => {
+  it("history-free stage delivery preserves format selection without remux: case, finalizer=case (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([["original", true], [undefined, true], ["mkv", false]] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (format, finalize) => {
       const harness = makeHarness({ outputFormat: format, uploadMode: "stage" }, { finalize });
       harness.deps.ledger.upsertPending(STREAM_KEY);
       expect(await runPipeline(broadcast(tsFiles), harness.deps)).toMatchObject({ state: "needs_manual", stageReady: true });
@@ -400,8 +414,15 @@ describe("T9b survivor remux: upload containment and history-free stage controls
       expect(harness.uploadPlain).not.toHaveBeenCalled();
       expect(harness.appendGroup).not.toHaveBeenCalled();
       harness.deps.ledger.close();
-    },
-  );
+    }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("history-free stage delivery records an unsupported-node note without turning it into upload authority", async () => {
     const harness = makeHarness({ outputFormat: "mkv", uploadMode: "stage" });

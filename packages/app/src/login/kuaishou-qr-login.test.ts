@@ -8,7 +8,8 @@ function jsonResponse(body: Record<string, unknown>, cookies: string[] = []): Re
 }
 
 describe("KuaishouQrLogin", () => {
-  it("start 直接复用接口返回的 base64 二维码", async () => {
+  it("start 直接复用接口返回的 base64 二维码 | 扫描确认后完成 accept/callback/verify 并返回 cookie", async () => {
+  await (async () => {
     const login = new KuaishouQrLogin({
       fetch: async (url) => {
         if (!String(url).includes("qr/start")) throw new Error("unexpected");
@@ -21,9 +22,8 @@ describe("KuaishouQrLogin", () => {
     const r = await login.start();
     expect(r.qrPng).toBe("iVBORw0KGgo=");
     await login.cancel();
-  });
-
-  it("扫描确认后完成 accept/callback/verify 并返回 cookie", async () => {
+  })();
+  await (async () => {
     let step = 0;
     const login = new KuaishouQrLogin({
       fetch: async (url) => {
@@ -51,5 +51,6 @@ describe("KuaishouQrLogin", () => {
     expect(r.cookie).toContain("kuaishou.web.cp.api_st=st");
     expect(r.cookie).toContain("userId=123");
     expect(step).toBe(2);
-  });
+  })();
+}, 10000);
 });

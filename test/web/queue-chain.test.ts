@@ -96,17 +96,19 @@ describe("queue chain i18n keys", () => {
 });
 
 describe("queue chain presentation facts", () => {
-  it("adds no badge without a node-upload status", () => {
+  it("adds no badge without a node-upload status | shows the part-chain badge from the node-upload phase", async () => {
+  await (() => {
     expect(queueBadges({ nodeUpload: null }, t)).toEqual([]);
     expect(queueBadges({ nodeUpload: { phase: "biliup", state: "running" } }, t)).toEqual([]);
-  });
-
-  it("shows the part-chain badge from the node-upload phase", () => {
+  })();
+  await (() => {
     expect(queueBadges({ nodeUpload: { phase: "part-chain", state: "running" } }, t))
       .toEqual([{ kind: "part-chain", label: "分 P 链" }]);
-  });
+  })();
+}, 10000);
 
-  it("shows reconciling from NodeUploadStatusDTO.state, not the hub job state", () => {
+  it("shows reconciling from NodeUploadStatusDTO.state, not the hub job state | maps chain kinds and translates node-upload phase/state labels", async () => {
+  await (() => {
     expect(queueBadges({ nodeUpload: { phase: "part-chain", state: "reconciling" } }, t)).toEqual([
       { kind: "part-chain", label: "分 P 链" },
       {
@@ -115,9 +117,8 @@ describe("queue chain presentation facts", () => {
         title: valueAt(dict.zh, "queue.phase.reconcilingTip"),
       },
     ]);
-  });
-
-  it("maps chain kinds and translates node-upload phase/state labels", () => {
+  })();
+  await (() => {
     expect(stepLabel(t, "upload-part")).toBe("上传分 P");
     expect(stepLabel(t, "cleanup-part")).toBe("清理分 P");
     expect(stepLabel(t, "reconcile-part")).toBe("对账分 P");
@@ -126,9 +127,11 @@ describe("queue chain presentation facts", () => {
     expect(nodeUploadStateLabel(t, "reconciling")).toBe("自动对账中");
     expect(nodeUploadStateLabel(t, "mystery")).toBe("mystery");
     expect(queueText(t, "missing.key", "raw-value")).toBe("raw-value");
-  });
+  })();
+}, 10000);
 
-  it("prints translated backend part-chain fields in a fixed order", () => {
+  it("prints translated backend part-chain fields in a fixed order | has the same key set in zh and en", async () => {
+  await (() => {
     expect(partChainFields(upload(), t, "12:34", NOW)).toEqual([
       "自动对账中",
       "传输中",
@@ -140,12 +143,12 @@ describe("queue chain presentation facts", () => {
     expect(partChainProgressPct(upload({ progress: null }))).toBeNull();
     expect(partChainPolledAgo(upload({ polledAt: NOW - 9_000 }), t, NOW)).toBe("状态更新于 9 秒前");
     expect(partChainPolledAgo(upload({ polledAt: NOW - 9_000 }), t, NOW)).not.toContain("stale");
-  });
-
-  it("has the same key set in zh and en", () => {
+  })();
+  await (() => {
     for (const key of USED_KEYS) {
       expect(valueAt(dict.en, key), key).not.toBeNull();
       expect(valueAt(dict.zh, key), key).not.toBeNull();
     }
-  });
+  })();
+}, 10000);
 });

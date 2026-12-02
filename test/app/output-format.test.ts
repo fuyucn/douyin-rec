@@ -11,7 +11,8 @@ import { makeApi, type ManagerLike } from "../../packages/app/src/web/api.js";
 import { nodeStageCleanupTargets, listNodeProducts } from "../../packages/app/src/node-pipeline.js";
 
 describe("DB 迁移:老库兼容", () => {
-  it("没有 outputFormat 列的老库:打开后补列,老任务读出来是 original", () => {
+  it("没有 outputFormat 列的老库:打开后补列,老任务读出来是 original | 库里被手改成非白名单值 → 读取回落 original(不抛)", async () => {
+  await (() => {
     const dir = mkdtempSync(join(tmpdir(), "of-db-"));
     const p = join(dir, "old.db");
     const raw = new DatabaseSync(p);
@@ -29,17 +30,19 @@ describe("DB 迁移:老库兼容", () => {
     const s2 = new TaskStore(p);
     expect(s2.getTask(1)!.outputFormat).toBe("mkv");
     s2.close();
-  });
-  it("库里被手改成非白名单值 → 读取回落 original(不抛)", () => {
+  })();
+  await (() => {
     const s = new TaskStore(":memory:");
     const t = s.addTask({ room: "123" });
     s.db.prepare(`UPDATE tasks SET outputFormat='avi' WHERE id=?`).run(t.id);
     expect(s.getTask(t.id)!.outputFormat).toBe("original");
-  });
+  })();
+}, 10000);
 });
 
 describe("store", () => {
-  it("缺省 original;显式值往返;update 不带该字段时不动它", () => {
+  it("缺省 original;显式值往返;update 不带该字段时不动它 | 白名单外的值被拒绝(addTask / updateTask 抛错,库不变)", async () => {
+  await (() => {
     const s = new TaskStore(":memory:");
     expect(s.addTask({ room: "1" }).outputFormat).toBe("original");
     const t = s.addTask({ room: "2", outputFormat: "mkv" });
@@ -47,14 +50,15 @@ describe("store", () => {
     expect(s.updateTask(t.id, { quality: "origin" })!.outputFormat).toBe("mkv");
     expect(s.updateTask(t.id, { outputFormat: undefined })!.outputFormat).toBe("mkv");
     expect(s.updateTask(t.id, { outputFormat: "original" })!.outputFormat).toBe("original");
-  });
-  it("白名单外的值被拒绝(addTask / updateTask 抛错,库不变)", () => {
+  })();
+  await (() => {
     const s = new TaskStore(":memory:");
     expect(() => s.addTask({ room: "1", outputFormat: "avi" as never })).toThrow(/outputFormat/);
     const t = s.addTask({ room: "2", outputFormat: "mkv" });
     expect(() => s.updateTask(t.id, { outputFormat: "webm" as never })).toThrow(/outputFormat/);
     expect(s.getTask(t.id)!.outputFormat).toBe("mkv");
-  });
+  })();
+}, 10000);
 });
 
 const mgr = (): ManagerLike => ({
@@ -64,7 +68,8 @@ const mgr = (): ManagerLike => ({
 } as unknown as ManagerLike);
 
 describe("任务 API 校验", () => {
-  it("创建:缺省 original;合法值落库;非法值 400 且不建任务", () => {
+  it("创建:缺省 original;合法值落库;非法值 400 且不建任务 | 更新:合法改值;非法 400 且原值不变;不带字段不动", async () => {
+  await (() => {
     const s = new TaskStore(":memory:");
     const a = makeApi({ store: s, manager: mgr() });
     expect((a.createTask({ room: "1" }).body as { outputFormat: string }).outputFormat).toBe("original");
@@ -73,8 +78,8 @@ describe("任务 API 校验", () => {
     const bad = a.createTask({ room: "3", outputFormat: "avi" });
     expect(bad.status).toBe(400);
     expect(s.listTasks().length).toBe(before);
-  });
-  it("更新:合法改值;非法 400 且原值不变;不带字段不动", () => {
+  })();
+  await (() => {
     const s = new TaskStore(":memory:");
     const a = makeApi({ store: s, manager: mgr() });
     const id = (a.createTask({ room: "1", outputFormat: "mkv" }).body as { id: number }).id;
@@ -84,7 +89,8 @@ describe("任务 API 校验", () => {
     expect(s.getTask(id)!.outputFormat).toBe("mkv");
     expect(a.updateTask(id, { outputFormat: "mp4" }).status).toBe(200);
     expect(s.getTask(id)!.outputFormat).toBe("mp4");
-  });
+  })();
+}, 10000);
 });
 
 describe("远端同步 RemoteTaskSpec", () => {
@@ -93,7 +99,8 @@ describe("远端同步 RemoteTaskSpec", () => {
     engine: "ffmpeg", danmu: 1, segmentSec: 1800, scheduleStart: null, scheduleEnd: null, enabled: true, useCookie: true,
     cookies: null, outDir: null, webhook: null, anchorName: null, rollingUpload: false, rollingEffective: false, ...over,
   });
-  it("新节点:下发 mkv 即生效;旧 master 不下发 → original;非法值 → original(不拒绝整批)", () => {
+  it("新节点:下发 mkv 即生效;旧 master 不下发 → original;非法值 → original(不拒绝整批) | 节点清单(_tasks)带回 outputFormat", async () => {
+  await (() => {
     const s = new TaskStore(":memory:");
     applyRemoteTasks(s, [spec({ outputFormat: "mkv" })]);
     expect(s.listTasks()[0]!.outputFormat).toBe("mkv");
@@ -101,12 +108,13 @@ describe("远端同步 RemoteTaskSpec", () => {
     expect(s.listTasks()[0]!.outputFormat).toBe("original");
     applyRemoteTasks(s, [spec({ outputFormat: "avi" as never })]);
     expect(s.listTasks()[0]!.outputFormat).toBe("original");
-  });
-  it("节点清单(_tasks)带回 outputFormat", () => {
+  })();
+  await (() => {
     const s = new TaskStore(":memory:");
     s.addTask({ room: "https://live.douyin.com/9", outputFormat: "mkv" });
     expect(listNodeTasks(s)[0]!.outputFormat).toBe("mkv");
-  });
+  })();
+}, 10000);
 });
 
 describe("节点 stage 清理识别 mkv", () => {
@@ -131,21 +139,23 @@ describe("房间 API(录制半边)往返与校验", () => {
     expect(a.createHubRule({ recording: { sourceTaskId: t.id }, workers: ["local"] }).status).toBe(201);
     return { s, a, id: t.id };
   }
-  it("GET 录制半边带 outputFormat(缺省 original);PUT 写入后再 GET 一致,源任务同步变化", () => {
+  it("GET 录制半边带 outputFormat(缺省 original);PUT 写入后再 GET 一致,源任务同步变化 | PUT 非法值 → 400,原值不变", async () => {
+  await (() => {
     const { s, a, id } = setup();
     const get = (): string => (a.getRoom("douyin.123456").body as { recording: { outputFormat: string } }).recording.outputFormat;
     expect(get()).toBe("original");
     expect(a.updateRoom("douyin.123456", { recording: { outputFormat: "mkv" } }).status).toBe(200);
     expect(get()).toBe("mkv");
     expect(s.getTask(id)!.outputFormat).toBe("mkv");
-  });
-  it("PUT 非法值 → 400,原值不变", () => {
+  })();
+  await (() => {
     const { s, a, id } = setup();
     a.updateRoom("douyin.123456", { recording: { outputFormat: "mp4" } });
     const bad = a.updateRoom("douyin.123456", { recording: { outputFormat: "avi" as never } });
     expect(bad.status).toBe(400);
     expect(s.getTask(id)!.outputFormat).toBe("mp4");
-  });
+  })();
+}, 10000);
   it("PUT 不带该字段(旧客户端)→ 不动", () => {
     const { s, a, id } = setup();
     a.updateRoom("douyin.123456", { recording: { outputFormat: "mkv" } });

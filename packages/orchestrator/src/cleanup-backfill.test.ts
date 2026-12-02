@@ -38,22 +38,23 @@ describe("cleanupBackfillDue:**不再**因「clean_source 缺失」补跑(2026-1
   // runSegmentPipeline,那条路径即使 bv 已存在也**先 select + pull 源回 stage** ——
   // 实测把 14G 从节点拉回 master(磁盘不降反升),且有重复 append/重复投稿风险。
   // 「为省空间反而更费空间、还可能重传」→ 撤回。删源需要独立的收口入口(留 T33 后续)。
-  it("done + 有 bv + clean_source 缺失 → **仍返回 null**(不派发,避免 pull 回灌/重传)", () => {
+  it("done + 有 bv + clean_source 缺失 → **仍返回 null**(不派发,避免 pull 回灌/重传) | clean_source=failed → 仍走原分支补跑(回归:这条本来就有,没被撤回影响)", async () => {
+  await (() => {
     const l = new SyncLedger(":memory:");
     l.upsertPending("douyin:test:2026-10-11");
     l.markDone("douyin:test:2026-10-11", "BV1");
     l.syncNodeState("douyin:test:2026-10-11", "clean_verify", "failed");
     l.syncNodeState("douyin:test:2026-10-11", "upload_plain", "done");
     expect(due(l)).toBeNull();
-  });
-
-  it("clean_source=failed → 仍走原分支补跑(回归:这条本来就有,没被撤回影响)", () => {
+  })();
+  await (() => {
     const l = new SyncLedger(":memory:");
     l.upsertPending("douyin:test:2026-10-11");
     l.markDone("douyin:test:2026-10-11", "BV1");
     l.syncNodeState("douyin:test:2026-10-11", "clean_source", "failed", { error: "磁盘满" });
     expect(due(l)).toContain("clean_source");
-  });
+  })();
+}, 10000);
 
   it("clean_verify=pending(旧版遗留软状态)→ 不再补跑(issue #92:核验改旁路,据它补跑会反复重入且无法收敛)", () => {
     const l = new SyncLedger(":memory:");
@@ -73,14 +74,16 @@ describe("cleanupBackfillDue:分段模式不补跑 / 合并模式上限 3(issue 
     l.syncNodeState(K, "clean_source", "failed", { error: "磁盘满", ...(attempts != null ? { attempts } : {}) });
     return l;
   };
-  it("分段模式(mergeSegments=false):clean_* failed 也不补跑", () => {
+  it("分段模式(mergeSegments=false):clean_* failed 也不补跑 | 合并模式:attempts 0/1/2 仍可补跑,达 3 不再补跑", async () => {
+  await (() => {
     expect(due(failed(), true)).toBeNull();
-  });
-  it("合并模式:attempts 0/1/2 仍可补跑,达 3 不再补跑", () => {
+  })();
+  await (() => {
     for (const a of [0, 1, 2]) expect(due(failed(a)), `attempts=${a}`).toContain("clean_source");
     expect(due(failed(3))).toBeNull();
     expect(due(failed(9))).toBeNull();
-  });
+  })();
+}, 10000);
 });
 
 describe("count-only finalization retains sources without native member identity", () => {
@@ -144,17 +147,18 @@ describe("count-only finalization retains sources without native member identity
     }
   };
 
-  it("a short count cannot authorize cleanup or a new readback", async () => {
+  it("a short count cannot authorize cleanup or a new readback | a matching count still holds without native member identity", async () => {
+  await (async () => {
     const result = await finalizeWith(1, 3);
     expect(result.cleaned).toBe(0);
     expect(result.state).toBe("needs_manual");
-  });
-
-  it("a matching count still holds without native member identity", async () => {
+  })();
+  await (async () => {
     const result = await finalizeWith(3, 3);
     expect(result.cleaned).toBe(0);
     expect(result.state).toBe("needs_manual");
-  });
+  })();
+}, 10000);
 
   it("an excess count cannot authorize cleanup or a new readback", async () => {
     const result = await finalizeWith(5, 1);

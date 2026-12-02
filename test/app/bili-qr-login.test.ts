@@ -6,22 +6,23 @@ import {
 } from "../../packages/app/src/login/bili-qr-login.js";
 
 describe("BiliQrLogin helpers", () => {
-  it("maps B站二维码状态码", () => {
+  it("maps B站二维码状态码 | 从 Set-Cookie 提取第一方 Cookie", async () => {
+  await (() => {
     expect(biliQrState(0)).toBe("confirmed");
     expect(biliQrState(86090)).toBe("scanned");
     expect(biliQrState(86101)).toBe("pending");
     expect(biliQrState(86038)).toBe("expired");
     expect(biliQrState(999)).toBeNull();
-  });
-
-  it("从 Set-Cookie 提取第一方 Cookie", () => {
+  })();
+  await (() => {
     expect(harvestBiliSetCookies([
       "SESSDATA=sess; Path=/; HttpOnly",
       "bili_jct=csrf; Path=/",
       "DedeUserID=123; Path=/",
       "SESSDATA=again; Path=/",
     ])).toBe("SESSDATA=again; bili_jct=csrf; DedeUserID=123");
-  });
+  })();
+}, 10000);
 });
 
 describe("BiliQrLogin", () => {

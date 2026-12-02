@@ -102,7 +102,11 @@ const create = (t: ReturnType<typeof target>): Promise<unknown> =>
   t.publishStreamed!({ cred: CRED(), ref: null, name: "stem0", title: "P1", archive: ARCHIVE } satisfies PublishStreamedInput);
 
 describe("publishStreamed: append classification", () => {
-  it.each([false, true])("refuses a lagged predecessor snapshot even when the new native key is present: %s", async (newKeyPresent) => {
+  it("refuses a lagged predecessor snapshot even when the new native key is present: case (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([false, true]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (newKeyPresent) => {
     const f = fakeFetch({ viewArchive: {
       archive: { aid: 7, bvid: "BILIfake1", title: "T", tid: 21 },
       videos: [{ filename: "stem1", cid: 12 }, ...(newKeyPresent ? [{ filename: "stem2", cid: 13 }] : [])],
@@ -112,7 +116,15 @@ describe("publishStreamed: append classification", () => {
     })).resolves.toEqual({ proof: "unknown", ref: null });
     expect(f.hits).toEqual(["/x/vupre/web/archive/view"]);
     expect(f.posts).toHaveLength(0);
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("preserves every existing video in a complete snapshot and appends the native key once", async () => {
     const videos = [

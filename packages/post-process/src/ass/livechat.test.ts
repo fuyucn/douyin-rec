@@ -8,7 +8,8 @@ describe("livechat 堆叠 ASS", () => {
     { timeSec: 2, kind: "gift", uname: "B", giftName: "玫瑰", giftCount: 3, color: "add8e6" },
     { timeSec: 3, kind: "member", uname: "C", color: "aaaaaa" },
   ];
-  it("生成 LiveChat 样式 header + 堆叠 Dialogue（\\an1 \\clip \\pos）", () => {
+  it("生成 LiveChat 样式 header + 堆叠 Dialogue（\\an1 \\clip \\pos） | 空列表只输出 header（无 Dialogue）", async () => {
+  await (() => {
     const out = new LiveChatAss({ width: 1920, height: 1080 }).write(items);
     expect(out).toContain("Style: LiveChat,");
     expect(out).toContain("PlayResX: 1920");
@@ -19,10 +20,11 @@ describe("livechat 堆叠 ASS", () => {
     expect(out).toContain("B: 3个玫瑰");
     // 进场消息
     expect(out).toContain("C 进入直播间");
-  });
-  it("空列表只输出 header（无 Dialogue）", () => {
+  })();
+  await (() => {
     const out = new LiveChatAss({ width: 1280, height: 720 }).write([]);
     expect(out).toContain("[Events]");
     expect(out).not.toContain("Dialogue:");
-  });
+  })();
+}, 10000);
 });

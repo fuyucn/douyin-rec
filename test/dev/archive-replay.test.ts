@@ -74,16 +74,28 @@ describe("documented isolated replay", () => {
     expect(result.calls).toBe("");
   });
 
-  it.each([
+  it("refuses an occupied resource: case (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([
     "container inspect drec-dev-r714-node-1",
     "network inspect drec-devnet-r714",
     "image inspect drec-dev-node:local-r714",
-  ])("refuses an occupied resource: %s", (occupied) => {
+  ]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await (((occupied) => {
     const result = run({ CASE_OCCUPIED: occupied });
     expect(result.status).toBe(1);
     expect(result.calls).not.toContain("script ");
     expect(result.stderr).toContain("Refusing occupied replay");
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("stops after a failed S2 while retaining captured output", () => {
     const result = run({ CASE_FAILURE: "run s2" });

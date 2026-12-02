@@ -35,66 +35,70 @@ function mkTask(
 const localAt = (h: number, m = 0): Date => new Date(2026, 5, 12, h, m, 0);
 
 describe("decide — pure scheduling decision", () => {
-  it("starts an eligible task that is not yet active", () => {
+  it("starts an eligible task that is not yet active | stops an active task that left its window", async () => {
+  await (() => {
     const tasks = [mkTask(1, "06:00", "09:00")];
     const d = decide(tasks, localAt(7), new Set());
     expect(d.start).toEqual([1]);
     expect(d.stop).toEqual([]);
-  });
-
-  it("stops an active task that left its window", () => {
+  })();
+  await (() => {
     const tasks = [mkTask(1, "06:00", "09:00")];
     const d = decide(tasks, localAt(10), new Set([1]));
     expect(d.start).toEqual([]);
     expect(d.stop).toEqual([1]);
-  });
+  })();
+}, 10000);
 
-  it("no-op for eligible+active", () => {
+  it("no-op for eligible+active | no-op for ineligible+inactive", async () => {
+  await (() => {
     const tasks = [mkTask(1, "06:00", "09:00")];
     const d = decide(tasks, localAt(7), new Set([1]));
     expect(d).toEqual({ start: [], stop: [] });
-  });
-
-  it("no-op for ineligible+inactive", () => {
+  })();
+  await (() => {
     const tasks = [mkTask(1, "06:00", "09:00")];
     const d = decide(tasks, localAt(3), new Set());
     expect(d).toEqual({ start: [], stop: [] });
-  });
+  })();
+}, 10000);
 
-  it("null schedule → always starts (always eligible)", () => {
+  it("null schedule → always starts (always eligible) | disabled task is NEVER started, even in-window / no-window", async () => {
+  await (() => {
     const tasks = [mkTask(1, null, null)];
     const d = decide(tasks, localAt(3), new Set());
     expect(d.start).toEqual([1]);
-  });
-
-  it("disabled task is NEVER started, even in-window / no-window", () => {
+  })();
+  await (() => {
     const tasks = [
       mkTask(1, "06:00", "09:00", false), // in window but disabled
       mkTask(2, null, null, false),       // no window but disabled
     ];
     const d = decide(tasks, localAt(7), new Set());
     expect(d.start).toEqual([]);
-  });
+  })();
+}, 10000);
 
-  it("disabled task that is somehow active gets stopped", () => {
+  it("disabled task that is somehow active gets stopped | overnight window 22:30-01:00 is eligible at 00:30", async () => {
+  await (() => {
     const tasks = [mkTask(1, null, null, false)];
     const d = decide(tasks, localAt(7), new Set([1]));
     expect(d.stop).toEqual([1]);
-  });
-
-  it("overnight window 22:30-01:00 is eligible at 00:30", () => {
+  })();
+  await (() => {
     const tasks = [mkTask(1, "22:30", "01:00")];
     const d = decide(tasks, localAt(0, 30), new Set());
     expect(d.start).toEqual([1]);
-  });
+  })();
+}, 10000);
 
-  it("overnight window stops at 02:00 when active", () => {
+  it("overnight window stops at 02:00 when active | handles multiple tasks independently", async () => {
+  await (() => {
     const tasks = [mkTask(1, "22:30", "01:00")];
     const d = decide(tasks, localAt(2), new Set([1]));
     expect(d.stop).toEqual([1]);
-  });
-
-  it("handles multiple tasks independently", () => {
+  })();
+  await (() => {
     const tasks = [
       mkTask(1, "06:00", "09:00"), // eligible at 07:00, inactive → start
       mkTask(2, "06:00", "09:00"), // eligible, active → noop
@@ -104,7 +108,8 @@ describe("decide — pure scheduling decision", () => {
     const d = decide(tasks, localAt(7), new Set([2, 3]));
     expect(d.start).toEqual([1]);
     expect(d.stop).toEqual([3]);
-  });
+  })();
+}, 10000);
 });
 
 /** Minimal controllable fake for composition tests. */
@@ -153,7 +158,8 @@ class MockSpawner implements Spawner {
 }
 
 describe("TaskDaemon — composition with TaskManager", () => {
-  it("does not restart a task the manager gave up on until the cooldown passes (#308)", async () => {
+  it("does not restart a task the manager gave up on until the cooldown passes (#308) | starts an eligible task via the manager (spawns a subprocess) on tick", async () => {
+  await (async () => {
     const store = new TaskStore(":memory:");
     store.setSetting("liveGate", "false"); // gate behaviour: test/app/live-gate.test.ts
     const id = store.addTask({ room: "r", enabled: true }).id;
@@ -181,9 +187,8 @@ describe("TaskDaemon — composition with TaskManager", () => {
     now += 600_000;
     await daemon.tick();
     expect(spawner.spawned).toHaveLength(3);
-  });
-
-  it("starts an eligible task via the manager (spawns a subprocess) on tick", async () => {
+  })();
+  await (async () => {
     const store = new TaskStore(":memory:");
     store.setSetting("liveGate", "false"); // gate behaviour: test/app/live-gate.test.ts
     const id = store.addTask({ room: "r", scheduleStart: "06:00", scheduleEnd: "09:00", enabled: true }).id;
@@ -195,9 +200,11 @@ describe("TaskDaemon — composition with TaskManager", () => {
     expect(spawner.spawned).toHaveLength(1);
     expect(daemon.activeIds()).toEqual(new Set([id]));
     expect(store.getTask(id)!.status).toBe("running");
-  });
+  })();
+}, 10000);
 
-  it("does NOT spawn anything when the window is closed", async () => {
+  it("does NOT spawn anything when the window is closed | T-33:磁盘低于水位 → 拒绝启动新任务,但已在录的场照常停/不收影响", async () => {
+  await (async () => {
     const store = new TaskStore(":memory:");
     store.setSetting("liveGate", "false"); // gate behaviour: test/app/live-gate.test.ts
     store.addTask({ room: "r", scheduleStart: "03:00", scheduleEnd: "03:01", enabled: true });
@@ -208,9 +215,8 @@ describe("TaskDaemon — composition with TaskManager", () => {
     await daemon.tick();
     expect(spawner.spawned).toHaveLength(0);
     expect(daemon.activeIds()).toEqual(new Set());
-  });
-
-  it("T-33:磁盘低于水位 → 拒绝启动新任务,但已在录的场照常停/不收影响", async () => {
+  })();
+  await (async () => {
     const store = new TaskStore(":memory:");
     store.setSetting("liveGate", "false"); // gate behaviour: test/app/live-gate.test.ts
     store.addTask({ room: "r", scheduleStart: "06:00", scheduleEnd: "09:00", enabled: true });
@@ -224,9 +230,11 @@ describe("TaskDaemon — composition with TaskManager", () => {
     await daemon.tick();
     expect(spawner.spawned).toHaveLength(0);
     expect(daemon.activeIds()).toEqual(new Set());
-  });
+  })();
+}, 10000);
 
-  it("T-33:磁盘达到水位 → 启动新任务;查不到剩余(返回 null)→ 不拦(保守放行,已有看门狗告警)", async () => {
+  it("T-33:磁盘达到水位 → 启动新任务;查不到剩余(返回 null)→ 不拦(保守放行,已有看门狗告警) | stops a running task once it leaves its window", async () => {
+  await (async () => {
     const store = new TaskStore(":memory:");
     store.setSetting("liveGate", "false"); // gate behaviour: test/app/live-gate.test.ts
     store.addTask({ room: "r", scheduleStart: "06:00", scheduleEnd: "09:00", enabled: true });
@@ -249,9 +257,8 @@ describe("TaskDaemon — composition with TaskManager", () => {
     });
     await daemonUnknown.tick();
     expect(spawner2.spawned).toHaveLength(1);
-  });
-
-  it("stops a running task once it leaves its window", async () => {
+  })();
+  await (async () => {
     const store = new TaskStore(":memory:");
     store.setSetting("liveGate", "false"); // gate behaviour: test/app/live-gate.test.ts
     const id = store.addTask({ room: "r", scheduleStart: "06:00", scheduleEnd: "09:00", enabled: true }).id;
@@ -266,9 +273,11 @@ describe("TaskDaemon — composition with TaskManager", () => {
     await daemon.tick(); // → graceful drain; FakeProc ends immediately (no live broadcast)
     expect(mgr.isRunning(id)).toBe(false);
     expect(store.getTask(id)!.status).toBe("stopped");
-  });
+  })();
+}, 10000);
 
-  it("window-end uses GRACEFUL drain: a still-live broadcast keeps recording (status=draining)", async () => {
+  it("window-end uses GRACEFUL drain: a still-live broadcast keeps recording (status=draining) | P0 overrun: a draining task whose NEW window opened is NOT restarted (warns), then self-heals", async () => {
+  await (async () => {
     const store = new TaskStore(":memory:");
     store.setSetting("liveGate", "false"); // gate behaviour: test/app/live-gate.test.ts
     const id = store.addTask({ room: "r", scheduleStart: "06:00", scheduleEnd: "09:00", enabled: true }).id;
@@ -294,9 +303,8 @@ describe("TaskDaemon — composition with TaskManager", () => {
     expect(mgr.isRunning(id)).toBe(false);
     expect(mgr.isDraining(id)).toBe(false);
     expect(store.getTask(id)!.status).toBe("stopped");
-  });
-
-  it("P0 overrun: a draining task whose NEW window opened is NOT restarted (warns), then self-heals", async () => {
+  })();
+  await (async () => {
     const store = new TaskStore(":memory:");
     store.setSetting("liveGate", "false"); // gate behaviour: test/app/live-gate.test.ts
     // Overnight-ish: window 06:00-09:00; we'll re-open the window after drain.
@@ -327,9 +335,11 @@ describe("TaskDaemon — composition with TaskManager", () => {
     await daemon.tick(); // self-heal: eligible && !active → start fresh
     expect(spawner.spawned).toHaveLength(2);
     expect(mgr.isRunning(id)).toBe(true);
-  });
+  })();
+}, 10000);
 
-  it("localSuppressedIds:抑制名单中的任务不启动;在跑的立即硬停(让位远端节点)", async () => {
+  it("localSuppressedIds:抑制名单中的任务不启动;在跑的立即硬停(让位远端节点) | stop() stops all recorders and is idempotent", async () => {
+  await (async () => {
     const store = new TaskStore(":memory:");
     store.setSetting("liveGate", "false"); // gate behaviour: test/app/live-gate.test.ts
     const idA = store.addTask({ room: "a", enabled: true }).id; // 无窗口 = 始终 eligible
@@ -354,9 +364,8 @@ describe("TaskDaemon — composition with TaskManager", () => {
     await daemon2.tick();
     expect(mgr.isRunning(idB)).toBe(false);
     expect(spawner.spawned).toHaveLength(1); // 全程只 spawn 过 idB 一次
-  });
-
-  it("stop() stops all recorders and is idempotent", async () => {
+  })();
+  await (async () => {
     const store = new TaskStore(":memory:");
     store.setSetting("liveGate", "false"); // gate behaviour: test/app/live-gate.test.ts
     store.addTask({ room: "a", enabled: true });
@@ -369,29 +378,35 @@ describe("TaskDaemon — composition with TaskManager", () => {
     await daemon.stop();
     expect(mgr.runningIds()).toEqual([]);
     await daemon.stop(); // idempotent
-  });
+  })();
+}, 10000);
 });
 
 describe("resolveDiskWatermarkBytes — worker 无 hub 配置时水位不得静默为 0", () => {
-  it("无配置(worker)→ 默认 10GB", () => {
+  it("无配置(worker)→ 默认 10GB | 配置里没有 resources.diskMinGB → 默认 10GB", async () => {
+  await (() => {
     expect(resolveDiskWatermarkBytes(undefined)).toBe(10e9);
-  });
-  it("配置里没有 resources.diskMinGB → 默认 10GB", () => {
+  })();
+  await (() => {
     expect(resolveDiskWatermarkBytes("{}")).toBe(10e9);
     expect(resolveDiskWatermarkBytes('{"resources":{}}')).toBe(10e9);
-  });
-  it("配置值照常生效", () => {
+  })();
+}, 10000);
+  it("配置值照常生效 | 显式 <=0 = 关闭(与 reconciler 同语义)", async () => {
+  await (() => {
     expect(resolveDiskWatermarkBytes('{"resources":{"diskMinGB":25}}')).toBe(25e9);
-  });
-  it("显式 <=0 = 关闭(与 reconciler 同语义)", () => {
+  })();
+  await (() => {
     expect(resolveDiskWatermarkBytes('{"resources":{"diskMinGB":0}}')).toBe(0);
     expect(resolveDiskWatermarkBytes('{"resources":{"diskMinGB":-1}}')).toBe(0);
-  });
-  it("非数字 / JSON 损坏 → 回落默认(宁可拦)", () => {
+  })();
+}, 10000);
+  it("非数字 / JSON 损坏 → 回落默认(宁可拦) | JSON 损坏 / 非数字 → warn 被调用(不静默)", async () => {
+  await (() => {
     expect(resolveDiskWatermarkBytes('{"resources":{"diskMinGB":"abc"}}')).toBe(10e9);
     expect(resolveDiskWatermarkBytes("{not json")).toBe(10e9);
-  });
-  it("JSON 损坏 / 非数字 → warn 被调用(不静默)", () => {
+  })();
+  await (() => {
     const warn = vi.fn();
     expect(resolveDiskWatermarkBytes("{not json", warn)).toBe(10e9);
     expect(warn).toHaveBeenCalledTimes(1);
@@ -400,19 +415,22 @@ describe("resolveDiskWatermarkBytes — worker 无 hub 配置时水位不得静�
     expect(resolveDiskWatermarkBytes('{"resources":{"diskMinGB":"abc"}}', warn)).toBe(10e9);
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn.mock.calls[0][0]).toContain("diskMinGB");
-  });
-  it("正常配置 / 缺省 / 显式关闭 → 不告警", () => {
+  })();
+}, 10000);
+  it("正常配置 / 缺省 / 显式关闭 → 不告警 | 来源:配置 / 默认 / 关闭", async () => {
+  await (() => {
     const warn = vi.fn();
     resolveDiskWatermarkBytes('{"resources":{"diskMinGB":25}}', warn);
     resolveDiskWatermarkBytes(undefined, warn);
     resolveDiskWatermarkBytes("{}", warn);
     resolveDiskWatermarkBytes('{"resources":{"diskMinGB":0}}', warn);
     expect(warn).not.toHaveBeenCalled();
-  });
-  it("来源:配置 / 默认 / 关闭", () => {
+  })();
+  await (() => {
     expect(resolveDiskWatermark('{"resources":{"diskMinGB":25}}').source).toBe("配置");
     expect(resolveDiskWatermark(undefined).source).toBe("默认");
     expect(resolveDiskWatermark("{not json").source).toBe("默认");
     expect(resolveDiskWatermark('{"resources":{"diskMinGB":0}}')).toEqual({ bytes: 0, source: "关闭" });
-  });
+  })();
+}, 10000);
 });

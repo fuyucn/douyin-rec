@@ -28,61 +28,64 @@ const settings = (): ReceiptSettings & { data: Map<string, string> } => {
 };
 
 describe("sync receipt: expected version", () => {
-  it("fingerprint ignores object-key order and array order of rooms", () => {
+  it("fingerprint ignores object-key order and array order of rooms | fingerprint changes when content changes", async () => {
+  await (() => {
     const a = desiredFingerprint([spec({ roomSlug: "1" }), spec({ roomSlug: "2" })]);
     const b = desiredFingerprint([spec({ roomSlug: "2" }), spec({ roomSlug: "1" })]);
     expect(a).toBe(b);
     const reordered = { ...spec(), name: "A" } as RemoteTaskSpec;
     expect(desiredFingerprint([reordered])).toBe(desiredFingerprint([spec()]));
-  });
-
-  it("fingerprint changes when content changes", () => {
+  })();
+  await (() => {
     const base = desiredFingerprint([spec()]);
     expect(desiredFingerprint([spec({ segmentSec: 900 })])).not.toBe(base);
     expect(desiredFingerprint([spec({ cookies: "sid=1" })])).not.toBe(base);
-  });
+  })();
+}, 10000);
 
-  it("first content → 1, identical content stays, changed content +1", () => {
+  it("first content → 1, identical content stays, changed content +1 | versions are independent per worker", async () => {
+  await (() => {
     const s = settings();
     expect(recordExpectedVersion(s, "w", [spec()])).toBe(1);
     expect(recordExpectedVersion(s, "w", [spec()])).toBe(1);
     expect(recordExpectedVersion(s, "w", [spec({ segmentSec: 900 })])).toBe(2);
     expect(readExpectedVersion(s, "w")).toBe(2);
-  });
-
-  it("versions are independent per worker", () => {
+  })();
+  await (() => {
     const s = settings();
     recordExpectedVersion(s, "a", [spec()]);
     expect(recordExpectedVersion(s, "b", [spec()])).toBe(1);
     expect(recordExpectedVersion(s, "a", [spec({ danmu: 0 })])).toBe(2);
-  });
+  })();
+}, 10000);
 
-  it("corrupt persisted state degrades to a fresh version", () => {
+  it("corrupt persisted state degrades to a fresh version | nextExpectedVersion keeps the version on equal content", async () => {
+  await (() => {
     const s = settings();
     s.setSetting("hubSync.expectedVersion.w", "{ 坏 json");
     expect(recordExpectedVersion(s, "w", [spec()])).toBe(1);
-  });
-
-  it("nextExpectedVersion keeps the version on equal content", () => {
+  })();
+  await (() => {
     const first = nextExpectedVersion(null, "h");
     expect(first.changed).toBe(true);
     expect(first.state.version).toBe(1);
     const again = nextExpectedVersion(first.state, "h");
     expect(again.changed).toBe(false);
     expect(again.state.version).toBe(1);
-  });
+  })();
+}, 10000);
 });
 
 describe("sync receipt: error and status", () => {
-  it("records and clears the last sync error", () => {
+  it("records and clears the last sync error | attaches expectedVersion and syncError without dropping node fields", async () => {
+  await (() => {
     const s = settings();
     recordSyncError(s, "w", "ssh timeout");
     expect(readSyncError(s, "w")).toBe("ssh timeout");
     recordSyncError(s, "w", null);
     expect(readSyncError(s, "w")).toBeUndefined();
-  });
-
-  it("attaches expectedVersion and syncError without dropping node fields", () => {
+  })();
+  await (() => {
     const s = settings();
     recordExpectedVersion(s, "w", [spec()]);
     recordSyncError(s, "w", "boom");
@@ -92,7 +95,8 @@ describe("sync receipt: error and status", () => {
       expectedVersion: 1,
       syncError: "boom",
     });
-  });
+  })();
+}, 10000);
 
   it("omits master fields when the worker was never synced", () => {
     const status: WorkerStatus = { id: "w", ok: true };

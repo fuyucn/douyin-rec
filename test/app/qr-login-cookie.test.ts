@@ -11,7 +11,8 @@ import {
 } from "../../packages/app/src/login/qr-login.js";
 
 describe("harvestCookieString", () => {
-  it("keeps only the whitelist and joins as k=v; k=v", () => {
+  it("keeps only the whitelist and joins as k=v; k=v | filter=false keeps everything", async () => {
+  await (() => {
     const cookies = [
       { name: "sessionid", value: "S1" },
       { name: "ttwid", value: "T1" },
@@ -21,15 +22,15 @@ describe("harvestCookieString", () => {
     const s = harvestCookieString(cookies, true);
     expect(s).toBe("sessionid=S1; ttwid=T1; msToken=M1");
     expect(s).not.toContain("random_unwanted");
-  });
-
-  it("filter=false keeps everything", () => {
+  })();
+  await (() => {
     const cookies = [
       { name: "a", value: "1" },
       { name: "b", value: "2" },
     ];
     expect(harvestCookieString(cookies, false)).toBe("a=1; b=2");
-  });
+  })();
+}, 10000);
 
   it("whitelist includes the key login-state cookies", () => {
     for (const k of ["sessionid", "sessionid_ss", "ttwid", "msToken", "s_v_web_id"]) {
@@ -39,12 +40,14 @@ describe("harvestCookieString", () => {
 });
 
 describe("hasSessionCookie", () => {
-  it("true when sessionid present", () => {
+  it("true when sessionid present | true when sessionid_ss present", async () => {
+  await (() => {
     expect(hasSessionCookie([{ name: "sessionid", value: "x" }])).toBe(true);
-  });
-  it("true when sessionid_ss present", () => {
+  })();
+  await (() => {
     expect(hasSessionCookie([{ name: "sessionid_ss", value: "x" }])).toBe(true);
-  });
+  })();
+}, 10000);
   it("false otherwise", () => {
     expect(hasSessionCookie([{ name: "ttwid", value: "x" }])).toBe(false);
     expect(hasSessionCookie([])).toBe(false);

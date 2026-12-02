@@ -299,7 +299,12 @@ describe("runPipeline P0 execution trace (#49)", () => {
     },
   ] as const;
 
-  it.each(cases)("$mode: preserves the exact ledger trace and notifications before the native-proof hold", async (baseline) => {
+  it("$mode: preserves the exact ledger trace and notifications before the native-proof hold (table cases) | missing sidecar: records a real skipped phase/detail without advancing the job or doing work", async () => {
+  await (async () => {
+    for (const [__caseIndex, __caseRow] of (cases).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (baseline) => {
     const clock = vi.spyOn(Date, "now").mockReturnValue(Date.UTC(2026, 5, 27, 9));
     const deps = makeDeps({
       remuxSegment: async (_src, out) => { writeFileSync(out, "x"); },
@@ -347,9 +352,16 @@ describe("runPipeline P0 execution trace (#49)", () => {
       rmSync(deps.cfg.stageDir, { recursive: true, force: true });
       clock.mockRestore();
     }
-  });
-
-  it("missing sidecar: records a real skipped phase/detail without advancing the job or doing work", async () => {
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  })();
+  await (async () => {
     const deps = makeDeps();
     const transport = deps.transports.get("node-1")!;
     vi.mocked(transport.exists!).mockResolvedValueOnce(true).mockResolvedValueOnce(false);
@@ -374,11 +386,13 @@ describe("runPipeline P0 execution trace (#49)", () => {
       deps.ledger.close();
       rmSync(deps.cfg.stageDir, { recursive: true, force: true });
     }
-  });
+  })();
+}, 60000);
 });
 
 describe("runPipeline", () => {
-  it("merged historical done resume holds a pending season without network or re-uploading", async () => {
+  it("merged historical done resume holds a pending season without network or re-uploading | a legacy row with no season state is never associated", async () => {
+  await (async () => {
     vi.mocked(addArchiveToSeasonIfConfigured).mockClear();
     const broadcast = makeBroadcast([{ workerId: "node-1", rec: makeRec() }]);
     const deps = makeDeps();
@@ -397,9 +411,8 @@ describe("runPipeline", () => {
     expect(deps.ledger.get(broadcast.streamKey)).toMatchObject({ state: "needs_manual", bv: "BVresume1", seasonState: "pending" });
     expect((deps.upload as unknown as { uploadPlain: Mock }).uploadPlain).not.toHaveBeenCalled();
     deps.ledger.close();
-  });
-
-  it("a legacy row with no season state is never associated", async () => {
+  })();
+  await (async () => {
     vi.mocked(addArchiveToSeasonIfConfigured).mockClear();
     const broadcast = makeBroadcast([{ workerId: "node-1", rec: makeRec() }]);
     const deps = makeDeps();
@@ -412,17 +425,20 @@ describe("runPipeline", () => {
     expect(vi.mocked(addArchiveToSeasonIfConfigured)).not.toHaveBeenCalled();
     expect(deps.ledger.get(broadcast.streamKey)?.seasonState ?? null).toBeNull();
     deps.ledger.close();
-  });
+  })();
+}, 10000);
 
   describe("xmlKeepRule(.xml/.ass 副本不变量:两处不能同时删光)", () => {
-    it("保留 stage(stageAfterDone=false):可删节点源 .xml,不删 stage .xml", () => {
+    it("保留 stage(stageAfterDone=false):可删节点源 .xml,不删 stage .xml | 清空 stage(stageAfterDone=true):不删节点源 .xml(成最后一份),可删 stage .xml", async () => {
+  await (() => {
       expect(xmlKeepRule("node", false)).toBe(true);   // 节点源可删(副本在 stage)
       expect(xmlKeepRule("stage", false)).toBe(false); // stage 保留 → 不删
-    });
-    it("清空 stage(stageAfterDone=true):不删节点源 .xml(成最后一份),可删 stage .xml", () => {
+    })();
+  await (() => {
       expect(xmlKeepRule("node", true)).toBe(false);   // 节点是最后一份 → 保留
       expect(xmlKeepRule("stage", true)).toBe(true);   // stage 可删
-    });
+    })();
+}, 10000);
   });
 
   describe("分段产出(steps.mergeSegments=false)", () => {
@@ -454,7 +470,12 @@ describe("runPipeline", () => {
       return deps;
     }
 
-    it.each(["plain", "danmu"] as const)("segment %s retries only explicitly rejected members, then holds finalization", async (track) => {
+    it("segment case retries only explicitly rejected members, then holds finalization (table cases) | shapes ordered segment create and append requests, then holds finalization", async () => {
+  await (async () => {
+      for (const [__caseIndex, __caseRow] of (["plain", "danmu"] as const).entries()) {
+        try {
+          const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+          await ((async (track) => {
       const deps = segmentDeps();
       deps.pool = new ResourcePool({ minBurnFreeMemMB: 0, uploadRateLimit: 0, uploadCooldownMs: 0 });
       const target = deps.upload as unknown as { uploadPlain: Mock; appendGroup: Mock };
@@ -472,9 +493,16 @@ describe("runPipeline", () => {
       expect(deps.ledger.doneParts(broadcast.streamKey, "append_danmu")).toEqual(new Set([0, 1]));
       expectFinalizationHeld(deps);
       deps.ledger.close();
-    });
-
-    it("shapes ordered segment create and append requests, then holds finalization", async () => {
+    }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+        } catch (__caseError) {
+          if (__caseError instanceof Error) {
+            __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+          }
+          throw __caseError;
+        }
+      }
+    })();
+  await (async () => {
       const broadcast = makeBroadcast([{ workerId: "node-1", rec: makeRec({ totalGapSec: 0, tsFiles: ["/remote/s_000.ts", "/remote/s_001.ts", "/remote/s_002.ts"] }) }]);
       const deps = segmentDeps();
       deps.ledger.upsertPending(broadcast.streamKey);
@@ -501,7 +529,8 @@ describe("runPipeline", () => {
       expect(flat.filter((f) => f.includes("_livechat")).length).toBeGreaterThan(0);
       expectFinalizationHeld(deps);
       deps.ledger.close();
-    });
+    })();
+}, 60000);
 
     // ── T11/T12 在分段路径上的同口径行为 ────────────────────────────────────────
   describe("segment native-proof holds precede count verification and cleanup", () => {
@@ -545,7 +574,8 @@ describe("runPipeline", () => {
         return runPipeline(b, deps);
       }
 
-      it("matching configured counts cannot authorize segment source cleanup", async () => {
+      it("matching configured counts cannot authorize segment source cleanup | short configured counts leave segment sources held without readback or uploadDone", async () => {
+  await (async () => {
         const deps = segUploadDeps({ countParts: async () => 9 });
         const r = await runSeg(deps);
         expect(r.state).toBe("needs_manual");
@@ -555,9 +585,8 @@ describe("runPipeline", () => {
         expect(deps.ledger.getNodeState(STREAM_KEY, "clean_verify")?.state).toBeUndefined();
         expect(deps.transports.get("node-1")!.cleanup).not.toHaveBeenCalled();
         expectFinalizationHeld(deps);
-      });
-
-      it("short configured counts leave segment sources held without readback or uploadDone", async () => {
+      })();
+  await (async () => {
         const notify = vi.fn();
         const deps = segUploadDeps({ countParts: async () => 8, notify });
         const r = await runSeg(deps);
@@ -568,22 +597,24 @@ describe("runPipeline", () => {
         expect(deps.transports.get("node-1")!.cleanup).not.toHaveBeenCalled();
         expectFinalizationAlert(deps);
         expectFinalizationHeld(deps);
-      });
+      })();
+}, 10000);
 
-      it("missing countParts cannot authorize segment cleanup or completion", async () => {
+      it("missing countParts cannot authorize segment cleanup or completion | countParts=null(一直读不到)→ 同样保留源并转人工(#327)", async () => {
+  await (async () => {
         const deps = segUploadDeps();
         const r = await runSeg(deps);
         expect(r.state).toBe("needs_manual");
         expect(deps.transports.get("node-1")!.cleanup).not.toHaveBeenCalled();
         expectFinalizationHeld(deps);
-      });
-
-      it("countParts=null(一直读不到)→ 同样保留源并转人工(#327)", async () => {
+      })();
+  await (async () => {
         const deps = segUploadDeps({ countParts: async () => null });
         const r = await runSeg(deps);
         expect(r.state).toBe("needs_manual");
         expect(deps.transports.get("node-1")!.cleanup).not.toHaveBeenCalled();
-      });
+      })();
+}, 10000);
 
       it("a failing segment stage-cleanup callback remains unreachable behind the hold", async () => {
         const deps = segUploadDeps({
@@ -616,7 +647,8 @@ describe("runPipeline", () => {
       /** 段时长 60/30/60 → 分P窗口 [0,60) / [60,90) / [90,150)。 */
       const unevenDurations = async (p: string): Promise<number> => (p.includes("s_001") ? 30 : 60);
 
-      it("preserves per-part XML names and rebased timelines while finalization is held", async () => {
+      it("preserves per-part XML names and rebased timelines while finalization is held | 幂等:目标已存在 → 跳过,不覆盖(重跑不产出/不改成错位文件)", async () => {
+  await (async () => {
         const broadcast = makeBroadcast([{ workerId: "node-1", rec: makeRec({ totalGapSec: 0, tsFiles: SEG_TS }) }]);
         const deps = segmentDeps();
         const sub = stageSubOf(deps);
@@ -656,9 +688,8 @@ describe("runPipeline", () => {
         expect(readFileSync(join(sub, "danmu.xml"), "utf-8")).toBe(sessionXml());
         expectFinalizationHeld(deps);
       deps.ledger.close();
-      });
-
-      it("幂等:目标已存在 → 跳过,不覆盖(重跑不产出/不改成错位文件)", async () => {
+      })();
+  await (async () => {
         const broadcast = makeBroadcast([{ workerId: "node-1", rec: makeRec({ totalGapSec: 0, tsFiles: SEG_TS }) }]);
         const deps = segmentDeps();
         const sub = stageSubOf(deps);
@@ -670,7 +701,8 @@ describe("runPipeline", () => {
 
         expect(readFileSync(join(sub, `${DATE_NAME}_000.xml`), "utf-8")).toBe("SENTINEL");
         deps.ledger.close();
-      });
+      })();
+}, 10000);
 
       it("时长探测失败 → 该会话整场不派生(不静默产出错位文件)+ 显式告警", async () => {
         const broadcast = makeBroadcast([{ workerId: "node-1", rec: makeRec({ totalGapSec: 0, tsFiles: SEG_TS }) }]);
@@ -691,7 +723,8 @@ describe("runPipeline", () => {
       });
     });
 
-    it("stage 模式:逐段产出落盘待人工,不建稿", async () => {
+    it("stage 模式:逐段产出落盘待人工,不建稿 | stage 模式 + sourceAfterDone:只删节点源,**绝不碰 stage**(回归:分P成品即交付物)", async () => {
+  await (async () => {
       const broadcast = makeBroadcast([{ workerId: "node-1", rec: makeRec({ totalGapSec: 0, tsFiles: ["/remote/s_000.ts", "/remote/s_001.ts", "/remote/s_002.ts"] }) }]);
       const deps = segmentDeps();
       (deps as { cfg: PipelineCfg }).cfg = { ...deps.cfg, uploadMode: "stage" };
@@ -704,9 +737,8 @@ describe("runPipeline", () => {
       expect((deps.upload as unknown as { uploadPlain: Mock }).uploadPlain).not.toHaveBeenCalled();
       expect((deps.upload as unknown as { appendGroup: Mock }).appendGroup).not.toHaveBeenCalled();
       deps.ledger.close();
-    });
-
-    it("stage 模式 + sourceAfterDone:只删节点源,**绝不碰 stage**(回归:分P成品即交付物)", async () => {
+    })();
+  await (async () => {
       const tsFiles = ["/remote/s_000.ts", "/remote/s_001.ts", "/remote/s_002.ts"];
       const broadcast = makeBroadcast([{ workerId: "node-1", rec: makeRec({ totalGapSec: 0, tsFiles }) }]);
       const deps = segmentDeps();
@@ -727,9 +759,11 @@ describe("runPipeline", () => {
       // **关键**:分P模式下 stage 里的文件就是交付物 → 删源时绝不从 stage 删。
       expect(deps.rmStage).not.toHaveBeenCalled();
       deps.ledger.close();
-    });
+    })();
+}, 10000);
 
-    it("stage 模式 + 无 cleanup:落盘后不动任何文件(不误删)", async () => {
+    it("stage 模式 + 无 cleanup:落盘后不动任何文件(不误删) | stage 模式 + cleanup 全开:只删节点源,stage 完全保留(未上传 → 不删 stage)", async () => {
+  await (async () => {
       const tsFiles = ["/remote/s_000.ts", "/remote/s_001.ts", "/remote/s_002.ts"];
       const broadcast = makeBroadcast([{ workerId: "node-1", rec: makeRec({ totalGapSec: 0, tsFiles }) }]);
       const deps = segmentDeps();
@@ -743,9 +777,8 @@ describe("runPipeline", () => {
       expect(deps.transports.get("node-1")!.cleanup).not.toHaveBeenCalled();
       expect(deps.rmStage).not.toHaveBeenCalled();
       deps.ledger.close();
-    });
-
-    it("stage 模式 + cleanup 全开:只删节点源,stage 完全保留(未上传 → 不删 stage)", async () => {
+    })();
+  await (async () => {
       const tsFiles = ["/remote/s_000.ts", "/remote/s_001.ts", "/remote/s_002.ts"];
       const broadcast = makeBroadcast([{ workerId: "node-1", rec: makeRec({ totalGapSec: 0, tsFiles }) }]);
       const deps = segmentDeps();
@@ -766,9 +799,11 @@ describe("runPipeline", () => {
       // **关键**:未上传 → stage 一律不删(即使 stageAfterDone=true 也不清,因为没上传成功)。
       expect(deps.rmStage).not.toHaveBeenCalled();
       deps.ledger.close();
-    });
+    })();
+}, 10000);
 
-    it("stage 模式落盘必须写 STAGE_READY 作显式标记(空 error 会被队列当异常)", async () => {
+    it("stage 模式落盘必须写 STAGE_READY 作显式标记(空 error 会被队列当异常) | stage 模式 + 全碎片:无任何分P产物 → 绝不删源,且 error 不是 STAGE_READY(真事故)", async () => {
+  await (async () => {
       const broadcast = makeBroadcast([{ workerId: "node-1", rec: makeRec({ totalGapSec: 0, tsFiles: ["/remote/s_000.ts", "/remote/s_001.ts"] }) }]);
       const deps = segmentDeps();
       (deps as { cfg: PipelineCfg }).cfg = { ...deps.cfg, uploadMode: "stage" };
@@ -776,9 +811,8 @@ describe("runPipeline", () => {
       await runPipeline(broadcast, deps);
       expect(deps.ledger.get(broadcast.streamKey)?.error).toBe(STAGE_READY);
       deps.ledger.close();
-    });
-
-    it("stage 模式 + 全碎片:无任何分P产物 → 绝不删源,且 error 不是 STAGE_READY(真事故)", async () => {
+    })();
+  await (async () => {
       const tsFiles = ["/remote/s_000.ts", "/remote/s_001.ts"];
       const broadcast = makeBroadcast([{ workerId: "node-1", rec: makeRec({ totalGapSec: 0, tsFiles }) }]);
       const deps = segmentDeps();
@@ -802,9 +836,11 @@ describe("runPipeline", () => {
       expect(err).not.toBe(STAGE_READY);
       expect(err.trim()).not.toBe("");
       deps.ledger.close();
-    });
+    })();
+}, 10000);
 
-    it("an existing segment archive does not authorize source or workspace cleanup", async () => {
+    it("an existing segment archive does not authorize source or workspace cleanup | historical segment done is held without cleanup or illegal-transition warnings", async () => {
+  await (async () => {
       const broadcast = makeBroadcast([{ workerId: "node-1", rec: makeRec({ totalGapSec: 0, tsFiles: ["/remote/s_000.ts", "/remote/s_001.ts"] }) }]);
       const deps = segmentDeps();
       (deps as { cfg: PipelineCfg }).cfg = {
@@ -825,9 +861,8 @@ describe("runPipeline", () => {
       expect(stageCleaned).toEqual([]);
       expectFinalizationHeld(deps);
       deps.ledger.close();
-    });
-
-    it("historical segment done is held without cleanup or illegal-transition warnings", async () => {
+    })();
+  await (async () => {
       const broadcast = makeBroadcast([{ workerId: "node-1", rec: makeRec({ totalGapSec: 0, tsFiles: ["/remote/s_000.ts", "/remote/s_001.ts"] }) }]);
       const deps = segmentDeps();
       (deps as { cfg: PipelineCfg }).cfg = { ...deps.cfg, cleanup: { sourceAfterDone: true } };
@@ -845,9 +880,11 @@ describe("runPipeline", () => {
       warn.mockRestore();
       expectFinalizationHeld(deps);
       deps.ledger.close();
-    });
+    })();
+}, 10000);
 
-    it("filters undersized fragments before ordered submits and the finalization hold", async () => {
+    it("filters undersized fragments before ordered submits and the finalization hold | preserves grouped segment names and inputs before holding finalization", async () => {
+  await (async () => {
       const broadcast = makeBroadcast([{ workerId: "node-1", rec: makeRec({ totalGapSec: 0, tsFiles: ["/remote/s_000.ts", "/remote/s_001.ts", "/remote/s_002.ts"] }) }]);
       const deps = segmentDeps();
       // 段 1 只有 0.2s(碎片),段 0/2 正常;阈值默认 2s → 段 1 应被跳过
@@ -866,9 +903,8 @@ describe("runPipeline", () => {
       expect(allFiles.filter((f) => /_\d{3}\.mp4$/.test(f)).length).toBe(1); // 只剩 _001 plain
       expectFinalizationHeld(deps);
       deps.ledger.close();
-    });
-
-    it("preserves grouped segment names and inputs before holding finalization", async () => {
+    })();
+  await (async () => {
       const broadcast = makeBroadcast([{ workerId: "node-1", rec: makeRec({ totalGapSec: 0, tsFiles: ["/remote/s_000.ts", "/remote/s_001.ts", "/remote/s_002.ts"] }) }]);
       const deps = segmentDeps();
       const merges: Array<{ inputs: string[]; out: string }> = [];
@@ -890,7 +926,8 @@ describe("runPipeline", () => {
       expect(((deps.upload as unknown as { uploadPlain: Mock }).uploadPlain as Mock).mock.calls[0][0].video).toMatch(/_000\.mp4$/);
       expectFinalizationHeld(deps);
       deps.ledger.close();
-    });
+    })();
+}, 10000);
 
     it("preserves canonical upload names with segment grouping disabled, then holds", async () => {
       const broadcast = makeBroadcast([{ workerId: "node-1", rec: makeRec({ totalGapSec: 0, tsFiles: ["/remote/s_000.ts", "/remote/s_001.ts", "/remote/s_002.ts"] }) }]);
@@ -922,7 +959,8 @@ describe("runPipeline", () => {
       const workOf = (sub: string, i: number): string =>
         join(sub, ".work", `${String(i).padStart(3, "0")}.mp4`);
 
-      it("retains same-inode segment and workspace artifacts behind the finalization hold", async () => {
+      it("retains same-inode segment and workspace artifacts behind the finalization hold | retains copied segment bytes and distinct inodes after hardlink fallback", async () => {
+  await (async () => {
         const broadcast = makeBroadcast([{ workerId: "node-1", rec: makeRec({ totalGapSec: 0, tsFiles: SEG_TS }) }]);
         const deps = segmentDeps(); // 默认 cfg 无 segmentGroupSec → 全是单段组(走 link 分支)
         deps.ledger.upsertPending(broadcast.streamKey);
@@ -941,9 +979,8 @@ describe("runPipeline", () => {
         }
         expectFinalizationHeld(deps);
       deps.ledger.close();
-      });
-
-      it("retains copied segment bytes and distinct inodes after hardlink fallback", async () => {
+      })();
+  await (async () => {
         const broadcast = makeBroadcast([{ workerId: "node-1", rec: makeRec({ totalGapSec: 0, tsFiles: SEG_TS }) }]);
         const deps = segmentDeps();
         deps.ledger.upsertPending(broadcast.streamKey);
@@ -966,7 +1003,8 @@ describe("runPipeline", () => {
         }
         expectFinalizationHeld(deps);
       deps.ledger.close();
-      });
+      })();
+}, 10000);
 
       it("reuses existing segment products without remux or relink, then holds finalization", async () => {
         const broadcast = makeBroadcast([{ workerId: "node-1", rec: makeRec({ totalGapSec: 0, tsFiles: SEG_TS }) }]);
@@ -999,7 +1037,8 @@ describe("runPipeline", () => {
     });
   });
 
-  it("makeRunLogger 注入 → job.log 经该 ScopedLogger 写入(不直接 appendFileSync)", async () => {
+  it("makeRunLogger 注入 → job.log 经该 ScopedLogger 写入(不直接 appendFileSync) | a clean private winner preserves pull, burn and submit shaping before the native-proof hold", async () => {
+  await (async () => {
     const lines: string[] = [];
     const fakeLogger = { info: (...a: unknown[]) => lines.push(a.join(" ")), warn: () => {}, error: () => {} };
     const broadcast = makeBroadcast([
@@ -1012,9 +1051,8 @@ describe("runPipeline", () => {
     expect(lines.some((l) => l.includes("pipeline start"))).toBe(true);
     expect(lines.some((l) => l.includes("选优: winner=node-1"))).toBe(true);
     deps.ledger.close();
-  });
-
-  it("a clean private winner preserves pull, burn and submit shaping before the native-proof hold", async () => {
+  })();
+  await (async () => {
     const cleanRec = makeRec({ totalGapSec: 0 });    // winner: totalGapSec=0, coverage=1
     const dirtyRec = makeRec({ totalGapSec: 200 });   // loser: totalGapSec=200
 
@@ -1082,9 +1120,11 @@ describe("runPipeline", () => {
 
     expectFinalizationHeld(deps);
       deps.ledger.close();
-  });
+  })();
+}, 10000);
 
-  it("job.log: 每场写专属日志(选优/步骤/终态可复盘)", async () => {
+  it("job.log: 每场写专属日志(选优/步骤/终态可复盘) | 场景2: 都断(无完整 worker) → 直接中断+通知,**不 pull/不 merge/不删源**, ledger=needs_manual", async () => {
+  await (async () => {
     const { readFileSync, rmSync } = await import("node:fs");
     const broadcast = makeBroadcast([
       { workerId: "node-1", rec: makeRec({ totalGapSec: 0 }) },
@@ -1102,9 +1142,8 @@ describe("runPipeline", () => {
     expect(log).toContain("pipeline end: needs_manual bv=BV123");
     expectFinalizationHeld(deps);
     deps.ledger.close();
-  });
-
-  it("场景2: 都断(无完整 worker) → 直接中断+通知,**不 pull/不 merge/不删源**, ledger=needs_manual", async () => {
+  })();
+  await (async () => {
     // 两节点各 1 会话但都断流(gap 200 > 30)→ 无完整 worker → 直接中断,保留全部源。
     const broadcast = makeBroadcast([
       { workerId: "node-1", rec: makeRec({ totalGapSec: 200 }) },
@@ -1137,9 +1176,11 @@ describe("runPipeline", () => {
     }
     expect(deps.ledger.get(broadcast.streamKey)?.state).toBe("needs_manual");
     deps.ledger.close();
-  });
+  })();
+}, 10000);
 
-  it("preserves the rendered stage stem, submission title and outputStem while held", async () => {
+  it("preserves the rendered stage stem, submission title and outputStem while held | merges gap-free reconnect sessions in order, then holds unqualified finalization", async () => {
+  await (async () => {
     const broadcast = makeBroadcast([
       { workerId: "node-1", rec: makeRec({ totalGapSec: 0 }) },
     ]);
@@ -1159,9 +1200,8 @@ describe("runPipeline", () => {
     expect(mergeCmd).toContain("--out-base '主播名_2026-06-27_080000'");
     expectFinalizationHeld(deps);
       deps.ledger.close();
-  });
-
-  it("merges gap-free reconnect sessions in order, then holds unqualified finalization", async () => {
+  })();
+  await (async () => {
     // Gap-free reconnect sessions remain valid merge inputs, not native cleanup proof.
     const s1 = {
       tsFiles: [
@@ -1207,9 +1247,11 @@ describe("runPipeline", () => {
     expect(stageCleaned.every((p) => /\.ts$/.test(p))).toBe(true);
     expectFinalizationHeld(deps);
       deps.ledger.close();
-  });
+  })();
+}, 10000);
 
-  it("preserves split danmu request membership before the native-proof hold", async () => {
+  it("preserves split danmu request membership before the native-proof hold | excludes a confirmed missing member before shaping and the finalization hold", async () => {
+  await (async () => {
     const broadcast = makeBroadcast([{ workerId: "node-1", rec: makeRec({ totalGapSec: 0 }) }]);
     const deps = makeDeps({
       // 模拟今天:danmu 超限切 2 段,livechat 不切
@@ -1235,9 +1277,8 @@ describe("runPipeline", () => {
 
     expectFinalizationHeld(deps);
       deps.ledger.close();
-  });
-
-  it("excludes a confirmed missing member before shaping and the finalization hold", async () => {
+  })();
+  await (async () => {
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     // node-1 时长更长(本应胜),但其文件已不存在(exists=false)→ 应被剔除,winner=node-2
     const broadcast = makeBroadcast([
@@ -1259,9 +1300,11 @@ describe("runPipeline", () => {
     warnSpy.mockRestore();
     expectFinalizationHeld(deps);
       deps.ledger.close();
-  });
+  })();
+}, 10000);
 
-  it("retains an unconfirmed member during selection, then holds finalization", async () => {
+  it("retains an unconfirmed member during selection, then holds finalization | 场景5(#1 全缺失): 所有成员文件都没了 → failed", async () => {
+  await (async () => {
     // An unconfirmed probe is not a deletion. Dropping node-1 here would silently hand the win to
     // node-2 even though node-1 has the more complete recording.
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -1289,9 +1332,8 @@ describe("runPipeline", () => {
     warnSpy.mockRestore();
     expectFinalizationHeld(deps);
       deps.ledger.close();
-  });
-
-  it("场景5(#1 全缺失): 所有成员文件都没了 → failed", async () => {
+  })();
+  await (async () => {
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     const broadcast = makeBroadcast([{ workerId: "node-1", rec: makeRec({ totalGapSec: 0 }) }]);
     const deps = makeDeps();
@@ -1305,7 +1347,8 @@ describe("runPipeline", () => {
 
     warnSpy.mockRestore();
     deps.ledger.close();
-  });
+  })();
+}, 10000);
 
   it("场景6(步骤开关): burnDanmu=false → 不烧 danmu、danmu 组空不 append,只 livechat", async () => {
     const broadcast = makeBroadcast([{ workerId: "node-1", rec: makeRec({ totalGapSec: 0 }) }]);
@@ -1322,7 +1365,8 @@ describe("runPipeline", () => {
   });
 
   describe("并行双轨(拆 pipeline)", () => {
-    it("serializes ready burn nodes with one CPU slot before holding finalization", async () => {
+    it("serializes ready burn nodes with one CPU slot before holding finalization | serializes danmu and livechat appends before the native-proof hold", async () => {
+  await (async () => {
       const broadcast = makeBroadcast([{ workerId: "node-1", rec: makeRec({ totalGapSec: 0 }) }]);
       const deps = makeDeps();
       const burnResolvers: Array<() => void> = [];
@@ -1355,9 +1399,8 @@ describe("runPipeline", () => {
       expect(r.state).toBe("needs_manual");
       expectFinalizationHeld(deps);
       deps.ledger.close();
-    });
-
-    it("serializes danmu and livechat appends before the native-proof hold", async () => {
+    })();
+  await (async () => {
       const broadcast = makeBroadcast([{ workerId: "node-1", rec: makeRec({ totalGapSec: 0 }) }]);
       const deps = makeDeps();
       let releaseDanmuAppend: () => void = () => {};
@@ -1383,7 +1426,8 @@ describe("runPipeline", () => {
       expect(appended[1]).toContain("_livechat");
       expectFinalizationHeld(deps);
       deps.ledger.close();
-    });
+    })();
+}, 10000);
 
     it("P1 提交结果未知 → 双轨跳过 append,不悬挂,转人工", async () => {
       const broadcast = makeBroadcast([{ workerId: "node-1", rec: makeRec({ totalGapSec: 0 }) }]);
@@ -1402,7 +1446,8 @@ describe("runPipeline", () => {
     });
   });
 
-  it("CLI 单节点重跑的 stage 收口同样必须带 STAGE_READY(issue #188 一轮 High 的回归测试)", () => {
+  it("CLI 单节点重跑的 stage 收口同样必须带 STAGE_READY(issue #188 一轮 High 的回归测试) | historical done with a failed burn node holds without reburning or cleanup", async () => {
+  await (() => {
     // 该调用点在 cli.ts 内不可直接 import,断言它委托的唯一收口入口会写 error。
     const writes: Array<{ streamKey: string; state: string; error: string }> = [];
     closeStageReady(
@@ -1412,9 +1457,8 @@ describe("runPipeline", () => {
     expect(writes).toEqual([{ streamKey: "douyin:R:2026-10-01", state: "needs_manual", error: STAGE_READY }]);
     // upload 模式没有这条收口路径 → 明确抛错,不静默写空 error。
     expect(() => closeStageReady({ setState: () => {} }, "douyin:R:2026-10-01", "upload")).toThrow();
-  });
-
-  it("historical done with a failed burn node holds without reburning or cleanup", async () => {
+  })();
+  await (async () => {
     const stageDir = mkdtempSync(join(tmpdir(), "reburn-"));
     const deps = makeDeps({ cfg: { ...makeDeps().cfg, stageDir } });
     const b = makeBroadcast([{ workerId: "node-1", rec: makeRec() }]);
@@ -1432,9 +1476,11 @@ describe("runPipeline", () => {
     expect(deps.ledger.get(b.streamKey)?.state).toBe("needs_manual");
     expectFinalizationHeld(deps);
       deps.ledger.close();
-  });
+  })();
+}, 10000);
 
-  it("非 done 场续跑重烧失败 → needs_manual 的 error 必须非空(空串不得落库,issue #188 回归)", async () => {
+  it("非 done 场续跑重烧失败 → needs_manual 的 error 必须非空(空串不得落库,issue #188 回归) | 合并模式 stage 收口必须写 STAGE_READY(线上噪音主来源,空 error 会被判红灯)", async () => {
+  await (async () => {
     const stageDir = mkdtempSync(join(tmpdir(), "reburn-"));
     const deps = makeDeps({ cfg: { ...makeDeps().cfg, stageDir } });
     const b = makeBroadcast([{ workerId: "node-1", rec: makeRec() }]);
@@ -1454,9 +1500,8 @@ describe("runPipeline", () => {
     expect(deps.ledger.get(b.streamKey)?.state).toBe("needs_manual");
     expect((deps.ledger.get(b.streamKey)?.error ?? "").trim()).not.toBe("");
     deps.ledger.close();
-  });
-
-  it("合并模式 stage 收口必须写 STAGE_READY(线上噪音主来源,空 error 会被判红灯)", async () => {
+  })();
+  await (async () => {
     const broadcast = makeBroadcast([{ workerId: "node-1", rec: makeRec({ totalGapSec: 0 }) }]);
     const deps = makeDeps({ cfg: { ...makeDeps().cfg, uploadMode: "stage" } });
     deps.ledger.upsertPending(broadcast.streamKey);
@@ -1464,9 +1509,11 @@ describe("runPipeline", () => {
     expect(result.state).toBe("needs_manual");
     expect(deps.ledger.get(broadcast.streamKey)?.error).toBe(STAGE_READY);
     deps.ledger.close();
-  });
+  })();
+}, 10000);
 
-  it("所有节点断流未录全 → 转人工且必须带 error(否则会被渲染成「待上传」而非红灯)", async () => {
+  it("所有节点断流未录全 → 转人工且必须带 error(否则会被渲染成「待上传」而非红灯) | 场景8(硬约束): 旧规则带 includeXmlAss 也绝不删 .xml(源 xml 与 plain xml 都保留)", async () => {
+  await (async () => {
     // 单节点但缺口超过阈值 → clean=false → 走「全部断流」中断支。
     const broadcast = makeBroadcast([{ workerId: "node-1", rec: makeRec({ totalGapSec: 4000 }) }]);
     const deps = makeDeps();
@@ -1477,9 +1524,8 @@ describe("runPipeline", () => {
     expect(err).not.toBe("");
     expect(err).not.toBe(STAGE_READY);
     deps.ledger.close();
-  });
-
-  it("场景8(硬约束): 旧规则带 includeXmlAss 也绝不删 .xml(源 xml 与 plain xml 都保留)", async () => {
+  })();
+  await (async () => {
     const rmStage = vi.fn<(paths: string[]) => Promise<void>>().mockResolvedValue(undefined);
     const broadcast = makeBroadcast([{ workerId: "node-1", rec: makeRec({ totalGapSec: 0 }) }]);
     // 模拟生产里遗留的规则文件:仍带 includeXmlAss: true(类型已移除,清理逻辑必须忽略它)
@@ -1500,9 +1546,11 @@ describe("runPipeline", () => {
     expect(deleted).not.toContain(SOURCE_XML);
     expect(deleted).not.toContain(PLAIN_XML);
     deps.ledger.close();
-  });
+  })();
+}, 10000);
 
-  it("stageAfterDone cannot delete upload products, XML or ASS before qualification", async () => {
+  it("stageAfterDone cannot delete upload products, XML or ASS before qualification | sourceAfterDone cannot invoke member cleanup before qualification", async () => {
+  await (async () => {
     const rmStage = vi.fn<(paths: string[]) => Promise<void>>().mockResolvedValue(undefined);
     const broadcast = makeBroadcast([{ workerId: "node-1", rec: makeRec({ totalGapSec: 0 }) }]);
     const cleanup = { stageAfterDone: true } as NonNullable<PipelineCfg["cleanup"]>;
@@ -1520,9 +1568,8 @@ describe("runPipeline", () => {
     expect(deleted.some((p) => /\.(xml|ass)$/i.test(p))).toBe(false);
     expectFinalizationHeld(deps);
       deps.ledger.close();
-  });
-
-  it("sourceAfterDone cannot invoke member cleanup before qualification", async () => {
+  })();
+  await (async () => {
     const broadcast = makeBroadcast([
       { workerId: "node-1", rec: makeRec({ totalGapSec: 0 }) },
       { workerId: "node-2", rec: makeRec({ totalGapSec: 0 }) },
@@ -1536,7 +1583,8 @@ describe("runPipeline", () => {
     expect(deps.transports.get("node-2")!.cleanup).not.toHaveBeenCalled();
     expectFinalizationHeld(deps);
       deps.ledger.close();
-  });
+  })();
+}, 10000);
 
   describe("step detail", () => {
     it("retains merge detail without fabricating cleanup steps while upload finalization is held", async () => {
@@ -1557,7 +1605,12 @@ describe("runPipeline", () => {
   });
 
   describe("上传重试(主路径)", () => {
-    it.each(["create", "append"] as const)("merged %s preserves explicit-rejection retry budgets, then holds finalization", async (step) => {
+    it("merged case preserves explicit-rejection retry budgets, then holds finalization (table cases) | P1 上传成功后立即 setBv 落库(append 之前 job.bv 已存在)", async () => {
+  await (async () => {
+      for (const [__caseIndex, __caseRow] of (["create", "append"] as const).entries()) {
+        try {
+          const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+          await ((async (step) => {
       const deps = makeDeps({ pool: new ResourcePool({ minBurnFreeMemMB: 0, uploadRateLimit: 0, uploadCooldownMs: 0 }) });
       const target = deps.upload as unknown as { uploadPlain: Mock; appendGroup: Mock };
       (step === "create" ? target.uploadPlain : target.appendGroup)
@@ -1574,9 +1627,16 @@ describe("runPipeline", () => {
       expect(deps.ledger.doneParts(b.streamKey, "plain")).toEqual(new Set([0]));
       expectFinalizationHeld(deps);
       deps.ledger.close();
-    });
-
-    it("P1 上传成功后立即 setBv 落库(append 之前 job.bv 已存在)", async () => {
+    }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+        } catch (__caseError) {
+          if (__caseError instanceof Error) {
+            __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+          }
+          throw __caseError;
+        }
+      }
+    })();
+  await (async () => {
       const deps = makeDeps();
       (deps.upload as unknown as { appendGroup: Mock }).appendGroup.mockImplementation(async () => {
         expect(deps.ledger.get(STREAM_KEY)?.bv).toBe("BV123"); // append 时 bv 已落库
@@ -1586,9 +1646,11 @@ describe("runPipeline", () => {
       await runPipeline(b, deps);
       expect(deps.ledger.get(STREAM_KEY)?.bv).toBe("BV123");
       deps.ledger.close();
-    });
+    })();
+}, 60000);
 
-    it("appendGroup 超时结果未知 → 只调用一次并保留提交意图(不重传 P1)", async () => {
+    it("appendGroup 超时结果未知 → 只调用一次并保留提交意图(不重传 P1) | appendGroup 多文件组结果未知 → 不整体重试(无 per-part checkpoint,重试会重复分P)", async () => {
+  await (async () => {
       const deps = makeDeps({ sleep: async () => {} }); // 注入 noop sleep,免真等退避
       (deps.upload as unknown as { appendGroup: Mock }).appendGroup
         .mockRejectedValueOnce(new Error("Connection timed out"))
@@ -1601,9 +1663,8 @@ describe("runPipeline", () => {
       expect(r.state).toBe("needs_manual");
       expect(deps.ledger.get(STREAM_KEY)?.uploadJournal).toContain('"state":"intent"');
       deps.ledger.close();
-    });
-
-    it("appendGroup 多文件组结果未知 → 不整体重试(无 per-part checkpoint,重试会重复分P)", async () => {
+    })();
+  await (async () => {
       // 模拟 >16GB 切分:danmu / livechat 各 2 段
       const deps = makeDeps({ sleep: async () => {}, splitForUpload: async (mp4: string) => {
         writeFileSync(mp4 + ".part2", "part");
@@ -1618,7 +1679,8 @@ describe("runPipeline", () => {
       expect(r.state).toBe("needs_manual");
       expect((deps.upload as unknown as { appendGroup: Mock }).appendGroup).toHaveBeenCalledTimes(1); // 撤修复:3 次
       deps.ledger.close();
-    });
+    })();
+}, 10000);
 
     it("skips completed append checkpoints without granting finalization authority", async () => {
       const deps = makeDeps();
@@ -1638,7 +1700,8 @@ describe("runPipeline", () => {
   });
 
   describe("续跑分支(已建稿)", () => {
-    it("resumes missing append groups without recreating or reburning, then holds finalization", async () => {
+    it("resumes missing append groups without recreating or reburning, then holds finalization | 续跑:append 抛结果不确定 → 只调用一次，不自动重试(防重复分P)", async () => {
+  await (async () => {
       const { mkdirSync, writeFileSync } = await import("node:fs");
       const stageDir = mkdtempSync(join(tmpdir(), "resume-stage-"));
       const deps = makeDeps({ cfg: { ...makeDeps().cfg, stageDir } });
@@ -1665,9 +1728,8 @@ describe("runPipeline", () => {
       expect(deps.ledger.get(b.streamKey)?.state).toBe("needs_manual");
       expectFinalizationHeld(deps);
       deps.ledger.close();
-    });
-
-    it("续跑:append 抛结果不确定 → 只调用一次，不自动重试(防重复分P)", async () => {
+    })();
+  await (async () => {
       const { mkdirSync, writeFileSync } = await import("node:fs");
       const stageDir = mkdtempSync(join(tmpdir(), "resume-ambiguous-"));
       const deps = makeDeps({ cfg: { ...makeDeps().cfg, stageDir } });
@@ -1685,7 +1747,8 @@ describe("runPipeline", () => {
       expect((deps.upload as unknown as { appendGroup: Mock }).appendGroup).toHaveBeenCalledTimes(1); // 撤修复:单文件组固定 5 次
       expect(deps.ledger.get(b.streamKey)?.bv).toBe("BV" + "existing");
       deps.ledger.close();
-    });
+    })();
+}, 10000);
 
     it("续跑:601 单次拒绝退出上传槽,保留证据交给持久调度(不原地重试)", async () => {
       const { mkdirSync, writeFileSync } = await import("node:fs");
@@ -1732,10 +1795,15 @@ describe("runPipeline", () => {
         return { r, deps, b };
       }
 
-      it.each([
+      it("ledger has BV + member with case and no BV → needs_manual, no append, no cleanup (table cases) | an existing BV with clean members permits shaped appends but not final completion", async () => {
+  await (async () => {
+        for (const [__caseIndex, __caseRow] of ([
         ["create intent", { rolling: { uploading: { index: 0, kind: "create" as const } } }],
         ["ambiguous segment", { rolling: { ambiguous: ["seg0"] } }],
-      ])("ledger has BV + member with %s and no BV → needs_manual, no append, no cleanup", async (_n, killed) => {
+      ]).entries()) {
+          try {
+            const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+            await ((async (_n, killed) => {
         const { r, deps, b } = await resumeWith(killed as Partial<NodeRecording>);
         expect(r).toEqual({ state: "needs_manual", bv: EXISTING_BV });
         expect(deps.ledger.get(b.streamKey)?.state).toBe("needs_manual");
@@ -1747,9 +1815,16 @@ describe("runPipeline", () => {
         expect(deps.transports.get("node-1")!.cleanup).not.toHaveBeenCalled();
         expect(deps.transports.get("node-2")!.cleanup).not.toHaveBeenCalled();
         deps.ledger.close();
-      });
-
-      it("an existing BV with clean members permits shaped appends but not final completion", async () => {
+      }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+          } catch (__caseError) {
+            if (__caseError instanceof Error) {
+              __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+            }
+            throw __caseError;
+          }
+        }
+      })();
+  await (async () => {
         const { r, deps, b } = await resumeWith({ rolling: { confirmed: [] } });
         expect(r).toEqual({ state: "needs_manual", bv: EXISTING_BV });
         expect(deps.ledger.get(b.streamKey)?.state).toBe("needs_manual");
@@ -1757,10 +1832,12 @@ describe("runPipeline", () => {
         expect((deps.upload as unknown as { appendGroup: Mock }).appendGroup).toHaveBeenCalled();
         expectFinalizationHeld(deps);
       deps.ledger.close();
-      });
+      })();
+}, 60000);
     });
 
-    it("resumed archive facts cannot authorize node source cleanup", async () => {
+    it("resumed archive facts cannot authorize node source cleanup | 续跑:有 bv 但 stage 产物缺失 → needs_manual + 通知,绝不重传", async () => {
+  await (async () => {
       const { mkdirSync, writeFileSync } = await import("node:fs");
       const stageDir = mkdtempSync(join(tmpdir(), "resume-clean-"));
       const tsFiles = ["/remote/a.ts", "/remote/b.ts"];
@@ -1788,9 +1865,8 @@ describe("runPipeline", () => {
       expect(cleaned).toEqual([]);
       expectFinalizationHeld(deps);
       deps.ledger.close();
-    });
-
-    it("续跑:有 bv 但 stage 产物缺失 → needs_manual + 通知,绝不重传", async () => {
+    })();
+  await (async () => {
       const stageDir = mkdtempSync(join(tmpdir(), "resume-missing-"));
       const deps = makeDeps({ cfg: { ...makeDeps().cfg, stageDir } });
       const b = makeBroadcast([{ workerId: "node-1", rec: makeRec() }]);
@@ -1807,9 +1883,11 @@ describe("runPipeline", () => {
       expect(deps.ledger.get(b.streamKey)?.state).toBe("needs_manual");
       expect(deps.notify).toHaveBeenCalledWith(expect.objectContaining({ kind: "error" }));
       deps.ledger.close();
-    });
+    })();
+}, 10000);
 
-    it("recovers canonical products from retained upload aliases before appending and holding", async () => {
+    it("recovers canonical products from retained upload aliases before appending and holding | Critical: P1 成功后 burn 失败 → bv 已落库,pipeline 收口 failed,重试走续跑绝不重传 P1", async () => {
+  await (async () => {
       const { mkdirSync, writeFileSync, rmSync } = await import("node:fs");
       const stageDir = mkdtempSync(join(tmpdir(), "resume-alias-"));
       const deps = makeDeps({ cfg: { ...makeDeps().cfg, stageDir } });
@@ -1840,9 +1918,8 @@ describe("runPipeline", () => {
       expect(r).toEqual({ state: "needs_manual", bv: BV_EXISTING });
       expectFinalizationHeld(deps);
       deps.ledger.close();
-    });
-
-    it("Critical: P1 成功后 burn 失败 → bv 已落库,pipeline 收口 failed,重试走续跑绝不重传 P1", async () => {
+    })();
+  await (async () => {
       const deps = makeDeps();
       // merge 成功、burn 抛错(模拟 P1 已建稿后烧录失败)
       deps.sh.mockImplementation(async (cmd: string) => {
@@ -1861,9 +1938,11 @@ describe("runPipeline", () => {
       expect((deps.upload as unknown as { uploadPlain: Mock }).uploadPlain).not.toHaveBeenCalled(); // 防重复稿:绝不再传 P1
       expect(r2.state).toBe("needs_manual");            // stage 无真产物 → 安全阀
       deps.ledger.close();
-    });
+    })();
+}, 10000);
 
-    it("resumes an unsplit submitted P1 after single-file rejection, then holds finalization", async () => {
+    it("resumes an unsplit submitted P1 after single-file rejection, then holds finalization | refuses resume when a private archive plan changes to public", async () => {
+  await (async () => {
       const stageDir = mkdtempSync(join(tmpdir(), "resume-large-p1-"));
       const deps = makeDeps({
         cfg: { ...makeDeps().cfg, stageDir, steps: { burnDanmu: true, burnLivechat: false } },
@@ -1892,9 +1971,8 @@ describe("runPipeline", () => {
       expect(deps.ledger.get(broadcast.streamKey)?.state).toBe("needs_manual");
       expectFinalizationHeld(deps);
       deps.ledger.close();
-    });
-
-    it("refuses resume when a private archive plan changes to public", async () => {
+    })();
+  await (async () => {
       const stageDir = mkdtempSync(join(tmpdir(), "resume-private-archive-"));
       const deps = makeDeps({
         cfg: { ...makeDeps().cfg, stageDir, steps: { burnDanmu: true, burnLivechat: false }, uploadPrivate: true },
@@ -1924,7 +2002,8 @@ describe("runPipeline", () => {
       expect(nodePipeline).not.toHaveBeenCalled();
       expect(deps.ledger.get(broadcast.streamKey)?.bv).toBe("BV123");
       deps.ledger.close();
-    });
+    })();
+}, 10000);
 
     it("续跑遇多段组(>1 段)→ needs_manual,不 append(防重复分 P)", async () => {
       const { mkdirSync, writeFileSync } = await import("node:fs");
@@ -1980,7 +2059,8 @@ describe("runPipeline", () => {
       expect((deps.notify as Mock).mock.calls.filter((c) => /删稿重来|产物缺失|多段组/.test(String((c[0] as { message?: string }).message)))).toEqual([]);
     };
 
-    it("historical done with missing products holds and retains the prior stage-cleanup failure", async () => {
+    it("historical done with missing products holds and retains the prior stage-cleanup failure | historical done keeps failed-cleanup evidence without invoking the configured cleanup trap", async () => {
+  await (async () => {
       const { r, deps, b, rejected } = await doneResume({}, [".mp4"]);
       expect(r.state).toBe("needs_manual");
       noRedo(deps, b);
@@ -1988,16 +2068,16 @@ describe("runPipeline", () => {
       expect(deps.ledger.getNodeState(b.streamKey, "clean_stage")).toMatchObject({ state: "failed", error: "旧失败" });
       expectFinalizationHeld(deps);
       deps.ledger.close();
-    });
-
-    it("historical done keeps failed-cleanup evidence without invoking the configured cleanup trap", async () => {
+    })();
+  await (async () => {
       const { r, deps, b } = await doneResume({ rmStage: async () => { throw new Error("busy"); } }, [".mp4"]);
       expect(r.state).toBe("needs_manual");
       noRedo(deps, b);
       expect(deps.ledger.getNodeState(b.streamKey, "clean_stage")?.state).toBe("failed");
       expectFinalizationHeld(deps);
       deps.ledger.close();
-    });
+    })();
+}, 10000);
 
     it("historical done with multiple product parts holds without another append", async () => {
       const { r, deps, b, rejected } = await doneResume(
@@ -2032,7 +2112,8 @@ describe("runPipeline", () => {
       return { nodePipeline, nodeCapabilities };
     }
 
-    it("stage 模式 + flag on → 必须回落 pull 回 master(产物需落 master,节点侧无收益)", async () => {
+    it("stage 模式 + flag on → 必须回落 pull 回 master(产物需落 master,节点侧无收益) | shouldUseNodeSideUpload:纯判定(全局开关/stage/烧录/未开启)", async () => {
+  await (async () => {
       // stage 模式的产物必须出现在 master 的 stage 目录;省回传会让该模式失去意义。
       const deps = makeDeps({ cfg: { ...makeDeps().cfg, uploadMode: "stage", steps: { nodeSideUpload: true, burnDanmu: false, burnLivechat: false } } });
       const t = deps.transports.get("node-1")!;
@@ -2043,9 +2124,8 @@ describe("runPipeline", () => {
       expect(nodePipeline).not.toHaveBeenCalled(); // 绝不走节点侧
       expect(t.pull).toHaveBeenCalled();           // 现状:pull 回 master
       deps.ledger.close();
-    });
-
-    it("shouldUseNodeSideUpload:纯判定(全局开关/stage/烧录/未开启)", async () => {
+    })();
+  await (async () => {
       const { shouldUseNodeSideUpload } = await import("./node-side-upload.js");
       const burnOff = { burnDanmu: false, burnLivechat: false };
       const burnOn = { burnDanmu: true, burnLivechat: false };
@@ -2062,9 +2142,11 @@ describe("runPipeline", () => {
       const disabled = shouldUseNodeSideUpload({ uploadMode: "upload", steps: { nodeSideUpload: true } }, burnOff, false);
       expect(disabled.ok).toBe(false);
       if (!disabled.ok) expect(disabled.reason).toContain("NODE_SIDE_UPLOAD_ENABLED");
-    });
+    })();
+}, 10000);
 
-    it("diskWatermarkGate:纯判定(低于拦 / 等于高于放行 / 阈值缺失或<=0 关闭)", async () => {
+    it("diskWatermarkGate:纯判定(低于拦 / 等于高于放行 / 阈值缺失或<=0 关闭) | flag off(默认)→ 行为与现状一致:走 pull 回 master,不调 nodePipeline", async () => {
+  await (async () => {
       const { diskWatermarkGate } = await import("./node-side-upload.js");
       // 低于阈值 → 拦下 + 原因字符串(调用方据此写日志,绝不静默)
       const blocked = diskWatermarkGate(3.2, 10);
@@ -2087,9 +2169,8 @@ describe("runPipeline", () => {
       expect(diskWatermarkGate(Number.NaN, 10).ok).toBe(true);
       // 读数为 0(真·盘满,线上实测形态)→ 拦下
       expect(diskWatermarkGate(0, 10).ok).toBe(false);
-    });
-
-    it("flag off(默认)→ 行为与现状一致:走 pull 回 master,不调 nodePipeline", async () => {
+    })();
+  await (async () => {
       const deps = makeDeps();
       const t = deps.transports.get("node-1")!;
       const { nodePipeline } = withNodePipeline(t);
@@ -2099,7 +2180,8 @@ describe("runPipeline", () => {
       expect(nodePipeline).not.toHaveBeenCalled();
       expect(t.pull).toHaveBeenCalled(); // 现状:仍 pull 回 master
       deps.ledger.close();
-    });
+    })();
+}, 10000);
 
     it("enabled node-side mode holds before dispatch, pull or a new BV checkpoint", async () => {
       const deps = makeDeps({ cfg: { ...makeDeps().cfg, steps: { nodeSideUpload: true, burnDanmu: false, burnLivechat: false } } });
@@ -2129,7 +2211,8 @@ describe("runPipeline", () => {
         deps.ledger.markDone(key, "BVdone");
       };
 
-      it("historical node done reports one finalization alert without selection, pull, dispatch or cleanup", async () => {
+      it("historical node done reports one finalization alert without selection, pull, dispatch or cleanup | historical node finalization retains its last source XML without cleanup", async () => {
+  await (async () => {
         const deps = makeDeps({ cfg: nodeSideCfg() as PipelineCfg });
         const t = deps.transports.get("node-1")!;
         const { nodePipeline } = withNodePipeline(t);
@@ -2147,9 +2230,8 @@ describe("runPipeline", () => {
         expect(t.cleanup).not.toHaveBeenCalled();
         expectFinalizationHeld(deps);
       deps.ledger.close();
-      });
-
-      it("historical node finalization retains its last source XML without cleanup", async () => {
+      })();
+  await (async () => {
         const deps = makeDeps({ cfg: nodeSideCfg() as PipelineCfg });
         const t = deps.transports.get("node-1")!;
         withNodePipeline(t);
@@ -2164,9 +2246,11 @@ describe("runPipeline", () => {
         expect(removed.some((p) => /\.(xml|ass)$/i.test(p))).toBe(false);
         expectFinalizationHeld(deps);
       deps.ledger.close();
-      });
+      })();
+}, 10000);
 
-      it("historical segment node finalization holds without resubmission and retains XML", async () => {
+      it("historical segment node finalization holds without resubmission and retains XML | changed node-side settings cannot authorize cleanup of historical node sources", async () => {
+  await (async () => {
         const deps = makeDeps({ cfg: { ...nodeSideCfg(), steps: { nodeSideUpload: true, mergeSegments: false, burnDanmu: false, burnLivechat: false } } as PipelineCfg });
         const t = deps.transports.get("node-1")!;
         const { nodePipeline } = withNodePipeline(t);
@@ -2184,9 +2268,8 @@ describe("runPipeline", () => {
         expect(removed.some((p) => /\.(xml|ass)$/i.test(p))).toBe(false);
         expectFinalizationHeld(deps);
       deps.ledger.close();
-      });
-
-      it("changed node-side settings cannot authorize cleanup of historical node sources", async () => {
+      })();
+  await (async () => {
         // Preserve the last source XML even after node-side configuration changes.
         const deps = makeDeps({ cfg: { ...nodeSideCfg(), steps: { nodeSideUpload: false, burnDanmu: true, burnLivechat: false }, cleanup: { sourceAfterDone: true, stageAfterDone: false } } as PipelineCfg });
         const t = deps.transports.get("node-1")!;
@@ -2205,9 +2288,15 @@ describe("runPipeline", () => {
         expect(removed.some((p) => /\.(xml|ass)$/i.test(p))).toBe(false);
         expectFinalizationHeld(deps);
       deps.ledger.close();
-      });
+      })();
+}, 10000);
 
-      it.each(["absent", "malformed"] as const)("repeated historical node reentry with %s journal preserves exact evidence without remote execution", async (journalState) => {
+      it("repeated historical node reentry with case journal preserves exact evidence without remote execution (table cases) | 未 done 但已有 bv(非补跑)→ 护栏照旧转人工并通知(不放宽重复投稿保护)", async () => {
+  await (async () => {
+        for (const [__caseIndex, __caseRow] of (["absent", "malformed"] as const).entries()) {
+          try {
+            const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+            await ((async (journalState) => {
         const deps = makeDeps({
           cfg: nodeSideCfg() as PipelineCfg,
           rmStage: vi.fn<(paths: string[]) => Promise<void>>().mockResolvedValue(undefined),
@@ -2246,9 +2335,16 @@ describe("runPipeline", () => {
         expect((deps.upload as unknown as { uploadPlain: Mock }).uploadPlain).not.toHaveBeenCalled();
         expect((deps.upload as unknown as { appendGroup: Mock }).appendGroup).not.toHaveBeenCalled();
         deps.ledger.close();
-      });
-
-      it("未 done 但已有 bv(非补跑)→ 护栏照旧转人工并通知(不放宽重复投稿保护)", async () => {
+      }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+          } catch (__caseError) {
+            if (__caseError instanceof Error) {
+              __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+            }
+            throw __caseError;
+          }
+        }
+      })();
+  await (async () => {
         const deps = makeDeps({ cfg: nodeSideCfg() as PipelineCfg });
         const t = deps.transports.get("node-1")!;
         const { nodePipeline } = withNodePipeline(t);
@@ -2263,10 +2359,12 @@ describe("runPipeline", () => {
         expect(deps.ledger.get(b.streamKey)?.state).toBe("needs_manual");
         expect(deps.notify.mock.calls.filter((c) => c[0].kind === "error")).toHaveLength(1);
         deps.ledger.close();
-      });
+      })();
+}, 60000);
     });
 
-    it("flag on + 要烧录 → 回落现状(pull 回 master),不调 nodePipeline", async () => {
+    it("flag on + 要烧录 → 回落现状(pull 回 master),不调 nodePipeline | an unsupported node falls back to normal shaping, not unqualified finalization", async () => {
+  await (async () => {
       const deps = makeDeps({ cfg: { ...makeDeps().cfg, steps: { nodeSideUpload: true, burnDanmu: true } } });
       const t = deps.transports.get("node-1")!;
       const { nodePipeline } = withNodePipeline(t);
@@ -2276,9 +2374,8 @@ describe("runPipeline", () => {
       expect(nodePipeline).not.toHaveBeenCalled();
       expect(t.pull).toHaveBeenCalled();
       deps.ledger.close();
-    });
-
-    it("an unsupported node falls back to normal shaping, not unqualified finalization", async () => {
+    })();
+  await (async () => {
       const deps = makeDeps({ cfg: { ...makeDeps().cfg, steps: { nodeSideUpload: true, burnDanmu: false, burnLivechat: false } } });
       const t = deps.transports.get("node-1")!; // 无 nodePipeline/nodeCapabilities
       const b = makeBroadcast([{ workerId: "node-1", rec: makeRec() }]);
@@ -2289,7 +2386,8 @@ describe("runPipeline", () => {
       expect(r).toEqual({ state: "needs_manual", bv: "BV123" });
       expectFinalizationHeld(deps);
       deps.ledger.close();
-    });
+    })();
+}, 10000);
 
     it("flag on 但节点无 biliup(upload 模式)→ 回落现状", async () => {
       const deps = makeDeps({ cfg: { ...makeDeps().cfg, steps: { nodeSideUpload: true, burnDanmu: false, burnLivechat: false } } });
@@ -2317,7 +2415,8 @@ describe("runPipeline", () => {
       return { deps, lines };
     }
 
-    it("① 节点剩余磁盘 < 阈值 → 不选节点侧,回落 pull 回 master,并记明回落原因", async () => {
+    it("① 节点剩余磁盘 < 阈值 → 不选节点侧,回落 pull 回 master,并记明回落原因 | disk space at the threshold does not bypass the node predispatch hold", async () => {
+  await (async () => {
       const { deps, lines } = nodeSideDeps({ diskMinGB: 10 });
       const t = deps.transports.get("node-1")!;
       const { nodePipeline } = withNodePipeline(t, { caps: { biliup: true, cookies: true, diskFreeGB: 0.5 } });
@@ -2328,9 +2427,8 @@ describe("runPipeline", () => {
       // 绝不静默:必须写明「低于阈值」这个原因
       expect(lines.some((l) => l.includes("节点侧上传不可用") && l.includes("0.5GB") && l.includes("阈值 10GB"))).toBe(true);
       deps.ledger.close();
-    });
-
-    it("disk space at the threshold does not bypass the node predispatch hold", async () => {
+    })();
+  await (async () => {
       const { deps } = nodeSideDeps({ diskMinGB: 10 });
       const t = deps.transports.get("node-1")!;
       const { nodePipeline } = withNodePipeline(t, { caps: { biliup: true, cookies: true, diskFreeGB: 10 } });
@@ -2342,9 +2440,11 @@ describe("runPipeline", () => {
       expect(r).toEqual({ state: "needs_manual", bv: null });
       expectFinalizationHeld(deps);
       deps.ledger.close();
-    });
+    })();
+}, 10000);
 
-    it("disk space above the threshold does not authorize node dispatch", async () => {
+    it("disk space above the threshold does not authorize node dispatch | an unset disk threshold does not bypass node upload qualification", async () => {
+  await (async () => {
       const { deps } = nodeSideDeps({ diskMinGB: 10 });
       const t = deps.transports.get("node-1")!;
       const { nodePipeline } = withNodePipeline(t, { caps: { biliup: true, cookies: true, diskFreeGB: 50 } });
@@ -2355,9 +2455,8 @@ describe("runPipeline", () => {
       expect(r).toEqual({ state: "needs_manual", bv: null });
       expectFinalizationHeld(deps);
       deps.ledger.close();
-    });
-
-    it("an unset disk threshold does not bypass node upload qualification", async () => {
+    })();
+  await (async () => {
       // An unset threshold bypasses only the disk gate, not upload qualification.
       const { deps } = nodeSideDeps(); // 无 diskMinGB
       const t = deps.transports.get("node-1")!;
@@ -2370,9 +2469,11 @@ describe("runPipeline", () => {
       expect(r).toEqual({ state: "needs_manual", bv: null });
       expectFinalizationHeld(deps);
       deps.ledger.close();
-    });
+    })();
+}, 10000);
 
-    it("a disabled disk gate does not bypass the node predispatch hold", async () => {
+    it("a disabled disk gate does not bypass the node predispatch hold | missing disk telemetry does not authorize node dispatch", async () => {
+  await (async () => {
       const { deps } = nodeSideDeps({ diskMinGB: 0 });
       const t = deps.transports.get("node-1")!;
       const { nodePipeline } = withNodePipeline(t, { caps: { biliup: true, cookies: true, diskFreeGB: 0.1 } });
@@ -2382,9 +2483,8 @@ describe("runPipeline", () => {
       expect(nodePipeline).not.toHaveBeenCalled();
       expectFinalizationHeld(deps);
       deps.ledger.close();
-    });
-
-    it("missing disk telemetry does not authorize node dispatch", async () => {
+    })();
+  await (async () => {
       // 拿不到读数 ≠ 盘满:拦下等于把「探测异常」当「盘满」白放弃省回传。与 serve.ts freeBytes 返 null 同口径。
       const { deps } = nodeSideDeps({ diskMinGB: 10 });
       const t = deps.transports.get("node-1")!;
@@ -2398,9 +2498,11 @@ describe("runPipeline", () => {
       expect(r).toEqual({ state: "needs_manual", bv: null });
       expectFinalizationHeld(deps);
       deps.ledger.close();
-    });
+    })();
+}, 10000);
 
-    it("a configured node failure remains unreachable before qualification", async () => {
+    it("a configured node failure remains unreachable before qualification | a configured SSH exception remains unreachable before qualification", async () => {
+  await (async () => {
       const deps = makeDeps({ cfg: { ...makeDeps().cfg, steps: { nodeSideUpload: true, burnDanmu: false, burnLivechat: false } } });
       const t = deps.transports.get("node-1")!;
       withNodePipeline(t, { result: { ok: false, error: "biliup 退出码 1" } });
@@ -2411,9 +2513,8 @@ describe("runPipeline", () => {
       expectFinalizationAlert(deps, b.streamKey);
       expectFinalizationHeld(deps);
       deps.ledger.close();
-    });
-
-    it("a configured SSH exception remains unreachable before qualification", async () => {
+    })();
+  await (async () => {
       const deps = makeDeps({ cfg: { ...makeDeps().cfg, steps: { nodeSideUpload: true, burnDanmu: false, burnLivechat: false } } });
       const t = deps.transports.get("node-1")!;
       withNodePipeline(t, { throwOnCall: true });
@@ -2424,9 +2525,11 @@ describe("runPipeline", () => {
       expectFinalizationAlert(deps, b.streamKey);
       expectFinalizationHeld(deps);
       deps.ledger.close();
-    });
+    })();
+}, 10000);
 
-    it("segment node-side mode also holds before dispatch or pull", async () => {
+    it("segment node-side mode also holds before dispatch or pull | node-side cleanup settings cannot authorize dispatch or source deletion", async () => {
+  await (async () => {
 
 
       const deps = makeDeps({
@@ -2442,9 +2545,8 @@ describe("runPipeline", () => {
       expect(r).toEqual({ state: "needs_manual", bv: null });
       expectFinalizationHeld(deps);
       deps.ledger.close();
-    });
-
-    it("node-side cleanup settings cannot authorize dispatch or source deletion", async () => {
+    })();
+  await (async () => {
 
 
       const deps = makeDeps({
@@ -2466,9 +2568,11 @@ describe("runPipeline", () => {
       expect(paths).not.toContain("/remote/danmu.xml"); // stageAfterDone=true → 节点 .xml 是最后一份
       expectFinalizationHeld(deps);
       deps.ledger.close();
-    });
+    })();
+}, 10000);
 
-    it("the node predispatch hold retains both winning and losing member sources", async () => {
+    it("the node predispatch hold retains both winning and losing member sources | 已建稿(bv 已落库)→ 走节点侧前先拦下,转人工、绝不重复投稿", async () => {
+  await (async () => {
 
       const deps = makeDeps({
         cfg: {
@@ -2494,9 +2598,8 @@ describe("runPipeline", () => {
       expect((t2.cleanup as Mock).mock.calls.flatMap((call) => call[0] as string[])).toEqual([]);
       expectFinalizationHeld(deps);
       deps.ledger.close();
-    });
-
-    it("已建稿(bv 已落库)→ 走节点侧前先拦下,转人工、绝不重复投稿", async () => {
+    })();
+  await (async () => {
       // 节点侧上传绕过 master 的 append 续跑接缝:若本场已建过稿,再执行一次 = 重复投稿
       // (B站不支持改稿件视频内容,只能删稿重传)。护栏必须挡在**调用节点之前**。
       const deps = makeDeps({ cfg: { ...makeDeps().cfg, steps: { nodeSideUpload: true, burnDanmu: false, burnLivechat: false } } });
@@ -2512,7 +2615,8 @@ describe("runPipeline", () => {
       expect(deps.ledger.get(b.streamKey)?.bv).toBe("BVold");
       expect(deps.notify).toHaveBeenCalledWith(expect.objectContaining({ kind: "error" }));
       deps.ledger.close();
-    });
+    })();
+}, 10000);
   });
 
   // Native-proof holds precede count readback and every cleanup callback.
@@ -2532,7 +2636,8 @@ describe("runPipeline", () => {
       return runPipeline(b, deps);
     }
 
-    it("matching configured merged counts cannot authorize source cleanup", async () => {
+    it("matching configured merged counts cannot authorize source cleanup | short configured merged counts cannot bypass the source-retention hold", async () => {
+  await (async () => {
       const deps = uploadDeps({ countParts: async () => 3 });
       const r = await run(deps);
       expect(r.state).toBe("needs_manual");
@@ -2542,9 +2647,8 @@ describe("runPipeline", () => {
       expect(deps.ledger.getNodeState(STREAM_KEY, "clean_verify")?.state).toBeUndefined();
       expect(deps.transports.get("node-1")!.cleanup).not.toHaveBeenCalled();
       expectFinalizationHeld(deps);
-    });
-
-    it("short configured merged counts cannot bypass the source-retention hold", async () => {
+    })();
+  await (async () => {
       const notify = vi.fn();
       const deps = uploadDeps({ countParts: async () => 2, notify });
       const r = await run(deps);
@@ -2557,9 +2661,11 @@ describe("runPipeline", () => {
       expect(notify.mock.calls.filter(([e]) => (e as { kind: string }).kind === "error")).toHaveLength(1);
       expectFinalizationAlert(deps);
       expectFinalizationHeld(deps);
-    });
+    })();
+}, 10000);
 
-    it("a configured delayed count match cannot authorize cleanup or completion", async () => {
+    it("a configured delayed count match cannot authorize cleanup or completion | countParts 返回 null(一直读不到)→ 保留源并转人工(#327)", async () => {
+  await (async () => {
       let n = 0;
       const notify = vi.fn();
       const deps = uploadDeps({ countParts: async () => (++n < 3 ? 2 : 3), notify });
@@ -2569,25 +2675,25 @@ describe("runPipeline", () => {
       expect(notify.mock.calls.map(([e]) => (e as { kind: string }).kind)).not.toContain("uploadDone");
       expect(n).toBe(0);
       expectFinalizationHeld(deps);
-    });
-
-    it("countParts 返回 null(一直读不到)→ 保留源并转人工(#327)", async () => {
+    })();
+  await (async () => {
       const deps = uploadDeps({ countParts: async () => null });
       const r = await run(deps);
       expect(r.state).toBe("needs_manual");
       expect(deps.transports.get("node-1")!.cleanup).not.toHaveBeenCalled();
-    });
+    })();
+}, 10000);
 
-    it("missing countParts cannot authorize merged cleanup or completion", async () => {
+    it("missing countParts cannot authorize merged cleanup or completion | a failing source-cleanup callback remains unreachable before qualification", async () => {
+  await (async () => {
       const deps = uploadDeps();
       const r = await run(deps);
       expect(r.state).toBe("needs_manual");
       expect(deps.ledger.getNodeState(STREAM_KEY, "clean_verify")?.state).toBeUndefined(); // 走 skipped 分支
       expect(deps.transports.get("node-1")!.cleanup).not.toHaveBeenCalled();
       expectFinalizationHeld(deps);
-    });
-
-    it("a failing source-cleanup callback remains unreachable before qualification", async () => {
+    })();
+  await (async () => {
       const t1 = makeTransport("node-1");
       (t1.cleanup as Mock).mockRejectedValue(new Error("磁盘只读"));
       const deps = uploadDeps({ transports: new Map([["node-1", t1]]), countParts: async () => 3 });
@@ -2597,9 +2703,11 @@ describe("runPipeline", () => {
       expect(deps.ledger.getNodeState(STREAM_KEY, "clean_source")).toBeNull();
       expect(deps.ledger.get(STREAM_KEY)?.error).toBe(UPLOAD_FINALIZATION_HOLD);
       expectFinalizationHeld(deps);
-    });
+    })();
+}, 10000);
 
-    it("an ENOENT cleanup fixture cannot bypass the native-proof hold", async () => {
+    it("an ENOENT cleanup fixture cannot bypass the native-proof hold | a missing transport cleanup method cannot authorize finalization", async () => {
+  await (async () => {
       const t1 = makeTransport("node-1");
       const deps = uploadDeps({ transports: new Map([["node-1", t1]]), countParts: async () => 3 });
       await run(deps);
@@ -2616,9 +2724,8 @@ describe("runPipeline", () => {
       expect(out.failed[0]).toEqual({ target: "upload-finalization", error: UPLOAD_FINALIZATION_HOLD });
       expect(t1.cleanup).not.toHaveBeenCalled();
       expectFinalizationHeld(deps);
-    });
-
-    it("a missing transport cleanup method cannot authorize finalization", async () => {
+    })();
+  await (async () => {
       const t1 = makeTransport("node-1");
       delete (t1 as { cleanup?: unknown }).cleanup;
       const deps = uploadDeps({ transports: new Map([["node-1", t1]]), countParts: async () => 3 });
@@ -2627,9 +2734,11 @@ describe("runPipeline", () => {
       expect(deps.ledger.getNodeState(STREAM_KEY, "clean_source")).toBeNull();
       expect(deps.ledger.get(STREAM_KEY)?.error).toBe(UPLOAD_FINALIZATION_HOLD);
       expectFinalizationHeld(deps);
-    });
+    })();
+}, 10000);
 
-    it("historical done with an empty stage still requires native member qualification", async () => {
+    it("historical done with an empty stage still requires native member qualification | issue #335: cleanup-only reentry retains the stage directory without upload or deletion", async () => {
+  await (async () => {
 
 
 
@@ -2647,9 +2756,8 @@ describe("runPipeline", () => {
       expect(deps.transports.get("node-1")!.cleanup).not.toHaveBeenCalled();
       expect((deps.upload as unknown as { uploadPlain: Mock }).uploadPlain).not.toHaveBeenCalled();   // 绝不重复投稿
       expectFinalizationHeld(deps);
-    });
-
-    it("issue #335: cleanup-only reentry retains the stage directory without upload or deletion", async () => {
+    })();
+  await (async () => {
       const deps = uploadDeps({ countParts: async () => 3 }, { cleanup: { sourceAfterDone: true, stageAfterDone: true } });
       Object.assign(deps, { makeRunLogger: () => ({ info: () => {}, warn: () => {}, error: () => {} }) });
       const b = makeBroadcast([{ workerId: "node-1", rec: makeRec() }]);
@@ -2663,7 +2771,8 @@ describe("runPipeline", () => {
       expect((deps.upload as unknown as { uploadPlain: Mock }).uploadPlain).not.toHaveBeenCalled();
       expectFinalizationHeld(deps);
       deps.ledger.close();
-    });
+    })();
+}, 10000);
 
     it("a failing stage-cleanup callback remains unreachable behind the hold", async () => {
       const deps = uploadDeps({
@@ -2680,7 +2789,8 @@ describe("runPipeline", () => {
 
 // ── 边录边传(T-33)识别短路:录制节点已自己建稿 → 绝不重复建稿 ─────────────────
 describe("runPipeline — 边录边传识别短路", () => {
-  it("rolling.bv 存在且无不确定段 → 直接 done,绝不 pull/upload", async () => {
+  it("rolling.bv 存在且无不确定段 → 直接 done,绝不 pull/upload | rolling.bv 但存在不确定段(ambiguous)→ needs_manual,保留源,不自动重传", async () => {
+  await (async () => {
     const rec = makeRec({ totalGapSec: 0, tsFiles: [] }); // 段已被节点删空
     rec.rolling = { bv: "BV1rolling", confirmed: [0, 1], ambiguous: [] };
     const broadcast = makeBroadcast([{ workerId: "node-1", rec }]);
@@ -2694,9 +2804,8 @@ describe("runPipeline — 边录边传识别短路", () => {
     expect(r.bv).toBe("BV1rolling");
     expect((deps.upload as unknown as { uploadPlain: Mock }).uploadPlain).not.toHaveBeenCalled(); // 绝不重复建稿
     expect(deps.sh).not.toHaveBeenCalled();          // 也不该走 merge/burn
-  });
-
-  it("rolling.bv 但存在不确定段(ambiguous)→ needs_manual,保留源,不自动重传", async () => {
+  })();
+  await (async () => {
     const rec = makeRec({ totalGapSec: 0, tsFiles: ["/remote/s_000.ts"] });
     rec.rolling = { bv: "BV1rolling2", confirmed: [0], ambiguous: [1] };
     const broadcast = makeBroadcast([{ workerId: "node-2", rec }]);
@@ -2706,9 +2815,11 @@ describe("runPipeline — 边录边传识别短路", () => {
     const r = await runPipeline(broadcast, deps);
     expect(r.state).toBe("needs_manual");
     expect((deps.upload as unknown as { uploadPlain: Mock }).uploadPlain).not.toHaveBeenCalled();
-  });
+  })();
+}, 10000);
 
-  it("rolling.bv 但磁盘仍剩未确认分段 → needs_manual(不静默 done,防丢片)", async () => {
+  it("rolling.bv 但磁盘仍剩未确认分段 → needs_manual(不静默 done,防丢片) | 多节点各建稿(BV 不一致)→ needs_manual(防重复稿隐患)", async () => {
+  await (async () => {
     const rec = makeRec({ totalGapSec: 0, tsFiles: ["/remote/s_005.ts"] });
     rec.rolling = { bv: "BV1rolling3", confirmed: [0, 1], ambiguous: [] };
     const broadcast = makeBroadcast([{ workerId: "node-1", rec }]);
@@ -2718,9 +2829,8 @@ describe("runPipeline — 边录边传识别短路", () => {
     const r = await runPipeline(broadcast, deps);
     expect(r.state).toBe("needs_manual");
     expect((deps.upload as unknown as { uploadPlain: Mock }).uploadPlain).not.toHaveBeenCalled();
-  });
-
-  it("多节点各建稿(BV 不一致)→ needs_manual(防重复稿隐患)", async () => {
+  })();
+  await (async () => {
     const r1 = makeRec({ totalGapSec: 0, tsFiles: [] });
     r1.rolling = { bv: "BV1aaa", confirmed: [0], ambiguous: [] };
     const r2 = makeRec({ totalGapSec: 0, tsFiles: [] });
@@ -2735,10 +2845,12 @@ describe("runPipeline — 边录边传识别短路", () => {
     const r = await runPipeline(broadcast, deps);
     expect(r.state).toBe("needs_manual");
     expect((deps.upload as unknown as { uploadPlain: Mock }).uploadPlain).not.toHaveBeenCalled();
-  });
+  })();
+}, 10000);
 
   // Issue #148: reconnect sessions of one broadcast share a BV; the master must see one submission.
-  it("同节点两会话共用一个 BV(续稿)→ 视为一稿 done;回读期望分P数=两会话确认段之和", async () => {
+  it("同节点两会话共用一个 BV(续稿)→ 视为一稿 done;回读期望分P数=两会话确认段之和 | 同节点两会话共用 BV,但后会话磁盘仍剩未确认分段 → needs_manual(不静默 done)", async () => {
+  await (async () => {
     const a = makeRec({ sessionBase: "主播名_2026-06-27_08-00-00", totalGapSec: 0, tsFiles: [] });
     a.rolling = { bv: "BV1shared", confirmed: [0, 1], ambiguous: [] };
     const b = makeRec({ sessionBase: "主播名_2026-06-27_08-40-00", totalGapSec: 0, tsFiles: [] });
@@ -2763,9 +2875,8 @@ describe("runPipeline — 边录边传识别短路", () => {
       .join("\n");
     // Readback verdict: 2 + 1 confirmed segments vs 3 actual parts = consistent (a merged-index count would say 2).
     await vi.waitFor(() => expect(readJobLogs()).toContain("分 P 数与已确认段数一致(3)"));
-  });
-
-  it("同节点两会话共用 BV,但后会话磁盘仍剩未确认分段 → needs_manual(不静默 done)", async () => {
+  })();
+  await (async () => {
     const a = makeRec({ sessionBase: "主播名_2026-06-27_08-00-00", totalGapSec: 0, tsFiles: [] });
     a.rolling = { bv: SHARED_BV2, confirmed: [0], ambiguous: [] };
     const b = makeRec({ sessionBase: "主播名_2026-06-27_08-40-00", totalGapSec: 0, tsFiles: ["/remote/b_001.ts"] });
@@ -2781,7 +2892,8 @@ describe("runPipeline — 边录边传识别短路", () => {
     const r = await runPipeline(broadcast, deps);
     expect(r.state).toBe("needs_manual");
     expect((deps.upload as unknown as { uploadPlain: Mock }).uploadPlain).not.toHaveBeenCalled();
-  });
+  })();
+}, 10000);
 
   it("missing rolling BV allows normal request shaping, not unqualified finalization", async () => {
     const rec = makeRec({ totalGapSec: 0, tsFiles: ["/remote/s_000.ts"] });
@@ -2823,7 +2935,8 @@ describe("runPipeline — 边录边传识别短路", () => {
       ...(withSidecar ? { sessionJsonPath: `/remote/${A}.session.json` } : {}),
     });
 
-    it("pulls declared sidecars and merges mixed containers before holding finalization", async () => {
+    it("pulls declared sidecars and merges mixed containers before holding finalization | 边车缺失(旧 bundle):mkv 无人认领 → needs_manual + 告警,不 merge、不上传、不删源", async () => {
+  await (async () => {
       const broadcast = makeBroadcast([{ workerId: "node-1", rec: recs(true) }]);
       const deps = makeDeps({ cfg: { ...makeDeps().cfg, cleanup: { sourceAfterDone: true } } });
       const seen: { v?: string[] } = {};
@@ -2838,9 +2951,8 @@ describe("runPipeline — 边录边传识别短路", () => {
       expect(cleaned.some((p) => p.endsWith(".session.json"))).toBe(false);
       expectFinalizationHeld(deps);
       deps.ledger.close();
-    });
-
-    it("边车缺失(旧 bundle):mkv 无人认领 → needs_manual + 告警,不 merge、不上传、不删源", async () => {
+    })();
+  await (async () => {
       const broadcast = makeBroadcast([{ workerId: "node-1", rec: recs(false) }]);
       const deps = makeDeps({ cfg: { ...makeDeps().cfg, cleanup: { sourceAfterDone: true, stageSourceAfterMerge: true } } });
       pullWrites(deps);
@@ -2854,14 +2966,16 @@ describe("runPipeline — 边录边传识别短路", () => {
       expect(err?.message).toContain("1 个");
       expect(deps.ledger.get(broadcast.streamKey)?.state).toBe("needs_manual");
       deps.ledger.close();
-    });
+    })();
+}, 10000);
 
     // issue #146: sidecar removed between scan and pull -> skip the round, then regroup on rescan.
     const sidecarGone = (deps: TestDeps) => {
       (deps.transports.get("node-1")!.exists as Mock).mockImplementation(async (paths: string[]) => !paths.some((p) => p.endsWith(".session.json")));
     };
 
-    it("a vanished sidecar defers the first scan; a later scan still holds finalization", async () => {
+    it("a vanished sidecar defers the first scan; a later scan still holds finalization | issue #146:边车消失 → 跳过时必须留痕:job 日志含「会话边车扫描后已消失 … 本轮跳过」,台账 pull 步骤记明原因", async () => {
+  await (async () => {
       const deps = makeDeps();
       sidecarGone(deps);
       pullWrites(deps);
@@ -2882,9 +2996,8 @@ describe("runPipeline — 边录边传识别短路", () => {
       expect(deps.ledger.get(first.streamKey)?.state).toBe("needs_manual");
       expectFinalizationHeld(deps);
       deps.ledger.close();
-    });
-
-    it("issue #146:边车消失 → 跳过时必须留痕:job 日志含「会话边车扫描后已消失 … 本轮跳过」,台账 pull 步骤记明原因", async () => {
+    })();
+  await (async () => {
       const lines: string[] = [];
       const deps = makeDeps({ makeRunLogger: () => ({ info: (...a: unknown[]) => lines.push(a.join(" ")), warn: (...a: unknown[]) => lines.push(a.join(" ")), error: () => {} }) });
       sidecarGone(deps);
@@ -2898,9 +3011,11 @@ describe("runPipeline — 边录边传识别短路", () => {
       expect(skip[0].detail).toContain("会话边车扫描后消失");
       expect(deps.ledger.get(b.streamKey)?.state).toBe("pending"); // 标注不改 state
       deps.ledger.close();
-    });
+    })();
+}, 10000);
 
-    it("issue #146:持续缺失 → 连续跳过 3 轮后第 4 轮转 needs_manual + 告警恰一次(不无限 pending、不删源)", async () => {
+    it("issue #146:持续缺失 → 连续跳过 3 轮后第 4 轮转 needs_manual + 告警恰一次(不无限 pending、不删源) | a restored sidecar resets skip tracking before shaping and the native-proof hold", async () => {
+  await (async () => {
       const deps = makeDeps();
       sidecarGone(deps);
       pullWrites(deps);
@@ -2919,9 +3034,8 @@ describe("runPipeline — 边录边传识别短路", () => {
       expect(deps.transports.get("node-1")!.cleanup).not.toHaveBeenCalled();
       expect((deps.upload as unknown as { uploadPlain: Mock }).uploadPlain).not.toHaveBeenCalled();
       deps.ledger.close();
-    });
-
-    it("a restored sidecar resets skip tracking before shaping and the native-proof hold", async () => {
+    })();
+  await (async () => {
       const deps = makeDeps();
       pullWrites(deps);
       const b = makeBroadcast([{ workerId: "node-1", rec: recs(true) }]);
@@ -2937,9 +3051,11 @@ describe("runPipeline — 边录边传识别短路", () => {
       expect(consecutiveSidecarSkips(deps.ledger.getSteps(b.streamKey))).toBe(0);
       expectFinalizationHeld(deps);
       deps.ledger.close();
-    });
+    })();
+}, 10000);
 
-    it("issue #146:winner 有 2 个会话、仅第 2 个会话的边车消失 → 本轮跳过(逐会话复核)", async () => {
+    it("issue #146:winner 有 2 个会话、仅第 2 个会话的边车消失 → 本轮跳过(逐会话复核) | an unclaimed MKV stays outside the rescan while visible TS finalization is held", async () => {
+  await (async () => {
       const t0 = Date.now() - 3_600_000;
       const mk = (base: string, start: number, ts: string) => makeRec({
         sessionBase: base, tsFiles: [ts], xmlPath: undefined, startMs: start, endMs: start + 1_800_000,
@@ -2956,9 +3072,8 @@ describe("runPipeline — 边录边传识别短路", () => {
       expect((await runPipeline(b, deps)).state).toBe("pending");
       expect(deps.transports.get("node-1")!.pull).not.toHaveBeenCalled();
       deps.ledger.close();
-    });
-
-    it("an unclaimed MKV stays outside the rescan while visible TS finalization is held", async () => {
+    })();
+  await (async () => {
       const deps = makeDeps();
       sidecarGone(deps);
       pullWrites(deps);
@@ -2970,9 +3085,11 @@ describe("runPipeline — 边录边传识别短路", () => {
       expect((await runPipeline(second, deps)).state).toBe("needs_manual");
       expectFinalizationHeld(deps);
       deps.ledger.close();
-    });
+    })();
+}, 10000);
 
-    it("issue #146:exists 抛错(探测本身失败)→ 本轮跳过,不 pull、不 failed、不计入上限", async () => {
+    it("issue #146:exists 抛错(探测本身失败)→ 本轮跳过,不 pull、不 failed、不计入上限 | issue #146:exists=false 但 ping 失败(节点不可达)→ 跳过且不计入上限,反复抖动也永不转人工", async () => {
+  await (async () => {
       const deps = makeDeps();
       (deps.transports.get("node-1")!.exists as Mock).mockImplementation(async (paths: string[]) => {
         if (paths.some((p) => p.endsWith(".session.json"))) throw new Error("ssh down");
@@ -2987,9 +3104,8 @@ describe("runPipeline — 边录边传识别短路", () => {
       expect(consecutiveSidecarSkips(deps.ledger.getSteps(b.streamKey))).toBe(0);
       expect(deps.ledger.getSteps(b.streamKey).some((s) => s.detail?.startsWith(SIDECAR_UNKNOWN_PREFIX))).toBe(true);
       deps.ledger.close();
-    });
-
-    it("issue #146:exists=false 但 ping 失败(节点不可达)→ 跳过且不计入上限,反复抖动也永不转人工", async () => {
+    })();
+  await (async () => {
       const deps = makeDeps();
       sidecarGone(deps);
       (deps.transports.get("node-1")!.ping as Mock).mockRejectedValue(new Error("ssh 超时"));
@@ -3004,9 +3120,11 @@ describe("runPipeline — 边录边传识别短路", () => {
       expect(deps.transports.get("node-1")!.pull).not.toHaveBeenCalled();
       expect(deps.transports.get("node-1")!.cleanup).not.toHaveBeenCalled();
       deps.ledger.close();
-    });
+    })();
+}, 10000);
 
-    it("issue #146:确认缺失与不可达交替 → 不可达轮既不计数也不清零(已确认的证据仍然成立)", async () => {
+    it("issue #146:确认缺失与不可达交替 → 不可达轮既不计数也不清零(已确认的证据仍然成立) | issue #146:连续确认缺失满上限后转人工;若中途只有不可达轮,则永不到上限", async () => {
+  await (async () => {
       const deps = makeDeps();
       const ping = deps.transports.get("node-1")!.ping as Mock;
       pullWrites(deps);
@@ -3025,9 +3143,8 @@ describe("runPipeline — 边录边传识别短路", () => {
       expect((await runPipeline(b, deps)).state).toBe("pending");
       expect(consecutiveSidecarSkips(deps.ledger.getSteps(b.streamKey))).toBe(2);
       deps.ledger.close();
-    });
-
-    it("issue #146:连续确认缺失满上限后转人工;若中途只有不可达轮,则永不到上限", async () => {
+    })();
+  await (async () => {
       const deps = makeDeps();
       const ping = deps.transports.get("node-1")!.ping as Mock;
       pullWrites(deps);
@@ -3050,9 +3167,11 @@ describe("runPipeline — 边录边传识别短路", () => {
       const errs = deps.notify.mock.calls.map((c) => c[0] as { kind: string }).filter((e) => e.kind === "error");
       expect(errs).toHaveLength(1);
       deps.ledger.close();
-    });
+    })();
+}, 10000);
 
-    it("issue #146:无 ping 能力的 transport 保留旧口径(exists=false 即计入上限)", async () => {
+    it("issue #146:无 ping 能力的 transport 保留旧口径(exists=false 即计入上限) | issue #146:已到上限时,一个「无法确认」的轮次不得转人工(只有确认缺失才触发)", async () => {
+  await (async () => {
       const deps = makeDeps();
       const tp = deps.transports.get("node-1")!;
       delete (tp as { ping?: unknown }).ping;   // legacy / third-party transport
@@ -3063,9 +3182,8 @@ describe("runPipeline — 边录边传识别短路", () => {
       expect((await runPipeline(b, deps)).state).toBe("pending");
       expect(consecutiveSidecarSkips(deps.ledger.getSteps(b.streamKey))).toBe(1);
       deps.ledger.close();
-    });
-
-    it("issue #146:已到上限时,一个「无法确认」的轮次不得转人工(只有确认缺失才触发)", async () => {
+    })();
+  await (async () => {
       const deps = makeDeps();
       const ping = deps.transports.get("node-1")!.ping as Mock;
       sidecarGone(deps);
@@ -3086,9 +3204,11 @@ describe("runPipeline — 边录边传识别短路", () => {
       const errs = deps.notify.mock.calls.map((c) => c[0] as { kind: string }).filter((e) => e.kind === "error");
       expect(errs).toHaveLength(1);
       deps.ledger.close();
-    });
+    })();
+}, 10000);
 
-    it("issue #146:混合轮(同节点两会话:一个确认缺失 + 一个探测失败)→ 两种台账标注都写,计数只 +1", async () => {
+    it("issue #146:混合轮(同节点两会话:一个确认缺失 + 一个探测失败)→ 两种台账标注都写,计数只 +1 | a present sidecar permits pull and shaping but not unqualified finalization", async () => {
+  await (async () => {
       const t0 = Date.now() - 3_600_000;
       const mk = (base: string, start: number) => makeRec({
         sessionBase: base, tsFiles: [`/remote/${base}.ts`], xmlPath: undefined, startMs: start, endMs: start + 1_800_000,
@@ -3116,9 +3236,8 @@ describe("runPipeline — 边录边传识别短路", () => {
       expect(skipRows.every((s) => s.step === "pull" && s.phase === "skipped")).toBe(true);
       expect(consecutiveSidecarSkips(deps.ledger.getSteps(b.streamKey))).toBe(1); // only the confirmed session counts
       deps.ledger.close();
-    });
-
-    it("a present sidecar permits pull and shaping but not unqualified finalization", async () => {
+    })();
+  await (async () => {
       const deps = makeDeps();
       const seen: { v?: string[] } = {};
       pullWrites(deps, seen);
@@ -3128,9 +3247,11 @@ describe("runPipeline — 边录边传识别短路", () => {
       expect(seen.v).toContain(`/remote/${A}.session.json`);
       expectFinalizationHeld(deps);
       deps.ledger.close();
-    });
+    })();
+}, 10000);
 
-    it("legacy native TS inputs permit normal shaping but not unqualified finalization", async () => {
+    it("legacy native TS inputs permit normal shaping but not unqualified finalization | 分段模式不套该检查(逐段用显式路径,不经 groupSessions):边车缺失也不转人工", async () => {
+  await (async () => {
       const broadcast = makeBroadcast([{ workerId: "node-1", rec: makeRec({ sessionBase: B, tsFiles: [`/remote/${B}.ts`], xmlPath: undefined }) }]);
       const deps = makeDeps();
       pullWrites(deps);
@@ -3138,9 +3259,8 @@ describe("runPipeline — 边录边传识别短路", () => {
       expect((await runPipeline(broadcast, deps)).state).toBe("needs_manual");
       expectFinalizationHeld(deps);
       deps.ledger.close();
-    });
-
-    it("分段模式不套该检查(逐段用显式路径,不经 groupSessions):边车缺失也不转人工", async () => {
+    })();
+  await (async () => {
       const broadcast = makeBroadcast([{ workerId: "node-1", rec: recs(false) }]);
       const base = makeDeps();
       const deps = makeDeps({ cfg: { ...base.cfg, uploadMode: "stage", steps: { mergeSegments: false } } });
@@ -3152,7 +3272,8 @@ describe("runPipeline — 边录边传识别短路", () => {
       expect(err).toBeUndefined();
       expect(deps.ledger.get(broadcast.streamKey)?.state).not.toBe("needs_manual");
       deps.ledger.close();
-    });
+    })();
+}, 10000);
   });
 });
 
@@ -3227,7 +3348,8 @@ describe("empty stage dir removal after stageAfterDone (issue #335)", () => {
     };
     const bc = (): Broadcast => makeBroadcast([{ workerId: "node-1", rec: makeRec({ totalGapSec: 0 }) }]);
 
-    it("room-layout mode preserves the rendered session path while finalization is held", async () => {
+    it("room-layout mode preserves the rendered session path while finalization is held | room-layout stageAfterDone retains session and room directories behind the hold", async () => {
+  await (async () => {
       const { deps, chosen, stageRoot } = layoutDeps("room", false);
       const b = bc();
       deps.ledger.upsertPending(b.streamKey);
@@ -3235,9 +3357,8 @@ describe("empty stage dir removal after stageAfterDone (issue #335)", () => {
       expect(chosen()).toBe(join(stageRoot, "主播名_douyin_test-room", "2026-06-27"));
       expectFinalizationHeld(deps);
       deps.ledger.close();
-    });
-
-    it("room-layout stageAfterDone retains session and room directories behind the hold", async () => {
+    })();
+  await (async () => {
       const { deps, chosen, stageRoot } = layoutDeps("room", true);
       const b = bc();
       deps.ledger.upsertPending(b.streamKey);
@@ -3246,9 +3367,11 @@ describe("empty stage dir removal after stageAfterDone (issue #335)", () => {
       expect(existsSync(join(stageRoot, "主播名_douyin_test-room"))).toBe(true);
       expectFinalizationHeld(deps);
       deps.ledger.close();
-    });
+    })();
+}, 10000);
 
-    it("default layout remains unchanged while unqualified finalization is held", async () => {
+    it("default layout remains unchanged while unqualified finalization is held | room-layout mode reuses the existing legacy session directory while held", async () => {
+  await (async () => {
       const { deps, chosen, stageRoot } = layoutDeps(undefined, false);
       const b = bc();
       deps.ledger.upsertPending(b.streamKey);
@@ -3257,9 +3380,8 @@ describe("empty stage dir removal after stageAfterDone (issue #335)", () => {
       expect(existsSync(join(stageRoot, "主播名_douyin_test-room"))).toBe(false);
       expectFinalizationHeld(deps);
       deps.ledger.close();
-    });
-
-    it("room-layout mode reuses the existing legacy session directory while held", async () => {
+    })();
+  await (async () => {
       const { deps, chosen, stageRoot } = layoutDeps("room", false);
       mkdirSync(join(stageRoot, "douyin_test-room_2026-06-27"), { recursive: true });
       const b = bc();
@@ -3268,10 +3390,12 @@ describe("empty stage dir removal after stageAfterDone (issue #335)", () => {
       expect(chosen()).toBe(join(stageRoot, "douyin_test-room_2026-06-27"));
       expectFinalizationHeld(deps);
       deps.ledger.close();
-    });
+    })();
+}, 10000);
   });
 
-  it("the finalization hold retains unknown stage files without invoking deletion", async () => {
+  it("the finalization hold retains unknown stage files without invoking deletion | the hold prevents a destructive failing stage-cleanup callback from running", async () => {
+  await (async () => {
     const log = capture();
     const base = makeDeps();
     const stageSub = join(base.cfg.stageDir, "douyin_test-room_2026-06-27");
@@ -3295,9 +3419,8 @@ describe("empty stage dir removal after stageAfterDone (issue #335)", () => {
     expect(readFileSync(join(stageSubOf(deps), "mystery.bin"), "utf8")).toBe("x");
     expectFinalizationHeld(deps);
       deps.ledger.close();
-  });
-
-  it("the hold prevents a destructive failing stage-cleanup callback from running", async () => {
+  })();
+  await (async () => {
     const base = makeDeps();
     const deps = makeDeps({
       cfg: cleanupCfg(base),
@@ -3316,9 +3439,11 @@ describe("empty stage dir removal after stageAfterDone (issue #335)", () => {
     expect(deps.ledger.getNodeStates(b.streamKey).find((node) => node.node === "clean_stage")).toBeUndefined();
     expectFinalizationHeld(deps);
       deps.ledger.close();
-  });
+  })();
+}, 10000);
 
-  it("disabled stage cleanup retains the directory and files while finalization is held", async () => {
+  it("disabled stage cleanup retains the directory and files while finalization is held | stage delivery mode (nothing uploaded): never touched even with stageAfterDone", async () => {
+  await (async () => {
     const base = makeDeps();
     const deps = makeDeps({ cfg: { ...base.cfg, cleanup: { sourceAfterDone: true } } });
     const b = makeBroadcast([{ workerId: "node-1", rec: makeRec({ totalGapSec: 0 }) }]);
@@ -3327,9 +3452,8 @@ describe("empty stage dir removal after stageAfterDone (issue #335)", () => {
     expect(existsSync(stageSubOf(deps))).toBe(true);
     expectFinalizationHeld(deps);
       deps.ledger.close();
-  });
-
-  it("stage delivery mode (nothing uploaded): never touched even with stageAfterDone", async () => {
+  })();
+  await (async () => {
     const base = makeDeps();
     const deps = makeDeps({ cfg: cleanupCfg(base, { uploadMode: "stage" }) });
     const b = makeBroadcast([{ workerId: "node-1", rec: makeRec({ totalGapSec: 0 }) }]);
@@ -3338,7 +3462,8 @@ describe("empty stage dir removal after stageAfterDone (issue #335)", () => {
     expect(existsSync(stageSubOf(deps))).toBe(true);
     expect(readdirSync(stageSubOf(deps)).length).toBeGreaterThan(0);
     deps.ledger.close();
-  });
+  })();
+}, 10000);
 
   it("no BV: the job never reaches done and the directory and its files are untouched", async () => {
     const base = makeDeps();
@@ -3361,22 +3486,25 @@ describe("empty stage dir removal after stageAfterDone (issue #335)", () => {
       return { root, sub, lines, log: (m) => lines.push(m) };
     };
 
-    it("removes an empty dir; a rerun after a crash is a safe no-op", () => {
+    it("removes an empty dir; a rerun after a crash is a safe no-op | keeps a non-empty dir untouched (never recursive) and reports the names", async () => {
+  await (() => {
       const t = mkRoot();
       mkdirSync(t.sub);
       expect(removeEmptyStageDir(t.root, t.sub, t.log)).toBe("removed");
       expect(removeEmptyStageDir(t.root, t.sub, t.log)).toBe("missing");
       expect(t.lines).toEqual([]);
-    });
-    it("keeps a non-empty dir untouched (never recursive) and reports the names", () => {
+    })();
+  await (() => {
       const t = mkRoot();
       mkdirSync(join(t.sub, "nested"), { recursive: true });
       writeFileSync(join(t.sub, "a.xml"), "x");
       expect(removeEmptyStageDir(t.root, t.sub, t.log)).toBe("kept");
       expect(existsSync(join(t.sub, "a.xml"))).toBe(true);
       expect(t.lines[0]).toContain("stage dir kept");
-    });
-    it("a file that appears between the listing and the rmdir keeps the dir (ENOTEMPTY is not forced)", async () => {
+    })();
+}, 10000);
+    it("a file that appears between the listing and the rmdir keeps the dir (ENOTEMPTY is not forced) | never removes the stage root or anything outside it", async () => {
+  await (async () => {
       const t = mkRoot();
       mkdirSync(t.sub);
       const fs = await import("node:fs");
@@ -3387,15 +3515,16 @@ describe("empty stage dir removal after stageAfterDone (issue #335)", () => {
       expect(removeEmptyStageDir(t.root, t.sub, t.log)).toBe("kept");
       expect(existsSync(join(t.sub, "late.bin"))).toBe(true);
       expect(t.lines[0]).toContain("late.bin");
-    });
-    it("never removes the stage root or anything outside it", () => {
+    })();
+  await (() => {
       const t = mkRoot();
       expect(removeEmptyStageDir(t.root, t.root, t.log)).toBe("failed");
       expect(existsSync(t.root)).toBe(true);
       const outside = mkdtempSync(join(tmpdir(), "outside-"));
       expect(removeEmptyStageDir(t.root, outside, t.log)).toBe("failed");
       expect(existsSync(outside)).toBe(true);
-    });
+    })();
+}, 10000);
     it("does not follow or remove a symlink", () => {
       const t = mkRoot();
       const target = mkdtempSync(join(tmpdir(), "linktarget-"));

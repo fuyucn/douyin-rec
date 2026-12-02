@@ -4,18 +4,20 @@ import { join } from "node:path";
 import { homeTarget, navSections } from "../../packages/web/src/lib/nav.js";
 
 describe("navSections", () => {
-  it("worker (no hub): rooms and the local queue are primary; advanced is empty", () => {
+  it("worker (no hub): rooms and the local queue are primary; advanced is empty | master: rooms, nodes, queue, and stats are primary; advanced is empty", async () => {
+  await (() => {
     const nav = navSections(false);
     expect(nav.primary.map((i) => i.to)).toEqual(["/rooms", "/queue"]);
     expect(nav.primary.find((i) => i.to === "/queue")?.end).toBe(true);
     expect(nav.advanced).toEqual([]);
-  });
-  it("master: rooms, nodes, queue, and stats are primary; advanced is empty", () => {
+  })();
+  await (() => {
     const nav = navSections(true);
     expect(nav.primary.map((i) => i.to)).toEqual(["/rooms", "/nodes", "/queue", "/stats"]);
     expect(nav.primary.find((i) => i.to === "/queue")?.end).toBe(true);
     expect(nav.advanced).toEqual([]);
-  });
+  })();
+}, 10000);
   it("rooms also stays active on /rooms/:key", () => {
     const nav = navSections(true);
     expect(nav.primary.find((i) => i.to === "/rooms")?.end).toBeFalsy();

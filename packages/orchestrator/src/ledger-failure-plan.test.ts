@@ -9,7 +9,8 @@ import { SyncLedger } from "./ledger.js";
 const path = (): string => join(mkdtempSync(join(tmpdir(), "ledger-plan-")), "control.db");
 
 describe("SyncLedger 失败处置计划(failureClass / nextAttemptAt)", () => {
-  it("旧库首次打开自动补列,且新列可为空", () => {
+  it("旧库首次打开自动补列,且新列可为空 | setFailurePlan 落库并可被 dueForRetry 取到;clearFailurePlan 之后不再排队", async () => {
+  await (() => {
     const p = path();
     const old = new DatabaseSync(p);
     // 旧库的真实最小形态:有历史列但**没有**新的 failureClass/nextAttemptAt。
@@ -22,9 +23,8 @@ describe("SyncLedger 失败处置计划(failureClass / nextAttemptAt)", () => {
     expect(row?.failureClass ?? null).toBeNull();
     expect(row?.nextAttemptAt ?? null).toBeNull();
     ledger.close();
-  });
-
-  it("setFailurePlan 落库并可被 dueForRetry 取到;clearFailurePlan 之后不再排队", () => {
+  })();
+  await (() => {
     const p = path();
     const ledger = new SyncLedger(p);
     ledger.upsertPending("k");
@@ -38,9 +38,11 @@ describe("SyncLedger 失败处置计划(failureClass / nextAttemptAt)", () => {
     ledger.clearFailurePlan("k");
     expect(ledger.dueForRetry(9999)).toEqual([]);
     ledger.close();
-  });
+  })();
+}, 10000);
 
-  it("人工分类带时间戳会被归一化成 NULL(直接断言落库值)", () => {
+  it("人工分类带时间戳会被归一化成 NULL(直接断言落库值) | 即使手工写入了更早到期的人工/未分类行,limit 也不会被它们占住", async () => {
+  await (() => {
     const p = path();
     const ledger = new SyncLedger(p);
     ledger.upsertPending("k1");
@@ -50,9 +52,8 @@ describe("SyncLedger 失败处置计划(failureClass / nextAttemptAt)", () => {
     ledger.setFailurePlan("k1", { failureClass: null, nextAttemptAt: 10 });
     expect(ledger.get("k1")?.nextAttemptAt ?? null).toBeNull();
     ledger.close();
-  });
-
-  it("即使手工写入了更早到期的人工/未分类行,limit 也不会被它们占住", () => {
+  })();
+  await (() => {
     const p = path();
     const ledger = new SyncLedger(p);
     ledger.upsertPending("legal");
@@ -73,9 +74,11 @@ describe("SyncLedger 失败处置计划(failureClass / nextAttemptAt)", () => {
     // 更早到期的三条都不合格 → limit=1 仍能取到合法那条
     expect(ledger.dueForRetry(1000, 1).map((r) => r.streamKey)).toEqual(["legal"]);
     ledger.close();
-  });
+  })();
+}, 10000);
 
-  it("resume-append + retrying 是可调度组合;收口与失败的状态对计划的影响各不相同", () => {
+  it("resume-append + retrying 是可调度组合;收口与失败的状态对计划的影响各不相同 | dueForRetry 只取到期且可自动重试的行,并按 nextAttemptAt 升序截断", async () => {
+  await (() => {
     const p = path();
     const ledger = new SyncLedger(p);
     ledger.upsertPending("r1");
@@ -94,9 +97,8 @@ describe("SyncLedger 失败处置计划(failureClass / nextAttemptAt)", () => {
     ledger.setFailurePlan("r2", { failureClass: "safe-retry", nextAttemptAt: 7 });
     expect(ledger.get("r2")?.nextAttemptAt).toBe(7);
     ledger.close();
-  });
-
-  it("dueForRetry 只取到期且可自动重试的行,并按 nextAttemptAt 升序截断", () => {
+  })();
+  await (() => {
     const p = path();
     const ledger = new SyncLedger(p);
     for (const [k, at] of [["a", 30], ["b", 10], ["c", 20]] as Array<[string, number]>) {
@@ -107,7 +109,8 @@ describe("SyncLedger 失败处置计划(failureClass / nextAttemptAt)", () => {
     expect(ledger.dueForRetry(20, 2).map((r) => r.streamKey)).toEqual(["b", "c"]);
     expect(ledger.dueForRetry(20, 1).map((r) => r.streamKey)).toEqual(["b"]);
     ledger.close();
-  });
+  })();
+}, 10000);
 
   it("verify-manual 不写 nextAttemptAt → 永不进自动队列", () => {
     const p = path();

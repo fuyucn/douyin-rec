@@ -42,7 +42,8 @@ function renderedRowCount(flow: QueueFlowGroups): number {
 }
 
 describe("queue flow steps", () => {
-  it("keeps done, current and next in ledger order and de-duplicates repeated steps", () => {
+  it("keeps done, current and next in ledger order and de-duplicates repeated steps | does not render a retried node twice (done + current)", async () => {
+  await (() => {
     const item = row({
       streamKey: "douyin:1:2026-11-06",
       phase: "running",
@@ -61,9 +62,8 @@ describe("queue flow steps", () => {
       ["burn_danmu", "next"],
       ["upload_plain", "next"],
     ]);
-  });
-
-  it("does not render a retried node twice (done + current)", () => {
+  })();
+  await (() => {
     const item = row({
       streamKey: "douyin:1:2026-11-06",
       phase: "running",
@@ -72,11 +72,13 @@ describe("queue flow steps", () => {
       nextSteps: [],
     });
     expect(queueFlowSteps(item).map((s) => [s.step, s.state])).toEqual([["merge", "current"]]);
-  });
+  })();
+}, 10000);
 });
 
 describe("queue flow groups", () => {
-  it("orders action, running, queued, settle and done without mixing phases", () => {
+  it("orders action, running, queued, settle and done without mixing phases | places every QueuePhase in exactly one group and never drops a row", async () => {
+  await (() => {
     const flow = buildQueueFlow([
       row({ streamKey: "h", phase: "done", finishedAt: 1000, bv: "BV1", videoDurationSec: 7938 }),
       row({ streamKey: "e", phase: "waiting_settle", enqueuedAt: 10 }),
@@ -96,9 +98,8 @@ describe("queue flow groups", () => {
     expect(flow.running[0]?.elapsedSec).toBe(83);
     expect(flow.running[0]?.etaSec).toBe(120);
     expect(flow.done[0]?.bv).toBe("BV1");
-  });
-
-  it("places every QueuePhase in exactly one group and never drops a row", () => {
+  })();
+  await (() => {
     const rows = QUEUE_PHASES.map((phase: QueuePhase, index) => row({
       streamKey: `p-${phase}`,
       phase,
@@ -112,9 +113,11 @@ describe("queue flow groups", () => {
       .toBe(QUEUE_PHASES.length);
     expect(flow.counts).toEqual({ running: 1, queued: 1, actions: 3, done: 1, settling: 1 });
     expect(flow.waitingUpload).toHaveLength(1);
-  });
+  })();
+}, 10000);
 
-  it("counts blocked broadcasts as actions with a reason and preserves their workers", () => {
+  it("counts blocked broadcasts as actions with a reason and preserves their workers | counts the running header from rows plus rendered live lanes only", async () => {
+  await (() => {
     const blocked: HubBlockedBroadcastDTO = {
       streamKey: "douyin:9:2026-11-06", platform: "douyin", roomSlug: "9", workers: ["node-a"],
       sinceMs: 1, rounds: 2, threshold: 6,
@@ -123,9 +126,8 @@ describe("queue flow groups", () => {
     expect(flow.actions).toHaveLength(1);
     expect(flow.actions[0]).toMatchObject({ kind: "blocked", severity: "error", needsAck: false });
     expect(flow.actions[0]?.blocked?.workers).toEqual(["node-a"]);
-  });
-
-  it("counts the running header from rows plus rendered live lanes only", () => {
+  })();
+  await (() => {
     const rows = [row({ streamKey: "r", phase: "running" })];
     const withLanes = buildQueueFlow(rows, [], 2, 0, 0);
     expect(withLanes.counts.running).toBe(3);
@@ -133,9 +135,11 @@ describe("queue flow groups", () => {
     const noLanes = buildQueueFlow(rows, [], 0, 0, 0);
     expect(noLanes.counts.running).toBe(1);
     expect(noLanes.delivering).toBe(0);
-  });
+  })();
+}, 10000);
 
-  it("uses snapshot age for local elapsed and ETA without going negative", () => {
+  it("uses snapshot age for local elapsed and ETA without going negative | keeps newest finished runs first by default and can flip to oldest", async () => {
+  await (() => {
     const flow = buildQueueFlow([
       row({ streamKey: "r", phase: "running", currentStepSec: 10, etaSec: 20 }),
     ], [], 0, 15_000, 0);
@@ -145,9 +149,8 @@ describe("queue flow groups", () => {
       row({ streamKey: "r", phase: "running", currentStepSec: 10, etaSec: 20 }),
     ], [], 0, 60_000, 0);
     expect(late.running[0]?.etaSec).toBe(0);
-  });
-
-  it("keeps newest finished runs first by default and can flip to oldest", () => {
+  })();
+  await (() => {
     const rows = [
       row({ streamKey: "old", phase: "done", finishedAt: 100 }),
       row({ streamKey: "new", phase: "done", finishedAt: 900, videoDurationSec: 7938 }),
@@ -156,7 +159,8 @@ describe("queue flow groups", () => {
     expect(newest.done.map((r) => r.key)).toEqual(["new", "old"]);
     expect(newest.done[0]?.videoDurationSec).toBe(7938);
     expect(buildQueueFlow(rows, [], 0, 1000, 1000, "oldest").done.map((r) => r.key)).toEqual(["old", "new"]);
-  });
+  })();
+}, 10000);
 });
 
 describe("attention reasons", () => {
@@ -165,23 +169,25 @@ describe("attention reasons", () => {
   const uploadRowOf = (item: QueueItemDTO): QueueItemDTO =>
     buildQueueFlow([item], [], 0, 0, 0).waitingUpload[0]!;
 
-  it("localizes the stage-ready and stopped sentinels instead of leaking the raw ledger text", () => {
+  it("localizes the stage-ready and stopped sentinels instead of leaking the raw ledger text | keeps a real failure message and uses a label for a reason-less failure", async () => {
+  await (() => {
     // #561: waiting_upload 不再进 actions(不是故障),进 waitingUpload 组;error 原样透出由 UI 渲染
     expect(uploadRowOf(row({ streamKey: "s", phase: "waiting_upload", error: STAGE_READY })).error).toBe(STAGE_READY);
     expect(uploadRowOf(row({ streamKey: "s2", phase: "waiting_upload", error: "用户停止" })).error).toBe("用户停止");
     expect(reasonOf(row({ streamKey: "t", phase: "stopped", error: "用户停止" }))).toBe("queue.flow.reason.stopped");
     expect(reasonOf(row({ streamKey: "t2", phase: "stopped", error: null }))).toBe("queue.flow.reason.stopped");
-  });
-
-  it("keeps a real failure message and uses a label for a reason-less failure", () => {
+  })();
+  await (() => {
     expect(reasonOf(row({ streamKey: "f", phase: "failed", error: "ffmpeg exited 1" }))).toBe("ffmpeg exited 1");
     expect(reasonOf(row({ streamKey: "f2", phase: "failed", error: null }))).toBe("queue.flow.reason.failed");
     expect(reasonOf(row({ streamKey: "m", phase: "waiting_manual", error: null }))).toBe("queue.flow.reason.manual");
-  });
+  })();
+}, 10000);
 });
 
 describe("queue row summaries", () => {
-  it("describes the current step, ETA, resource position, wait and finished result", () => {
+  it("describes the current step, ETA, resource position, wait and finished result | never leaves a dangling resource word or an empty BV", async () => {
+  await (() => {
     const running = buildQueueFlow([
       row({ streamKey: "r", phase: "running", currentNode: "merge", doneSteps: [{ step: "select", phase: "done", at: 1 }], nextSteps: ["burn"], etaSec: 120 }),
     ], [], 0, 0, 0).running[0]!;
@@ -210,9 +216,8 @@ describe("queue row summaries", () => {
       key: "queue.flow.summary.done",
       vars: { duration: 7938, bv: "BV1", time: 1000 },
     });
-  });
-
-  it("never leaves a dangling resource word or an empty BV", () => {
+  })();
+  await (() => {
     const queued = buildQueueFlow([
       row({ streamKey: "q", phase: "queued", queuePosition: 1, resource: null }),
     ], [], 0, 0, 0).queued[0]!;
@@ -227,7 +232,8 @@ describe("queue row summaries", () => {
       key: "queue.flow.summary.doneNoBv",
       vars: { duration: 60, time: 500 },
     });
-  });
+  })();
+}, 10000);
 
   it("uses a no-ETA sentence and a missing-retry note without inventing values", () => {
     const running = buildQueueFlow([

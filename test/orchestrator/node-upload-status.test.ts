@@ -19,7 +19,8 @@ const input: UploadInput = {
 const plan = { nodeId: "n1" };
 
 describe("uploadStatusOf", () => {
-  it("maps every dispatch phase", () => {
+  it("maps every dispatch phase | an old node receipt without the new fields maps them to null", async () => {
+  await (() => {
     expect(uploadStatusOf(plan, { phase: "prep-enqueued", result: { jobId: "p", state: "pending" } }, 5)).toMatchObject({ phase: "prep", state: "pending", polledAt: 5 });
     expect(uploadStatusOf(plan, { phase: "prep-waiting", state: "running" }, 5)).toMatchObject({ phase: "prep", state: "running" });
     expect(uploadStatusOf(plan, { phase: "prep-failed", state: "failed", error: "x" }, 5)).toMatchObject({ phase: "prep", error: "x" });
@@ -33,12 +34,12 @@ describe("uploadStatusOf", () => {
       nodeId: "n1", phase: "biliup", state: "running", step: "transfer", attempts: 2, notBefore: null, heartbeatAt: 4,
       leaseAlive: true, progress: { doneBytes: 1, totalBytes: 2, bps: 3, at: 4 }, bv: null, error: null, polledAt: 5,
     } satisfies NodeUploadStatusDTO);
-  });
-
-  it("an old node receipt without the new fields maps them to null", () => {
+  })();
+  await (() => {
     expect(uploadStatusOf(plan, { phase: "biliup", receipt: { jobId: "b", state: "pending", leaseAlive: false } }, 5))
       .toMatchObject({ attempts: null, heartbeatAt: null, progress: null, notBefore: null });
-  });
+  })();
+}, 10000);
 });
 
 describe("poller stores the snapshot", () => {
@@ -53,7 +54,8 @@ describe("poller stores the snapshot", () => {
   }
   const snap = (l: SyncLedger) => JSON.parse(l.get(KEY)!.uploadStatus ?? "null") as NodeUploadStatusDTO | null;
 
-  it("writes the observation; an unreachable poll keeps the last one (its polledAt shows the age)", async () => {
+  it("writes the observation; an unreachable poll keeps the last one (its polledAt shows the age) | a failed snapshot write never blocks the outcome callback", async () => {
+  await (async () => {
     let up = true;
     const s = setup(async () => { if (!up) throw new Error("ssh timeout"); return []; });
     const poller = createUploadQueuePoller({ ledger: s.ledger, transports: s.transports, unreachableAlertMs: 1, now: () => s.clock.t });
@@ -63,9 +65,8 @@ describe("poller stores the snapshot", () => {
     s.clock.t = 2_000;
     await poller.poll();
     expect(snap(s.ledger)?.polledAt).toBe(1_000);
-  });
-
-  it("a failed snapshot write never blocks the outcome callback", async () => {
+  })();
+  await (async () => {
     const s = setup(async () => []);
     const ledger = new Proxy(s.ledger, {
       get: (target, k) => k === "setUploadStatus" ? () => { throw new Error("disk full"); } : (target as never)[k as never],
@@ -76,5 +77,6 @@ describe("poller stores the snapshot", () => {
     await poller.poll();
     expect(onDispatch).toHaveBeenCalledTimes(1);
     expect(log.mock.calls.some(([m]) => /status snapshot not saved/.test(String(m)))).toBe(true);
-  });
+  })();
+}, 10000);
 });

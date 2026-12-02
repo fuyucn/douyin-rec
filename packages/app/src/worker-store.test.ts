@@ -121,12 +121,16 @@ describe("worker-store(文件版 CRUD)", () => {
     expect(createWorker(cfg, { kind: "ssh", host: "h2", dataRoot: "/d" }).id).toBe("worker-2");
     expect(read().resources.maxCpuParallel).toBe(4);
   });
-  it.each([
+  it("写入遇到 case 时拒绝所有 worker CRUD 且原字节不变 (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([
     ["坏 JSON", "{ not json"],
     ["空文件", ""],
     ["数组根形状", "[]"],
     ["null 根形状", "null"],
-  ])("写入遇到 %s 时拒绝所有 worker CRUD 且原字节不变", (_label, contents) => {
+  ]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await (((_label, contents) => {
     writeFileSync(cfg, contents, "utf-8");
     const original = readFileSync(cfg);
     const writes = [
@@ -139,8 +143,20 @@ describe("worker-store(文件版 CRUD)", () => {
       expect(write).toThrow(/配置|JSON|根/);
       expect(readFileSync(cfg)).toEqual(original);
     }
-  });
-  it.each(["EACCES", "EPERM", "EIO"])("读取 %s 时拒绝写且保留原文件", (code) => {
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
+  it("读取 case 时拒绝写且保留原文件 (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["EACCES", "EPERM", "EIO"]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await (((code) => {
     const original = readFileSync(cfg);
     readFailure.path = cfg;
     readFailure.code = code;
@@ -158,7 +174,15 @@ describe("worker-store(文件版 CRUD)", () => {
       readFailure.code = null;
     }
     expect(readFileSync(cfg)).toEqual(original);
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
   it("交替 CRUD 保留未知顶层字段与未修改 worker 的扩展字段", () => {
     writeFileSync(cfg, JSON.stringify({
       platform: "douyin", extraTopLevel: { keep: true }, workerSeq: 4,

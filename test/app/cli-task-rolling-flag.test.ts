@@ -60,7 +60,12 @@ function expectRejected(r: Result, raw: string): void {
 }
 
 describe("task --rolling-upload strict parsing (H-974, real cli entry)", () => {
-  it.each(["enble", "NOPE", " f ", "flv"])("task add --rolling-upload %j exits 2 and creates no db", async (raw) => {
+  it("task add --rolling-upload case exits 2 and creates no db (table cases) | task edit 1 --rolling-upload enble exits 2 and creates no db", async () => {
+  await (async () => {
+    for (const [__caseIndex, __caseRow] of (["enble", "NOPE", " f ", "flv"]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (raw) => {
     const tmp = mkdtempSync(join(tmpdir(), "drec-task-add-"));
     try {
       const db = join(tmp, "x.db");
@@ -71,9 +76,16 @@ describe("task --rolling-upload strict parsing (H-974, real cli entry)", () => {
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
-  }, 12_000);
-
-  it("task edit 1 --rolling-upload enble exits 2 and creates no db", async () => {
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  })();
+  await (async () => {
     const tmp = mkdtempSync(join(tmpdir(), "drec-task-edit-"));
     try {
       const db = join(tmp, "x.db");
@@ -83,5 +95,6 @@ describe("task --rolling-upload strict parsing (H-974, real cli entry)", () => {
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
-  }, 12_000);
+  })();
+}, 48000);
 });

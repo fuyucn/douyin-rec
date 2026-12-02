@@ -51,28 +51,29 @@ function args(t: unknown, nodeUpload?: NodeUploadConfig, durationSec = 900): Nod
 }
 
 describe("tryQueueUpload", () => {
-  it("default config is blocking: nothing is enqueued or persisted", async () => {
+  it("default config is blocking: nothing is enqueued or persisted | queue mode without the node capability, or beside rolling upload, stays blocking", async () => {
+  await (async () => {
     const n = node();
     const a = args(n.t);
     expect(await tryQueueUpload(a, ["biliup-queue"])).toBeNull();
     expect(n.t.enqueue).not.toHaveBeenCalled();
     expect(a.ledger.getUploadPlan(KEY)).toBeNull();
-  });
-
-  it("queue mode without the node capability, or beside rolling upload, stays blocking", async () => {
+  })();
+  await (async () => {
     expect(await tryQueueUpload(args(node(["biliup"]).t, QUEUE), ["biliup"])).toBeNull();
     const rolling = node(undefined, 1);
     expect(await tryQueueUpload(args(rolling.t, QUEUE), ["biliup-queue"])).toBeNull();
     expect(rolling.t.enqueue).not.toHaveBeenCalled();
-  });
+  })();
+}, 10000);
 
-  it("unknown duration (no no-draft proof possible) stays blocking", async () => {
+  it("unknown duration (no no-draft proof possible) stays blocking | queue: plan pinned to the winner, prep enqueued once, ledger state unchanged", async () => {
+  await (async () => {
     const n = node();
     expect(await tryQueueUpload(args(n.t, QUEUE, 0), ["biliup-queue"])).toBeNull();
     expect(n.t.enqueue).not.toHaveBeenCalled();
-  });
-
-  it("queue: plan pinned to the winner, prep enqueued once, ledger state unchanged", async () => {
+  })();
+  await (async () => {
     const n = node();
     const a = args(n.t, QUEUE);
     expect(await tryQueueUpload(a, ["biliup-queue"])).toEqual({ state: "syncing" });
@@ -80,9 +81,11 @@ describe("tryQueueUpload", () => {
     expect(plan).toMatchObject({ v: 1, nodeId: "n1", orderKey: KEY });
     expect(n.jobs.map((j) => j.kind)).toEqual(["upload-prep"]);
     expect(n.jobs[0]!.inputs).toEqual(["/n/rec/a.ts", "/n/rec/b.ts"]);
-  });
+  })();
+}, 10000);
 
-  it("records an already-existing node receipt during the initial advance", async () => {
+  it("records an already-existing node receipt during the initial advance | the v1 queue log keeps its original byte-for-byte shape", async () => {
+  await (async () => {
     const n = node();
     n.t.procStatus = vi.fn(async (jobIds: string[]) => [{
       jobId: jobIds[1]!, state: "done" as const, bv: "BV1INITIAL", leaseAlive: true,
@@ -96,9 +99,8 @@ describe("tryQueueUpload", () => {
     });
     expect(n.t.procStatus).toHaveBeenCalledTimes(1);
     expect(n.t.enqueue).not.toHaveBeenCalled();
-  });
-
-  it("the v1 queue log keeps its original byte-for-byte shape", async () => {
+  })();
+  await (async () => {
     const n = node();
     const a = args(n.t, QUEUE);
     const logs: string[] = [];
@@ -106,9 +108,11 @@ describe("tryQueueUpload", () => {
     await tryQueueUpload(a, ["biliup-queue"]);
     const plan = JSON.parse(a.ledger.getUploadPlan(KEY)!);
     expect(logs).toContain(`节点侧上传进入队列: node=n1 prep=${plan.prepJobId} biliup=${plan.biliupJobId}`);
-  });
+  })();
+}, 10000);
 
-  it("partChain opts in only when the node advertises upload-part; otherwise the old v1 plan is used", async () => {
+  it("partChain opts in only when the node advertises upload-part; otherwise the old v1 plan is used | qualified whole-order parts carry the explicitly selected observation policy (absent stays null)", async () => {
+  await (async () => {
     const cap = node(["upload-prep", "biliup", "biliup-queue", "upload-part"]);
     const a = args(cap.t, { ...QUEUE, partChain: true });
     expect(await tryQueueUpload(a, ["biliup-queue", "upload-part"])).toEqual({ state: "syncing" });
@@ -117,9 +121,8 @@ describe("tryQueueUpload", () => {
     const b = args(old.t, { ...QUEUE, partChain: true });
     expect(await tryQueueUpload(b, ["biliup-queue"])).toEqual({ state: "syncing" });
     expect(JSON.parse(b.ledger.getUploadPlan(KEY)!)).toMatchObject({ v: 1 });
-  });
-
-  it("qualified whole-order parts carry the explicitly selected observation policy (absent stays null)", async () => {
+  })();
+  await (async () => {
     const caps = ["upload-prep", "biliup", "biliup-queue", "upload-part", "upload-part-receipt-v1"];
     const policy = { maxAttempts: 3, maxActiveMs: 120_000, delaysMs: [5_000, 15_000] };
     const cap = node(caps);
@@ -130,7 +133,8 @@ describe("tryQueueUpload", () => {
     const b = args(noPolicy.t, { ...QUEUE, partChain: true });
     expect(await tryQueueUpload(b, caps)).toEqual({ state: "syncing" });
     expect(JSON.parse(b.ledger.getUploadPlan(KEY)!).partProof).toMatchObject({ observationPolicy: null });
-  });
+  })();
+}, 10000);
 
   it("tryNodeSideUpload: once a plan exists no blocking upload is ever started", async () => {
     const worker = node();
@@ -172,19 +176,20 @@ describe("tryQueueUpload", () => {
 });
 
 describe("queueUploadInput", () => {
-  it("renders the submission title and carries the part-title template + context to the node", () => {
+  it("renders the submission title and carries the part-title template + context to the node | anchor name with emoji/dots: stem is sanitized, submission title keeps original chars (#171)", async () => {
+  await (() => {
     const i = queueUploadInput(args(node().t, QUEUE));
     expect(i.meta).toMatchObject({ title: "夜聊 回放", public: false, expectedDurationSec: 900, partTitleTemplate: "P{part}" });
     expect(i.meta.titleCtx).toMatchObject({ liveTitle: "夜聊", timeZone: "Asia/Shanghai" });
     expect(i.prep).toMatchObject({ mergeSegments: false, minSegmentSec: 2, tsDirect: false });
-  });
-
-  it("anchor name with emoji/dots: stem is sanitized, submission title keeps original chars (#171)", () => {
+  })();
+  await (() => {
     const a = args(node().t, QUEUE);
     a.cfg = { ...cfg, uploadMeta: { ...cfg.uploadMeta, submissionTitleTemplate: undefined } } as PipelineCfg;
     a.earliest = { rec: { sessionBase: "主播🌟.喵_2026-10-17_20-00-00", startMs: Date.UTC(2026, 9, 17, 12) } } as never;
     const i = queueUploadInput(a);
     expect(i.prep.stem).toBe("主播-喵_2026-10-17");
     expect(i.meta.title).toBe("主播🌟.喵_2026-10-17");
-  });
+  })();
+}, 10000);
 });

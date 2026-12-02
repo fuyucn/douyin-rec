@@ -446,7 +446,11 @@ describe("降级可见性(#461):当场上报 + 原因保留", () => {
     expect(res.backpressured).toBe(true);
   });
 
-  it.each(["full", "none"] as const)("空分 P(seal 无写入):不触发降级告警(%s)", async (spoolMode) => {
+  it("空分 P(seal 无写入):不触发降级告警(case) (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["full", "none"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (spoolMode) => {
     // ffmpeg 退出/停滞空段会以空封口:上传器照旧报「流比声明短」(main 既有行为,静默),
     // 但不得把它当成降级告警(重连循环里会每次尝试都告警)。
     const { fake } = makeFetch();
@@ -460,5 +464,13 @@ describe("降级可见性(#461):当场上报 + 原因保留", () => {
     expect(degraded).toEqual([]);
     expect(res.uploadError).toMatch(/没有数据/);
     expect(res.spooledBytes).toBe(0);
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 });

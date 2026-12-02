@@ -156,7 +156,11 @@ async function expectInterruptedRecoveryHeld(
 describe("RollingUploader — 边录边传录制端执行", () => {
   afterEach(() => { vi.useRealTimers(); seasonHook.onCall = undefined; seasonHook.result = undefined; });
 
-  it.each(["accepted", "observed"] as const)("requires observed proof before using member fields from an %s append receipt", async (proof) => {
+  it("requires observed proof before using member fields from an case append receipt (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["accepted", "observed"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (proof) => {
     const { dir, paths } = mkSession(segNames(2));
     writeSidecar(dir, { bv: FAKE_BV });
     const append = vi.fn(async (input: { files: string[] }) => ({
@@ -199,9 +203,21 @@ describe("RollingUploader — 边录边传录制端执行", () => {
       expect(remove).not.toHaveBeenCalled();
     }
     paths.forEach((file) => expect(existsSync(file)).toBe(true));
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each([false, true])("production receipts hold dependent parts without observation, lostAppend=%s", async (lostAppend) => {
+  it("production receipts hold dependent parts without observation, lostAppend=case (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([false, true]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (lostAppend) => {
     const { dir, paths } = mkSession(segNames(3));
     const run = vi.fn(async (argv: string[]) => {
       if (lostAppend && argv.includes("append")) throw new Error("connection reset start=0 end=1 uploader.rs:12");
@@ -235,7 +251,15 @@ describe("RollingUploader — 边录边传录制端执行", () => {
     expect(afterRestart.uploading).toBeUndefined();
     expect(run).toHaveBeenCalledTimes(1);
     expect(paths.every(existsSync)).toBe(true);
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("seasonSectionId: BV + pending are persisted before the association call", async () => {
     seasonHook.calls.length = 0;
@@ -307,10 +331,14 @@ describe("RollingUploader — 边录边传录制端执行", () => {
     seasonHook.onCall = undefined;
   });
 
-  it.each([
+  it("season completion overlapping an append preserves $handoff handoff facts (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([
     { handoff: "matching owned", replaceHandoff: false },
     { handoff: "late foreign", replaceHandoff: true },
-  ])("season completion overlapping an append preserves $handoff handoff facts", async ({ replaceHandoff }) => {
+  ]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async ({ replaceHandoff }) => {
     seasonHook.calls.length = 0;
     const { dir, paths } = mkSession(segNames(2));
     const sources = paths.map((file) => readFileSync(file));
@@ -407,7 +435,15 @@ describe("RollingUploader — 边录边传录制端执行", () => {
       await flushing;
       await uploader.drainSeason();
     }
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("只处理封口段:有后继段的旧段上传+删,正在写的最近段不动", async () => {
     const { paths } = mkSession(segNames(3));
@@ -778,7 +814,11 @@ describe("RollingUploader — 边录边传录制端执行", () => {
     expect(count).not.toHaveBeenCalled();
   });
 
-  it.each(["create", "append"] as const)("a %s intent without a BV retains a unique existing ambiguous marker", async (kind) => {
+  it("a case intent without a BV retains a unique existing ambiguous marker (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["create", "append"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (kind) => {
     const { dir, paths } = mkSession(segNames(2));
     writeSidecar(dir, {
       segments: paths.map((file, index) => ({ index, path: file })),
@@ -796,7 +836,15 @@ describe("RollingUploader — 边录边传录制端执行", () => {
     expect(ap).not.toHaveBeenCalled();
     expect(count).not.toHaveBeenCalled();
     expect(remove).not.toHaveBeenCalled();
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("a dangling append blocks count exceptions, season work and hub skip dispatch before cleanup", async () => {
     seasonHook.calls.length = 0;
@@ -823,7 +871,11 @@ describe("RollingUploader — 边录边传录制端执行", () => {
     expect(seasonHook.calls).toEqual([]);
   });
 
-  it.each(["create", "append"] as const)("ordinary writes retain a late foreign %s intent and handoff facts", async (kind) => {
+  it("ordinary writes retain a late foreign case intent and handoff facts (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["create", "append"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (kind) => {
     const { dir, paths } = mkSession(segNames(2));
     const sources = paths.map((file) => readFileSync(file));
     const up = vi.fn(async () => FAKE_BV);
@@ -864,9 +916,21 @@ describe("RollingUploader — 边录边传录制端执行", () => {
     expect(ap).not.toHaveBeenCalled();
     expect(count).not.toHaveBeenCalled();
     expect(remove).not.toHaveBeenCalled();
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each(["create", "append"] as const)("late foreign %s intent blocks stale local bookkeeping", async (kind) => {
+  it("late foreign case intent blocks stale local bookkeeping (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["create", "append"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (kind) => {
     const { dir, paths } = mkSession(segNames(4));
     const sources = paths.map((file) => readFileSync(file));
     writeSidecar(dir, {
@@ -916,9 +980,21 @@ describe("RollingUploader — 边录边传录制端执行", () => {
     expect(ap).not.toHaveBeenCalled();
     expect(count).not.toHaveBeenCalled();
     expect(remove).not.toHaveBeenCalled();
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each(["create", "append"] as const)("rejects a foreign %s rewrite of an existing segment path", async (kind) => {
+  it("rejects a foreign case rewrite of an existing segment path (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["create", "append"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (kind) => {
     const { dir, paths } = mkSession(segNames(4));
     const sources = paths.map((file) => readFileSync(file));
     writeSidecar(dir, {
@@ -969,15 +1045,27 @@ describe("RollingUploader — 边录边传录制端执行", () => {
     expect(ap).not.toHaveBeenCalled();
     expect(count).not.toHaveBeenCalled();
     expect(remove).not.toHaveBeenCalled();
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each([
+  it("ordinary noteSegment preserves $field drift during a pending append and holds its ACK (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([
     { field: "queueOrderKey", value: "replacement-queue-order" },
     { field: "queueSeqBase", value: 3 },
     { field: "hubOrderKey", value: "replacement-hub-order" },
     { field: "inheritedFrom", value: "replacement-session" },
     { field: "inheritedParts", value: 3 },
-  ])("ordinary noteSegment preserves $field drift during a pending append and holds its ACK", async ({ field, value }) => {
+  ]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async ({ field, value }) => {
     const { dir, paths } = mkSession(segNames(2));
     writeSettledPredecessor(dir);
     const sources = paths.map((file) => readFileSync(file));
@@ -1044,9 +1132,21 @@ describe("RollingUploader — 边录边传录制端执行", () => {
     expect(count).not.toHaveBeenCalled();
     expect(remove).not.toHaveBeenCalled();
     paths.forEach((file, index) => expect(readFileSync(file)).toEqual(sources[index]));
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each(["missing", "ambiguous"] as const)("ordinary noteSegment cannot bypass a %s established sidecar", async (change) => {
+  it("ordinary noteSegment cannot bypass a case established sidecar (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["missing", "ambiguous"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (change) => {
     const { dir, paths } = mkSession(segNames(2));
     const sources = paths.map((file) => readFileSync(file));
     const up = vi.fn(async () => FAKE_BV);
@@ -1083,16 +1183,28 @@ describe("RollingUploader — 边录边传录制端执行", () => {
     expect(ap).not.toHaveBeenCalled();
     expect(count).not.toHaveBeenCalled();
     expect(remove).not.toHaveBeenCalled();
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each([
+  it("$kind $phase rejects a concurrent $fact change without overwriting evidence (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([
     ...(["owner", "bv", "inherited", "confirmed", "ambiguous"] as const).map((fact) => ({ phase: "begin" as const, fact, kind: "append" as const })),
     ...(["owner", "bv", "inherited", "confirmed", "confirmed-removed", "confirmed-extra", "ambiguous", "replacement"] as const).map((fact) => ({ phase: "settlement" as const, fact, kind: "append" as const })),
     { phase: "settlement", fact: "replacement", kind: "create" } as const,
     ...(["begin", "settlement"] as const).flatMap((phase) =>
       (["queueOrderKey", "queueSeqBase", "hubOrderKey", "inheritedFrom", "streamKey", "sessionBase", "startMs", "roomPlatform", "roomSlug", "segmentPath"] as const)
         .map((fact) => ({ phase, fact, kind: "append" as const }))),
-  ])("$kind $phase rejects a concurrent $fact change without overwriting evidence", async ({ phase, fact, kind }) => {
+  ]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async ({ phase, fact, kind }) => {
     const confirmedHistory = fact === "confirmed-removed" || fact === "confirmed-extra";
     const { dir, paths } = mkSession(segNames(confirmedHistory ? 2 : 1));
     const source = readFileSync(paths[0]);
@@ -1126,7 +1238,7 @@ describe("RollingUploader — 边录边传录制端执行", () => {
         segmentPath: { segments: saved.segments.map((segment: { index: number; path: string }) =>
           segment.index === 0 ? { ...segment, path: paths[0] + ".replacement" } : segment) },
       };
-      racedRaw = JSON.stringify({ ...saved, ...patches[fact] });
+      racedRaw = JSON.stringify({ ...saved, ...patches[fact as keyof typeof patches] });
       writeFileSync(sidecarPath(dir), racedRaw);
     };
     class EvidenceRaceGate extends FakeGate {
@@ -1163,11 +1275,23 @@ describe("RollingUploader — 边录边传录制端执行", () => {
         ? { index: 0, kind, attemptId: "replacement-attempt" }
         : expectedUploadIntent(paths[0], 0, kind));
     }
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each((["create", "append"] as const).flatMap((kind) =>
+  it("owned $kind settlement survives $failure cleanup without replay (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ((["create", "append"] as const).flatMap((kind) =>
     (["none", "slot", "gate"] as const).map((failure) => ({ kind, failure })),
-  ))("owned $kind settlement survives $failure cleanup without replay", async ({ kind, failure }) => {
+  )).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async ({ kind, failure }) => {
     const { dir, paths } = mkSession(segNames(1));
     if (kind === "append") writeSettledPredecessor(dir);
     const source = readFileSync(paths[0]);
@@ -1256,11 +1380,23 @@ describe("RollingUploader — 边录边传录制端执行", () => {
       expect(readFileSync(paths[0])).toEqual(source);
       expect(settled.ambiguous).toEqual([0]);
     }
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each((["create", "append"] as const).flatMap((kind) =>
+  it("$kind cleanup retains the exact source when slot release introduces a $change sidecar (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ((["create", "append"] as const).flatMap((kind) =>
     (["intent", "ambiguous", "missing"] as const).map((change) => ({ kind, change })),
-  ))("$kind cleanup retains the exact source when slot release introduces a $change sidecar", async ({ kind, change }) => {
+  )).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async ({ kind, change }) => {
     const { dir, paths } = mkSession(segNames(1));
     const source = readFileSync(paths[0]);
     const { dev, ino, size, mtimeMs, ctimeMs } = statSync(paths[0]);
@@ -1309,7 +1445,15 @@ describe("RollingUploader — 边录边传录制端执行", () => {
       expect(releasedRaw).not.toBe("");
       expect(readFileSync(sidecarPath(dir), "utf-8")).toBe(releasedRaw);
     }
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   // 建稿时刻(startMs)是投稿标题的渲染依据,**必须持久化**:原先只在「本进程首个上报的段」上
   // 现算 mtime,崩溃恢复时进程往往只剩尾段 → 时刻漂到收尾时间,与实际开播时间不符。
@@ -2232,7 +2376,11 @@ describe("RollingUploader — 接管前序会话残段(#46)", () => {
     expect(readA(f).confirmed).toEqual([0]);
   });
 
-  it.each([false, true])("accepted predecessor holds takeover and inheritance across restart, closed=%s", async (closed) => {
+  it("accepted predecessor holds takeover and inheritance across restart, closed=case (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([false, true]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (closed) => {
     const f = setup({ sidecar: {
       accepted: [{ index: 1, attemptId: "accepted-predecessor", bv: FAKE_BV,
         sourceFingerprint: { dev: "1", ino: "2", size: "1", mtimeNs: "3", ctimeNs: "4" } }],
@@ -2258,9 +2406,21 @@ describe("RollingUploader — 接管前序会话残段(#46)", () => {
     expect(plain).not.toHaveBeenCalled();
     expect(remove).not.toHaveBeenCalled();
     expect([...f.aPaths, ...f.bPaths].every(existsSync)).toBe(true);
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each(["accepted", "closed-accepted", "missing", "invalid", "mismatch", "intent", "ambiguous", "cycle", "chain", "late-accepted", "late-missing", "invalid-segment", "missing-unconfirmed", "invalid-confirmed", "invalid-ambiguous", "invalid-accepted", "invalid-empty-fingerprint"])("holds restored inherited BV with %s predecessor across restart", async (reason) => {
+  it("holds restored inherited BV with case predecessor across restart (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["accepted", "closed-accepted", "missing", "invalid", "mismatch", "intent", "ambiguous", "cycle", "chain", "late-accepted", "late-missing", "invalid-segment", "missing-unconfirmed", "invalid-confirmed", "invalid-ambiguous", "invalid-accepted", "invalid-empty-fingerprint"]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (reason) => {
     const f = setup({ confirmedA: [0, 1, 2] });
     const predecessorFile = path.join(f.dir, A_BASE + ".rolling.json");
     const predecessor = readA(f);
@@ -2328,9 +2488,21 @@ describe("RollingUploader — 接管前序会话残段(#46)", () => {
     expect(append).not.toHaveBeenCalled();
     expect(plain).not.toHaveBeenCalled();
     expect(remove).not.toHaveBeenCalled();
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each([A_BASE, B_BASE])("treats sidecar lock %s busy before intent entry as wait, not ambiguous", async (base) => {
+  it("treats sidecar lock case busy before intent entry as wait, not ambiguous (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([A_BASE, B_BASE]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (base) => {
     const f = setup({ confirmedA: [0, 1, 2] });
     const lockFile = path.join(f.dir, base + ".rolling.json.lock");
     const append = vi.fn(noopAppend);
@@ -2355,7 +2527,15 @@ describe("RollingUploader — 接管前序会话残段(#46)", () => {
     expect(saved).toMatchObject({ bv: FAKE_BV, inheritedFrom: A_BASE, confirmed: [] });
     expect(saved.uploading).toBeUndefined();
     expect(f.bPaths.every(existsSync)).toBe(true);
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("settles inherited append over ancestor locks in reverse ancestry order", async () => {
     const f = setup({ confirmedA: [0, 1, 2] });

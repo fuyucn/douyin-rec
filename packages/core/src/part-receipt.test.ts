@@ -33,22 +33,37 @@ function replaceField(receipt: PartReceipt, key: string, value: unknown): Record
 }
 
 describe("qualified part receipt discriminants", () => {
-  it.each([undefined, null, -1, NaN, "90", {}])("holds missing or malformed enrollment ctime %j without qualifying old bytes", ctimeMs => {
+  it("holds missing or malformed enrollment ctime case without qualifying old bytes (table cases) | preserves the immutable enrollment discriminator through JSON and the archive prefix hash", async () => {
+  await (async () => {
+    for (const [__caseIndex, __caseRow] of ([undefined, null, -1, NaN, "90", {}]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((ctimeMs => {
     const original = queued();
     const value = { ...original, subject: { ...original.subject, source: { ...original.subject.source, ctimeMs } } };
     expect(decodePartReceipt(value).kind).toBe("invalid");
-  });
-
-  it("preserves the immutable enrollment discriminator through JSON and the archive prefix hash", () => {
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  })();
+  await (() => {
     const original = queued();
     expect(decodePartReceipt(JSON.stringify(original))).toEqual({ kind: "qualified", receipt: original });
     const member = { subject: original.subject, nativePartKey: "native-fixture", ref: archive,
       member: { title: "Part 1", description: "" }, transferSha256: "b".repeat(64) };
     const changed = { ...member, subject: { ...member.subject, source: { ...member.subject.source, ctimeMs: 91 } } };
     expect(archivePrefixHash([member])).not.toBe(archivePrefixHash([changed]));
-  });
+  })();
+}, 60000);
 
-  it.each([
+  it("holds a queued discriminator carrying dispatched fields case (table cases) | holds a prepared discriminator carrying post-intent fields case (table cases)", async () => {
+  await (async () => {
+    for (const [__caseIndex, __caseRow] of ([
     { intent: { archive: null, startedAt: 100, requiredPredecessors: [] } },
     { submission: { state: "unknown", reason: "response lost" } },
     { observation: { state: "pending", accounting: {} } },
@@ -56,62 +71,99 @@ describe("qualified part receipt discriminants", () => {
     { transferredBytes: 10 },
     { transferSha256: "b".repeat(64) },
     { rejection: { kind: "confirmed-not-submitted", evidence: "old rejection" } },
-  ])("holds a queued discriminator carrying dispatched fields %j", extra => {
+  ]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((extra => {
     expect(decodePartReceipt({ ...queued(), ...extra }).kind).toBe("invalid");
     expect(decodePartReceipt(JSON.stringify({ ...queued(), ...extra })).kind).toBe("invalid");
-  });
-
-  it.each([
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  })();
+  await (async () => {
+    for (const [__caseIndex, __caseRow] of ([
     { intent: { archive: null, startedAt: 100, requiredPredecessors: [] } },
     { submission: { state: "unknown", reason: "response lost" } },
     { observation: { state: "pending", accounting: {} } },
     { rejection: { kind: "confirmed-not-submitted", evidence: "old rejection" } },
-  ])("holds a prepared discriminator carrying post-intent fields %j", extra => {
+  ]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((extra => {
     expect(decodePartReceipt({ ...prepared(), ...extra }).kind).toBe("invalid");
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  })();
+}, 60000);
 
-  it.each([null, {}, { targetId: archive.targetId }, { targetId: archive.targetId, accountHash: "" },
+  it("rejects malformed original account identity case (table cases) | rejects contradictory accepted, intent and observed references", async () => {
+  await (async () => {
+    for (const [__caseIndex, __caseRow] of ([null, {}, { targetId: archive.targetId }, { targetId: archive.targetId, accountHash: "" },
     { targetId: archive.targetId, accountHash: false }, { targetId: archive.targetId, accountHash: "not-a-hash" },
-    { targetId: archive.targetId, accountHash: "a".repeat(64), extra: "credential" }])(
-    "rejects malformed original account identity %j", account => {
+    { targetId: archive.targetId, accountHash: "a".repeat(64), extra: "credential" }]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((account => {
       expect(decodePartReceipt({ ...queued(), subject: { ...queued().subject, account } }).kind).toBe("invalid");
-    },
-  );
-
-  it("rejects contradictory accepted, intent and observed references", () => {
+    }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  })();
+  await (() => {
     const receipt = observed();
     expect(decodePartReceipt(replaceField(receipt, "intent", { ...receipt.intent, archive: { ...archive, id: "wrong" } })).kind).toBe("invalid");
     expect(decodePartReceipt(replaceField(receipt, "submission", { state: "accepted", ref: { ...archive, id: "wrong" }, acceptedAt: 101 })).kind).toBe("invalid");
     expect(decodePartReceipt(replaceField(receipt, "observation", { ...receipt.observation, ref: { ...archive, id: "wrong" } })).kind).toBe("invalid");
-  });
+  })();
+}, 60000);
 
-  it("rejects an observed member belonging to a different account or native key", () => {
+  it("rejects an observed member belonging to a different account or native key | rejects residual accepted fields beneath an intent discriminator", async () => {
+  await (() => {
     const receipt = observed();
     expect(decodePartReceipt(replaceField(receipt, "observation", { ...receipt.observation, nativePartKey: "unrelated-native" })).kind).toBe("invalid");
     expect(decodePartReceipt(replaceField(receipt, "observation", { ...receipt.observation, account: { ...receipt.subject.account, accountHash: "other" } })).kind).toBe("invalid");
     expect(decodePartReceipt(replaceField(receipt, "observation", { ...receipt.observation, account: { targetId: archive.targetId, accountHash: [] } })).kind).toBe("invalid");
-  });
-
-  it("rejects residual accepted fields beneath an intent discriminator", () => {
+  })();
+  await (() => {
     expect(decodePartReceipt(replaceField(accepted(), "submission", { state: "intent", ref: archive, acceptedAt: 101 })).kind).toBe("invalid");
-  });
+  })();
+}, 10000);
 
-  it("keeps accepted distinct from observed through JSON round-trip", () => {
+  it("keeps accepted distinct from observed through JSON round-trip | qualifies only the exact original source and subject", async () => {
+  await (() => {
     const receipt = accepted();
     const decoded = decodePartReceipt(JSON.stringify(receipt));
     expect(decoded).toEqual({ kind: "qualified", receipt });
     expect(qualifyObservedPart(receipt, receipt.subject)).toBeNull();
     expect(() => advancePartReceipt(receipt, { kind: "unknown", reason: "late failure" })).toThrow(/demote/);
-  });
-
-  it("qualifies only the exact original source and subject", () => {
+  })();
+  await (() => {
     const receipt = observed();
     expect(qualifyObservedPart(receipt, receipt.subject)).toEqual(receipt);
     expect(qualifyObservedPart(receipt, { ...receipt.subject, source: { ...receipt.subject.source,
       fp: { ...receipt.subject.source.fp, ino: 999 } } })).toBeNull();
-  });
+  })();
+}, 10000);
 
-  it("retains source and acceptance with an explicit null observation policy", () => {
+  it("retains source and acceptance with an explicit null observation policy | rejects malformed frozen member metadata and impossible prefix membership", async () => {
+  await (() => {
     let receipt = advancePartReceipt({ ...queued(), policy: null }, { kind: "prepared", nativePartKey: "native-fixture",
       transferredBytes: 10, transferSha256: "b".repeat(64), member: { title: "Part 1", description: "" } });
     receipt = advancePartReceipt(receipt, { kind: "intent", intent: { archive: null, startedAt: 100,
@@ -121,9 +173,8 @@ describe("qualified part receipt discriminants", () => {
     expect(receipt).toMatchObject({ policy: null, submission: { state: "accepted" }, observation: { state: "held" } });
     expect(() => advancePartReceipt(receipt, { kind: "reserve-observation-request", now: 102 })).toThrow(/no automatic/);
     expect(qualifyObservedPart(receipt, receipt.subject)).toBeNull();
-  });
-
-  it("rejects malformed frozen member metadata and impossible prefix membership", () => {
+  })();
+  await (() => {
     const receipt = accepted();
     if (receipt.stage !== "submitted") throw new Error("Expected submitted receipt");
     for (const member of [null, {}, { title: "Part 1" }, { title: "Part 1", description: "", mutable: true }]) {
@@ -136,7 +187,8 @@ describe("qualified part receipt discriminants", () => {
     expect(decodePartReceipt({ ...receipt, intent: { ...receipt.intent, prefixHash: "bad" } }).kind).toBe("invalid");
     expect(decodePartReceipt({ ...observed(), observation: { ...observed().observation,
       accounting: { ...observed().observation.accounting, attempts: 0 } } }).kind).toBe("invalid");
-  });
+  })();
+}, 10000);
 
   it("allows the final reserved positive at the accounting edge without resetting budgets", () => {
     const initial = { ...queued(), policy: { maxAttempts: 1, maxActiveMs: 1, delaysMs: [1] } };

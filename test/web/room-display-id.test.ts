@@ -3,7 +3,8 @@ import { roomDisplayId, roomName } from "../../packages/web/src/lib/labels";
 import type { RoomDTO } from "../../packages/web/src/api/client";
 
 describe("roomDisplayId - compact room identifier for list cells", () => {
-  it("prefers the normalized slug over long platform URLs", () => {
+  it("prefers the normalized slug over long platform URLs | falls back to roomId when the slug is missing or blank", async () => {
+  await (() => {
     expect(
       roomDisplayId({
         room: "https://live.bilibili.com/1724219649", // issue-guard: allow
@@ -16,14 +17,14 @@ describe("roomDisplayId - compact room identifier for list cells", () => {
         roomSlug: "myhx123456789", // issue-guard: allow
       }),
     ).toBe("myhx123456789"); // issue-guard: allow
-  });
-
-  it("falls back to roomId when the slug is missing or blank", () => {
+  })();
+  await (() => {
     expect(roomDisplayId({ room: "https://live.douyin.com/767116735823", roomSlug: "" })).toBe( // issue-guard: allow
       "767116735823", // issue-guard: allow
     );
     expect(roomDisplayId({ room: "123456" })).toBe("123456");
-  });
+  })();
+}, 10000);
 });
 
 describe("roomName - shared room display fallback", () => {

@@ -129,7 +129,8 @@ function accountingSpy(limitFailures = 0) {
 }
 
 describe("upload driver: streamed publish", () => {
-  it("creates with metadata only and stores a checkpoint", async () => {
+  it("creates with metadata only and stores a checkpoint | reuses a matching archive without publishing anything", async () => {
+  await (async () => {
     const { d, store, calls } = driver({ publishStreamed: async () => ({ proof: "created", ref: REF }) });
     const out = await d.ensureStreamedArchive({ cred: CRED, archive: ARCHIVE, name: "stem0", title: "P1", expectedDurationSec: 10 });
     expect(out).toEqual({ ref: REF, reused: false, partProof: "observed" });
@@ -142,9 +143,8 @@ describe("upload driver: streamed publish", () => {
       archiveId: "a1",
       parts: [{ index: 1, size: 0, mtimeMs: 0, nativeKey: "stem0", title: "P1", proof: "observed", confirmedAt: "2023-11-14T22:13:20.000Z" }],
     }]);
-  });
-
-  it("reuses a matching archive without publishing anything", async () => {
+  })();
+  await (async () => {
     const { d, calls } = driver({
       findRecent: async () => ({ ref: REF, title: "T", partCount: 2 }),
       publishStreamed: async () => ({ proof: "created", ref: REF }),
@@ -152,9 +152,11 @@ describe("upload driver: streamed publish", () => {
     const out = await d.ensureStreamedArchive({ cred: CRED, archive: ARCHIVE, name: "stem0" });
     expect(out).toEqual({ ref: REF, reused: true });
     expect(calls).toHaveLength(0);
-  });
+  })();
+}, 10000);
 
-  it("an unreadable archive list never creates a second archive", async () => {
+  it("an unreadable archive list never creates a second archive | a create with no readable id is needs-manual and is not retried", async () => {
+  await (async () => {
     const { d, calls } = driver({
       findRecent: async () => "unknown",
       publishStreamed: async () => ({ proof: "created", ref: REF }),
@@ -162,16 +164,17 @@ describe("upload driver: streamed publish", () => {
     await expect(d.ensureStreamedArchive({ cred: CRED, archive: ARCHIVE, name: "stem0" }))
       .rejects.toMatchObject({ failure: "needs-manual" });
     expect(calls).toHaveLength(0);
-  });
-
-  it("a create with no readable id is needs-manual and is not retried", async () => {
+  })();
+  await (async () => {
     const { d, calls } = driver({ publishStreamed: async () => ({ proof: "unknown", ref: null }) });
     await expect(d.ensureStreamedArchive({ cred: CRED, archive: ARCHIVE, name: "stem0" }))
       .rejects.toMatchObject({ failure: "needs-manual" });
     expect(calls).toHaveLength(1);
-  });
+  })();
+}, 10000);
 
-  it("appends one part and continues the checkpoint numbering", async () => {
+  it("appends one part and continues the checkpoint numbering | holds a case checkpoint without publishing a successor (table cases)", async () => {
+  await (async () => {
     const { d, store, calls } = driver({ publishStreamed: async () => ({ proof: "confirmed", ref: REF }) });
     store.save("t:a1", { targetId: "t", archiveId: "a1", parts: [{
       index: 1, size: 6, mtimeMs: 0, nativeKey: "stem0", proof: "observed", confirmedAt: "2023-11-14T22:13:20.000Z",
@@ -181,9 +184,12 @@ describe("upload driver: streamed publish", () => {
     expect(calls[0]!.ref).toEqual(REF);
     expect(calls[0]!.mustContain).toEqual(["stem0"]);
     expect(store.parts.map((p) => p.index)).toEqual([2]);
-  });
-
-  it.each(["legacy", "observed-without-key", "key-without-observation"] as const)("holds a %s checkpoint without publishing a successor", async (kind) => {
+  })();
+  await (async () => {
+    for (const [__caseIndex, __caseRow] of (["legacy", "observed-without-key", "key-without-observation"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (kind) => {
     const { d, store, calls, sleeps } = driver({ publishStreamed: async () => ({ proof: "confirmed", ref: REF }) });
     const part: UploadPartRecord = {
       index: 1, size: 6, mtimeMs: 0,
@@ -198,9 +204,23 @@ describe("upload driver: streamed publish", () => {
     expect(sleeps).toHaveLength(0);
     expect(store.parts).toHaveLength(0);
     expect(store.load("t:a1")).toEqual(checkpoint);
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  })();
+}, 60000);
 
-  it.each(["missing", "empty"] as const)("forwards inherited native keys with a %s driver checkpoint", async (checkpointKind) => {
+  it("forwards inherited native keys with a case driver checkpoint (table cases) | unions inherited session keys with every durably observed driver predecessor", async () => {
+  await (async () => {
+    for (const [__caseIndex, __caseRow] of (["missing", "empty"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (checkpointKind) => {
     const { d, store, calls } = driver({ publishStreamed: async () => ({ proof: "confirmed", ref: REF }) });
     if (checkpointKind === "empty") store.save("t:a1", { targetId: "t", archiveId: "a1", parts: [] });
     const mustContain = ["session-first", "session-second", "session-first"] as const;
@@ -210,9 +230,16 @@ describe("upload driver: streamed publish", () => {
     expect(calls[0]!.mustContain).toEqual(["session-first", "session-second"]);
     expect(store.parts.map((part) => part.nativeKey)).toEqual(["stem2"]);
     expect(mustContain).toEqual(["session-first", "session-second", "session-first"]);
-  });
-
-  it("unions inherited session keys with every durably observed driver predecessor", async () => {
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  })();
+  await (async () => {
     const { d, store, calls } = driver({ publishStreamed: async () => ({ proof: "confirmed", ref: REF }) });
     store.save("t:a1", { targetId: "t", archiveId: "a1", parts: [{
       index: 1, size: 6, mtimeMs: 0, nativeKey: "stem0", proof: "observed", confirmedAt: "2023-11-14T22:13:20.000Z",
@@ -224,9 +251,11 @@ describe("upload driver: streamed publish", () => {
       ["session-first", "stem0", "stem1"],
     ]);
     expect(store.parts.map((part) => part.index)).toEqual([2, 3]);
-  });
+  })();
+}, 60000);
 
-  it("retries only confirmed-not-submitted, then records the part", async () => {
+  it("retries only confirmed-not-submitted, then records the part | an unreadable append records nothing and stops", async () => {
+  await (async () => {
     let n = 0;
     const { d, store, sleeps } = driver({
       publishStreamed: async () => {
@@ -238,17 +267,18 @@ describe("upload driver: streamed publish", () => {
     expect(out).toEqual({ confirmed: [1], accepted: [] });
     expect(sleeps).toEqual([1_000]);
     expect(store.parts).toHaveLength(1);
-  });
-
-  it("an unreadable append records nothing and stops", async () => {
+  })();
+  await (async () => {
     const { d, store, calls } = driver({ publishStreamed: async () => ({ proof: "unknown", ref: null }) });
     await expect(d.appendStreamedPart({ cred: CRED, ref: REF, name: "stem0", size: 6 }))
       .rejects.toMatchObject({ failure: "needs-manual" });
     expect(calls).toHaveLength(1);
     expect(store.parts).toHaveLength(0);
-  });
+  })();
+}, 10000);
 
-  it("a rate-limited publish waits the hint and then succeeds", async () => {
+  it("a rate-limited publish waits the hint and then succeeds | a target without the capability is refused instead of uploading twice", async () => {
+  await (async () => {
     let n = 0;
     const { d, sleeps } = driver({
       publishStreamed: async () => {
@@ -259,14 +289,14 @@ describe("upload driver: streamed publish", () => {
     });
     await d.appendStreamedPart({ cred: CRED, ref: REF, name: "stem0", size: 6 });
     expect(sleeps).toEqual([7]);
-  });
-
-  it("a target without the capability is refused instead of uploading twice", async () => {
+  })();
+  await (async () => {
     const { d, calls } = driver({ streamPublish: false, findRecent: async () => "none" });
     await expect(d.ensureStreamedArchive({ cred: CRED, archive: ARCHIVE, name: "stem0" }))
       .rejects.toMatchObject({ failure: "fatal" });
     expect(calls).toHaveLength(0);
-  });
+  })();
+}, 10000);
 
   it("counts every publish attempt in the shared account window", async () => {
     const spy = accountingSpy();
@@ -299,7 +329,8 @@ describe("upload driver: streamed publish", () => {
     expect(spy.rateLimitedCalls).toBe(3);
   });
 
-  it("accounting failures never stop a publish", async () => {
+  it("accounting failures never stop a publish | a fresh create skips the title dedupe when asked, and still searches otherwise", async () => {
+  await (async () => {
     let n = 0;
     const { d, store } = driver({
       accounting: {
@@ -317,9 +348,8 @@ describe("upload driver: streamed publish", () => {
     const out = await d.appendStreamedPart({ cred: CRED, ref: REF, name: "stem0", size: 6 });
     expect(out).toEqual({ confirmed: [1], accepted: [] });
     expect(store.parts).toHaveLength(1);
-  });
-
-  it("a fresh create skips the title dedupe when asked, and still searches otherwise", async () => {
+  })();
+  await (async () => {
     const skipped = driver({ publishStreamed: async () => ({ proof: "created", ref: REF }) });
     await skipped.d.ensureStreamedArchive({ cred: CRED, archive: ARCHIVE, name: "stem0", skipFindRecent: true });
     expect(skipped.findRecentCalls).toHaveLength(0);
@@ -328,9 +358,11 @@ describe("upload driver: streamed publish", () => {
     await searched.d.ensureStreamedArchive({ cred: CRED, archive: ARCHIVE, name: "stem0" });
     expect(searched.findRecentCalls).toHaveLength(1);
     expect(searched.findRecentCalls[0]!.title).toBe("T");
-  });
+  })();
+}, 10000);
 
-  it("waits 60s / 120s / 240s and caps at 300s, exactly like the legacy path", async () => {
+  it("waits 60s / 120s / 240s and caps at 300s, exactly like the legacy path | a hard-stop before the first attempt sends nothing", async () => {
+  await (async () => {
     // The legacy path waits 60s, 120s, 240s, then caps at 300s. A flat 60s retry re-enters the
     // same cooldown window every time and burns the budget without ever cooling off; asserting
     // only "the last wait is >= 60s" would also pass for a flat minute.
@@ -342,18 +374,19 @@ describe("upload driver: streamed publish", () => {
     await expect(d.appendStreamedPart({ cred: CRED, ref: REF, name: "stem0", size: 6 }))
       .rejects.toMatchObject({ failure: "retry-exhausted" });
     expect(sleeps).toEqual([60_000, 120_000, 240_000, 300_000]);
-  });
-
-  it("a hard-stop before the first attempt sends nothing", async () => {
+  })();
+  await (async () => {
     const ac = new AbortController();
     ac.abort();
     const { d, calls } = driver({ publishStreamed: async () => ({ proof: "confirmed", ref: REF }) });
     await expect(d.appendStreamedPart({ cred: CRED, ref: REF, name: "stem0", size: 6, signal: ac.signal }))
       .rejects.toMatchObject({ failure: "fatal" });
     expect(calls).toHaveLength(0);
-  });
+  })();
+}, 10000);
 
-  it("a hard-stop ends a genuinely pending cooldown wait and fires no second request", async () => {
+  it("a hard-stop ends a genuinely pending cooldown wait and fires no second request | a run-level stop also ends a pending cooldown (both signals are honoured)", async () => {
+  await (async () => {
     const ac = new AbortController();
     // A wait that never settles on its own: only the abort can end it. Production sleeps own a
     // timer that is cleared by the signal; the driver must also settle when the sleep ignores it.
@@ -376,9 +409,8 @@ describe("upload driver: streamed publish", () => {
     ]);
     expect(outcome).toBe("settled");
     expect(calls).toHaveLength(1);
-  });
-
-  it("a run-level stop also ends a pending cooldown (both signals are honoured)", async () => {
+  })();
+  await (async () => {
     // UploadRuntimeDeps.signal is the run-wide stop; the per-call signal only owns one part. The
     // two-signal branch must settle the wait and still not fire another request.
     const run = new AbortController();
@@ -402,23 +434,25 @@ describe("upload driver: streamed publish", () => {
     ]);
     expect(outcome).toBe("settled");
     expect(calls).toHaveLength(1);
-  });
+  })();
+}, 10000);
 
-  it("does not repeat an acknowledged create when checkpoint persistence fails transiently", async () => {
+  it("does not repeat an acknowledged create when checkpoint persistence fails transiently | does not repeat an acknowledged append when checkpoint persistence fails transiently", async () => {
+  await (async () => {
     const { d, store, calls } = driver({ publishStreamed: async () => ({ proof: "created", ref: REF }) });
     store.save = () => { throw new Transient("storage unavailable"); };
     await expect(d.ensureStreamedArchive({ cred: CRED, archive: ARCHIVE, name: "stem0", skipFindRecent: true }))
       .rejects.toMatchObject({ failure: "needs-manual" });
     expect(calls).toHaveLength(1);
-  });
-
-  it("does not repeat an acknowledged append when checkpoint persistence fails transiently", async () => {
+  })();
+  await (async () => {
     const { d, store, calls } = driver({ publishStreamed: async () => ({ proof: "confirmed", ref: REF }) });
     store.confirmPart = () => { throw new Transient("storage unavailable"); };
     await expect(d.appendStreamedPart({ cred: CRED, ref: REF, name: "stem0" }))
       .rejects.toMatchObject({ failure: "needs-manual" });
     expect(calls).toHaveLength(1);
-  });
+  })();
+}, 10000);
 
   it("the create checkpoint starts at P1, so the next part is P2", async () => {
     const { d, store } = driver({ publishStreamed: async (input) => input.ref

@@ -13,7 +13,8 @@ import { PLAIN_NO_BV_MARKER, isPlainNoBv } from "@drec/core";
 const SRC = fileURLToPath(new URL("../../packages/bilibili-upload/src/run-biliup.ts", import.meta.url));
 
 describe("biliup 的稿件号解析失败标记", () => {
-  it("run-biliup.ts 里每一处「解析不到 BV」的抛错都带标记", () => {
+  it("run-biliup.ts 里每一处「解析不到 BV」的抛错都带标记 | 标记能穿过 isPlainNoBv：带标记的措辞变化仍被识别", async () => {
+  await (() => {
     const text = readFileSync(SRC, "utf-8");
     // 找齐所有抛错点(可能跨行,所以按「throw new Error(`」到反引号结束粗切)。
     const throws = text.split("throw new Error(`").slice(1).map((s) => s.split("`")[0]);
@@ -21,10 +22,10 @@ describe("biliup 的稿件号解析失败标记", () => {
     expect(noBv.length).toBeGreaterThanOrEqual(4);
     const missing = noBv.filter((t) => !t.includes("PLAIN_NO_BV_MARKER"));
     expect(missing).toEqual([]);
-  });
-
-  it("标记能穿过 isPlainNoBv：带标记的措辞变化仍被识别", () => {
+  })();
+  await (() => {
     expect(isPlainNoBv(new Error(`${PLAIN_NO_BV_MARKER} 换了一种说法`))).toBe(true);
     expect(isPlainNoBv(new Error("解析不到 BV"))).toBe(false);
-  });
+  })();
+}, 10000);
 });

@@ -15,19 +15,20 @@ const run = (dir: string) =>
   spawnSync("node", [BUNDLE, "merge", "--in", dir, "--merge-sessions"], { encoding: "utf-8", timeout: 60_000 });
 
 describe.skipIf(!existsSync(BUNDLE))("CLI merge 认节点侧转换分段(issue #143)", () => {
-  it("无边车:.mkv 不被认领 → 目录内无会话", () => {
+  it("无边车:.mkv 不被认领 → 目录内无会话 | 有边车(nodeFormat=mkv):.mkv 被认领,不再报无会话", async () => {
+  await (() => {
     const d = mkdtempSync(join(tmpdir(), "cli-merge-"));
     writeFileSync(join(d, `${BASE}.mkv`), "");
     const r = run(d);
     expect(r.status).toBe(2);
     expect(r.stderr).toContain("目录内无会话");
-  });
-
-  it("有边车(nodeFormat=mkv):.mkv 被认领,不再报无会话", () => {
+  })();
+  await (() => {
     const d = mkdtempSync(join(tmpdir(), "cli-merge-"));
     writeFileSync(join(d, `${BASE}.mkv`), "");
     writeFileSync(join(d, `${BASE}.session.json`), JSON.stringify({ nodeFormat: "mkv" }));
     const r = run(d);
     expect(r.stderr).not.toContain("目录内无会话");
-  });
+  })();
+}, 10000);
 });

@@ -15,7 +15,12 @@ async function fixture() {
 }
 
 describe("explicit synthetic exact-member observation, not production qualification", () => {
-  it.each([false, true])("preserves the raw wrapper acceptance without observation: deferred=%s", async (deferred) => {
+  it("preserves the raw wrapper acceptance without observation: deferred=case (table cases) | observes only exact native members after acceptance: deferred=case (table cases)", async () => {
+  await (async () => {
+    for (const [__caseIndex, __caseRow] of ([false, true]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (deferred) => {
     const state = await fixture();
     const readback = vi.spyOn(state.fake, "readMembers");
     await expect(state.fake.appendGroup({ ...state.options, deferVerificationUntilCleanup: deferred }))
@@ -23,9 +28,20 @@ describe("explicit synthetic exact-member observation, not production qualificat
     expect(readback).not.toHaveBeenCalled();
     expect(state.countParts).not.toHaveBeenCalled();
     expect(state.fake.calls.filter((call) => call.op === "append")).toHaveLength(1);
-  });
-
-  it.each([false, true])("observes only exact native members after acceptance: deferred=%s", async (deferred) => {
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  })();
+  await (async () => {
+    for (const [__caseIndex, __caseRow] of ([false, true]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (deferred) => {
     const state = await fixture();
     state.fake.countAvailable = false;
     state.fake.countLagReads = 5;
@@ -42,10 +58,23 @@ describe("explicit synthetic exact-member observation, not production qualificat
     expect(members[0]!.token).toBe(members[1]!.token);
     expect(state.countParts).not.toHaveBeenCalled();
     expect(state.fake.calls.filter((call) => call.op === "append")).toHaveLength(1);
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  })();
+}, 60000);
 
-  it.each(["missing", "wrong-id", "wrong-object", "replaced-object", "unreadable"] as const)(
-    "retains acceptance when archive readback is %s", async (mode) => {
+  it("retains acceptance when archive readback is case (table cases) | does not observe case member evidence (table cases)", async () => {
+  await (async () => {
+    for (const [__caseIndex, __caseRow] of (["missing", "wrong-id", "wrong-object", "replaced-object", "unreadable"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (mode) => {
       const state = await fixture();
       const read = state.fake.readMembers;
       vi.spyOn(state.fake, "readMembers").mockImplementation(async (bv, token) => {
@@ -61,11 +90,20 @@ describe("explicit synthetic exact-member observation, not production qualificat
       expect(state.fake.onlyArchive.parts).toEqual(["old.mp4", ...state.options.files]);
       expect(state.countParts).not.toHaveBeenCalled();
       expect(state.fake.calls.filter((call) => call.op === "append")).toHaveLength(1);
-    },
-  );
-
-  it.each(["partial", "reordered", "duplicate-id", "wrong-id", "wrong-file", "foreign-token", "wrong-ordinal"] as const)(
-    "does not observe %s member evidence", async (mode) => {
+    }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  })();
+  await (async () => {
+    for (const [__caseIndex, __caseRow] of (["partial", "reordered", "duplicate-id", "wrong-id", "wrong-file", "foreign-token", "wrong-ordinal"] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (mode) => {
       const state = await fixture();
       const read = state.fake.readMembers;
       vi.spyOn(state.fake, "readMembers").mockImplementation(async (bv, token) => {
@@ -83,10 +121,19 @@ describe("explicit synthetic exact-member observation, not production qualificat
       expect(state.fake.onlyArchive.members).toHaveLength(3);
       expect(state.countParts).not.toHaveBeenCalled();
       expect(state.fake.calls.filter((call) => call.op === "append")).toHaveLength(1);
-    },
-  );
+    }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  })();
+}, 60000);
 
-  it("does not reuse old same-name members as evidence for a new invocation", async () => {
+  it("does not reuse old same-name members as evidence for a new invocation | retains dropped acceptance even when old names and offered counts match", async () => {
+  await (async () => {
     const state = await fixture();
     await expect(state.fake.appendWithObservation(state.options)).resolves.toEqual({ proof: "observed", ref: state.accepted.ref });
     const old = state.fake.onlyArchive.members.slice(1).map((member) => ({ ...member }));
@@ -99,9 +146,8 @@ describe("explicit synthetic exact-member observation, not production qualificat
     expect(state.fake.onlyArchive.members.slice(3).map((member) => member.id)).not.toEqual(old.map((member) => member.id));
     expect(state.countParts).not.toHaveBeenCalled();
     expect(state.fake.calls.filter((call) => call.op === "append")).toHaveLength(2);
-  });
-
-  it("retains dropped acceptance even when old names and offered counts match", async () => {
+  })();
+  await (async () => {
     const state = await fixture();
     state.fake.inject({ op: "append", mode: "drop" });
     await expect(state.fake.appendWithObservation({ ...state.options, files: ["old.mp4"] }))
@@ -110,9 +156,11 @@ describe("explicit synthetic exact-member observation, not production qualificat
     expect(state.fake.onlyArchive.members).toHaveLength(1);
     expect(state.countParts).not.toHaveBeenCalled();
     expect(state.fake.calls.filter((call) => call.op === "append")).toMatchObject([{ outcome: "dropped" }]);
-  });
+  })();
+}, 10000);
 
-  it("does not observe a partially applied accepted request", async () => {
+  it("does not observe a partially applied accepted request | does not shrink expected membership when the wrapper pops files in place", async () => {
+  await (async () => {
     const state = await fixture();
     const append = state.fake.appendGroup;
     vi.spyOn(state.fake, "appendGroup").mockImplementation((options) => append({ ...options, files: options.files.slice(0, 1) }));
@@ -120,9 +168,8 @@ describe("explicit synthetic exact-member observation, not production qualificat
     expect(state.fake.onlyArchive.parts).toEqual(["old.mp4", state.options.files[0]]);
     expect(state.fake.calls.filter((call) => call.op === "append")).toHaveLength(1);
     expect(state.countParts).not.toHaveBeenCalled();
-  });
-
-  it("does not shrink expected membership when the wrapper pops files in place", async () => {
+  })();
+  await (async () => {
     const state = await fixture();
     const append = state.fake.appendGroup;
     const readback = vi.spyOn(state.fake, "readMembers");
@@ -136,9 +183,11 @@ describe("explicit synthetic exact-member observation, not production qualificat
     expect(state.fake.calls.filter((call) => call.op === "append")).toHaveLength(1);
     expect(readback).not.toHaveBeenCalled();
     expect(state.countParts).not.toHaveBeenCalled();
-  });
+  })();
+}, 10000);
 
-  it("does not observe a fabricated acceptance without a real synthetic invocation", async () => {
+  it("does not observe a fabricated acceptance without a real synthetic invocation | does not read positive membership after an actually applied lost response", async () => {
+  await (async () => {
     const state = await fixture();
     vi.spyOn(state.fake, "appendGroup").mockResolvedValue({ proof: "accepted", bv: state.bv });
     const readback = vi.spyOn(state.fake, "readMembers");
@@ -146,9 +195,8 @@ describe("explicit synthetic exact-member observation, not production qualificat
     expect(readback).not.toHaveBeenCalled();
     expect(state.fake.calls.filter((call) => call.op === "append")).toHaveLength(0);
     expect(state.countParts).not.toHaveBeenCalled();
-  });
-
-  it("does not read positive membership after an actually applied lost response", async () => {
+  })();
+  await (async () => {
     const state = await fixture();
     const readback = vi.spyOn(state.fake, "readMembers");
     state.fake.inject({ op: "append", mode: "ambiguous" });
@@ -157,9 +205,11 @@ describe("explicit synthetic exact-member observation, not production qualificat
     expect(state.fake.onlyArchive.parts).toEqual(["old.mp4", ...state.options.files]);
     expect(state.fake.calls.filter((call) => call.op === "append")).toMatchObject([{ outcome: "lost" }]);
     expect(state.countParts).not.toHaveBeenCalled();
-  });
+  })();
+}, 10000);
 
-  it("preserves the original wrapper error without invoking the observer", async () => {
+  it("preserves the original wrapper error without invoking the observer | retains explicit rate-limit rejection without observation or line fallback", async () => {
+  await (async () => {
     const state = await fixture();
     const error = new Error("original wrapper error");
     vi.spyOn(state.fake, "appendGroup").mockRejectedValue(error);
@@ -167,9 +217,8 @@ describe("explicit synthetic exact-member observation, not production qualificat
     await expect(state.fake.appendWithObservation(state.options)).rejects.toBe(error);
     expect(readback).not.toHaveBeenCalled();
     expect(state.fake.calls.filter((call) => call.op === "append")).toHaveLength(0);
-  });
-
-  it("retains explicit rate-limit rejection without observation or line fallback", async () => {
+  })();
+  await (async () => {
     const state = await fixture();
     state.fake.inject({ op: "append", mode: "rate-limit" });
     const readback = vi.spyOn(state.fake, "readMembers");
@@ -177,11 +226,16 @@ describe("explicit synthetic exact-member observation, not production qualificat
     expect(readback).not.toHaveBeenCalled();
     expect(state.countParts).not.toHaveBeenCalled();
     expect(state.fake.calls.filter((call) => call.op === "append")).toMatchObject([{ outcome: "rejected" }]);
-  });
+  })();
+}, 10000);
 
-  it.each([undefined, null, {}, [], "accepted", { proof: "unknown" }, { proof: "observed", bv: "archive" },
-    { proof: "accepted" }, { proof: "accepted", bv: "" }, { proof: "accepted", bv: 2 }])(
-    "does not invent observation for an invalid or void wrapper output: %j", async (output) => {
+  it("does not invent observation for an invalid or void wrapper output: case (table cases) | retains a wrong archive receipt rather than replacing its factual reference", async () => {
+  await (async () => {
+    for (const [__caseIndex, __caseRow] of ([undefined, null, {}, [], "accepted", { proof: "unknown" }, { proof: "observed", bv: "archive" },
+    { proof: "accepted" }, { proof: "accepted", bv: "" }, { proof: "accepted", bv: 2 }]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (output) => {
       const state = await fixture();
       vi.spyOn(state.fake, "appendGroup").mockResolvedValue(output as Awaited<ReturnType<RealBiliup["appendGroup"]>>);
       const readback = vi.spyOn(state.fake, "readMembers");
@@ -189,10 +243,16 @@ describe("explicit synthetic exact-member observation, not production qualificat
       expect(readback).not.toHaveBeenCalled();
       expect(state.fake.calls.filter((call) => call.op === "append")).toHaveLength(0);
       expect(state.countParts).not.toHaveBeenCalled();
-    },
-  );
-
-  it("retains a wrong archive receipt rather than replacing its factual reference", async () => {
+    }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  })();
+  await (async () => {
     const state = await fixture();
     vi.spyOn(state.fake, "appendGroup").mockResolvedValue({ proof: "accepted", bv: "other-archive" });
     const readback = vi.spyOn(state.fake, "readMembers");
@@ -200,9 +260,11 @@ describe("explicit synthetic exact-member observation, not production qualificat
       .resolves.toEqual({ proof: "accepted", ref: { targetId: "fake", id: "other-archive" } });
     expect(readback).not.toHaveBeenCalled();
     expect(state.countParts).not.toHaveBeenCalled();
-  });
+  })();
+}, 60000);
 
-  it("rejects multiple applied submissions as ambiguous instead of stitching their member IDs", async () => {
+  it("rejects multiple applied submissions as ambiguous instead of stitching their member IDs | keeps concurrent same-name invocations separate by token and native ID", async () => {
+  await (async () => {
     const state = await fixture();
     const append = state.fake.appendGroup;
     vi.spyOn(state.fake, "appendGroup").mockImplementation(async (options) => {
@@ -212,9 +274,8 @@ describe("explicit synthetic exact-member observation, not production qualificat
     await expect(state.fake.appendWithObservation(state.options)).resolves.toEqual(state.accepted);
     expect(state.fake.calls.filter((call) => call.op === "append")).toHaveLength(2);
     expect(state.countParts).not.toHaveBeenCalled();
-  });
-
-  it("keeps concurrent same-name invocations separate by token and native ID", async () => {
+  })();
+  await (async () => {
     const state = await fixture();
     await expect(Promise.all([state.fake.appendWithObservation(state.options), state.fake.appendWithObservation(state.options)]))
       .resolves.toEqual([{ proof: "observed", ref: state.accepted.ref }, { proof: "observed", ref: state.accepted.ref }]);
@@ -223,5 +284,6 @@ describe("explicit synthetic exact-member observation, not production qualificat
     expect(members[0]!.token).not.toBe(members[2]!.token);
     expect(state.fake.calls.filter((call) => call.op === "append")).toHaveLength(2);
     expect(state.countParts).not.toHaveBeenCalled();
-  });
+  })();
+}, 10000);
 });

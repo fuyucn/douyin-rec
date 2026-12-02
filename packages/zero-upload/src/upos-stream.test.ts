@@ -94,7 +94,8 @@ function makeSubmitFetch(payload: { code?: number; data?: unknown } = { code: 0,
 }
 
 describe("preupload", () => {
-  it("带预声明 size 与线路,并拼出上传 URL", async () => {
+  it("带预声明 size 与线路,并拼出上传 URL | 缺少 size(传 0)时仍发请求 —— 协议要的就是这个数字", async () => {
+  await (async () => {
     fakeCookies();
     const { preupload: pu } = await import("./upos-stream.js");
     const { impl } = makeFetch();
@@ -102,17 +103,21 @@ describe("preupload", () => {
     expect(r.bucket.chunkSize).toBe(CHUNK);
     expect(r.url).toBe("https://upos-cs-upcdnbda2.bilivideo.com/bucket/fake.mkv");
     expect(r.fileName).toBe("test-part.mkv");
-  });
-
-  it("缺少 size(传 0)时仍发请求 —— 协议要的就是这个数字", async () => {
+  })();
+  await (async () => {
     fakeCookies();
     const { preupload: pu } = await import("./upos-stream.js");
     const { impl } = makeFetch();
     // totalSize=0 不在本层拒绝;上层(biliup processor)负责校验。
     await expect(pu({ cookiesPath: COOKIES, fileName: "x.mkv", totalSize: 0, fetchImpl: impl })).resolves.toBeTruthy();
-  });
+  })();
+}, 10000);
 
-  it.each([601, 406])("%s 限流(实测过:多 P 连传/短时 preupload)-> 抛 UposRateLimited,不是普通 Error", async (code) => {
+  it("case 限流(实测过:多 P 连传/短时 preupload)-> 抛 UposRateLimited,不是普通 Error (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([601, 406]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (code) => {
     fakeCookies();
     const { preupload: pu } = await import("./upos-stream.js");
     const impl = (async () => {
@@ -120,11 +125,20 @@ describe("preupload", () => {
     }) as unknown as typeof fetch;
     await expect(pu({ cookiesPath: COOKIES, fileName: "x.ts", totalSize: 8, fetchImpl: impl }))
       .rejects.toThrow(UposRateLimited);
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 });
 
 describe("uploadChunks", () => {
-  it("按预声明大小切块,参数与协议一致,顺序上传", async () => {
+  it("按预声明大小切块,参数与协议一致,顺序上传 | readChunk 给的块短于本块声明 → 视为尾块并收尾(少传合法,不补零)", async () => {
+  await (async () => {
     fakeCookies();
     const mod = await import("./upos-stream.js");
     const { impl, calls } = makeFetch();
@@ -153,9 +167,8 @@ describe("uploadChunks", () => {
     expect(puts.map((c) => c.params.get("size"))).toEqual(["1024", "1024", "452"]);
     expect(puts.map((c) => c.bodyLen)).toEqual([1024, 1024, 452]);
     expect(puts.every((c) => c.params.get("uploadId") === "upload-abc")).toBe(true);
-  });
-
-  it("readChunk 给的块短于本块声明 → 视为尾块并收尾(少传合法,不补零)", async () => {
+  })();
+  await (async () => {
     fakeCookies();
     const mod = await import("./upos-stream.js");
     const { impl, calls } = makeFetch();
@@ -168,7 +181,8 @@ describe("uploadChunks", () => {
     expect(put.params.get("size")).toBe("10");
     expect(put.params.get("total")).toBe("10"); // total 收敛为真实发送量
     expect(put.bodyLen).toBe(10);
-  });
+  })();
+}, 10000);
 
   it("5xx 会重试换块,重试耗尽才失败", async () => {
     fakeCookies();
@@ -185,7 +199,8 @@ describe("uploadChunks", () => {
 });
 
 describe("chunk retry policy + transport diagnostics", () => {
-  it("按 retryDelaysMs 重试,第 N 次 transport 成功后返回", async () => {
+  it("按 retryDelaysMs 重试,第 N 次 transport 成功后返回 | 重试等待可被 stop 中断,不干等 30s", async () => {
+  await (async () => {
     fakeCookies();
     const mod = await import("./upos-stream.js");
     const { impl } = makeFetch();
@@ -204,9 +219,8 @@ describe("chunk retry policy + transport diagnostics", () => {
     expect(parts).toHaveLength(1);
     expect(puts).toBe(5);
     expect(waits).toEqual([1, 2, 3, 4]);
-  });
-
-  it("重试等待可被 stop 中断,不干等 30s", async () => {
+  })();
+  await (async () => {
     fakeCookies();
     const mod = await import("./upos-stream.js");
     const { impl } = makeFetch();
@@ -224,9 +238,11 @@ describe("chunk retry policy + transport diagnostics", () => {
     setTimeout(() => ac.abort(), 20);
     await expect(run).rejects.toThrow(/abort/i);
     expect(Date.now() - started).toBeLessThan(1000);
-  });
+  })();
+}, 10000);
 
-  it("直播默认预算:3 次重试、1/2/3s,4 次尝试后失败", async () => {
+  it("直播默认预算:3 次重试、1/2/3s,4 次尝试后失败 | 空 delays 回落 3s,单元素延迟复用到最后一次", async () => {
+  await (async () => {
     fakeCookies();
     const mod = await import("./upos-stream.js");
     const { impl } = makeFetch();
@@ -246,9 +262,8 @@ describe("chunk retry policy + transport diagnostics", () => {
     expect((err as Error).message).toMatch(/已重试 3 次/);
     expect(puts).toBe(4);
     expect(waits).toEqual([1000, 2000, 3000]);
-  });
-
-  it("空 delays 回落 3s,单元素延迟复用到最后一次", async () => {
+  })();
+  await (async () => {
     fakeCookies();
     const mod = await import("./upos-stream.js");
     const { impl } = makeFetch();
@@ -277,9 +292,11 @@ describe("chunk retry policy + transport diagnostics", () => {
     });
     expect(one).toHaveLength(1);
     expect(oneWaits).toEqual([7, 7]);
-  });
+  })();
+}, 10000);
 
-  it("fetch failed 保留 cause code,错误消息与 onChunkFailure 都带", async () => {
+  it("fetch failed 保留 cause code,错误消息与 onChunkFailure 都带 | cause 只有 message 时不落库,避免签名 URL/凭证泄漏", async () => {
+  await (async () => {
     fakeCookies();
     const mod = await import("./upos-stream.js");
     const { impl } = makeFetch();
@@ -300,9 +317,8 @@ describe("chunk retry policy + transport diagnostics", () => {
     expect((err as Error).message).toMatch(/fetch failed \(ECONNRESET\)/);
     expect((err as Error).message).not.toMatch(/example|abc123/);
     expect(failures).toEqual([{ chunk: 0, error: expect.stringContaining("ECONNRESET") }]);
-  });
-
-  it("cause 只有 message 时不落库,避免签名 URL/凭证泄漏", async () => {
+  })();
+  await (async () => {
     fakeCookies();
     const mod = await import("./upos-stream.js");
     const { impl } = makeFetch();
@@ -322,11 +338,13 @@ describe("chunk retry policy + transport diagnostics", () => {
     expect((err as Error).message).toBe("分块 0 上传失败(已重试 0 次),TypeError: fetch failed");
     expect((err as Error).message).not.toMatch(/example|abc123/);
     expect(failures[0]?.error).toBe("TypeError: fetch failed");
-  });
+  })();
+}, 10000);
 });
 
 describe("chunk failure reporting (#461)", () => {
-  it("PUT 重试耗尽:onChunkFailure 带块号与最后一次 HTTP 状态,错误消息也带状态", async () => {
+  it("PUT 重试耗尽:onChunkFailure 带块号与最后一次 HTTP 状态,错误消息也带状态 | 网络异常(无 HTTP 状态):块号回传,httpStatus 缺席", async () => {
+  await (async () => {
     fakeCookies();
     const mod = await import("./upos-stream.js");
     const { impl } = makeFetch({ failChunk: 2 });
@@ -339,9 +357,8 @@ describe("chunk failure reporting (#461)", () => {
     }).catch((e: Error) => e);
     expect(failures).toEqual([{ chunk: 1, httpStatus: 500 }]);
     expect((err as Error).message).toMatch(/分块 1 上传失败.*HTTP 500/);
-  });
-
-  it("网络异常(无 HTTP 状态):块号回传,httpStatus 缺席", async () => {
+  })();
+  await (async () => {
     fakeCookies();
     const mod = await import("./upos-stream.js");
     const { impl } = makeFetch();
@@ -356,7 +373,8 @@ describe("chunk failure reporting (#461)", () => {
       readChunk: async () => new Uint8Array(1024),
     })).rejects.toThrow(/分块 0 上传失败/);
     expect(failures).toEqual([{ chunk: 0, error: expect.stringContaining("socket hung up") }]);
-  });
+  })();
+}, 10000);
 
   it("超时/网络错误:回传错误名+消息;每轮尝试重置,500 后超时不再报 HTTP 500", async () => {
     fakeCookies();
@@ -384,7 +402,8 @@ describe("chunk failure reporting (#461)", () => {
 });
 
 describe("complete", () => {
-  it("parts 原样提交,带 name/uploadId/biz_id/output", async () => {
+  it("parts 原样提交,带 name/uploadId/biz_id/output | 服务端拒绝(OK!=1)返回 ok:false,不抛", async () => {
+  await (async () => {
     fakeCookies();
     const mod = await import("./upos-stream.js");
     const { impl, calls } = makeFetch();
@@ -397,9 +416,8 @@ describe("complete", () => {
     expect(post.params.get("uploadId")).toBe("upload-abc");
     expect(post.params.get("biz_id")).toBe("12345");
     expect(post.params.get("output")).toBe("json");
-  });
-
-  it("服务端拒绝(OK!=1)返回 ok:false,不抛", async () => {
+  })();
+  await (async () => {
     fakeCookies();
     const mod = await import("./upos-stream.js");
     const { impl } = makeFetch({ failComplete: true });
@@ -407,9 +425,11 @@ describe("complete", () => {
     const r = await mod.complete({ session, parts: [{ partNumber: 1, eTag: "e" }], fetchImpl: impl });
     expect(r.ok).toBe(false);
     expect(r.raw.message).toBe("parts mismatch");
-  });
+  })();
+}, 10000);
 
-  it("返回的 stem 来自服务端 key(不是 upos_uri 原名)", async () => {
+  it("返回的 stem 来自服务端 key(不是 upos_uri 原名) | 服务端 key 带 bucket 前缀时剥掉目录(实测形状 `bucket/name.ts`)", async () => {
+  await (async () => {
     fakeCookies();
     const mod = await import("./upos-stream.js");
     const { impl } = makeFetch();
@@ -417,9 +437,8 @@ describe("complete", () => {
     const r = await mod.complete({ session, parts: [{ partNumber: 1, eTag: "e" }], fetchImpl: impl });
     // upos_uri 是 `upos://bucket/fake.mkv`,但服务端分配的 key 是 `abc123.mkv`
     expect(r.stem).toBe("abc123");
-  });
-
-  it("服务端 key 带 bucket 前缀时剥掉目录(实测形状 `bucket/name.ts`)", async () => {
+  })();
+  await (async () => {
     fakeCookies();
     const mod = await import("./upos-stream.js");
     const impl = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -435,7 +454,8 @@ describe("complete", () => {
     const session = await mod.preupload({ cookiesPath: COOKIES, fileName: "t.mkv", totalSize: 2048, fetchImpl: impl });
     const r = await mod.complete({ session, parts: [{ partNumber: 1, eTag: "e" }], fetchImpl: impl });
     expect(r.stem).toBe("n261018abc");
-  });
+  })();
+}, 10000);
 
   it("服务端没给 key 时回落到 upos_uri 的 stem", async () => {
     fakeCookies();
@@ -457,7 +477,8 @@ describe("complete", () => {
 });
 
 describe("submitStudio", () => {
-  it("body 带齐上游 Studio 全部字段,filename 用 UPOS stem 而非 cid/原名", async () => {
+  it("body 带齐上游 Studio 全部字段,filename 用 UPOS stem 而非 cid/原名 | private=false -> is_only_self=0", async () => {
+  await (async () => {
     fakeCookies();
     const { submitStudio: sub } = await import("./upos-stream.js");
     const { impl, seen } = makeSubmitFetch();
@@ -487,9 +508,8 @@ describe("submitStudio", () => {
     }
     // tag 逗号分隔
     expect(b.tag).toBe("测试");
-  });
-
-  it("private=false -> is_only_self=0", async () => {
+  })();
+  await (async () => {
     fakeCookies();
     const { submitStudio: sub } = await import("./upos-stream.js");
     const { impl, seen } = makeSubmitFetch();
@@ -498,9 +518,11 @@ describe("submitStudio", () => {
       videos: [{ filename: "abc123" }], fetchImpl: impl,
     });
     expect(seen()!.is_only_self).toBe(0);
-  });
+  })();
+}, 10000);
 
-  it("服务端 error(code!=0)返回 ok:false 且带 raw,不抛", async () => {
+  it("服务端 error(code!=0)返回 ok:false 且带 raw,不抛 | 追 P(带 aid)时 edit 接口,body 带 aid", async () => {
+  await (async () => {
     fakeCookies();
     const { submitStudio: sub } = await import("./upos-stream.js");
     const { impl } = makeSubmitFetch({ code: 21015, data: undefined });
@@ -510,9 +532,8 @@ describe("submitStudio", () => {
     });
     expect(r.ok).toBe(false);
     expect(r.raw.code).toBe(21015);
-  });
-
-  it("追 P(带 aid)时 edit 接口,body 带 aid", async () => {
+  })();
+  await (async () => {
     fakeCookies();
     const { submitStudio: sub } = await import("./upos-stream.js");
     let path = "";
@@ -530,11 +551,14 @@ describe("submitStudio", () => {
     expect(r.aid).toBe(7);
     expect(path).toContain("/x/vu/web/edit");
     expect(seen!.aid).toBe(7);
-  });
+  })();
+}, 10000);
 });
 
 describe("private archive lookup + append", () => {
-  it.each([
+  it("rejects case without observing a partial list or submitting an edit (table cases) | uses the member view endpoint and preserves every existing part", async () => {
+  await (async () => {
+    for (const [__caseIndex, __caseRow] of ([
     ["missing list", undefined],
     ["null list", null],
     ["non-array list", { filename: "stem1" }],
@@ -543,7 +567,10 @@ describe("private archive lookup + append", () => {
     ["whitespace identity", [{ filename: "stem1" }, { filename: " stem2 " }]],
     ["null member", [{ filename: "stem1" }, null]],
     ["duplicate identity", [{ filename: "stem1" }, { filename: "stem1" }]],
-  ])("rejects %s without observing a partial list or submitting an edit", async (_label, videos) => {
+  ]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (_label, videos) => {
     const fetchImpl = vi.fn<typeof fetch>(async (_input, init) => {
       if ((init?.method ?? "GET") !== "GET")
         return new Response(JSON.stringify({ code: 0, data: { aid: 7 } }));
@@ -562,9 +589,16 @@ describe("private archive lookup + append", () => {
     expect(append.archive).toBeUndefined();
     expect(fetchImpl).toHaveBeenCalledTimes(4);
     expect(fetchImpl.mock.calls.every(([, init]) => (init?.method ?? "GET") === "GET")).toBe(true);
-  });
-
-  it("uses the member view endpoint and preserves every existing part", async () => {
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  })();
+  await (async () => {
     fakeCookies();
     const { lookupArchive: lookup } = await import("./upos-stream.js");
     let seenUrl = "";
@@ -591,9 +625,11 @@ describe("private archive lookup + append", () => {
       aid: 7, bvid: "BILIfake1", title: "private", tid: 21, tag: "a,b",
       private: true, videos: [{ filename: "stem1" }, { filename: "stem2" }],
     });
-  });
+  })();
+}, 60000);
 
-  it("falls back to a complete native list without retaining a partial first response", async () => {
+  it("falls back to a complete native list without retaining a partial first response | append reads first and submits existing parts + the new part (never only the new part)", async () => {
+  await (async () => {
     const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
       const url = String(input);
       if ((init?.method ?? "GET") !== "GET")
@@ -618,9 +654,8 @@ describe("private archive lookup + append", () => {
       { filename: "stem2", title: null, desc: "" },
       { filename: "stem3", title: null, desc: "" },
     ]);
-  });
-
-  it("append reads first and submits existing parts + the new part (never only the new part)", async () => {
+  })();
+  await (async () => {
     fakeCookies();
     let body: Record<string, unknown> | undefined;
     let postPath = "";
@@ -661,9 +696,11 @@ describe("private archive lookup + append", () => {
     ]);
     expect(body!.is_only_self).toBe(1);
     expect(body!.watermark).toEqual({ state: 0 });
-  });
+  })();
+}, 10000);
 
-  it("retry after a lost edit response is idempotent when the stem is already present", async () => {
+  it("retry after a lost edit response is idempotent when the stem is already present | lookup failure is explicit and append never posts a destructive partial list", async () => {
+  await (async () => {
     fakeCookies();
     let posts = 0;
     const impl = (async (_input: string | URL | Request, init?: RequestInit) => {
@@ -689,9 +726,8 @@ describe("private archive lookup + append", () => {
     expect(r.ok).toBe(true);
     expect(r.raw).toEqual({ idempotent: true });
     expect(posts).toBe(0);
-  });
-
-  it("lookup failure is explicit and append never posts a destructive partial list", async () => {
+  })();
+  await (async () => {
     fakeCookies();
     let posts = 0;
     const impl = (async (_input: string | URL | Request, init?: RequestInit) => {
@@ -708,7 +744,8 @@ describe("private archive lookup + append", () => {
     expect(r.ok).toBe(false);
     expect(r.raw.error).toBe("lookup archive failed");
     expect(posts).toBe(0);
-  });
+  })();
+}, 10000);
 
   it("findArchiveByTitle reads auditing arc_audits rows, not only archives[]", async () => {
     fakeCookies();

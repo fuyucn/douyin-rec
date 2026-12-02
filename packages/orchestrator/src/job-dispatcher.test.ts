@@ -18,7 +18,8 @@ const tick = () => new Promise<void>((r) => setImmediate(r));
 const flush = () => new Promise<void>((r) => setImmediate(r));
 
 describe("JobDispatcher", () => {
-  it("reports active and queued keys until their task settles", async () => {
+  it("reports active and queued keys until their task settles | 并发上限生效:maxConcurrent=2 → 第三个任务排队等待,不并发跑", async () => {
+  await (async () => {
     const d = new JobDispatcher({ maxConcurrent: 1, log: () => {} });
     const gate = deferred();
     d.enqueue("running", async () => { await gate.promise; });
@@ -31,9 +32,8 @@ describe("JobDispatcher", () => {
     await d.drain();
     expect(d.isScheduled("running")).toBe(false);
     expect(d.isScheduled("queued")).toBe(false);
-  });
-
-  it("并发上限生效:maxConcurrent=2 → 第三个任务排队等待,不并发跑", async () => {
+  })();
+  await (async () => {
     const d = new JobDispatcher({ maxConcurrent: 2, log: () => {} });
     const running: string[] = [];
     const gates: Record<string, ReturnType<typeof deferred>> = {};
@@ -56,9 +56,11 @@ describe("JobDispatcher", () => {
     gates.c.resolve();
     await d.drain();
     expect(d.pending).toBe(0);
-  });
+  })();
+}, 10000);
 
-  it("maxConcurrent=1 → 严格串行(与旧行为一致)", async () => {
+  it("maxConcurrent=1 → 严格串行(与旧行为一致) | 同 key 在活动期间重复 enqueue → 只执行一次", async () => {
+  await (async () => {
     const d = new JobDispatcher({ maxConcurrent: 1, log: () => {} });
     const order: string[] = [];
     const g = deferred();
@@ -69,9 +71,8 @@ describe("JobDispatcher", () => {
     g.resolve();
     await d.drain();
     expect(order).toEqual(["a", "b"]);
-  });
-
-  it("同 key 在活动期间重复 enqueue → 只执行一次", async () => {
+  })();
+  await (async () => {
     const d = new JobDispatcher({ maxConcurrent: 2, log: () => {} });
     const run = vi.fn(async () => { await g.promise; });
     const g = deferred();
@@ -82,9 +83,11 @@ describe("JobDispatcher", () => {
     expect(d.stats.deduped).toBe(1);
     g.resolve();
     await d.drain();
-  });
+  })();
+}, 10000);
 
-  it("settle(失败也算)后 key 出活动集合 → 下一轮可合法重试(dedup 不压重试)", async () => {
+  it("settle(失败也算)后 key 出活动集合 → 下一轮可合法重试(dedup 不压重试) | 单场抛错不影响其余场完成,且不静默(drain 正常返回)", async () => {
+  await (async () => {
     const d = new JobDispatcher({ maxConcurrent: 2, log: () => {} });
     const fail = vi.fn(async () => { throw new Error("boom"); });
     d.enqueue("x", fail);
@@ -93,9 +96,8 @@ describe("JobDispatcher", () => {
     expect(d.enqueue("x", async () => {})).toBe(true);
     await d.drain();
     expect(fail).toHaveBeenCalledTimes(1);
-  });
-
-  it("单场抛错不影响其余场完成,且不静默(drain 正常返回)", async () => {
+  })();
+  await (async () => {
     const d = new JobDispatcher({ maxConcurrent: 3, log: () => {} });
     const ok = vi.fn(async () => {});
     d.enqueue("bad", async () => { throw new Error("x"); });
@@ -103,9 +105,11 @@ describe("JobDispatcher", () => {
     d.enqueue("good2", ok);
     await expect(d.drain()).resolves.toBeUndefined();
     expect(ok).toHaveBeenCalledTimes(2);
-  });
+  })();
+}, 10000);
 
-  it("drain 后 active 集合清空", async () => {
+  it("drain 后 active 集合清空 | drain 在空闲时立即返回(不会挂死)", async () => {
+  await (async () => {
     const d = new JobDispatcher({ maxConcurrent: 2, log: () => {} });
     d.enqueue("a", async () => {});
     d.enqueue("b", async () => {});
@@ -114,28 +118,30 @@ describe("JobDispatcher", () => {
     expect(d.enqueue("a", async () => { await Promise.resolve(); })).toBe(true);
     expect(d.enqueue("b", async () => { await Promise.resolve(); })).toBe(true);
     await d.drain();
-  });
-
-  it("drain 在空闲时立即返回(不会挂死)", async () => {
+  })();
+  await (async () => {
     const d = new JobDispatcher({ log: () => {} });
     await expect(d.drain()).resolves.toBeUndefined();
-  });
+  })();
+}, 10000);
 
-  it("非法并发值(0/负/NaN)→ 夹到 1(串行),不出现「零并发死锁」或无限并发", () => {
+  it("非法并发值(0/负/NaN)→ 夹到 1(串行),不出现「零并发死锁」或无限并发 | run 同步抛错(非 promise)也不炸 drain", async () => {
+  await (() => {
     expect(new JobDispatcher({ maxConcurrent: 0, log: () => {} }).maxConcurrent).toBe(1);
     expect(new JobDispatcher({ maxConcurrent: -3, log: () => {} }).maxConcurrent).toBe(1);
     expect(new JobDispatcher({ maxConcurrent: NaN, log: () => {} }).maxConcurrent).toBe(1);
     expect(new JobDispatcher({ maxConcurrent: 2.9, log: () => {} }).maxConcurrent).toBe(2);
     expect(new JobDispatcher({ log: () => {} }).maxConcurrent).toBe(1);
-  });
-
-  it("run 同步抛错(非 promise)也不炸 drain", async () => {
+  })();
+  await (async () => {
     const d = new JobDispatcher({ maxConcurrent: 1, log: () => {} });
     d.enqueue("a", (() => { throw new Error("sync boom"); }) as unknown as () => Promise<void>);
     await expect(d.drain()).resolves.toBeUndefined();
-  });
+  })();
+}, 10000);
 
-  it("dispatch 返回本项 settle 的 promise:只等自己派发的,不等别人的在飞任务", async () => {
+  it("dispatch 返回本项 settle 的 promise:只等自己派发的,不等别人的在飞任务 | dispatch 命中活动去重 → 立即 resolve(本轮不必等那一场)", async () => {
+  await (async () => {
     const d = new JobDispatcher({ maxConcurrent: 2, log: () => {} });
     const gate = deferred();
     d.enqueue("other", () => gate.promise);      // 别人(或上一轮)的活,永远挂着
@@ -145,14 +151,14 @@ describe("JobDispatcher", () => {
     await expect(p).resolves.toBeUndefined();     // 不被 other 拖住
     gate.resolve();
     await d.drain();
-  });
-
-  it("dispatch 命中活动去重 → 立即 resolve(本轮不必等那一场)", async () => {
+  })();
+  await (async () => {
     const d = new JobDispatcher({ maxConcurrent: 2, log: () => {} });
     const gate = deferred();
     d.enqueue("x", () => gate.promise);
     await expect(d.dispatch("x", async () => {})).resolves.toBeUndefined();
     gate.resolve();
     await d.drain();
-  });
+  })();
+}, 10000);
 });

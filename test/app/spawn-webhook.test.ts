@@ -10,17 +10,19 @@ describe("resolveSpawnWebhook（子进程 webhook 解析）", () => {
   const HOOK = "https://discord.com/api/webhooks/abc";
   const TASK_HOOK = "https://discord.com/api/webhooks/task";
 
-  it("任务级 webhook 优先于全局", () => {
+  it("任务级 webhook 优先于全局 | 任务无 webhook → 回落全局定值", async () => {
+  await (() => {
     expect(resolveSpawnWebhook(TASK_HOOK, HOOK)).toBe(TASK_HOOK);
-  });
-
-  it("任务无 webhook → 回落全局定值", () => {
+  })();
+  await (() => {
     expect(resolveSpawnWebhook(null, HOOK)).toBe(HOOK);
     expect(resolveSpawnWebhook("", HOOK)).toBe(HOOK);
     expect(resolveSpawnWebhook("   ", HOOK)).toBe(HOOK);
-  });
+  })();
+}, 10000);
 
-  it("全局为 getter → 每次求值(带上 settings 表 webhook,这是修复点)", () => {
+  it("全局为 getter → 每次求值(带上 settings 表 webhook,这是修复点) | 任务级 + getter 全局 → 仍任务级优先", async () => {
+  await (() => {
     expect(resolveSpawnWebhook(null, () => HOOK)).toBe(HOOK);
     // getter 返回最新值(模拟 UI 设完后重新读 settings)
     let current: string | undefined = undefined;
@@ -28,11 +30,11 @@ describe("resolveSpawnWebhook（子进程 webhook 解析）", () => {
     expect(resolveSpawnWebhook(null, g)).toBeUndefined();
     current = HOOK;
     expect(resolveSpawnWebhook(null, g)).toBe(HOOK);
-  });
-
-  it("任务级 + getter 全局 → 仍任务级优先", () => {
+  })();
+  await (() => {
     expect(resolveSpawnWebhook(TASK_HOOK, () => HOOK)).toBe(TASK_HOOK);
-  });
+  })();
+}, 10000);
 
   it("都没有 → undefined(不传 --discord-webhook)", () => {
     expect(resolveSpawnWebhook(null, undefined)).toBeUndefined();

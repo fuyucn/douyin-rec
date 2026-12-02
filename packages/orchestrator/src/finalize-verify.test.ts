@@ -63,7 +63,8 @@ async function run(h: ReturnType<typeof harness>, notify: (e: unknown) => void =
 }
 
 describe("finalizeAfterUpload: counts never authorize cleanup without native member proof", () => {
-  it("first read short, later read correct -> hold precedes all readback, cleanup and done", async () => {
+  it("first read short, later read correct -> hold precedes all readback, cleanup and done | the old delayed-read schedule cannot defer the immediate native-proof hold", async () => {
+  await (async () => {
     const { ledger, calls } = fakeLedger({ plain: [0, 1, 2] });
     const h = harness(ledger, [2, 2, 3]);
     const notify = vi.fn();
@@ -76,9 +77,8 @@ describe("finalizeAfterUpload: counts never authorize cleanup without native mem
     expect(calls.setState).toEqual([]);
     expect(commit).not.toHaveBeenCalled();
     expect(calls.holds).toEqual([{ snapshot: { streamKey: "k", image: JSON.stringify({ plain: [0, 1, 2] }) }, reason: UPLOAD_FINALIZATION_HOLD }]);
-  });
-
-  it("the old delayed-read schedule cannot defer the immediate native-proof hold", async () => {
+  })();
+  await (async () => {
     const { ledger } = fakeLedger({ plain: [0, 1, 2] });
     const h = harness(ledger, [1]);
     const result = await run(h);
@@ -86,9 +86,11 @@ describe("finalizeAfterUpload: counts never authorize cleanup without native mem
     expect(h.reads()).toBe(0);
     expect(result.r.blocked).toBe(UPLOAD_FINALIZATION_HOLD);
     expect(result.cleanup).not.toHaveBeenCalled();
-  });
+  })();
+}, 10000);
 
-  it("the existing sideCheckDelayMs knob cannot authorize cleanup", async () => {
+  it("the existing sideCheckDelayMs knob cannot authorize cleanup | persistent short -> sources kept, atomic manual hold, no readback or commit", async () => {
+  await (async () => {
     const { ledger } = fakeLedger({ plain: [0, 1, 2] });
     const h = harness(ledger, [3], { sideCheckDelayMs: 1000 });
     const result = await run(h);
@@ -96,9 +98,8 @@ describe("finalizeAfterUpload: counts never authorize cleanup without native mem
     expect(h.reads()).toBe(0);
     expect(result.r.blocked).toBe(UPLOAD_FINALIZATION_HOLD);
     expect(result.cleanup).not.toHaveBeenCalled();
-  });
-
-  it("persistent short -> sources kept, atomic manual hold, no readback or commit", async () => {
+  })();
+  await (async () => {
     const { ledger, calls } = fakeLedger({ plain: [0, 1, 2] });
     const h = harness(ledger, [2]);
     const notify = vi.fn();
@@ -112,9 +113,15 @@ describe("finalizeAfterUpload: counts never authorize cleanup without native mem
     expect(calls.setState).toEqual([]);
     expectFinalizationAlert(notify);
     expect(h.reads()).toBe(0);
-  });
+  })();
+}, 10000);
 
-  it.each([["null", null], ["throws", "throw"]] as const)("unreadable (%s) every time -> same as short", async (_n, v) => {
+  it("unreadable (case) every time -> same as short (table cases) | read-back higher than expected -> kept + needs_manual (possible duplicate)", async () => {
+  await (async () => {
+    for (const [__caseIndex, __caseRow] of ([["null", null], ["throws", "throw"]] as const).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async (_n, v) => {
     const { ledger, calls } = fakeLedger({ plain: [0, 1, 2] });
     const h = harness(ledger, [v]);
     const notify = vi.fn();
@@ -124,9 +131,16 @@ describe("finalizeAfterUpload: counts never authorize cleanup without native mem
     expect(calls.holds[0]?.reason).toBe(UPLOAD_FINALIZATION_HOLD);
     expect(h.reads()).toBe(0);
     expectFinalizationAlert(notify);
-  });
-
-  it("read-back higher than expected -> kept + needs_manual (possible duplicate)", async () => {
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  })();
+  await (async () => {
     const { ledger, calls } = fakeLedger({ plain: [0, 1, 2] });
     const h = harness(ledger, [5]);
     const notify = vi.fn();
@@ -136,9 +150,11 @@ describe("finalizeAfterUpload: counts never authorize cleanup without native mem
     expect(calls.holds[0]?.reason).toBe(UPLOAD_FINALIZATION_HOLD);
     expect(h.reads()).toBe(0);
     expectFinalizationAlert(notify);
-  });
+  })();
+}, 60000);
 
-  it("already-done cleanup backfill uses the atomic hold rather than a forced generic transition", async () => {
+  it("already-done cleanup backfill uses the atomic hold rather than a forced generic transition | no countParts or no baseline -> immediate hold, never default cleanup authority", async () => {
+  await (async () => {
     const { ledger, calls } = fakeLedger({ plain: [0, 1, 2] });
     const h = harness(ledger, [1]);
     const result = await run(h);
@@ -146,9 +162,8 @@ describe("finalizeAfterUpload: counts never authorize cleanup without native mem
     expect(calls.setState).toEqual([]);
     expect(result.r.blocked).toBe(UPLOAD_FINALIZATION_HOLD);
     expect(result.cleanup).not.toHaveBeenCalled();
-  });
-
-  it("no countParts or no baseline -> immediate hold, never default cleanup authority", async () => {
+  })();
+  await (async () => {
     const a = fakeLedger({ plain: [0, 1, 2] });
     const h1 = harness(a.ledger, "no-count");
     const first = await run(h1);
@@ -162,7 +177,8 @@ describe("finalizeAfterUpload: counts never authorize cleanup without native mem
     expect(r2.r.blocked).toBe(UPLOAD_FINALIZATION_HOLD);
     expect(h2.waits).toEqual([]);
     expect(h2.reads()).toBe(0);
-  });
+  })();
+}, 10000);
 
   it("a failing cleanup callback stays unreachable before native proof, with a negative outcome", async () => {
     const { ledger } = fakeLedger({ plain: [0] });

@@ -60,15 +60,16 @@ describe("desiredSpecsForWorker — 登录态只发显式 override（issue #563�
     warn: () => {},
   });
 
-  it("源任务没有任务级串 → 下发 null（不把平台串钉进节点任务）", () => {
+  it("源任务没有任务级串 → 下发 null（不把平台串钉进节点任务） | 源任务只有空白 → 下发 null（不把空白串当 override）", async () => {
+  await (() => {
     const specs = desiredSpecsForWorker("vps2", ctxWith(srcTask()));
     expect(specs[0].cookies).toBeNull();
-  });
-
-  it("源任务只有空白 → 下发 null（不把空白串当 override）", () => {
+  })();
+  await (() => {
     const specs = desiredSpecsForWorker("vps2", ctxWith(srcTask({ cookies: "   " })));
     expect(specs[0].cookies).toBeNull();
-  });
+  })();
+}, 10000);
 
   it("源任务有显式 override → 原样下发（trim）", () => {
     const specs = desiredSpecsForWorker("vps2", ctxWith(srcTask({ cookies: "  sessionid=OVERRIDE  " })));
@@ -100,14 +101,15 @@ describe("desiredSpecsForWorker — 排空意图（issue #569）", () => {
     warn: () => {},
   });
 
-  it("排空意图 → spec 带 drain:true（节点据此不硬停）", () => {
+  it("排空意图 → spec 带 drain:true（节点据此不硬停） | 没有排空意图 → 不下发 drain（旧行为：停用=硬停）", async () => {
+  await (() => {
     const specs = desiredSpecsForWorker("vps2", ctxWith(srcTask()));
     expect(specs[0].enabled).toBe(false);
     expect(specs[0].drain).toBe(true);
-  });
-
-  it("没有排空意图 → 不下发 drain（旧行为：停用=硬停）", () => {
+  })();
+  await (() => {
     const specs = desiredSpecsForWorker("vps2", ctxWith(srcTask({ drainRequested: false })));
     expect(specs[0].drain).toBeUndefined();
-  });
+  })();
+}, 10000);
 });

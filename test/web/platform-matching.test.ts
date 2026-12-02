@@ -24,17 +24,18 @@ const platforms = [
 ];
 
 describe("pickPlatform URL matching", () => {
-  it("uses serialized flags for uppercase Bilibili short links and preserves default fallback", () => {
+  it("uses serialized flags for uppercase Bilibili short links and preserves default fallback | normalizes uppercase live URLs to the numeric room slug", async () => {
+  await (() => {
     expect(pickPlatform("https://B23.TV/b2nQfPy", platforms)?.id).toBe("bilibili");
     expect(pickPlatform("https://unknown.example/room", platforms)?.id).toBe("douyin");
     expect(pickPlatform("12345", platforms)?.id).toBe("douyin");
     expect(pickPlatform("12345", [])).toBeUndefined();
-  });
-
-  it("normalizes uppercase live URLs to the numeric room slug", () => {
+  })();
+  await (() => {
     expect(bilibiliPlatform.extractRoomSlug("https://LIVE.BILIBILI.COM/12345")).toBe("12345");
     expect(bilibiliPlatform.extractRoomSlug("https://live.bilibili.com/12345")).toBe("12345");
-  });
+  })();
+}, 10000);
 
   it("reports overlapping client patterns rather than choosing by list order", () => {
     const overlapping = [dto("first", "shared\\.example"), dto("second", "shared\\.example")];

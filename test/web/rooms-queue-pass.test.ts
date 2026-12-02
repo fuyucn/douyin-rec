@@ -14,28 +14,30 @@ const CSS = readFileSync(join(SRC, "index.css"), "utf-8");
  * 全站方形状态点——撤掉任一实现，对应用例变红。
  */
 describe("rooms list subtractive pass (#552)", () => {
-  it("filters are aria-pressed chips, not a tablist telemetry band", () => {
+  it("filters are aria-pressed chips, not a tablist telemetry band | node entry is a plain /nodes link, WorkersPanel is gone from rooms", async () => {
+  await (() => {
     expect(ROOMS).toContain('className="room-filters mb-4" role="group"');
     expect(ROOMS).toContain('aria-pressed={filter === f}');
     expect(ROOMS).not.toContain('role="tablist"');
     expect(ROOMS).not.toContain('role="tab"');
     expect(ROOMS).not.toContain("telemetry-cell");
-  });
-
-  it("node entry is a plain /nodes link, WorkersPanel is gone from rooms", () => {
+  })();
+  await (() => {
     expect(ROOMS).toContain('to="/nodes"');
     expect(ROOMS).not.toContain("WorkersPanel");
     expect(ROOMS).not.toContain("openWorkers");
-  });
+  })();
+}, 10000);
 
-  it("alert band lists up to 3 rooms, one row each", () => {
+  it("alert band lists up to 3 rooms, one row each | empty state distinguishes the attention filter", async () => {
+  await (() => {
     expect(ROOMS).toContain("rm-alert-list");
     expect(ROOMS).toContain("attention.slice(0, 3)");
     expect(ROOMS).not.toContain("room.alertCount");
-  });
-
-  it("empty state distinguishes the attention filter", () => {
+  })();
+  await (() => {
     expect(ROOMS).toContain('attentionOnly={filter === "attention"}');
     expect(ROOMS).toContain('attentionOnly ? t("rooms.noAttention")');
-  });
+  })();
+}, 10000);
 });

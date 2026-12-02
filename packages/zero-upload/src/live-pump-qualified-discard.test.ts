@@ -35,7 +35,11 @@ function snapshot(root: string): unknown {
 }
 
 describe("qualified spool discard ownership", () => {
-  it.each([Buffer.alloc(0), Buffer.from("owned payload")])("removes the original exclusive spool containing %j", async bytes => {
+  it("removes the original exclusive spool containing case (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([Buffer.alloc(0), Buffer.from("owned payload")]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async bytes => {
     const test = fixture();
     test.sink.write(bytes);
     fs.linkSync(test.source, test.alias);
@@ -46,9 +50,21 @@ describe("qualified spool discard ownership", () => {
     expect(fs.statSync(test.alias).ino).toBe(identity.ino);
     expect(await test.sink.finished).toMatchObject({ spooledBytes: bytes.length, uploadError: "discarded", spoolIncomplete: false });
     expect(test.fetchImpl).not.toHaveBeenCalled();
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each(["before-seal", "after-seal"])("retains a replaced regular file and original hardlinks %s", async timing => {
+  it("retains a replaced regular file and original hardlinks case (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["before-seal", "after-seal"]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async timing => {
     const test = fixture();
     test.sink.write(Buffer.from("original payload"));
     fs.linkSync(test.source, test.alias);
@@ -63,9 +79,21 @@ describe("qualified spool discard ownership", () => {
     expect(fs.readFileSync(test.alias, "utf8")).toBe("original payload");
     expect((await test.sink.finished).spooledBytes).toBe(Buffer.byteLength("original payload"));
     expect(test.fetchImpl).not.toHaveBeenCalled();
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each(["before-seal", "after-seal"])("retains a substituted symlink, its target and original aliases %s", async timing => {
+  it("retains a substituted symlink, its target and original aliases case (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["before-seal", "after-seal"]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async timing => {
     const test = fixture(), target = join(test.root, "unrelated.ts");
     test.sink.write(Buffer.from("original payload"));
     fs.linkSync(test.source, test.alias);
@@ -82,9 +110,21 @@ describe("qualified spool discard ownership", () => {
     expect(fs.readFileSync(test.alias, "utf8")).toBe("original payload");
     await test.sink.finished;
     expect(test.fetchImpl).not.toHaveBeenCalled();
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each(["size", "same-size-mtime"])("retains post-seal in-place %s mutation and every hardlink", async mutation => {
+  it("retains post-seal in-place case mutation and every hardlink (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["size", "same-size-mtime"]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async mutation => {
     const test = fixture();
     test.sink.write(Buffer.from("original payload"));
     fs.linkSync(test.source, test.alias);
@@ -104,9 +144,21 @@ describe("qualified spool discard ownership", () => {
     expect(snapshot(test.root)).toEqual(before);
     expect(fs.readFileSync(test.alias)).toEqual(fs.readFileSync(test.source));
     expect(test.fetchImpl).not.toHaveBeenCalled();
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each(["before-seal", "after-seal"])("holds a missing source %s without unlinking its remaining aliases", async timing => {
+  it("holds a missing source case without unlinking its remaining aliases (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of (["before-seal", "after-seal"]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async timing => {
     const test = fixture();
     test.sink.write(Buffer.from("original payload"));
     fs.linkSync(test.source, test.alias);
@@ -119,7 +171,15 @@ describe("qualified spool discard ownership", () => {
     expect(fs.readFileSync(test.alias, "utf8")).toBe("original payload");
     await test.sink.finished;
     expect(test.fetchImpl).not.toHaveBeenCalled();
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("holds an unavailable original-FD fingerprint without deleting source or alias", async () => {
     const test = fixture();
@@ -171,7 +231,11 @@ describe("qualified spool discard ownership", () => {
     } finally { fs.closeSync(descriptor); }
   });
 
-  it.each([undefined, false])("preserves legacy path-based discard when qualifiedDelivery=%s", async qualifiedDelivery => {
+  it("preserves legacy path-based discard when qualifiedDelivery=case (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([undefined, false]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async qualifiedDelivery => {
     const test = fixture({ qualifiedDelivery });
     test.sink.write(Buffer.from("original payload"));
     fs.linkSync(test.source, test.alias);
@@ -183,9 +247,21 @@ describe("qualified spool discard ownership", () => {
     expect(fs.readFileSync(test.alias, "utf8")).toBe("original payload");
     await test.sink.finished;
     expect(test.fetchImpl).not.toHaveBeenCalled();
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
-  it.each([true, false])("never cleans a filesystem path in none mode with qualifiedDelivery=%s", async qualifiedDelivery => {
+  it("never cleans a filesystem path in none mode with qualifiedDelivery=case (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([true, false]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async qualifiedDelivery => {
     const test = fixture({ qualifiedDelivery, spoolMode: "none" });
     expect(fs.existsSync(test.source)).toBe(false);
     fs.writeFileSync(test.source, "foreign file");
@@ -196,5 +272,13 @@ describe("qualified spool discard ownership", () => {
     expect(snapshot(test.root)).toEqual(before);
     expect((await test.sink.finished).sourceFp).toBeUndefined();
     expect(test.fetchImpl).not.toHaveBeenCalled();
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 });

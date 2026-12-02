@@ -63,7 +63,11 @@ function retained(test: Fixture) {
 }
 
 describe("live session mutable options compatibility", () => {
-  it.each([false, true])("uses late submitter and cleanup options for an observed repeat, bound=%s", async bound => {
+  it("uses late submitter and cleanup options for an observed repeat, bound=case (table cases)", async () => {
+    for (const [__caseIndex, __caseRow] of ([false, true]).entries()) {
+      try {
+        const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
+        await ((async bound => {
     const test = fixture(bound); const session = new LivePumpSession(test.options);
     expect(await session.submitPart(test.input)).toMatchObject({ ok: true, ...archive });
     expect(test.submitter.ensureStreamedArchive).toHaveBeenCalledTimes(1);
@@ -91,7 +95,15 @@ describe("live session mutable options compatibility", () => {
     expect(fingerprintLivePumpSource(test.input.spoolPath + ".alias")).toEqual(test.sourceFp);
     expect(readFileSync(test.statePath, "utf8")).toBe(before);
     expect(readLivePumpState(test.statePath)?.submissionAccount).toEqual(bound ? test.account : undefined);
-  });
+  }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
+      } catch (__caseError) {
+        if (__caseError instanceof Error) {
+          __caseError.message = `[case ${__caseIndex}] ${__caseError.message}`;
+        }
+        throw __caseError;
+      }
+    }
+  }, 60000);
 
   it("uses a replacement recovery fetch while retaining account checks and permitting a later valid recovery", async () => {
     const test = fixture(true, false); const session = new LivePumpSession(test.options);

@@ -18,23 +18,24 @@ function scene(): { root: string; segs: string[]; stage: string } {
 }
 
 describe("upload-prep (plan 038 T04)", () => {
-  it("produces stage parts and leaves source inode/content unchanged", async () => {
+  it("produces stage parts and leaves source inode/content unchanged | T-221: an un-stat-able input estimates NaN, never 0 (low-watermark drain stays fail-closed)", async () => {
+  await (async () => {
     const { segs, stage } = scene();
     const before = segs.map((f) => [statSync(f).ino, statSync(f).size]);
     const parts = await produceStageParts({ segments: segs, stageDir: stage, stem: "x", mergeSegments: false, segmentGroupSec: 0, minSegmentSec: 2, tsDirect: false }, () => {});
     expect(parts).toHaveLength(2);
     expect(parts.every((p) => existsSync(p.plain))).toBe(true);
     expect(segs.map((f) => [statSync(f).ino, statSync(f).size])).toEqual(before);
-  });
-
-  it("T-221: an un-stat-able input estimates NaN, never 0 (low-watermark drain stays fail-closed)", () => {
+  })();
+  await (() => {
     // The runner admits `estimate === 0` below the disk watermark on purpose (upload-part /
     // cleanup-part consume no new bytes). A stat failure must not masquerade as that exception.
     const missing = join(tmpdir(), "upload-prep-missing-input-does-not-exist.ts");
     const estimate = uploadPrepProcessor.estimateDiskBytes({ inputs: [missing], params: {} } as never);
     expect(Number.isNaN(estimate)).toBe(true);
     expect(estimate).not.toBe(0);
-  });
+  })();
+}, 10000);
 
   it("processor: replaceInputs=true is refused; missing stageDir errors; run returns outputs", async () => {
     const { segs, stage } = scene();

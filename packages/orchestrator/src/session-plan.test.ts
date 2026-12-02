@@ -6,7 +6,8 @@ import { resolvePartAliasStem } from "@drec/core";
 import { deriveSegmentPlan, deriveStageProducts, prepareUploadAlias, repairStageProductsByAlias, restoreProductFromAlias, segmentStem, sessionBaseOfFile, sessionBasesOfFiles, UPLOAD_ALIAS_DIR } from "./session-plan.js";
 
 describe("sessionBaseOfFile", () => {
-  it("ts/flv/xml/mp4 与 PART 分段归一到同一会话 base", () => {
+  it("ts/flv/xml/mp4 与 PART 分段归一到同一会话 base | merge 未产出 mp4 时,能从 _NNN.ts 源段反推 stage 产物(续跑/立即执行)", async () => {
+  await (() => {
     const base = "主播A_2026-08-14_23-08-10";
     expect(sessionBaseOfFile(`${base}.ts`)).toBe(base);
     expect(sessionBaseOfFile(`${base}.flv`)).toBe(base);
@@ -18,9 +19,8 @@ describe("sessionBaseOfFile", () => {
     expect(sessionBaseOfFile(`${base}_000.ts`)).toBe(base);
     expect(sessionBaseOfFile(`${base}_017.flv`)).toBe(base);
     expect(sessionBaseOfFile(`${base}_PART001.ts`)).toBe(base);
-  });
-
-  it("merge 未产出 mp4 时,能从 _NNN.ts 源段反推 stage 产物(续跑/立即执行)", () => {
+  })();
+  await (() => {
     const stage = mkdtempSync(join(tmpdir(), "session-plan-"));
     const base = "主播A_2026-08-14_23-08-10";
     writeFileSync(join(stage, `${base}_000.ts`), "x");
@@ -28,7 +28,8 @@ describe("sessionBaseOfFile", () => {
     const prod = deriveStageProducts(stage);
     expect(prod?.sessionBase).toBe(base);
     expect(prod?.dateName).toBe("主播A_2026-08-14");
-  });
+  })();
+}, 10000);
 
   it("非会话命名返回 undefined", () => {
     expect(sessionBaseOfFile("2026-08-14.ts")).toBeUndefined();
@@ -56,7 +57,8 @@ describe("sessionBasesOfFiles", () => {
 });
 
 describe("deriveStageProducts", () => {
-  it("merge 产出已存在：按 dateName 推产物路径，sessionBases 来自源段", () => {
+  it("merge 产出已存在：按 dateName 推产物路径，sessionBases 来自源段 | merge 未产出：从源段反推 dateName/sessionBase，xmlArg 指向源 xml", async () => {
+  await (() => {
     const dir = mkdtempSync(join(tmpdir(), "session-plan-merged-"));
     const dateName = "主播A_2026-08-14";
     for (const f of [
@@ -77,9 +79,8 @@ describe("deriveStageProducts", () => {
     expect(p.livechatMp4).toBe(join(dir, `${dateName}_livechat.mp4`));
     expect(p.plainXml).toBe(join(dir, `${dateName}.xml`));
     expect(p.xmlArg).toBe(join(dir, `${dateName}.xml`));
-  });
-
-  it("merge 未产出：从源段反推 dateName/sessionBase，xmlArg 指向源 xml", () => {
+  })();
+  await (() => {
     const dir = mkdtempSync(join(tmpdir(), "session-plan-src-"));
     const dateName = "主播B_2026-08-14";
     for (const f of [
@@ -96,7 +97,8 @@ describe("deriveStageProducts", () => {
     expect(p.plain).toBe(join(dir, `${dateName}.mp4`));
     expect(p.xmlArg).toBe(join(dir, `${dateName}_23-08-10.xml`));
     expect(p.plainXml).toBe(join(dir, `${dateName}.xml`));
-  });
+  })();
+}, 10000);
 
   it("目录为空/不存在/无匹配文件 → null", () => {
     const empty = mkdtempSync(join(tmpdir(), "session-plan-empty-"));
@@ -108,12 +110,12 @@ describe("deriveStageProducts", () => {
 });
 
 describe("segmentStem / deriveSegmentPlan（分段上传）", () => {
-  it("segmentStem 补零 3 位，保证字典序 = 段序", () => {
+  it("segmentStem 补零 3 位，保证字典序 = 段序 | 从 stage 反推分段产物：plain/danmu/livechat 按段号归并、跳过无 plain 的段", async () => {
+  await (() => {
     expect(segmentStem("主播A_2026-08-14", 0)).toBe("主播A_2026-08-14_000");
     expect(segmentStem("主播A_2026-08-14", 12)).toBe("主播A_2026-08-14_012");
-  });
-
-  it("从 stage 反推分段产物：plain/danmu/livechat 按段号归并、跳过无 plain 的段", () => {
+  })();
+  await (() => {
     const dir = mkdtempSync(join(tmpdir(), "segment-plan-"));
     const name = "主播A_2026-08-14";
     for (const f of [
@@ -132,22 +134,24 @@ describe("segmentStem / deriveSegmentPlan（分段上传）", () => {
     expect(plan.parts[0].danmu).toBe(join(dir, `${name}_000_danmu.mp4`));
     expect(plan.parts[0].livechat).toBe(join(dir, `${name}_000_livechat.mp4`));
     expect(plan.parts[1].danmu).toBe("");
-  });
+  })();
+}, 10000);
 
-  it("无分段产物 → null", () => {
+  it("无分段产物 → null | allowedIndices 白名单:只认本次有效段号(续跑防误传历史残留)", async () => {
+  await (() => {
     const empty = mkdtempSync(join(tmpdir(), "segment-plan-empty-"));
     expect(deriveSegmentPlan(empty)).toBeNull();
     expect(deriveSegmentPlan(join(empty, "nope"))).toBeNull();
-  });
-
-  it("allowedIndices 白名单:只认本次有效段号(续跑防误传历史残留)", () => {
+  })();
+  await (() => {
     const dir = mkdtempSync(join(tmpdir(), "segment-plan-allow-"));
     const name = "主播A_2026-08-14";
     // stage 里 0..4 都有规范 mp4,但只有 0/2/4 是本次有效分 P
     for (const i of [0, 1, 2, 3, 4]) writeFileSync(join(dir, `${name}_00${i}.mp4`), "x");
     const plan = deriveSegmentPlan(dir, new Set([0, 2, 4]))!;
     expect(plan.parts.map((p) => p.index)).toEqual([0, 2, 4]);
-  });
+  })();
+}, 10000);
 
   it("只认规范命名:旧内部名 _segNNN / _gNNN 一律忽略", () => {
     const dir = mkdtempSync(join(tmpdir(), "segment-plan-legacy-"));
@@ -160,7 +164,8 @@ describe("segmentStem / deriveSegmentPlan（分段上传）", () => {
 });
 
 describe("prepareUploadAlias(分P标题 → 文件名)", () => {
-  it("建硬链接到 .upload/<标题>.mp4,原文件不动(同步数,零拷贝)", () => {
+  it("建硬链接到 .upload/<标题>.mp4,原文件不动(同步数,零拷贝) | desiredTitle 为空/清洗后为空 → 返回 canonical(不改名)", async () => {
+  await (() => {
     const dir = mkdtempSync(join(tmpdir(), "alias-"));
     const canonical = join(dir, "主播_2026-09-12_x.mp4");
     writeFileSync(canonical, "video-bytes");
@@ -170,9 +175,8 @@ describe("prepareUploadAlias(分P标题 → 文件名)", () => {
     expect(readdirSync(dir)).toContain("主播_2026-09-12_x.mp4"); // 规范名不动
     // 硬链接:同 inode → 不额外占盘(内容相同即证明)
     expect(statSync(out).ino).toBe(statSync(canonical).ino);
-  });
-
-  it("desiredTitle 为空/清洗后为空 → 返回 canonical(不改名)", () => {
+  })();
+  await (() => {
     const dir = mkdtempSync(join(tmpdir(), "alias-"));
     const canonical = join(dir, "a.mp4");
     writeFileSync(canonical, "x");
@@ -180,9 +184,11 @@ describe("prepareUploadAlias(分P标题 → 文件名)", () => {
     expect(prepareUploadAlias(dir, "plain", canonical, "")).toBe(canonical);
     expect(prepareUploadAlias(dir, "plain", canonical, "!!!")).toBe(canonical);
     expect(existsSync(join(dir, UPLOAD_ALIAS_DIR))).toBe(false); // 没建任何目录
-  });
+  })();
+}, 10000);
 
-  it("重复调用(续跑)覆盖旧别名,不报错", () => {
+  it("重复调用(续跑)覆盖旧别名,不报错 | 标题含非法文件名字符 → 清洗后落盘", async () => {
+  await (() => {
     const dir = mkdtempSync(join(tmpdir(), "alias-"));
     const canonical = join(dir, "a.mp4");
     writeFileSync(canonical, "x");
@@ -190,16 +196,16 @@ describe("prepareUploadAlias(分P标题 → 文件名)", () => {
     const second = prepareUploadAlias(dir, "plain", canonical, "标题P1");
     expect(second).toBe(first);
     expect(existsSync(second)).toBe(true);
-  });
-
-  it("标题含非法文件名字符 → 清洗后落盘", () => {
+  })();
+  await (() => {
     const dir = mkdtempSync(join(tmpdir(), "alias-"));
     const canonical = join(dir, "a.mp4");
     writeFileSync(canonical, "x");
     const out = prepareUploadAlias(dir, "plain", canonical, "主播/第1场:part");
     expect(existsSync(out)).toBe(true);
     expect(out).toContain("主播-第1场-part");
-  });
+  })();
+}, 10000);
 
   it("清洗后同名的长标题仍拿到不同别名(后缀不会被二次截断)", () => {
     const dir = mkdtempSync(join(tmpdir(), "alias-"));
@@ -217,7 +223,8 @@ describe("prepareUploadAlias(分P标题 → 文件名)", () => {
 });
 
 describe("prepareUploadAlias:别名清单(恢复的唯一证据)", () => {
-  it("建别名时记下 src/size,同一 src 只留最新一条", () => {
+  it("建别名时记下 src/size,同一 src 只留最新一条 | 未配分P模板(desiredTitle 为空)→ 不建目录、不写清单", async () => {
+  await (() => {
     const dir = mkdtempSync(join(tmpdir(), "alias-map-"));
     const canonical = join(dir, "主播_2026-11-21.mp4");
     writeFileSync(canonical, "plain-bytes");
@@ -226,15 +233,15 @@ describe("prepareUploadAlias:别名清单(恢复的唯一证据)", () => {
     const map = JSON.parse(readFileSync(join(dir, UPLOAD_ALIAS_DIR, ".aliases.json"), "utf8")) as Record<string, { src: string; size: number }>;
     expect(map["Q1.mp4"]).toEqual({ src: "主播_2026-11-21.mp4", size: 11, at: expect.any(Number) });
     expect(map["P1.mp4"]).toBeUndefined(); // 同一 src 只留最新
-  });
-
-  it("未配分P模板(desiredTitle 为空)→ 不建目录、不写清单", () => {
+  })();
+  await (() => {
     const dir = mkdtempSync(join(tmpdir(), "alias-nomap-"));
     const canonical = join(dir, "a.mp4");
     writeFileSync(canonical, "x");
     prepareUploadAlias(dir, "plain", canonical, null);
     expect(existsSync(join(dir, UPLOAD_ALIAS_DIR))).toBe(false);
-  });
+  })();
+}, 10000);
 });
 
 describe("restoreProductFromAlias(只认清单,不猜文件名)", () => {
@@ -251,7 +258,8 @@ describe("restoreProductFromAlias(只认清单,不猜文件名)", () => {
     return { dir, plain, danmu };
   };
 
-  it("规范名被手删、清单命中且大小一致 → rename 零拷贝恢复(原位别名消失,内容不变)", () => {
+  it("规范名被手删、清单命中且大小一致 → rename 零拷贝恢复(原位别名消失,内容不变) | 没有清单(老目录 / 手放的别名)→ 不猜,保持原判定", async () => {
+  await (() => {
     const { dir, danmu } = seed();
     const alias = join(dir, UPLOAD_ALIAS_DIR, "P2_danmu.mp4");
     const aliasIno = statSync(alias).ino;
@@ -266,9 +274,8 @@ describe("restoreProductFromAlias(只认清单,不猜文件名)", () => {
     // 清单里那条已被消费
     const map = JSON.parse(readFileSync(join(dir, UPLOAD_ALIAS_DIR, ".aliases.json"), "utf8")) as Record<string, unknown>;
     expect(map["P2_danmu.mp4"]).toBeUndefined();
-  });
-
-  it("没有清单(老目录 / 手放的别名)→ 不猜,保持原判定", () => {
+  })();
+  await (() => {
     const dir = mkdtempSync(join(tmpdir(), "alias-noguess-"));
     writeFileSync(join(dir, "主播_2026-11-21.mp4"), "p");
     mkdirSync(join(dir, UPLOAD_ALIAS_DIR), { recursive: true });
@@ -276,9 +283,11 @@ describe("restoreProductFromAlias(只认清单,不猜文件名)", () => {
     const canonical = join(dir, "主播_2026-11-21_danmu.mp4");
     expect(restoreProductFromAlias(canonical)).toBe(false);
     expect(existsSync(canonical)).toBe(false);
-  });
+  })();
+}, 10000);
 
-  it("清单命中但大小不符(别名已被别的内容替换)→ 不恢复", () => {
+  it("清单命中但大小不符(别名已被别的内容替换)→ 不恢复 | 清单命中但别名已不存在 → 不恢复(没有第二份数据)", async () => {
+  await (() => {
     const { dir, danmu } = seed();
     writeFileSync(join(dir, UPLOAD_ALIAS_DIR, "P2_danmu.mp4"), "short"); // 覆盖别名,size 变了
     rmSync(danmu);
@@ -286,14 +295,14 @@ describe("restoreProductFromAlias(只认清单,不猜文件名)", () => {
     expect(restoreProductFromAlias(danmu, (m) => logs.push(m))).toBe(false);
     expect(existsSync(danmu)).toBe(false);
     expect(logs.join("\n")).toContain("不一致");
-  });
-
-  it("清单命中但别名已不存在 → 不恢复(没有第二份数据)", () => {
+  })();
+  await (() => {
     const { dir, danmu } = seed();
     rmSync(join(dir, UPLOAD_ALIAS_DIR, "P2_danmu.mp4"));
     rmSync(danmu);
     expect(restoreProductFromAlias(danmu)).toBe(false);
-  });
+  })();
+}, 10000);
 
   it("plain 标题以 `_danmu` 结尾(与弹幕别名同名)→ 不会把 plain 内容当成 P2 恢复", () => {
     const dir = mkdtempSync(join(tmpdir(), "alias-tail-"));
@@ -313,7 +322,8 @@ describe("restoreProductFromAlias(只认清单,不猜文件名)", () => {
 });
 
 describe("repairStageProductsByAlias(整场找回)", () => {
-  it("danmu + livechat 规范名被删 → 两个都恢复,plain 在则不动", () => {
+  it("danmu + livechat 规范名被删 → 两个都恢复,plain 在则不动 | 什么都齐全 → 空数组(不产生日志、不动任何文件)", async () => {
+  await (() => {
     const dir = mkdtempSync(join(tmpdir(), "alias-repair-all-"));
     const dateName = "主播_2026-11-21";
     const plain = join(dir, `${dateName}.mp4`);
@@ -331,9 +341,8 @@ describe("repairStageProductsByAlias(整场找回)", () => {
     expect(readFileSync(livechat, "utf8")).toBe("l-bytes");
     expect(statSync(plain).ino).toBe(plainIno); // plain 未被碰过
     expect(logs.length).toBe(2);
-  });
-
-  it("什么都齐全 → 空数组(不产生日志、不动任何文件)", () => {
+  })();
+  await (() => {
     const dir = mkdtempSync(join(tmpdir(), "alias-repair-clean-"));
     const dateName = "主播_2026-11-21";
     writeFileSync(join(dir, `${dateName}.mp4`), "p");
@@ -342,11 +351,13 @@ describe("repairStageProductsByAlias(整场找回)", () => {
     const logs: string[] = [];
     expect(repairStageProductsByAlias(dir, "mp4", (m) => logs.push(m))).toEqual([]);
     expect(logs).toEqual([]);
-  });
+  })();
+}, 10000);
 });
 
 describe("repairStageProductsByAlias:规范名全丢时的 stemHint 兜底", () => {
-  it("deriveStageProducts 推不出 dateName 时,用台账 stem 恢复", () => {
+  it("deriveStageProducts 推不出 dateName 时,用台账 stem 恢复 | 没有 stemHint 又推不出 dateName → 不动(保持转人工)", async () => {
+  await (() => {
     const dir = mkdtempSync(join(tmpdir(), "alias-hint-"));
     const dateName = "主播_2026-11-21";
     writeFileSync(join(dir, `${dateName}.mp4`), "p-bytes");
@@ -359,14 +370,14 @@ describe("repairStageProductsByAlias:规范名全丢时的 stemHint 兜底", () 
     const repaired = repairStageProductsByAlias(dir, "mp4", (m) => logs.push(m), { stemHint: dateName });
     expect(repaired.sort()).toEqual([join(dir, `${dateName}.mp4`), join(dir, `${dateName}_danmu.mp4`)].sort());
     expect(readFileSync(join(dir, `${dateName}_danmu.mp4`), "utf8")).toBe("d-bytes");
-  });
-
-  it("没有 stemHint 又推不出 dateName → 不动(保持转人工)", () => {
+  })();
+  await (() => {
     const dir = mkdtempSync(join(tmpdir(), "alias-nohint-"));
     const dateName = "主播_2026-11-21";
     writeFileSync(join(dir, `${dateName}.mp4`), "p");
     prepareUploadAlias(dir, "plain", join(dir, `${dateName}.mp4`), "P1");
     rmSync(join(dir, `${dateName}.mp4`));
     expect(repairStageProductsByAlias(dir, "mp4")).toEqual([]);
-  });
+  })();
+}, 10000);
 });

@@ -20,13 +20,13 @@ const ctx = () => ({ signal: new AbortController().signal, assertLease() {}, mar
 const records = (lines: string[], tag: string): unknown[] => lines.filter((l) => l.startsWith(tag + " ")).map((l) => JSON.parse(l.slice(tag.length + 1)));
 
 describe("reconcile-part processor", () => {
-  it("uses net resource and its own lane, is retryable/interruptible", () => {
+  it("uses net resource and its own lane, is retryable/interruptible | shadow mode logs would-be outcomes without calling the settle write seam", async () => {
+  await (() => {
     const p = makeReconcilePartProcessor();
     expect(p).toMatchObject({ kind: PART_KINDS.reconcile, resource: "net", lane: RECONCILE_LANE, retryable: true, interruptible: true });
     expect(p.validate(job())).toBeNull();
-  });
-
-  it("shadow mode logs would-be outcomes without calling the settle write seam", async () => {
+  })();
+  await (async () => {
     const log = vi.fn();
     const settle = vi.fn(() => true);
     const p = makeReconcilePartProcessor({
@@ -36,9 +36,11 @@ describe("reconcile-part processor", () => {
     expect(settle).not.toHaveBeenCalled();
     const shadow = records(log.mock.calls.map((c) => String(c[0])), RECONCILE_SHADOW_LOG) as ReconcileShadowRecord[];
     expect(shadow[0]).toMatchObject({ v: 1, kind: "shadow", outcome: "yes", wouldBe: "done", shadowMode: true, at: 2000 });
-  });
+  })();
+}, 10000);
 
-  it("records the archive-appearance delay as a structured data point", async () => {
+  it("records the archive-appearance delay as a structured data point | no is not enabled by default; explicit false shadow mode writes via the injected seam", async () => {
+  await (async () => {
     const log = vi.fn();
     const p = makeReconcilePartProcessor({
       log, now: () => 5000, findArchive: async () => "yes", listArchives: async () => [{ bv: "DRAFT", title: "测试标题" }],
@@ -46,9 +48,8 @@ describe("reconcile-part processor", () => {
     await p.run(job(), ctx());
     const delay = records(log.mock.calls.map((c) => String(c[0])), RECONCILE_DELAY_LOG) as ReconcileDelayRecord[];
     expect(delay[0]).toMatchObject({ v: 1, kind: "archive-delay", confirmedAt: 1000, appearedAt: 5000, delayMs: 4000 });
-  });
-
-  it("no is not enabled by default; explicit false shadow mode writes via the injected seam", async () => {
+  })();
+  await (async () => {
     const log = vi.fn();
     const settle = vi.fn(() => true);
     const deps = { log, settle, now: () => 2000, findArchive: async () => "no" as const, listArchives: async () => [] };
@@ -57,6 +58,7 @@ describe("reconcile-part processor", () => {
     expect(records(log.mock.calls.map((c) => String(c[0])), RECONCILE_SHADOW_LOG)[0]).toMatchObject({ outcome: "no(未启用)", wouldBe: "reconciling" });
     await makeReconcilePartProcessor({ ...deps, shadowMode: false }).run(job(), ctx());
     expect(settle).toHaveBeenCalledTimes(1);
-  });
+  })();
+}, 10000);
 });
 

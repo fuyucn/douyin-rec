@@ -29,25 +29,28 @@ function runMerge(env: Record<string, string>): string {
 }
 
 describe.skipIf(!existsSync(BUNDLE))("独立 CLI 入口应用设置时区(issue #155)", () => {
-  it("库里设了时区 → 命令执行前 TZ = 设置值(覆盖宿主机 TZ)", () => {
+  it("库里设了时区 → 命令执行前 TZ = 设置值(覆盖宿主机 TZ) | 库存在但没设时区 → 缺省北京时间(宿主机 TZ 为美西也不跟随)", async () => {
+  await (() => {
     const d = mkdtempSync(join(tmpdir(), "cli-tz-db-"));
     const db = join(d, "t.db");
     const s = new TaskStore(db);
     s.setSetting("timezone", "Asia/Tokyo");
     s.db.close();
     expect(runMerge({ DOUYIN_REC_DB: db, TZ: "America/Los_Angeles" })).toBe("Asia/Tokyo");
-  });
-  it("库存在但没设时区 → 缺省北京时间(宿主机 TZ 为美西也不跟随)", () => {
+  })();
+  await (() => {
     const d = mkdtempSync(join(tmpdir(), "cli-tz-nosetting-"));
     const db = join(d, "t.db");
     new TaskStore(db).db.close();
     expect(runMerge({ DOUYIN_REC_DB: db, TZ: "America/Los_Angeles" })).toBe("Asia/Shanghai");
-  });
-  it("库不存在(自定义库路径启动的子进程找不到库)→ 保留继承的有效 TZ,不覆盖成默认(issue #158)", () => {
+  })();
+}, 10000);
+  it("库不存在(自定义库路径启动的子进程找不到库)→ 保留继承的有效 TZ,不覆盖成默认(issue #158) | 隐藏命令带数据根:按 <dataRoot>/db 的时区,不读默认库路径(issue #158)", async () => {
+  await (() => {
     const d = mkdtempSync(join(tmpdir(), "cli-tz-nodb-"));
     expect(runMerge({ DOUYIN_REC_DB: join(d, "none.db"), TZ: "Asia/Tokyo" })).toBe("Asia/Tokyo");
-  });
-  it("隐藏命令带数据根:按 <dataRoot>/db 的时区,不读默认库路径(issue #158)", () => {
+  })();
+  await (() => {
     const root = mkdtempSync(join(tmpdir(), "cli-tz-root-"));
     mkdirSync(join(root, "db"), { recursive: true });
     const s = new TaskStore(join(root, "db", "drec.db"));
@@ -56,5 +59,6 @@ describe.skipIf(!existsSync(BUNDLE))("独立 CLI 入口应用设置时区(issue 
     // ssh 会话形态:无 DOUYIN_REC_DB / DOUYIN_REC_ROOT,cwd 下无默认库;宿主机 TZ 为美西
     const tz = runCli(() => ["_disk", root], { TZ: "America/Los_Angeles" }, ["DOUYIN_REC_DB", "DOUYIN_REC_ROOT"]);
     expect(tz).toBe("Asia/Tokyo");
-  });
+  })();
+}, 10000);
 });

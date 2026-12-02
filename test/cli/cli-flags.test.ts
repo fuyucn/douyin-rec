@@ -9,36 +9,39 @@ import {
 import { parseBoolFlag } from "../../packages/core/src/bool-flag.js";
 
 describe("--danmu flag (issue #472)", () => {
-  it("absent / blank keeps the historical default (on)", () => {
+  it("absent / blank keeps the historical default (on) | regression: --danmu no turns danmu off", async () => {
+  await (() => {
     expect(parseDanmuFlag(undefined)).toBe(true);
     expect(parseDanmuFlag("")).toBe(true);
-  });
-
-  it("regression: --danmu no turns danmu off", () => {
+  })();
+  await (() => {
     for (const v of ["no", "n", "off", "false", "0", "none", " NO "]) {
       expect(parseDanmuFlag(v), v).toBe(false);
     }
-  });
+  })();
+}, 10000);
 
-  it("explicit on values stay on", () => {
+  it("explicit on values stay on | legacy provider names / unknown values still mean on", async () => {
+  await (() => {
     for (const v of ["yes", "y", "true", "1", "on"]) expect(parseDanmuFlag(v), v).toBe(true);
-  });
-
-  it("legacy provider names / unknown values still mean on", () => {
+  })();
+  await (() => {
     for (const v of ["flv", "webcast", "auto"]) expect(parseDanmuFlag(v), v).toBe(true);
-  });
+  })();
+}, 10000);
 });
 
 describe("--stream-upload-spool none (issue #537)", () => {
-  it("rejects an explicit none even without --stream-upload 1", () => {
+  it("rejects an explicit none even without --stream-upload 1 | keeps accepting full and absent values", async () => {
+  await (() => {
     // The v1 gate only fired when both flags were present, so a lone `none` was silently
     // ignored and the pump still kept a fallback while the operator thought otherwise.
     for (const v of ["none", "NONE", " none "]) expect(rejectsNoSpoolFlag(v), v).toBe(true);
-  });
-
-  it("keeps accepting full and absent values", () => {
+  })();
+  await (() => {
     for (const v of ["full", "FULL", "", undefined]) expect(rejectsNoSpoolFlag(v), String(v)).toBe(false);
-  });
+  })();
+}, 10000);
 });
 
 // H-973: strict parsers for the two upload switches. Unknown values must be an explicit failure,
@@ -54,24 +57,27 @@ const strictParsers: Array<[string, string, (v: string | undefined) => UploadFla
 
 for (const [flag, otherFlag, parse] of strictParsers) {
   describe(`${flag} strict parser (H-973)`, () => {
-    it("absent / blank / whitespace-only keeps the default (off)", () => {
+    it("absent / blank / whitespace-only keeps the default (off) | on words → true", async () => {
+  await (() => {
       for (const v of [undefined, "", "   "]) expect(parse(v), String(v)).toEqual({ ok: true, value: false });
-    });
-
-    it("on words → true", () => {
+    })();
+  await (() => {
       for (const v of ON_WORDS) expect(parse(v), v).toEqual({ ok: true, value: true });
-    });
+    })();
+}, 10000);
 
-    it("off words → false (including none)", () => {
+    it("off words → false (including none) | trims and lowercases", async () => {
+  await (() => {
       for (const v of OFF_WORDS) expect(parse(v), v).toEqual({ ok: true, value: false });
-    });
-
-    it("trims and lowercases", () => {
+    })();
+  await (() => {
       for (const v of [" ON ", "TRUE", "Yes", "Y", "\t1\n"]) expect(parse(v), v).toEqual({ ok: true, value: true });
       for (const v of [" NO ", "OFF", "None", "N", " 0 "]) expect(parse(v), v).toEqual({ ok: true, value: false });
-    });
+    })();
+}, 10000);
 
-    it("unknown values return an explicit failure naming this flag and quoting the raw value", () => {
+    it("unknown values return an explicit failure naming this flag and quoting the raw value | is pure: repeated calls with the same input give equal, fresh results", async () => {
+  await (() => {
       for (const v of UNKNOWN) {
         let r: UploadFlagResult | undefined;
         expect(() => {
@@ -87,16 +93,16 @@ for (const [flag, otherFlag, parse] of strictParsers) {
         }
         expect((r as { value?: unknown } | undefined)?.value, v).not.toBe(true);
       }
-    });
-
-    it("is pure: repeated calls with the same input give equal, fresh results", () => {
+    })();
+  await (() => {
       for (const v of [...ON_WORDS, ...OFF_WORDS, ...UNKNOWN, undefined, ""]) {
         const a = parse(v);
         const b = parse(v);
         expect(b, String(v)).toEqual(a);
         expect(b, String(v)).not.toBe(a);
       }
-    });
+    })();
+}, 10000);
 
     it("stays in sync with core parseBoolFlag vocabulary", () => {
       for (const w of [...ON_WORDS, ...OFF_WORDS]) {
