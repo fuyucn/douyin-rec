@@ -16,7 +16,9 @@ Owner decision (2026-12-01): choose the middle option — strict prune plus poli
 | Branches | 85.74 % | 85.77 % |
 | Functions | 90.66 % | 90.66 % |
 
-Removed: 295 static test calls (318 reported tests after table expansion), 5.3 %. Coverage is unchanged because the removed tests did not execute product code: they asserted source text, comments, docs, CSS/asset snapshots, architecture/gate tooling, or duplicated an existing behavior. The wall-time reduction comes from deleting the 79 s `test/scripts` block and sharding the 99 s `live-pump` file, not from behavior deletion.
+Removed: 295 static test calls (318 reported tests after table expansion), 5.3 %. Aggregate coverage is unchanged; the removed tests largely did not execute product code (source text, comments, docs, CSS/asset snapshots, architecture/gate tooling, or a duplicated behavior). One module-level branch delta remains: `packages/web/src/lib/hub-job-retry` branches went from 100 % (17/17) to 93.75 % (15/16), because the removed mixed source/behavior case exercised its optional `mergeSegments` argument; no production caller supplies that argument and the component enforces the restriction separately.
+
+The wall-time reduction comes from deleting the 79 s `test/scripts` block and sharding the 99 s `live-pump` file, not from behavior deletion.
 
 ## Strict prune (82 static cases)
 
@@ -61,7 +63,7 @@ Trims (47):
 
 Each file carries the shared harness prologue (about 200 lines). Test bodies, titles and assertions are unchanged. Vitest now runs eight files in parallel instead of one, which removes the 99 s single-worker floor.
 
-Measured after full cleanup: 38.8 s wall (2.8x). 100x (about 1.1 s) is not reachable: 369 files' import/transform/setup and the real subprocess tests already cost tens of seconds; a single Vitest file starts in about 1–2 s. No speedup is claimed beyond the measured 2.8x.
+Measured after full cleanup: 38.8 s wall on the plain run. Like-for-like coverage-enabled runs are 108.23/112.44 s before and 45.55 s after (2.4x); no plain baseline run was recorded, so 38.8 s is not a like-for-like 2.8x claim. 100x (about 1.1 s) is not reachable: 369 files' import/transform/setup and the real subprocess tests already cost tens of seconds; a single Vitest file starts in about 1–2 s. The timing is one local run, not a statistical benchmark.
 
 ## What is retained
 
