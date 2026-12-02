@@ -19,7 +19,8 @@ timing=$2
 faulted=0
 restored=0
 phase=initial
-queue_polls=0
+follow_start=0
+SECONDS=0
 seed() { :; }
 manifest() { printf 'unchanged-source'; }
 arch_count() { echo "$restored"; }
@@ -49,7 +50,7 @@ api() {
       local rounds=6
       if [[ $phase == follow_up && $timing != stalled ]]; then
         if [[ $timing == long ]]; then
-          (( queue_polls < 3 )) || rounds=7
+          (( SECONDS - follow_start < 140 )) || rounds=7
         else
           rounds=7
         fi
@@ -60,24 +61,19 @@ api() {
     *) API_BODY='{"total":0}' ;;
   esac
 }
-sleep() { :; }
+# Run the real wait_for loop on a virtual 5s clock, so a 140s round can be
+# observed without wall-clock waits.
+sleep() { SECONDS=$((SECONDS + 5)); }
+eval "real_$(declare -f wait_for)"
 wait_for() {
   local budget=$1; shift
   printf 'WAIT %s %s\n' "$budget" "$1"
   if [[ $1 == hit ]]; then phase=threshold; fi
   if [[ $1 == another_blocked_round ]]; then
     phase=follow_up
-    if [[ $timing == long ]]; then
-      # Emulate three 5s poll attempts before a normal full reconcile round is observed.
-      local i
-      for i in 1 2 3; do
-        queue_polls=$((queue_polls + 1))
-        "$@" && return 0
-      done
-      return 1
-    fi
+    follow_start=$SECONDS
   fi
-  "$@"
+  real_wait_for "$budget" "$@"
 }
 case_escalated() { [[ $timing == escalation && $phase == follow_up ]]; }
 job_count() { if case_escalated; then echo 1; else echo 0; fi; }
@@ -124,6 +120,20 @@ describe("S2 inventory warning timing", () => {
     expect(result.stdout).toContain("WAIT 180 another_blocked_round");
     expect(result.stdout).toContain("observed another blocked round before manual escalation");
     expect(result.stdout).toContain("FAIL=0");
+  });
+
+  it("rejects the old 70s budget for a 140s reconcile round", () => {
+    const script = String.raw`
+source dev/multi-node/scenarios/lib.sh
+sleep() { SECONDS=$((SECONDS + 5)); }
+probe() { [[ $SECONDS -ge 140 ]]; }
+SECONDS=0; wait_for 180 probe; echo NEW=$?
+SECONDS=0; wait_for 70 probe; echo OLD=$?
+`;
+    const result = spawnSync("bash", ["-c", script, "timing-model"], { encoding: "utf8", timeout: 5000 });
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(result.stdout).toContain("NEW=0");
+    expect(result.stdout).toContain("OLD=1");
   });
 
   it("requires progress through another blocked round before restoring the worker", () => {
