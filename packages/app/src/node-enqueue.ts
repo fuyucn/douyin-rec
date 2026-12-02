@@ -24,13 +24,10 @@ import { effectiveHubConfig } from "./disk-gate.js";
 import { readOutputLayout, rootStageDir } from "./paths.js";
 import { TaskStore } from "./store.js";
 
-/** 第一期远端只受理的处理器 kind。 */
-/** Kinds accepted over the remote channel. upload-prep/biliup join once the node advertises them. */
+/** Kinds accepted over the remote channel: remux plus rolling's upload-part only. */
 export function remoteEnqueueKinds(capabilities: readonly string[] = []): readonly string[] {
   return [
     "remux",
-    ...(capabilities.includes("upload-prep") ? ["upload-prep"] : []),
-    ...(capabilities.includes("biliup") ? ["biliup"] : []),
     ...(capabilities.includes(PART_KINDS.upload) ? [PART_KINDS.upload] : []),
   ];
 }

@@ -448,7 +448,9 @@ export function masterUploadHasUnresolvedSubmission(ledger: MasterHistoryLedger,
 export function prepareMasterUpload(ledger: SyncLedger, key: string): void {
   const job = ledger.get(key);
   if (!job || job.uploadJournal != null) return;
-  const legacy = !!job.bv || hasPreviousMasterUploadActivity(ledger, key);
+  // A leftover queue plan/status is upload history even when the old dispatcher never logged a step.
+  // Treating it as fresh would let the master create a second archive next to pending node rows.
+  const legacy = !!job.bv || job.uploadPlan != null || job.uploadStatus != null || hasPreviousMasterUploadActivity(ledger, key);
   ledger.saveUploadJournal(key, null, JSON.stringify({
     version: 1, legacy, entries: [], generation: randomUUID(), runId: randomUUID(),
   } satisfies Journal));

@@ -942,8 +942,16 @@ private cleanupBackfillDue(streamKey: string, segmentMode = false): string | nul
         // Skip terminal states(needs_manual 属人工决策,reconciler 不自动推进)。
         if (job?.state === "needs_manual") continue;
 
-        // Queue-managed orders are advanced by the upload poller only. Re-entering the pipeline here could
-        // start a second (blocking) upload next to a queued or half-finished one.
+        // The nodeUpload queue is gone. A row that still carries its plan/status is leftover evidence:
+        // never re-enter it into the blocking pipeline (that could race an old node's pending rows).
+        // Surface it once as manual work instead of leaving a non-terminal job silently stuck.
+        if (job && (job.uploadPlan != null || job.uploadStatus != null)) {
+          this.ledger.setState(b.streamKey, "needs_manual", {
+            error: "节点上传队列已移除；旧订单证据需人工核对后处理",
+          });
+          this.notify?.({ kind: "error", stage: "同步", message: `${b.streamKey} 仍有已移除的节点上传队列证据，已转人工、未自动重跑。` });
+          continue;
+        }
 
         // Periodic reconcile and the retry timer share the same persisted due-time gate.
         const planned = job?.failureClass === "safe-retry" || job?.failureClass === "resume-append";

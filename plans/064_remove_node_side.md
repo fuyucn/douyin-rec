@@ -42,6 +42,8 @@ T-251 的 native receipt 与 `upload-part` / rolling queue 共用。用户确认
 - `node_upload` 步骤名与 `uploadPlan`/`uploadStatus` 列保留：只用于读取已存在的旧台账并展示/阻断，不产生新任务。
 - `node-upload-plan.ts` 只剩历史订单形状；没有派发、轮询或入队实现。
 - 生产唯一曾开启 nodeSide 的规则按 `upload.mode=upload` 走 Hub；旧布尔字段不再被读取，配置文件在部署窗口清理。
+- `_enqueue` 不再广告/受理 `upload-prep` 与 `biliup`，节点只能处理 remux 与 rolling 的 upload-part；旧 master 对这些 kind 会收到 rejected。
+- 残留 `nodeUpload` DTO 字段与 `node_upload` 步骤名只展示旧台账，没有派发或执行入口。
 
 ## Acceptance
 
