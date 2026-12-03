@@ -15,6 +15,8 @@
 
 ## 进行中
 
+- [~] **T-260 上传归属与 Hub 管理解耦（issue [#744](https://github.com/fuyucn/douyin-rec/issues/744)，2026-12-02）** — **做什么/为什么**：rolling 生效时由录制节点上传，`managedBy=hub` 只代表任务信息由主控管理，不再短路成 master 上传；只有规则 upload 或 rolling 条件不满足才 pull 到 master。**验收**：节点队列写真实 upload 行、主控不 pull/不重复建稿、失败转人工；全量测试、typecheck、web build、bundle 与版本 bump。**计划**：[plans/066](plans/066_node_upload_owner.md)。
+
 
 - [~] **T-256 增加本机可选快速全量测试入口（issue [#765](https://github.com/fuyucn/douyin-rec/issues/765)，2026-12-02）** — **做什么/为什么**：默认 `pnpm test` 保留 #756 的 1–2 worker 资源预算；新增 `pnpm test:fast`（75% CPU、最少 1 worker）供多核开发机跑全量。**验收**：默认 2 worker 141.58s、fast 51.54s（5,179 passed / 42 skipped，2.75x），类型/工具链类型/arch/bundle 通过；版本 0.0.448→0.0.449。**残余**：fast 的峰值 RSS 未采样，默认与 CI 不变。
 

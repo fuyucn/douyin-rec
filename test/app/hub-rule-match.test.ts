@@ -29,6 +29,15 @@ describe("uploadOwnerForTask (plan 046 PR7 single decision)", () => {
     upsertHubRule(hubDir, { platform: "douyin", roomSlug: "222", recording: { sourceTaskId: 8 } });
     expect(uploadOwnerForTask(task(7), hubDir)).toBe("node");
   });
+  it("owner matrix: rolling wins over rule binding; upload stays master for managed and local tasks", () => {
+    upsertHubRule(hubDir, { platform: "douyin", roomSlug: "111", recording: { sourceTaskId: 7 } });
+    expect(uploadOwnerForTask({ ...task(7), managedBy: "hub", rollingEffective: true }, hubDir)).toBe("node");
+    expect(uploadOwnerForTask({ ...task(7), managedBy: "hub", rollingEffective: false }, hubDir)).toBe("master");
+    expect(uploadOwnerForTask({ ...task(7), rollingEffective: true }, hubDir)).toBe("node");
+    expect(uploadOwnerForTask({ ...task(7), rollingEffective: false }, hubDir)).toBe("master");
+    expect(uploadOwnerForTask({ ...task(7), managedBy: "hub", rollingUpload: true, rollingEffective: null }, hubDir)).toBe("node");
+  });
+
   it("binding/unbinding is visible on the next call (next seal)", () => {
     expect(uploadOwnerForTask(task(7), hubDir)).toBe("node");
     upsertHubRule(hubDir, { platform: "douyin", roomSlug: "111", recording: { sourceTaskId: 7 } });

@@ -11,7 +11,7 @@ import { TaskStore } from "./store.js";
 import { PART_KINDS, jobIdOf, partLogicalKey, type PartCtx, type ProcessJob, fakeUploadTarget } from "@drec/core";
 import {
   enqueueRollingUploadPart, enqueueRollingSkipPart, importRollingConfirmedPart, rollingQueueModeEnabled,
-  queueOrderHasRows, rollingQueueMaxSeq,
+  rollingQueueModeForOwner, queueOrderHasRows, rollingQueueMaxSeq,
 } from "./rolling-queue.js";
 import { createUposTarget, makeUploadPartProcessor, type UploadPartDeps } from "@drec/bilibili-upload";
 import { uploadAliasPath } from "@drec/processors";
@@ -765,9 +765,17 @@ describe("rework round 2", () => {
 describe("rework addendum 3", () => {
   const meta = { cookies: "c", title: "t", tid: 21, tag: "tag", public: false };
 
-  it("A3-1: a hub-managed task is master-owned even with no local hub rules", () => {
-    const task = { id: 7, room: "https://live.douyin.com/123", managedBy: "hub" };
-    expect(uploadOwnerForTask(task, root + "/config/hub")).toBe("master");
+  it("queue mode is not enabled for a node-owned rolling task", () => {
+    expect(rollingQueueModeForOwner(true, "node")).toBe(false);
+    expect(rollingQueueModeForOwner(false, "node")).toBe(false);
+    expect(rollingQueueModeForOwner(true, "master")).toBe(true);
+    expect(rollingQueueModeForOwner(true, undefined)).toBe(false);
+  });
+
+  it("A3-1: a hub-managed rolling task is node-owned even with no local hub rules", () => {
+    const task = { id: 7, room: "https://live.douyin.com/123", managedBy: "hub", rollingEffective: true };
+    expect(uploadOwnerForTask(task, root + "/config/hub")).toBe("node");
+    expect(uploadOwnerForTask({ ...task, rollingEffective: false }, root + "/config/hub")).toBe("master");
   });
 
   it("A3-2: recorder persist merges runner-written bv/confirmed instead of erasing them", async () => {

@@ -26,7 +26,7 @@
 - 三种方式都保留源文件的确认后清理规则；`.xml`/`.ass` 仍遵守「不得删掉最后一份」。
 - 配置字段不变：Hub 合并上传 = `upload.mode=upload`；节点分P上传 = `upload.mode=rolling`；直播直传 = 任务级 `streamUpload`。详见 **[docs/upload-modes.md](./docs/upload-modes.md)**。
 
-> 当前实现注意：Hub 受管任务的 rolling 路由仍可能被 #744 判回 master；本页描述目标分界，路由修复另票处理。
+> Hub 受管不等于上传归 master：rolling 生效时由录制节点上传；只有规则 `upload` 或 rolling 条件不满足（烧录/非单节点）才回到 Hub 管线。节点上传失败或状态不确定转人工，不自动建第二稿。实验性 `rollingQueueMode` 不用于节点上传，节点固定走 legacy 直传。
 
 ## 架构
 

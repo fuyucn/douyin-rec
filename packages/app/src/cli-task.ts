@@ -67,7 +67,7 @@ import { TaskDaemon } from "./daemon.js";
 import { TaskManager } from "./task-manager.js";
 import { NodeRecordSpawner } from "./process/spawner.js";
 import { makeRollingUploadHookFactory } from "./rolling-upload.js";
-import { rollingQueueModeEnabled } from "./rolling-queue.js";
+import { rollingQueueModeEnabled, rollingQueueModeForOwner } from "./rolling-queue.js";
 import { makeNodeRemuxHookFactory, resolveNodeOutputFormat } from "./node-remux.js";
 import { shouldDecideUploadOwner, uploadOwnerForTask } from "./hub-rule-match.js";
 import { enqueueHubOwnedSkip } from "./hub-owner.js";
@@ -125,19 +125,24 @@ export function buildSessionForTask(
   };
 
   // 边录边传(T-33,默认关):开启时注入「每会话一个」上传钩子工厂(metadata 读 hub 规则/hub.config)。
+  const rollingOwner = shouldDecideUploadOwner(task, process.env.DOUYIN_REC_HUB_MASTER === "1")
+    ? uploadOwnerForTask(task, rootHubDir())
+    : undefined;
+  const rollingQueueMode = rollingQueueModeForOwner(rollingQueueModeEnabled(), rollingOwner);
+  if (rollingQueueModeEnabled() && !rollingQueueMode) {
+    console.log("[rolling] 节点分P上传使用 legacy 直传；队列模式暂不适用于节点上传");
+  }
   let makeRolling = makeRollingUploadHookFactory({
     enabled: task.rollingEffective, // 只读 master 派生的生效值(issue #40)
     platform: task.platform,
     roomSlug: platformForRoom(task.room).extractRoomSlug(task.room),
     // Plan 046 PR6 (方案 A): settings switch, default off => recorder-side upload path unchanged.
-    queueMode: rollingQueueModeEnabled(),
+    queueMode: rollingQueueMode,
     taskId: task.id,
     // plan 046 PR7: master-owned rooms keep a skipped(hub-owned) timeline row per sealed part.
     // Same gate as the production record path (rework addendum 10): only a hub-managed task or a hub
     // master decides ownership; a machine with leftover rule files keeps uploading on the node.
-    ...(shouldDecideUploadOwner(task, process.env.DOUYIN_REC_HUB_MASTER === "1")
-      ? { uploadOwner: () => uploadOwnerForTask(task, rootHubDir()) }
-      : {}),
+    ...(rollingOwner ? { uploadOwner: () => rollingOwner } : {}),
     enqueueHubSkipped: (info) => enqueueHubOwnedSkip({ ...info, taskId: task.id }),
     // Queue-mode enqueue/metadata failures must reach the notifier, exactly like the serve-spawned
     // record path (cli.ts). Without it they are log-only and a lost part is invisible.

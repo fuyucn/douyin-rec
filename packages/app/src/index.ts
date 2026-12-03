@@ -71,7 +71,7 @@ export type { NodeUploadGateOpts } from "./node-upload-gate.js";
 export { RollingUploader, makeRollingUploadHookFactory, resolveRollingUploadMeta } from "./rolling-upload.js";
 // Plan 046 PR6 (方案 A): recorder-side enqueue-only adapters and the settings switch reader.
 export {
-  rollingQueueModeEnabled, enqueueRollingUploadPart, enqueueRollingSkipPart, importRollingConfirmedPart,
+  rollingQueueModeEnabled, rollingQueueModeForOwner, enqueueRollingUploadPart, enqueueRollingSkipPart, importRollingConfirmedPart,
   queueOrderHasRows,
 } from "./rolling-queue.js";
 export { resolveStreamUploadMeta, resolveStreamUploadTitle, resolveStreamPartTitle } from "./rolling-upload.js";

@@ -40,6 +40,7 @@ vi.mock("@drec/app", () => ({
   shouldSendWebhook: vi.fn(() => true), webhookTogglesFromEnv: vi.fn(() => ({})),
   makeNewBroadcastGate: vi.fn(() => fake.gate), effectiveHubConfig: vi.fn(),
   makeRollingUploadHookFactory: vi.fn(() => fake.rolling), rollingQueueModeEnabled: () => true,
+  rollingQueueModeForOwner: (requested: boolean, owner: string | undefined) => requested && owner === "master",
   TaskStore: vi.fn(function () { return { listTasks: fake.listTasks, close: fake.closeStore }; }),
   resolveDbPath: () => "/test-data/tasks.db", rootHubDir: () => "/test-data/hub",
   shouldDecideUploadOwner: vi.fn(), uploadOwnerForTask: vi.fn(),
