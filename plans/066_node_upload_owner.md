@@ -24,3 +24,9 @@ Issue: [#744](https://github.com/fuyucn/douyin-rec/issues/744)
 - 受管非 rolling 任务仍由 master 处理。
 - 主控 rolling 收口不 pull；异常状态仍转人工。
 - 全量测试、typecheck、web build、bundle 通过。
+
+## 结果
+
+PR [#776](https://github.com/fuyucn/douyin-rec/pull/776) 合并 `7c25e5e7`（2026-12-02），版本 0.0.453，未部署。
+
+节点 rolling 使用 legacy 逐段上传；`rollingQueueMode` 仅保留给 master-owned skip 路径，rolling native receipt 未在本票实现。全量测试、typecheck、web build、bundle、xingchi GPT-6.1 ultra 审核与 CI 均通过。
