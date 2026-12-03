@@ -190,6 +190,11 @@ const DICT = {
       mergeOne: "合并为一个视频", mergeSplit: "按录制分段", mergeOneHint: "整场各分段合成一片,再投稿或存档", mergeSplitHint: "每个分段一个分 P,开烧录则逐段烧",
       outputHint: "合并为一个视频 = 整场各分段合成一片再上传(默认);按录制分段 = 每段一个分 P,开烧录则逐段烧", moreUpload: "更多:稿件名 / 分P名 / 简介", flowLabel: "处理流程",
       method: { label: "上传方式", after: "Hub 合并上传", afterHint: "仅当需要整场合并 / 烧录时选：主控把分段拉回后处理并上传", rollingHint: "默认节点上传：每个分段封口后由录制节点直接上传，不合并、不回传整场；可选直播直传" },
+      singleDayDraft: {
+        label: "单日稿件",
+        hint: "同一平台、房间按配置时区的自然日共用一篇稿件。跨午夜场次按开播日期归属，之后的场次追加到同一稿件；不合并历史稿件。默认关闭。",
+        unavailable: "仅支持 Hub 合并上传；只存档、节点分P上传和直播直传不支持单日稿件。请先关闭此开关再切换到这些模式。",
+      },
       lock: { needDanmu: "需先开启「录制弹幕」", needMerge: "按分段产出时没有合并步骤", needUploadForCleanArchive: "不投稿时存档就是成品,不会被清理;开关已锁定为保留", outputFormatUpload: "投稿固定使用 mp4(B 站要求),此项已锁定", outputFormatHub: "该任务由主控的 Hub 托管(受管任务),输出格式在主控上设置,此处不可选", outputFormatHubRule: "该房间有 Hub 规则按房间号命中本任务、但本任务不是规则的源任务,输出格式只取自规则的源任务,此处不可选", outputFormatRolling: "该任务开启了节点分P上传(上传后删源),与原地替换容器互斥,此处不可选", outputFormatStreamUpload: "该任务开启了「直播直传」,分 P 临时文件仅用于上传与失败回退,不参与留存格式转换,此处不可选", outputFormatNoSurvivors: "该任务的 Hub 规则会在收尾后清掉本机所有源录像,没有可转换的文件,此处不可选", zeroDiskNeedsRolling: "「直播直传」只能在「节点分P上传」+ 关闭烧录 + 恰好勾选一个节点(本机或某个远端节点)时开启" },
       flow: {
         record: "录制", noProcess: "已暂停", rolling: "节点分P上传", merge: "合并", split: "按分段",
@@ -463,6 +468,8 @@ const DICT = {
         tipStatus: { done: "已完成", active: "进行中", skipped: "已跳过", todo: "待运行", failed: "失败", blocked: "上游失败" },
         viewLog: "查看日志", acked: "已核对:{note}", selected: "选优: {worker}", duration: "时长: {time}", retries: "已重试 {count} 次",
         runningFor: "· 已运行 {time}", etaRemaining: "· 预计剩余约 {time}",
+        dailyDraft: "日稿 {date} · {timeZone} · {state}", dailyDraftBv: "日稿 BVID: {bv}", dailyDraftError: "日稿错误: {error}",
+        dailyPending: "待投稿或追加", dailySubmitted: "已投稿或追加", dailyEmpty: "无可追加内容", dailyNeedsManual: "需人工处理",
         logTitle: "任务日志 · {key}", logEmpty: "(空)", logReadFailed: "读取日志失败(可能存档已清理)。", noRunYet: "尚无运行",
         retryNode: "重跑此节点", retryNodeConfirmTitle: "重跑上传节点?", retryNodeConfirmMessage: "该节点已产生远端副作用(建稿/追加分 P)。若上一次实际已成功，重跑会重复投稿。确认要继续吗?",
         stop: "停止", stopTitle: "停止后处理", stopped: "已停止后处理",
@@ -814,6 +821,11 @@ const DICT = {
       mergeOne: "Merge into one video", mergeSplit: "Per recorded segment", mergeOneHint: "Join the whole broadcast into one file before upload or archive", mergeSplitHint: "One part per recorded segment; burn each segment when burning is on",
       outputHint: "Merge = all segments become one video before upload (default); per segment = each recorded segment is its own part, burned per segment when burning is on", moreUpload: "More: submission / part titles, description", flowLabel: "Processing flow",
       method: { label: "Upload method", after: "Hub merge upload", afterHint: "Only when the whole broadcast must be merged or burned: master pulls the segments back, then processes and uploads", rollingHint: "Default node upload: each sealed segment is uploaded by the recording node without merge or pulling the whole broadcast; optional live direct upload" },
+      singleDayDraft: {
+        label: "Single-day draft",
+        hint: "Reuse one submission per platform, room and calendar day in the configured time zone. Overnight sessions use their start date; later sessions append to the same submission. Existing submissions are not merged. Off by default.",
+        unavailable: "Single-day drafts require Hub merge upload. Archive-only, node part upload and live-direct are not supported. Turn this off before switching to those modes.",
+      },
       lock: { needDanmu: "Turn on \"Record danmu\" first", needMerge: "No merge step when output is per segment", needUploadForCleanArchive: "Without upload the archive is the final output and is never cleaned; locked to keep", outputFormatUpload: "Uploads always use mp4 (Bilibili requirement); locked", outputFormatHub: "This task is managed by the master Hub; its output format is set on the master, so it can't be set here", outputFormatHubRule: "A Hub rule matches this room but this task is not the rule's source task; the output format is taken from the source task only, so it can't be set here", outputFormatRolling: "Node part upload is on (source deleted after upload), which excludes in-place container replacement, so it can't be set here", outputFormatStreamUpload: "Live upload is on: the temporary part files only serve upload and failure fallback and take no part in archive format conversion, so it can't be set here", outputFormatNoSurvivors: "The task's Hub rule deletes every local source recording after it finishes, so there is nothing to convert; it can't be set here", zeroDiskNeedsRolling: "Live upload requires node part upload, burning off, and exactly one node (local or a single worker)" },
       flow: {
         record: "Record", noProcess: "Paused", rolling: "Node part upload", merge: "Merge", split: "Per segment",
@@ -1083,6 +1095,8 @@ const DICT = {
         tipStatus: { done: "Done", active: "In progress", skipped: "Skipped", todo: "Pending", failed: "Failed", blocked: "Upstream failed" },
         viewLog: "View log", acked: "Reviewed: {note}", selected: "Winner: {worker}", duration: "Duration: {time}", retries: "Retried {count} times",
         runningFor: "· running {time}", etaRemaining: "· ~{time} remaining",
+        dailyDraft: "Daily draft {date} · {timeZone} · {state}", dailyDraftBv: "Daily draft BVID: {bv}", dailyDraftError: "Daily draft error: {error}",
+        dailyPending: "Pending submission or append", dailySubmitted: "Submitted or appended", dailyEmpty: "No parts to append", dailyNeedsManual: "Needs manual attention",
         logTitle: "Job log · {key}", logEmpty: "(empty)", logReadFailed: "Failed to read log (archive may have been cleaned up).", noRunYet: "No runs yet",
         retryNode: "Retry node", retryNodeConfirmTitle: "Retry upload node?", retryNodeConfirmMessage: "This node has remote side effects (created submission / appended parts). If the previous attempt actually succeeded, retrying will create a duplicate. Continue?",
         stop: "Stop", stopTitle: "Stop post-process", stopped: "Post-process stopped",

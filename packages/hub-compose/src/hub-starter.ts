@@ -473,6 +473,8 @@ export function createHubStarter(deps: HubStarterDeps): HubStarter {
           cookies: hubCfg.cookies ?? "",
           uploadMode: isUploadingMode(p.upload?.mode) ? "upload" : "stage", // upload/rolling → 传(rolling 只是上传时机提前,未建稿则整场管线兜底);其它值(含旧 stage-only)→ stage
           uploadPrivate: p.upload?.private !== false,                    // 缺省 / true → 仅自己可见
+          singleDayDraft: p.singleDayDraft === true,
+          singleDayDraftSince: p.singleDayDraftSince,
           uploadMeta: {
             tag: p.upload?.tag || defaultTag,
             tid: p.upload?.tid ?? defaultTid,

@@ -1,6 +1,6 @@
 /** Public and internal data contracts for hub job queries. */
 
-import type { HubPoolSnapshotDTO, HubQueueDTO, HubQueueStats, NodeUploadStatusDTO, QueueItemDTO, QueuePhase } from "@drec/core";
+import type { HubJobDTO, HubPoolSnapshotDTO, HubQueueDTO, HubQueueStats, NodeUploadStatusDTO, QueueItemDTO, QueuePhase } from "@drec/core";
 
 export interface HubJobEvent { state: string; at: number; }
 
@@ -18,6 +18,7 @@ export interface HubJobView {
   candidates: HubJobCandidate[];
   bv: string | null;
   error: string | null;
+  dailyDraft?: HubJobDTO["dailyDraft"];
   fails: number;
   updatedAt: number;
 

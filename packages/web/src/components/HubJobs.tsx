@@ -390,6 +390,10 @@ export function RunCard({
     // 确认后才带 force 发一次(不重复发)。
     retryRequest(p.node, job.streamKey, (key, n, force) => onRetry(key, n, force), { confirmed: true });
   };
+  const dailyDraftLabels: Record<string, string> = {
+    pending: t("hub.jobs.dailyPending"), submitted: t("hub.jobs.dailySubmitted"),
+    empty: t("hub.jobs.dailyEmpty"), needs_manual: t("hub.jobs.dailyNeedsManual"),
+  };
   return (
     <div
       className={`px-3 py-3 ${onToggle ? "cursor-pointer transition-colors hover:bg-surface-soft" : ""}`}
@@ -458,6 +462,17 @@ export function RunCard({
           </a>
         )}
       </div>
+      {job.dailyDraft && (
+        <div className="mt-1 text-[12px] text-muted-soft">
+          <div>{t("hub.jobs.dailyDraft", { date: job.dailyDraft.date, timeZone: job.dailyDraft.timeZone, state: dailyDraftLabels[job.dailyDraft.state] ?? job.dailyDraft.state })}</div>
+          {job.dailyDraft.bv && (
+            <a className="text-muted hover:text-ink" href={"https://www.bilibili.com/video/" + job.dailyDraft.bv} target="_blank" rel="noreferrer" onClick={(event) => event.stopPropagation()}>
+              {t("hub.jobs.dailyDraftBv", { bv: job.dailyDraft.bv })}
+            </a>
+          )}
+          {job.dailyDraft.error && <div style={{ color: "var(--error-fg)" }}>{t("hub.jobs.dailyDraftError", { error: job.dailyDraft.error })}</div>}
+        </div>
+      )}
       {/* stage 模式正常收口(issue #188):error 只是「已存档待人工上传」的说明,不是事故 —— 用中性色,
           否则房间 run 卡片上会出现红字,和本仓「降低告警疲劳」的目标相反。 */}
       {job.error && (

@@ -78,17 +78,21 @@ function validateRecordingModes(ctx: ApiCtx, recording: CreateRoomInput["recordi
   }
 }
 
-function validateProcessing(ctx: ApiCtx, processing: CreateRoomInput["processing"], existing: PreparedCreate["existingRule"]): ApiResult | null {
-  if (!processing) return null;
+function validateProcessing(ctx: ApiCtx, processing: CreateRoomInput["processing"], existing: PreparedCreate["existingRule"], recording: CreateRoomInput["recording"]): ApiResult | null {
+  if (!processing) {
+    if (existing?.pipeline?.singleDayDraft !== true) return null;
+    const pipelineError = ctx.validatePipeline({}, existing.pipeline, recording);
+    return pipelineError ? ctx.err(400, pipelineError) : null;
+  }
   const checkInput: HubRulePayload = {
-    enabled: processing.enabled,
-    pipeline: processing.pipeline,
-    workers: processing.workers === null ? undefined : processing.workers,
-    requires: processing.requires,
+    enabled: processing?.enabled,
+    pipeline: processing?.pipeline,
+    workers: processing?.workers === null ? undefined : processing?.workers,
+    requires: processing?.requires,
   };
   const workersError = ctx.validateWorkers(checkInput);
   if (workersError) return ctx.err(400, workersError);
-  const pipelineError = ctx.validatePipeline(checkInput, existing?.pipeline);
+  const pipelineError = ctx.validatePipeline(checkInput, existing?.pipeline, recording);
   return pipelineError ? ctx.err(400, pipelineError) : null;
 }
 
@@ -110,7 +114,7 @@ function prepareCreate(ctx: ApiCtx, model: RoomReadModel, input: CreateRoomInput
   const modeResult = validateRecordingModes(ctx, input.recording);
   if (modeResult.error) return modeResult;
   const existingRule = hubStore.getHubRule(ctx.hubDir, identity.key);
-  const processingError = validateProcessing(ctx, input.processing, existingRule);
+  const processingError = validateProcessing(ctx, input.processing, existingRule, input.recording);
   if (processingError) return { value: null, error: processingError };
   return {
     value: {

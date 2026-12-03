@@ -12,7 +12,7 @@ import type { OutputFormatLock } from "@drec/contracts";
 import type { CreateRoomInput, PlatformDTO, RoomDTO, RoomPayload } from "../api/client";
 import { splitSchedule } from "./labels";
 import {
-  keepArchiveFromStored, methodFromStored, outputFormatFromStored, storedFromForm, taskOutputFormatLock, type FormFacts, type UploadMethod,
+  keepArchiveFromStored, methodFromStored, outputFormatFromStored, storedFromForm, supportsSingleDayDraft, taskOutputFormatLock, type FormFacts, type UploadMethod,
 } from "./room-form-rules";
 
 export interface RoomForm {
@@ -36,6 +36,7 @@ export interface RoomForm {
   useCookie: boolean;
   procEnabled: boolean;
   uploadOn: boolean;
+  singleDayDraft: boolean;
   method: UploadMethod;
   streamUpload: boolean;
   /** Always true: the no-spool mode is no longer a selectable configuration. */
@@ -135,6 +136,7 @@ export function formFromRoom(r: RoomDTO): RoomForm {
     useCookie: rec?.useCookie ?? true,
     procEnabled: r.processing?.enabled ?? true,
     ...methodFromStored(p.upload?.mode),
+    singleDayDraft: p.singleDayDraft === true,
     streamUpload: rec?.streamUpload === true,
     streamUploadSpool: true,
     // Burn defaults to ON (backend burnFlags reads `!== false`); `=== true` would silently save it off.
@@ -199,7 +201,7 @@ export function ruleFactsOf(f: RoomForm, ctx: RoomContext): FormFacts {
   return factsOf(f, { ...ctx, hasRule: true });
 }
 
-export type PayloadError = "schedule" | "seasonSectionId" | "partSizeMiB" | "room";
+export type PayloadError = "schedule" | "seasonSectionId" | "partSizeMiB" | "singleDayDraft" | "room";
 
 export type PayloadResult = { ok: true; payload: RoomPayload } | { ok: false; error: Exclude<PayloadError, "room"> };
 
@@ -211,6 +213,7 @@ export type PayloadResult = { ok: true; payload: RoomPayload } | { ok: false; er
 export function payloadFromForm(f: RoomForm, ctx: RoomContext): PayloadResult {
   const sched = splitSchedule(f.schedule);
   if (!sched) return { ok: false, error: "schedule" };
+  if (ctx.writesRule && f.singleDayDraft && !supportsSingleDayDraft(f)) return { ok: false, error: "singleDayDraft" };
   if (f.uploadOn && !isValidSeasonSectionIdInput(f.seasonSectionId)) return { ok: false, error: "seasonSectionId" };
   if (f.uploadOn && !isValidPartSizeInput(f.partSizeMiB)) return { ok: false, error: "partSizeMiB" };
   const stored = storedFromForm(ruleFactsOf(f, ctx));
@@ -254,6 +257,7 @@ export function payloadFromForm(f: RoomForm, ctx: RoomContext): PayloadResult {
         workers: f.workers.length ? f.workers : null,
         requires: f.requires,
         pipeline: {
+          singleDayDraft: f.singleDayDraft,
           steps: {
             mergeSegments: f.mergeSegments,
             burnDanmu: stored.burnDanmu,

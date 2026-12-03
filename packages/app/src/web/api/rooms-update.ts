@@ -56,6 +56,14 @@ function validateNextRule(ctx: ApiCtx, target: UpdateTarget): Result<boolean> {
   const sameKey = nextKey === key;
   const nextRule = hubStore.getHubRule(ctx.hubDir, nextKey);
   const merged = hubStore.mergePipeline(nextRule?.pipeline, sameKey ? processing?.pipeline : undefined);
+  const nextRollingUpload = sameKey && before.processing && processing?.pipeline?.upload?.mode === "upload"
+    ? false
+    : recording && "rollingUpload" in recording ? recording.rollingUpload === true : before.recording?.rollingUpload === true;
+  const pipelineError = ctx.validatePipeline({ pipeline: sameKey ? processing?.pipeline : undefined }, nextRule?.pipeline, {
+    streamUpload: nextStreamUpload,
+    rollingUpload: nextRollingUpload,
+  });
+  if (pipelineError) return { value: null, error: ctx.err(400, pipelineError) };
   const ruleAfter = Boolean(nextRule || processing || before.processing);
   const rule = ruleAfter ? {
     enabled: (sameKey ? processing?.enabled : undefined) ?? nextRule?.enabled ?? before.processing?.enabled ?? true,
@@ -77,7 +85,7 @@ function validateNextRule(ctx: ApiCtx, target: UpdateTarget): Result<boolean> {
   return { value: nextStreamUpload, error: null };
 }
 
-function validateProcessing(ctx: ApiCtx, target: UpdateTarget): ApiResult | null {
+function validateProcessing(ctx: ApiCtx, target: UpdateTarget, streamUpload: boolean): ApiResult | null {
   const processing = target.processing;
   if (!processing) return null;
   const payload: HubRulePayload = {
@@ -88,7 +96,12 @@ function validateProcessing(ctx: ApiCtx, target: UpdateTarget): ApiResult | null
   };
   const workersError = ctx.validateWorkers(payload);
   if (workersError) return ctx.err(400, workersError);
-  const pipelineError = ctx.validatePipeline(payload, hubStore.getHubRule(ctx.hubDir, target.key)?.pipeline);
+  const pipelineError = ctx.validatePipeline(payload, hubStore.getHubRule(ctx.hubDir, target.key)?.pipeline, {
+    streamUpload,
+    rollingUpload: target.before.processing && processing.pipeline?.upload?.mode === "upload"
+      ? false
+      : target.recording?.rollingUpload ?? target.before.recording?.rollingUpload,
+  });
   return pipelineError ? ctx.err(400, pipelineError) : null;
 }
 
@@ -98,7 +111,7 @@ function prepareUpdate(ctx: ApiCtx, model: RoomReadModel, key: string, input: Ro
   const target = targetResult.value;
   const ruleResult = validateNextRule(ctx, target);
   if (ruleResult.error) return ruleResult;
-  const processingError = validateProcessing(ctx, target);
+  const processingError = validateProcessing(ctx, target, ruleResult.value);
   if (processingError) return { value: null, error: processingError };
   return { value: { ...target, zeroDiskNext: ruleResult.value }, error: null };
 }

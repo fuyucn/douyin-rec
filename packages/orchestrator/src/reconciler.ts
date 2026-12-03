@@ -1,4 +1,4 @@
-import { abortJob, effectiveReconnectWindowMs, isJobAbort, isJobLive, resolveDiskMinGB, retryBackoffMs, MAX_BACKOFF_MS, SAME_BROADCAST_GAP_MS, USER_STOP } from "@drec/core";
+import { abortJob, effectiveReconnectWindowMs, isJobAbort, isJobLive, processTimeZone, resolveDiskMinGB, retryBackoffMs, MAX_BACKOFF_MS, SAME_BROADCAST_GAP_MS, USER_STOP } from "@drec/core";
 import { masterUploadFailurePlan, hasMasterUploadFailure, markMasterFailure, MASTER_UPLOAD_STEPS } from "./master-upload.js";
 import type { Transport, NodeInventory, NodeRecording } from "./transport.js";
 import type { UnclaimedSegment } from "./unclaimed.js";
@@ -12,6 +12,7 @@ import { clusterBroadcasts, type Broadcast } from "./identity.js";
 import type { HubBlockedBroadcastDTO, StatsSessionInput } from "@drec/core";
 import { gateWorkers, explainRejections, isWorkerAssigned, isWorkerTargeted } from "@drec/core";
 import { JobDispatcher } from "./job-dispatcher.js";
+import { DAILY_DRAFT_ENROLLMENT_HOLD, DAILY_DRAFT_INVENTORY_HOLD, isDailyDraftRecoveryHold } from "./daily-draft-ledger.js";
 
 const RETRY_SKIP_DELAY_MS = 60_000;
 const RETRY_SKIP_MAX_MS = MAX_BACKOFF_MS;
@@ -380,6 +381,55 @@ export class Reconciler {
         });
       }
     }
+  }
+
+  private enrollDailyBroadcasts(
+    broadcasts: Broadcast[], cfgByKey: Map<string, PipelineCfg>,
+    transports: Map<string, Transport>, unreachable: Map<string, string>,
+  ): Set<string> {
+    const created = new Set<string>();
+    for (const broadcast of [...broadcasts].sort((first, second) => first.startMs - second.startMs || first.streamKey.localeCompare(second.streamKey))) {
+      const cfg = cfgByKey.get(broadcast.streamKey) ?? this.pipelineDeps.cfg;
+      if (broadcast.members.length === 0 || !cfg?.singleDayDraft || cfg.uploadMode !== "upload") continue;
+      if (this.blockingUnreachable(cfg, transports, unreachable).length > 0) continue;
+      const existingJob = this.ledger.get(broadcast.streamKey);
+      const recoverableHold = existingJob?.state === "needs_manual"
+        && isDailyDraftRecoveryHold(existingJob.error);
+      if (cfg.singleDayDraftSince == null || !Number.isSafeInteger(cfg.singleDayDraftSince)
+        || cfg.singleDayDraftSince < 0 || (!recoverableHold && broadcast.startMs < cfg.singleDayDraftSince)) continue;
+      if (broadcast.members.some((member) => member.rec.rolling?.bv || member.rec.rolling?.active)) continue;
+      if (existingJob && !this.ledger.dailyDrafts.get(broadcast.streamKey) && !recoverableHold) continue;
+      try {
+        const result = this.ledger.enrollDailyDraft({
+          streamKey: broadcast.streamKey, platform: broadcast.platform, roomSlug: broadcast.roomSlug,
+          startMs: broadcast.startMs, endMs: Math.max(...broadcast.members.map((member) => member.rec.endMs)),
+          timeZone: cfg.timeZone ?? this.timeZone?.() ?? processTimeZone(),
+        });
+        if (result.isNew) created.add(broadcast.streamKey);
+        const member = this.ledger.dailyDrafts.get(broadcast.streamKey);
+        if (member?.state === "needs_manual") this.ledger.setState(broadcast.streamKey, "needs_manual", { error: member.error ?? undefined });
+      } catch (error) {
+        this.ledger.upsertPending(broadcast.streamKey, broadcast.startMs);
+        this.ledger.setState(broadcast.streamKey, "needs_manual", {
+          error: DAILY_DRAFT_ENROLLMENT_HOLD + String(error).slice(0, 300),
+        });
+      }
+    }
+    return created;
+  }
+
+  private independentDailySiblings(broadcast: Broadcast): string[] {
+    const member = this.ledger.dailyDrafts.get(broadcast.streamKey);
+    if (!member) return [];
+    const endMs = Math.max(...broadcast.members.map((item) => item.rec.endMs));
+    return this.ledger.listKeys().flatMap(({ streamKey }) => {
+      if (streamKey === broadcast.streamKey) return [];
+      const sibling = this.ledger.dailyDrafts.get(streamKey);
+      if (!sibling || sibling.dayKey !== member.dayKey) return [];
+      const gap = Math.max(broadcast.startMs - sibling.endMs, sibling.startMs - endMs);
+      if (gap < 0) return [];
+      return gap > SAME_BROADCAST_GAP_MS ? [streamKey] : [];
+    });
   }
 
   /**
@@ -838,6 +888,8 @@ private cleanupBackfillDue(streamKey: string, segmentMode = false): string | nul
     // 第二份快照才发现刚开播的分段)。现查 isDone,未收播则本轮跳过,防边录边合并残片。
     await this.settleLateMembers(onlyDue ? [] : first.broadcasts, broadcasts, stillRecording);
 
+    const createdDaily = onlyDue ? new Set<string>() : this.enrollDailyBroadcasts(broadcasts, cfgByKey, transports, unreachable);
+
     // 4. For each broadcast: 建 job 行(快)→ 派发给有界并发调度器(慢 IO 在那边)。
     //
     // T7 两阶段:旧实现是在这个循环里 `await this._runPipeline(b, …)`,于是**房间 N+1 的
@@ -990,8 +1042,11 @@ private cleanupBackfillDue(streamKey: string, segmentMode = false): string | nul
             rounds, threshold: this.blockedManualRounds,
           };
           if (this.blockedManualRounds > 0 && rounds >= this.blockedManualRounds) {
-            const why = `节点 ${lost.join("、")} 清单已连续 ${rounds} 轮失联(${lost.map((id) => unreachable.get(id)).join("; ")}),` +
+            let why = `节点 ${lost.join("、")} 清单已连续 ${rounds} 轮失联(${lost.map((id) => unreachable.get(id)).join("; ")}),` +
               `本场暂停选优/收口,已转人工(未选优、未上传、未删源);节点恢复后请手动「立即执行」`;
+            if (!job && cfg.singleDayDraft === true && cfg.uploadMode === "upload"
+              && Number.isSafeInteger(cfg.singleDayDraftSince) && cfg.singleDayDraftSince! >= 0
+              && b.startMs >= cfg.singleDayDraftSince!) why = DAILY_DRAFT_INVENTORY_HOLD + why;
             this.ledger.upsertPending(b.streamKey, b.startMs);
             this.ledger.setState(b.streamKey, "needs_manual", { error: why });
             this.notify?.({ kind: "error", stage: "同步", message: `${b.streamKey} ${why}`.slice(0, 400) });
@@ -1007,11 +1062,11 @@ private cleanupBackfillDue(streamKey: string, segmentMode = false): string | nul
         // manuscript, so there is no second draft to guard against (issue #320: a re-broadcast with a new live id
         // gets its own `_HHMM` key and must not be parked).
         const nodeOwned = b.members.length > 0 && b.members.every((m) => !!m.rec.rolling?.bv);
-        if (!job && isDerivedKey(b.streamKey) && !nodeOwned) {
+        if ((!job || createdDaily.has(b.streamKey)) && isDerivedKey(b.streamKey) && !nodeOwned) {
           const conflict = await runNowConflict(
             { ledger: this.ledger, transports, isBusy: (key) => this.isStreamBusy(key) },
             b.streamKey,
-            { force: false, self: { startMs: b.startMs, endMs: Math.max(...b.members.map((m) => m.rec.endMs)) } },
+            { force: false, ignoreKeys: [b.streamKey, ...this.independentDailySiblings(b)], self: { startMs: b.startMs, endMs: Math.max(...b.members.map((m) => m.rec.endMs)) } },
           );
           if (conflict) {
             this.ledger.upsertPending(b.streamKey, b.startMs);
@@ -1028,7 +1083,7 @@ private cleanupBackfillDue(streamKey: string, segmentMode = false): string | nul
         const { isNew } = this.ledger.upsertPending(b.streamKey, b.startMs);
 
         // 新建 job(同一场只一次)→ 通知「hub 任务开始」(站内 toast + 全局 webhook)。
-        if (isNew) {
+        if (isNew || createdDaily.has(b.streamKey)) {
           this.notify?.({
             kind: "hubTaskStart",
             streamKey: b.streamKey,
@@ -1040,6 +1095,8 @@ private cleanupBackfillDue(streamKey: string, segmentMode = false): string | nul
 
         // Don't re-enter an in-progress job unless it was retryable.
         if (!isNew && job && !RETRYABLE.has(job.state)) continue;
+
+        if (!this.ledger.dailyDrafts.canStart(b.streamKey)) continue;
 
         // 执行阶段:有界并发派发(同 key 活动去重 → 同一场永不并发、不重复建稿)。
         // 失败语义**必须随执行一起搬进派发闭包**:旧实现在循环的 try/catch 里 markFailed,
@@ -1074,7 +1131,7 @@ private cleanupBackfillDue(streamKey: string, segmentMode = false): string | nul
             const conflict = await runNowConflict(
               { ledger: this.ledger, transports, isBusy: (key) => this.isStreamBusy(key) },
               b.streamKey,
-              { force: false, ignoreKeys: [b.streamKey], self: { startMs: b.startMs, endMs: Math.max(...b.members.map((m) => m.rec.endMs)) } },
+              { force: false, ignoreKeys: [b.streamKey, ...this.independentDailySiblings(b)], self: { startMs: b.startMs, endMs: Math.max(...b.members.map((m) => m.rec.endMs)) } },
             );
             if (conflict) {
               const reason = "same-broadcast guard: " + conflict;
@@ -1186,6 +1243,7 @@ private cleanupBackfillDue(streamKey: string, segmentMode = false): string | nul
     if (this.loadTransports) this.transports = this.loadTransports();
     const transports = this.transports;
     const { broadcasts, cfgByKey, unreachable } = await this.collect(transports, this.ledger.listKeys());
+    this.enrollDailyBroadcasts(broadcasts, cfgByKey, transports, unreachable);
     // 新建任务(UI 用 -1/-2 后缀):录像身份仍是 base key,但 job/stage 用带后缀的新 key,
     // 这样每次「立即执行」都是独立 hub 任务,不会续跑旧任务。
     // 注意不能用裸 /-\d+$/ 判断:日期本身以 -DD 结尾(2026-08-27 会误判成 -27 后缀)。
@@ -1197,6 +1255,13 @@ private cleanupBackfillDue(streamKey: string, segmentMode = false): string | nul
       return { ok: false, error: `没有可跑的录像: ${baseKey}`, code: 404 };
     }
 
+    const existingDailyHold = this.ledger.get(found.streamKey)?.error;
+    if (!this.ledger.dailyDrafts.get(found.streamKey) && isDailyDraftRecoveryHold(existingDailyHold)) {
+      return {
+        ok: false, code: 409, forceable: false,
+        error: "daily draft registration is still blocked; resolve the recorded issue before retrying",
+      };
+    }
     const members = winnerWorker
       ? found.members.filter((m) => m.workerId === winnerWorker)
       : found.members.slice();
@@ -1209,6 +1274,12 @@ private cleanupBackfillDue(streamKey: string, segmentMode = false): string | nul
       members,
     };
     const key = b.streamKey;
+    if (isNewSubmission && this.ledger.dailyDrafts.get(found.streamKey)) {
+      return { ok: false, code: 409, forceable: false, error: "daily draft members must resume their original job; a new submission would duplicate parts" };
+    }
+    if (!this.ledger.dailyDrafts.canStart(key)) {
+      return { ok: false, code: 409, forceable: false, error: "daily draft is waiting for an earlier member or needs manual review" };
+    }
     if (isJobLive(key) || (this.pipelineDeps.pool?.hasStreamLock(key) ?? false)) {
       return { ok: false, error: "任务正在执行", code: 409 };
     }
@@ -1227,13 +1298,18 @@ private cleanupBackfillDue(streamKey: string, segmentMode = false): string | nul
     // reason the user never saw.
     // 1) A selected worker of this room is unreachable: its recordings are unknown, so the winner could be the worse
     //    copy and a cleanup would drop the reachable sources.
-    const missing = this.blockingUnreachable(cfgByKey.get(found.streamKey) ?? this.pipelineDeps.cfg, transports, unreachable);
+    const foundCfg = cfgByKey.get(found.streamKey) ?? this.pipelineDeps.cfg;
+    const missing = this.blockingUnreachable(foundCfg, transports, unreachable);
     const missingDetail = missing.map((id) => `${id}(${unreachable.get(id)})`).join(", ");
+    if (missing.length > 0 && (foundCfg.singleDayDraft || this.ledger.dailyDrafts.get(key))) {
+      return { ok: false, code: 409, forceable: false, error: `daily draft order is unknown while selected nodes are unreachable: ${missingDetail}` };
+    }
     // 2) By the original (suffix-free) key: any earlier BV or an unfinished queue row for this broadcast means a
     //    rerun could post a second draft.
     const conflict = await runNowConflict(
       { ledger: this.ledger, transports, isBusy: (key) => this.isStreamBusy(key), log: (m) => console.info(m) }, baseKey,
       { force: opts.force === true, ignoreBusyKeys: [streamKey, key], targetKey: key,
+        ignoreKeys: this.ledger.dailyDrafts.get(key) ? [key, ...this.independentDailySiblings(b)] : [],
         self: { startMs: b.startMs, endMs: Math.max(...members.map((m) => m.rec.endMs)) } },
     );
     if (opts.force === true && conflict?.startsWith("rerun blocked:")) {

@@ -8,7 +8,7 @@
  */
 import { buildRecordArgs } from "../../packages/app/src/process/record-args.js";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { platformForRoom } from "@drec/core";
+import { platformForRoom, type HubRuleDTO, type RoomDTO } from "@drec/core";
 import { DatabaseSync } from "node:sqlite";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1826,6 +1826,190 @@ describe("hub 停止 / 立即执行端点", () => {
     const r = await a.runHubJob({ streamKey: "douyin:123:2026-08-10" });
     expect(r.status).toBe(400);
     expect((r.body as { error?: string }).error).toContain("hub 未启用");
+  });
+});
+
+describe("single-day draft configuration API (#774)", () => {
+  function setup() {
+    const deps = hubDeps("single-day-draft-");
+    const api = makeApi({ store, manager, ...deps });
+    const task = api.createTask({ room: "77401" }).body as { id: number };
+    return { api, task, hubDir: deps.hubDir as string };
+  }
+
+  it("keeps legacy rules off and persists enable, unrelated patches and explicit disable", () => {
+    const { api, task, hubDir } = setup();
+    const created = api.createHubRule({ recording: { sourceTaskId: task.id }, workers: ["local"], pipeline: { upload: { mode: "upload" } } });
+    expect(created.status).toBe(201);
+    const rule = created.body as HubRuleDTO;
+    expect(rule.pipeline.singleDayDraft).toBeUndefined();
+    expect(api.updateHubRule(rule.key, { pipeline: { singleDayDraft: true } }).status).toBe(200);
+    const enabled = (api.getRoom(rule.key).body as RoomDTO).processing?.pipeline;
+    expect(Number.isSafeInteger(enabled?.singleDayDraftSince)).toBe(true);
+    const since = enabled?.singleDayDraftSince;
+    expect(api.updateHubRule(rule.key, { pipeline: { steps: { mergeSegments: false } } }).status).toBe(200);
+    const unchanged = (api.getRoom(rule.key).body as RoomDTO).processing?.pipeline;
+    expect(unchanged?.singleDayDraft).toBe(true);
+    expect(unchanged?.singleDayDraftSince).toBe(since);
+    const persisted = JSON.parse(readFileSync(join(hubDir, rule.key + ".json"), "utf-8")) as HubRuleDTO;
+    expect(persisted.pipeline.singleDayDraft).toBe(true);
+    expect(api.updateHubRule(rule.key, { pipeline: { singleDayDraft: false } }).status).toBe(200);
+    const listed = (api.listHubRules().body as HubRuleDTO[]).find((candidate) => candidate.key === rule.key)!;
+    expect(listed.pipeline.singleDayDraft).toBe(false);
+    expect(listed.pipeline.singleDayDraftSince).toBeUndefined();
+    expect(listed.pipeline.upload?.mode).toBe("upload");
+  });
+
+  it("ignores client activation timestamps on create and update", () => {
+    const { api, task } = setup();
+    const before = Date.now();
+    const created = api.createHubRule({ recording: { sourceTaskId: task.id }, workers: ["local"], pipeline: {
+      singleDayDraft: true, singleDayDraftSince: 1, upload: { mode: "upload" },
+    } });
+    expect(created.status).toBe(201);
+    const rule = created.body as HubRuleDTO;
+    expect(rule.pipeline.singleDayDraftSince).toBeGreaterThanOrEqual(before);
+    expect(rule.pipeline.singleDayDraftSince).toBeLessThanOrEqual(Date.now());
+    const updated = api.updateHubRule(rule.key, { pipeline: { singleDayDraftSince: 2 } });
+    expect(updated.status).toBe(200);
+    expect((updated.body as HubRuleDTO).pipeline.singleDayDraftSince).toBe(rule.pipeline.singleDayDraftSince);
+  });
+
+  it("blocks legacy enabled rules without an activation time until explicitly toggled off and back on", () => {
+    const { api, task, hubDir } = setup();
+    const created = api.createHubRule({ recording: { sourceTaskId: task.id }, workers: ["local"], pipeline: {
+      singleDayDraft: false, upload: { mode: "upload" },
+    } });
+    expect(created.status).toBe(201);
+    const key = (created.body as HubRuleDTO).key;
+    const path = join(hubDir, key + ".json");
+    const stored = JSON.parse(readFileSync(path, "utf-8")) as HubRuleDTO;
+    stored.pipeline.singleDayDraft = true;
+    delete stored.pipeline.singleDayDraftSince;
+    writeFileSync(path, JSON.stringify(stored));
+    const blocked = api.updateHubRule(key, { pipeline: { steps: { mergeSegments: false } } });
+    expect(blocked.status).toBe(400);
+    expect(api.updateHubRule(key, { pipeline: { singleDayDraft: false } }).status).toBe(200);
+    expect(api.updateHubRule(key, { pipeline: { singleDayDraft: true } }).status).toBe(200);
+    expect(Number.isSafeInteger((api.getRoom(key).body as RoomDTO).processing?.pipeline.singleDayDraftSince)).toBe(true);
+  });
+
+  it("round-trips the flag through room create, read and update", () => {
+    const api = makeApi({ store, manager, ...hubDeps("single-day-room-") });
+    const created = api.createRoom({
+      recording: { room: "77402" },
+      processing: { workers: ["local"], pipeline: { singleDayDraft: true, upload: { mode: "upload" } } },
+    });
+    expect(created.status).toBe(201);
+    const room = created.body as RoomDTO;
+    expect(room.processing?.pipeline.singleDayDraft).toBe(true);
+    const since = room.processing?.pipeline.singleDayDraftSince;
+    expect(Number.isSafeInteger(since)).toBe(true);
+    expect(api.updateRoom(room.key, { processing: { pipeline: { steps: { mergeSegments: false } } } }).status).toBe(200);
+    expect((api.getRoom(room.key).body as RoomDTO).processing?.pipeline.singleDayDraft).toBe(true);
+    expect((api.getRoom(room.key).body as RoomDTO).processing?.pipeline.singleDayDraftSince).toBe(since);
+    expect(api.updateRoom(room.key, { processing: { pipeline: { singleDayDraft: false } } }).status).toBe(200);
+    expect((api.getRoom(room.key).body as RoomDTO).processing?.pipeline.singleDayDraft).toBe(false);
+    expect((api.getRoom(room.key).body as RoomDTO).processing?.pipeline.singleDayDraftSince).toBeUndefined();
+  });
+
+  it.each([null, "true", 1, {}, []].map((invalid) => ({ invalid })))("rejects non-boolean flag $invalid without writing configuration", ({ invalid }) => {
+    const { api, task } = setup();
+    const existingRules = api.listHubRules().body;
+    const pipeline = { singleDayDraft: invalid as unknown as boolean, upload: { mode: "upload" as const } };
+    const created = api.createHubRule({ recording: { sourceTaskId: task.id }, workers: ["local"], pipeline });
+    expect(created.status).toBe(400);
+    expect((created.body as { error: string }).error).toContain("singleDayDraft");
+    expect(api.listHubRules().body).toEqual(existingRules);
+    expect(api.createRoom({ recording: { room: "77402" }, processing: { workers: ["local"], pipeline } }).status).toBe(400);
+    expect(store.listTasks()).toHaveLength(1);
+    const valid = api.createHubRule({ recording: { sourceTaskId: task.id }, workers: ["local"], pipeline: { singleDayDraft: false, upload: { mode: "upload" } } });
+    const rule = valid.body as HubRuleDTO;
+    expect(api.updateHubRule(rule.key, { pipeline }).status).toBe(400);
+    expect(api.updateRoom(rule.key, { processing: { pipeline } }).status).toBe(400);
+    expect((api.getRoom(rule.key).body as RoomDTO).processing?.pipeline.singleDayDraft).toBe(false);
+  });
+
+  it.each(["stage", "rolling"] as const)("rejects enabled drafts in %s, including partial mode changes", (mode) => {
+    const { api, task } = setup();
+    const pipeline = { singleDayDraft: true, upload: { mode }, steps: { burnDanmu: false, burnLivechat: false } };
+    expect(api.createHubRule({ recording: { sourceTaskId: task.id }, workers: ["local"], pipeline }).status).toBe(400);
+    expect(api.createRoom({ recording: { room: "77402" }, processing: { workers: ["local"], pipeline } }).status).toBe(400);
+    const valid = api.createHubRule({ recording: { sourceTaskId: task.id }, workers: ["local"], pipeline: { ...pipeline, upload: { mode: "upload" } } });
+    expect(valid.status).toBe(201);
+    const rule = valid.body as HubRuleDTO;
+    const modeOnly = { upload: { mode }, steps: pipeline.steps };
+    expect(api.updateHubRule(rule.key, { pipeline: modeOnly }).status).toBe(400);
+    expect(api.updateRoom(rule.key, { processing: { pipeline: modeOnly } }).status).toBe(400);
+    expect((api.getRoom(rule.key).body as RoomDTO).processing?.pipeline.upload?.mode).toBe("upload");
+    expect(api.updateHubRule(rule.key, { pipeline: { ...modeOnly, singleDayDraft: false } }).status).toBe(200);
+  });
+
+  it("rejects live-direct even if a caller asks for upload mode", () => {
+    const { api, task } = setup();
+    store.updateTask(task.id, { streamUpload: true });
+    const existingRules = api.listHubRules().body;
+    const pipeline = { singleDayDraft: true, upload: { mode: "upload" as const } };
+    const result = api.createHubRule({ recording: { sourceTaskId: task.id }, workers: ["local"], pipeline });
+    expect(result.status).toBe(400);
+    expect((result.body as { error: string }).error).toContain("singleDayDraft");
+    expect(api.createRoom({ recording: { room: "77402", streamUpload: true }, processing: { workers: ["local"], pipeline } }).status).toBe(400);
+    expect(api.listHubRules().body).toEqual(existingRules);
+  });
+
+  it.each(["streamUpload", "rollingUpload"] as const)("rejects recording-only %s changes until the daily draft is explicitly disabled", (field) => {
+    const { api, task } = setup();
+    const pipeline = { singleDayDraft: true, upload: { mode: "upload" as const }, steps: { burnDanmu: false, burnLivechat: false } };
+    const created = api.createHubRule({ recording: { sourceTaskId: task.id }, workers: ["local"], pipeline });
+    expect(created.status).toBe(201);
+    const rule = created.body as HubRuleDTO;
+    const taskUpdate = api.updateTask(task.id, { [field]: true });
+    expect(taskUpdate.status).toBe(400);
+    expect((taskUpdate.body as { error: string }).error).toContain("singleDayDraft");
+    const roomUpdate = api.updateRoom(rule.key, { recording: { [field]: true } });
+    expect(roomUpdate.status).toBe(400);
+    expect((roomUpdate.body as { error: string }).error).toContain("singleDayDraft");
+    expect(store.getTask(task.id)?.[field]).toBe(false);
+    expect(api.updateRoom(rule.key, {
+      recording: { [field]: true },
+      processing: { pipeline: { singleDayDraft: false, upload: { mode: "rolling" } } },
+    }).status).toBe(200);
+    expect((api.getRoom(rule.key).body as RoomDTO).processing?.pipeline.singleDayDraft).toBe(false);
+    expect(store.getTask(task.id)?.[field]).toBe(true);
+  });
+
+  it("rejects a new daily draft rule without clearing the source legacy rolling flag", () => {
+    const { api, task } = setup();
+    store.updateTask(task.id, { rollingUpload: true });
+    const existingRules = api.listHubRules().body;
+    const result = api.createHubRule({
+      recording: { sourceTaskId: task.id }, workers: ["local"],
+      pipeline: { singleDayDraft: true, upload: { mode: "upload" }, steps: { burnDanmu: false, burnLivechat: false } },
+    });
+    expect(result.status).toBe(400);
+    expect((result.body as { error: string }).error).toContain("singleDayDraft");
+    expect(api.listHubRules().body).toEqual(existingRules);
+    expect(store.getTask(task.id)?.rollingUpload).toBe(true);
+    expect(store.getTask(task.id)?.rollingEffective).toBe(true);
+  });
+
+  it("rejects legacy rolling flags unless an explicit upload-mode change clears them", () => {
+    const { api, task } = setup();
+    const created = api.createHubRule({
+      recording: { sourceTaskId: task.id }, workers: ["local"],
+      pipeline: { upload: { mode: "upload" }, steps: { burnDanmu: false, burnLivechat: false } },
+    });
+    expect(created.status).toBe(201);
+    const rule = created.body as HubRuleDTO;
+    store.updateTask(task.id, { rollingUpload: true });
+    expect(api.updateHubRule(rule.key, { pipeline: { singleDayDraft: true } }).status).toBe(400);
+    expect(api.updateRoom(rule.key, { processing: { pipeline: { singleDayDraft: true } } }).status).toBe(400);
+    expect(api.createRoom({
+      recording: { room: "77402", rollingUpload: true },
+      processing: { workers: ["local"], pipeline: { singleDayDraft: true, upload: { mode: "upload" } } },
+    }).status).toBe(400);
+    expect(api.updateHubRule(rule.key, { pipeline: { singleDayDraft: true, upload: { mode: "upload" } } }).status).toBe(200);
+    expect(store.getTask(task.id)?.rollingUpload).toBe(false);
   });
 });
 

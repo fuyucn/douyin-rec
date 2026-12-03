@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_TITLE_TEMPLATES, blankForm, factsOf, formFromRoom, isValidPartSizeInput, isValidSeasonSectionIdInput, partSizePayload, payloadFromForm, ruleFactsOf, seasonSectionIdPatch, seasonSectionIdPayload, submitPayload, webhookPatch, type RoomContext } from "../../packages/web/src/lib/room-editor-form.js";
-import { deriveConstraints, settledMethod } from "../../packages/web/src/lib/room-form-rules.js";
+import { deriveConstraints, settledMethod, supportsSingleDayDraft } from "../../packages/web/src/lib/room-form-rules.js";
 import type { RoomDTO } from "../../packages/web/src/api/client.js";
 
 const ctx: RoomContext = { hasRecording: true, hasRule: true, writesRule: true, deliveryTouched: false, danmuAvailable: true, cookieReady: true, cookieForStream: false };
@@ -83,6 +83,51 @@ const ok = (r: ReturnType<typeof payloadFromForm>) => {
   if (!r.ok) throw new Error("expected ok");
   return r.payload;
 };
+
+describe("single-day draft form configuration (#774)", () => {
+  it("defaults new and legacy rooms to off", () => {
+    expect(blankForm().singleDayDraft).toBe(false);
+    const form = formFromRoom(mkRoom());
+    expect(form.singleDayDraft).toBe(false);
+    expect(ok(payloadFromForm(form, ctx)).processing?.pipeline?.singleDayDraft).toBe(false);
+  });
+
+  it("round-trips an enabled flag and saves an explicit opt-out", () => {
+    const room = mkRoom();
+    room.processing!.pipeline.singleDayDraft = true;
+    const form = formFromRoom(room);
+    expect(form.singleDayDraft).toBe(true);
+    expect(supportsSingleDayDraft(form)).toBe(true);
+    const payload = ok(payloadFromForm(form, ctx));
+    expect(payload.processing?.pipeline?.singleDayDraft).toBe(true);
+    expect(payload.processing?.pipeline?.upload?.mode).toBe("upload");
+    expect(ok(payloadFromForm({ ...form, singleDayDraft: false }, ctx)).processing?.pipeline?.singleDayDraft).toBe(false);
+  });
+
+  it("blocks archive, rolling upload and live-direct without silently dropping the enabled flag", () => {
+    const form = { ...formFromRoom(mkRoom()), singleDayDraft: true, burnDanmu: false, burnLivechat: false };
+    for (const patch of [
+      { uploadOn: false },
+      { method: "rolling" as const },
+      { streamUpload: true },
+    ]) {
+      const incompatible = { ...form, ...patch };
+      expect(supportsSingleDayDraft(incompatible)).toBe(false);
+      expect(payloadFromForm(incompatible, ctx)).toEqual({ ok: false, error: "singleDayDraft" });
+      expect(payloadFromForm({ ...incompatible, singleDayDraft: false }, ctx).ok).toBe(true);
+    }
+  });
+
+  it("includes the flag on create and edit but never writes processing from a worker", () => {
+    const form = { ...formFromRoom(mkRoom()), singleDayDraft: true };
+    const create = submitPayload(form, ctx, { mode: "create", withProcessing: true });
+    const edit = submitPayload(form, ctx, { mode: "edit", withProcessing: true });
+    expect(create.ok && create.payload.processing?.pipeline?.singleDayDraft).toBe(true);
+    expect(edit.ok && edit.payload.processing?.pipeline?.singleDayDraft).toBe(true);
+    const worker = submitPayload({ ...form, streamUpload: true }, { ...ctx, writesRule: false }, { mode: "edit", withProcessing: false });
+    expect(worker.ok && worker.payload.processing).toBeUndefined();
+  });
+});
 
 describe("room editor form ↔ payload", () => {
   it("sends workers: null (explicit all nodes) for an empty selection, never [] | seasonSectionId: empty inherits when never stored, clears when already stored, number when typed", async () => {

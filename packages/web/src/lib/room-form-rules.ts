@@ -47,6 +47,10 @@ export interface Lock {
   reasonKey?: string;
 }
 
+export function supportsSingleDayDraft(f: Pick<FormFacts, "uploadOn" | "method" | "streamUpload">): boolean {
+  return f.uploadOn && f.method === "after" && !f.streamUpload;
+}
+
 export interface Constraints {
   /** 「带 Cookie」开关;抖音上它只服务弹幕,所以依赖录弹幕。 */
   cookie: Lock;

@@ -22,6 +22,8 @@ import { createLiveFileCache } from "../../zero-disk-node.js";
 import { hasSessionCookie, parseCookieExpiry } from "../../cookie-utils.js";
 import type { ApiDeps, ApiResult, CookieStatus, TaskView, TaskDetailView } from "./types.js";
 
+type RecordingUploadModes = Partial<Pick<Task, "streamUpload" | "rollingUpload">>;
+
 /** 各域 handler 拿到的共享上下文(依赖 + 解析好的路径 + 复用辅助)。 */
 export interface ApiCtx {
   deps: ApiDeps;
@@ -39,7 +41,7 @@ export interface ApiCtx {
   view: (t: Task) => TaskView;
   detailView: (t: Task) => TaskDetailView;
   validateWorkers: (input: HubRulePayload) => string | null;
-  validatePipeline: (input: HubRulePayload, existing?: HubPipelineConfig) => string | null;
+  validatePipeline: (input: HubRulePayload, existing?: HubPipelineConfig, recording?: RecordingUploadModes) => string | null;
   hubRuleView: (r: hubStore.HubRule) => HubRuleDTO;
   recordingError: (
     sourceTaskId: number | null | undefined,
@@ -220,7 +222,20 @@ export function buildCtx(deps: ApiDeps): ApiCtx {
     if (missing.length > 0) return `workers 含未配置的 worker id: ${[...new Set(missing)].join(", ")}`;
     return null;
   };
-  const validatePipeline = (input: HubRulePayload, existing?: HubPipelineConfig): string | null => {
+  const validatePipeline = (input: HubRulePayload, existing?: HubPipelineConfig, recording?: RecordingUploadModes): string | null => {
+    const singleDayDraft = input.pipeline?.singleDayDraft as unknown;
+    if (singleDayDraft !== undefined && typeof singleDayDraft !== "boolean") {
+      return "singleDayDraft must be a boolean";
+    }
+    const dailyPipeline = hubStore.mergePipeline(existing, input.pipeline);
+    if (dailyPipeline.singleDayDraft === true && existing?.singleDayDraft === true
+      && (!Number.isSafeInteger(existing.singleDayDraftSince) || existing.singleDayDraftSince! < 0)) {
+      return "singleDayDraft is missing a valid server activation time; disable and save it before enabling it again";
+    }
+    if (dailyPipeline.singleDayDraft === true
+      && (dailyPipeline.upload?.mode !== "upload" || recording?.streamUpload === true || recording?.rollingUpload === true)) {
+      return "singleDayDraft requires post-broadcast upload; archive, rolling upload and live-direct are not supported";
+    }
     // upload.mode 只认 stage/upload/rolling(issue #40);未给 = 沿用,不校验。
     const mode = input.pipeline?.upload?.mode as unknown;
     if (mode != null && String(mode).trim() && !["stage", "upload", "rolling"].includes(String(mode))) {

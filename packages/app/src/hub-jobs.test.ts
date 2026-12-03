@@ -30,6 +30,29 @@ function seedJob(db: DatabaseSync, key: string, states: Array<[string, number]>,
 }
 
 describe("listHubJobs", () => {
+  it.each([
+    { state: "pending", bv: null, error: null },
+    { state: "submitted", bv: "BVdaily", error: null },
+    { state: "needs_manual", bv: "BVdaily", error: "receipt requires confirmation" },
+  ])("joins daily draft date, timezone, BVID, state and error for $state", ({ state, bv, error }) => {
+    const { dbPath, db } = makeSyncDb();
+    const key = "douyin:9:2026-07-05";
+    seedJob(db, key, [["needs_manual", T0]], 100);
+    db.prepare("INSERT INTO sync_daily_drafts(dayKey,platform,roomSlug,date,timeZone,bv) VALUES(?,?,?,?,?,?)")
+      .run(key, "douyin", "9", "2026-07-05", "Asia/Shanghai", bv);
+    db.prepare("INSERT INTO sync_daily_draft_members(streamKey,dayKey,startMs,endMs,state,error) VALUES(?,?,?,?,?,?)")
+      .run(key, key, T0, T0 + 100_000, state, error);
+    db.close();
+    expect(listHubJobs(dbPath).jobs[0].dailyDraft).toEqual({ date: "2026-07-05", timeZone: "Asia/Shanghai", bv, state, error });
+  });
+
+  it("keeps old ledgers without daily draft tables readable", () => {
+    const { dbPath, db } = makeSyncDb();
+    seedJob(db, "douyin:9:2026-07-05", [["done", T0]], 100);
+    db.exec("DROP TABLE IF EXISTS sync_daily_draft_members; DROP TABLE IF EXISTS sync_daily_drafts");
+    db.close();
+    expect(listHubJobs(dbPath).jobs[0].dailyDraft).toBeUndefined();
+  });
   it("sync db 不存在(hub 未开过)→ 空结果不炸 | steps 子步骤事件透出(供 fork/join 流程图);无 steps 时为空数组", async () => {
   await (() => {
     expect(listHubJobs("/nonexistent/x-sync.db")).toEqual({ jobs: [], total: 0 });
@@ -1014,9 +1037,9 @@ describe("T5 批量读取", () => {
       DatabaseSync.prototype.prepare = orig;
     }
     const countFor10 = n;
-    // 200 个 job 的附加表查询**不是** 200×4(旧实现 ≈800 条)。总数含两次 schema 能力核对、
+    // Attached-table queries remain batched; the total includes three schema-capability checks.
     // 历史速率读与 jobs 的 count/select,始终与 job 数无关。
-    expect(countFor200).toBeLessThanOrEqual(10);
+    expect(countFor200).toBeLessThanOrEqual(11);
     // 关键性质:200 与 10 个 job 的语句数**基本相同** → 确实与 job 数解耦。
     expect(countFor200).toBeLessThanOrEqual(countFor10 + 1);
   });
