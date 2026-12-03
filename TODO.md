@@ -15,8 +15,6 @@
 
 ## 进行中
 
-- [~] **T-260 上传归属与 Hub 管理解耦（issue [#744](https://github.com/fuyucn/douyin-rec/issues/744)，2026-12-02）** — **做什么/为什么**：rolling 生效时由录制节点上传，`managedBy=hub` 只代表任务信息由主控管理，不再短路成 master 上传；只有规则 upload 或 rolling 条件不满足才 pull 到 master。**验收**：节点队列写真实 upload 行、主控不 pull/不重复建稿、失败转人工；全量测试、typecheck、web build、bundle 与版本 bump。**计划**：[plans/066](plans/066_node_upload_owner.md)。
-
 
 - [~] **T-256 增加本机可选快速全量测试入口（issue [#765](https://github.com/fuyucn/douyin-rec/issues/765)，2026-12-02）** — **做什么/为什么**：默认 `pnpm test` 保留 #756 的 1–2 worker 资源预算；新增 `pnpm test:fast`（75% CPU、最少 1 worker）供多核开发机跑全量。**验收**：默认 2 worker 141.58s、fast 51.54s（5,179 passed / 42 skipped，2.75x），类型/工具链类型/arch/bundle 通过；版本 0.0.448→0.0.449。**残余**：fast 的峰值 RSS 未采样，默认与 CI 不变。
 
@@ -1035,6 +1033,7 @@
 
 ## 已完成
 
+- [x] **T-260 上传归属与 Hub 管理解耦（issue [#744](https://github.com/fuyucn/douyin-rec/issues/744)）** — rolling 生效时由录制节点 legacy 上传，`managedBy=hub` 不再短路成 master；规则 upload 或 rolling 条件不满足才由 Hub pull。PR #776 merges `7c25e5e7`，版本 0.0.453（2026-12-02）；未部署。
 - [x] **T-259 统一上传方式命名与文档（issue [#772](https://github.com/fuyucn/douyin-rec/issues/772)）** — 三种名称统一为 Hub 合并上传 / 节点分P上传（rolling/边录边传）/ 直播直传；README 上传方式表 + `docs/upload-modes.md`，架构/多节点/CLI/Docker/AGENTS 同步；PR #773 merges `f51180dc`，版本 0.0.452（2026-12-02）。
 - [x] **T-258 移除 nodeSide 上传与 nodeUpload whole-order 队列（issue [#769](https://github.com/fuyucn/douyin-rec/issues/769)，2026-12-02）** — **做什么/为什么**：只保留 Hub 处理 / rolling / live 三种上传方式；删除 nodeSide 的 UI、规则投影、节点执行体与隐藏命令，删除 nodeUpload whole-order 队列的派发/poll/complete/status/config/恢复命令；rolling 的分 P 队列与 T-251 native receipt 原语保持不变。**验收**：UI 无 nodeSide 选项；后端无节点侧执行或队列派发；全量测试、typecheck、arch、web build、bundle 通过；版本 0.0.451。**计划**：[plans/064](plans/064_remove_node_side.md)。**残余**：`sync_jobs.uploadPlan`/`uploadStatus` 与 `node_upload` 步骤名保留用于旧台账证据；`_enqueue` 不再受理 upload-prep/biliup；生产唯一开启过 nodeSide 的规则在部署后按 `upload.mode=upload` 走 Hub。**状态**：`pr-risk-scan` 为 RISK；xingchi 复审的 F1/F2/F3 已修复（whole-order 提交入口删除、legacy plan 家庭冲突、共享收尾回归恢复）。PR #770 复审已 APPROVE；仍待 RISK 人工决定合并；不部署。（2026-12-02：PR #770 merged `5fbee65b`；未部署。）
 
