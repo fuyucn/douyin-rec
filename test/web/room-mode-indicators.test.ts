@@ -10,7 +10,7 @@ const kinds = (recording: unknown, processing: unknown): string[] => roomModeInd
 describe("compact room indicator facts", () => {
   it("resolves every dynamic label and description in both interface languages | does not invent archive or upload configuration for an unbound task", async () => {
   await (() => {
-    const text = readFileSync(join(__dirname, "../../packages/web/src/lib/i18n.tsx"), "utf8");
+    const text = readFileSync(join(__dirname, "../../packages/web/src/lib/i18n-dict.ts"), "utf8");
     const start = text.indexOf("=", text.indexOf("const DICT")) + 1;
     const expression = text.slice(start, text.lastIndexOf("\n};") + 3).trim().replace(/;$/, "");
     const dictionaries = runInNewContext("(" + expression + ")");

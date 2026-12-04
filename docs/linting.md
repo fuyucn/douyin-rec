@@ -118,8 +118,10 @@ conditional in `packages/orchestrator/src/transport-ssh.ts:98` calls either
 more diagnostic while retaining the check for bare expressions.
 
 With Oxlint 1.96.0 on 2026-12-03 the first root scan reported 25 errors against
-an empty baseline. The 25 were recorded as reviewed debt and then burned down on
-2026-12-04; the baseline is now empty, so the gate fails on any diagnostic.
+an empty baseline. Synchronizing main's queue changes later removed two test
+expressions, leaving 23 distinct fingerprints (each count 1). Those 23 were burned
+down on 2026-12-04 and the baseline is now empty, so the gate fails on any
+diagnostic.
 
 The current scan checks 900 files with 96 rules and reports **0 diagnostics**. A
 raw CLI fixture probe still covers 19 files with 17 expected errors in ~38 ms and
@@ -146,7 +148,7 @@ The 23 reviewed findings were fixed rather than suppressed. Nothing was added to
 | `test/orchestrator/output-format-pipeline.test.ts` | same | same |
 | `packages/app/src/cli-task.ts` | bare `task` expression | removed; the following `return task` is the real use |
 | `test/app/orphan-cleanup.test.ts` (three sites) | leftover standalone `+` | removed; these were patch leftovers, not syntax |
-| `scripts/check-i18n.mjs`, `test/web/nav.test.ts`, `test/web/queue-chain.test.ts` | `no-eval` | the local `DICT` object literal is now evaluated with the `Function` constructor. The input is repository-controlled source and the trust boundary is unchanged; this removes a diagnostic, not a vulnerability. Parsed key counts were verified unchanged (zh 1226 / en 1228) |
+| `scripts/check-i18n.ts`, `test/web/nav.test.ts`, `test/web/queue-chain.test.ts` | `no-eval` | the dictionary moved out of the React module into `packages/web/src/lib/i18n-dict.ts` (pure data, `export const DICT`). The check script and both tests now `import` that constant instead of evaluating source text, so no `eval` or `Function` remains. Parsed key counts were verified unchanged (zh 1226 / en 1228) |
 | `packages/observability/src/notifier/index.ts` | `no-control-regex` | replaced with a code-point scan that rejects exactly C0, DEL and angle brackets; C1 (`U+0080–U+009F`) still passes, pinned by a new test |
 | `packages/core/src/title-template.ts` | two `no-misleading-character-class` | the character class became an alternation; a full-code-point sweep showed zero difference from the old class, and new skin-tone/keycap tests cover the two flagged branches |
 

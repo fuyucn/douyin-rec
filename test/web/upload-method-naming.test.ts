@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 
-const text = readFileSync(join(import.meta.dirname, "..", "..", "packages", "web", "src", "lib", "i18n.tsx"), "utf8");
+const text = readFileSync(join(import.meta.dirname, "..", "..", "packages", "web", "src", "lib", "i18n-dict.ts"), "utf8");
 const start = text.indexOf("=", text.indexOf("const DICT")) + 1;
 const dictionaries = runInNewContext("(" + text.slice(start, text.lastIndexOf("\n};") + 3).trim().replace(/;$/, "") + ")") as Record<string, Record<string, unknown>>;
 

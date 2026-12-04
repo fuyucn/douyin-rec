@@ -4,7 +4,7 @@
  * 唯一用途:驱动 Web 的「实验性」徽标与悬浮说明(名称 / 说明 / 风险 / 默认策略 / 去向)。
  * **不参与任何行为判定**:上传、删源、选优等语义仍由各自模块(如 rolling-policy.ts)决定,
  * 这里只回答「哪些功能在观察期、该怎么向用户讲清楚」。新增实验功能只需在
- * {@link EXPERIMENTAL_FEATURES} 登记一条 + 在 web i18n 补四条文案(`scripts/check-i18n.mjs` 会核对 key 存在)。
+ * {@link EXPERIMENTAL_FEATURES} 登记一条 + 在 web i18n 补四条文案(`scripts/check-i18n.ts` 会核对 key 存在)。
  *
  * 不做单独「实验性」分区(issue #43 用户修订):功能留在原位置,徽标挂在控件旁。
  * 功能稳定后删除登记项即可摘掉徽标。
