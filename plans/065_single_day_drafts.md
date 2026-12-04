@@ -78,3 +78,26 @@ make the live-direct option available or establish cross-node uniqueness.
 - Independent read-only review passed for the unwired foundation after metadata-conflict and missing-history regressions were fixed. This does not approve the pending production integration.
 - The generated prototype initialized without JavaScript errors at 390 px and 1,280 px in an isolated offline browser. This is a proposal, not an implemented UI change.
 - Remaining work is the live checkpoint/ledger handoff, authoritative start/timezone context, persistent node ownership, old-node gates and nonblocking per-part observation/source retention. UI/API support remains closed pending preview confirmation and those safeguards.
+
+## All upload modes (2026-12-04, scope expanded by user)
+
+The option must work for every upload path, with one shared semantics instead of three:
+
+- Before creating a manuscript or appending a film, resolve the target by
+  (submission account, platform, canonical room, broadcast start date in the configured time zone).
+  If the option is on and the target exists, always append; never create a second manuscript for the same day.
+- The date comes from `settings.timeZone` (global setting), never the host `TZ`.
+- The date of one broadcast is frozen at its start: a session that crosses midnight stays on its start date.
+
+Status and remaining work:
+
+- [x] Post-broadcast upload (`upload.mode=upload`): shipped in main (PR #778) and enabled in production 2026-12-04.
+- [ ] Live-direct (`streamUpload`): the create decision is still `state.bvid ? append : create`. A new session on the same
+  day creates a second manuscript. Needs a day-target resolver injected into `LivePumpSession` (state `createdAt` as start,
+  configured time zone, account from the checkpoint), plus binding on first create and checkpoint operation identity.
+- [ ] Rolling (`upload.mode=rolling`): not supported; the API still rejects the combination. Needs the same resolver at the
+  node driver's create decision, keyed by the node's own database, and the enable-gate/UI kept closed until the validator is safe.
+- [ ] Shared regressions: timezone boundary (date changes at midnight in the configured zone), same-day append, cross-day new
+  manuscript, midnight-spanning single broadcast, restart/reconnect reuse, append failure retains sources and never falls back
+  to create, concurrent writers.
+- [ ] Repository gates (full test, typecheck, architecture check, web build, bundle) and independent review.
