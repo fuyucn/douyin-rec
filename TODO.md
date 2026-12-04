@@ -15,6 +15,7 @@
 
 ## 进行中
 
+- [~] **T-262 直播直传按平台直播身份隔离场次，解除旧状态对新场的阻断（issue [#293](https://github.com/fuyucn/douyin-rec/issues/293)，2026-12-04）** — **做什么/为什么**：状态只按房间复用，旧场未确认分 P 使 `recheckBroadcast` 直接返回、`queueOwnership` 进入 protected-hold，新场整场只落盘不建稿，现场两台节点 24 份旧状态全部没有直播身份。**修复**：持久化 `PlatformStream.liveSessionId`（抖音 liveId / B 站 liveTime）；新场身份与旧状态不同时原样归档旧状态/确认日志/暂存文件（不删源、不重传旧分 P），同身份继续续传；取流缺身份且有旧身份时 fail closed。归档改为状态先行，崩溃遗留的活路径边车由新会话清理。**验收**：定向 573 passed（44 文件）、全量 4928 passed / 42 skipped（400 文件）、typecheck/arch/bundle 通过，版本 0.0.455；新增启动路径回归（protected legacy 状态不再挡住新场）、同场保留、30 分钟内换场、日志/源保留。待 PR 审核与部署；不改历史稿件、不补传旧分 P、不删源。
 - [~] **T-261 单日稿件（issue [#774](https://github.com/fuyucn/douyin-rec/issues/774)）** — 默认关闭；新场按平台/房间/配置时区开播日期共用稿件，首场创建、后续依序追加。实现、两路独立复审与本地验证完成：4,918 passed / 42 skipped，类型/Web 构建/架构/bundle/隔离界面试跑通过；版本 0.0.454。登记恢复、重新启用、空字幕与落库失败均有回归；历史任务不追认。待 PR 审核与 RISK 门禁，不自动合并、不部署、不真实上传或清理线上源文件。[计划及证据](plans/065_single_day_drafts.md)（2026-12-03）。
 
 - [~] **T-256 增加本机可选快速全量测试入口（issue [#765](https://github.com/fuyucn/douyin-rec/issues/765)，2026-12-02）** — **做什么/为什么**：默认 `pnpm test` 保留 #756 的 1–2 worker 资源预算；新增 `pnpm test:fast`（75% CPU、最少 1 worker）供多核开发机跑全量。**验收**：默认 2 worker 141.58s、fast 51.54s（5,179 passed / 42 skipped，2.75x），类型/工具链类型/arch/bundle 通过；版本 0.0.448→0.0.449。**残余**：fast 的峰值 RSS 未采样，默认与 CI 不变。
