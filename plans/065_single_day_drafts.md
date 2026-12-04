@@ -31,3 +31,50 @@
 
 代码提交审查，不部署、不真实上传、不清理线上源文件。未验证真实账号与远端投稿接口；上传及 ledger 改动命中 RISK 门禁，不自动合并。
 本任务索引为 TODO.md 的 T-261。
+
+## Live-direct extension (2026-12-04)
+
+Issue #774 was reopened because PR #778 only covered post-broadcast uploads.
+The user approved development and tests for the same default-off option in live-direct mode.
+No deployment, automatic activation, real publication, historical manuscript migration or online source cleanup is authorized.
+
+### Goal and data ownership
+
+- One manuscript per platform, canonical room, submission account and broadcast-start date in the configured time zone.
+- Freeze each broadcast's date before its first publication. Reconnects, restarts, midnight and backfills retain that binding.
+- Borrow the executor's existing drec.db. A core contract describes publication ownership; an app store persists targets, session bindings and the full accepted native-part prefix. This is not another upload queue.
+- Keep each broadcast's source fingerprints, part counts and cleanup authority in its existing checkpoint. A daily receipt never authorizes deletion.
+- Freeze the execution owner before enabling a delivered task; missing capability, a changed owner or missing durable state must fail closed. Cross-node takeover is not implemented by an empty local daily store.
+- Do not switch between Hub-post-broadcast and live-direct daily writers without proving they share the same target. Preserve existing validators until the complete live-direct path is safe.
+
+### Publication and crash protocol
+
+1. Bind the broadcast to its original date and account. Persist a day-scoped publication intent before HTTP; an unknown outcome never expires into permission to resend or create.
+2. Persist the same operation identity in the broadcast WAL. Publish through the existing target and retry policy, not a new uploader.
+3. Persist the accepted archive identity in the broadcast checkpoint, then commit the day operation with a matching revision. Preserve the full accepted native-part/title prefix across broadcasts and release publication ownership only for this exact operation.
+4. Observe each accepted part independently. Final visibility must not block later publications; a lagging remote list cannot cause an edit to omit an accepted predecessor. Late observations cannot clear a later operation's ownership.
+5. Preserve sources after uncertain publication, persistence failure, observation delay or platform limits. Pause and alert instead of falling back to a new manuscript.
+
+### Work and acceptance
+
+- [x] Add a node-local daily-target contract and SQLite store, including immutable session/date/account binding, serialized publication, idempotent accepted receipts and stale-write protection. Not instantiated in production.
+- [ ] Integrate explicit operation IDs into the live checkpoint and recovery path; separate publication from per-part observation without weakening source-retention checks.
+- [x] Add opt-in transport of the complete accepted prefix through streamed edits; cover a stale remote list with same-session and cross-session checkpoints. Production live callers do not yet supply this prefix.
+- [ ] Deliver authoritative time-zone/enable-time context, persist execution ownership and gate older nodes before opening API/UI support for live-direct. Keep ordinary rolling upload unsupported.
+- [ ] Run isolated SQLite/fake-target regressions for timezone boundaries, midnight/restarts, unknown outcomes, all persistence boundaries, concurrent writers, limits, stale receipts and source retention.
+- [ ] Run repository gates and independent final review. Record evidence separately from the historical PR #778 evidence above; no real account or production process is part of these tests.
+
+The first store increment is deliberately not wired into production. It cannot, by itself,
+make the live-direct option available or establish cross-node uniqueness.
+
+### Foundation verification (2026-12-04)
+
+- Code checkpoint: 77b427e8 on the task branch. This is a validated foundation increment, not completion of T-261.
+- Real disposable SQLite tests cover immutable dates/accounts, concurrent publication, uncertain outcomes, receipt replay, later observations and missing ownership history. The store borrows the existing database connection; it opens no additional runtime database.
+- Isolated streamed-edit tests retain accepted predecessors when the remote list lags, reject manual metadata/list conflicts and keep accepted proof distinct from observed proof. Four new regressions failed before the metadata/ownership fixes, then passed.
+- Focused foundation run: 113 tests passed in four files. The target capability contract also passed its 13-test file after updating its exact expected capability object.
+- Final full suite: 403 files passed, one skipped; 5,076 tests passed, 42 skipped. One Vitest invocation, one worker, 1 GiB V8 old-space setting.
+- Typecheck, lint, architecture check and bundle passed. Lint reported 23 existing tracked diagnostics, zero new and zero stale. Development version: 0.0.458; no release or deployment.
+- Independent read-only review passed for the unwired foundation after metadata-conflict and missing-history regressions were fixed. This does not approve the pending production integration.
+- The generated prototype initialized without JavaScript errors at 390 px and 1,280 px in an isolated offline browser. This is a proposal, not an implemented UI change.
+- Remaining work is the live checkpoint/ledger handoff, authoritative start/timezone context, persistent node ownership, old-node gates and nonblocking per-part observation/source retention. UI/API support remains closed pending preview confirmation and those safeguards.

@@ -15,6 +15,9 @@
 
 ## 进行中
 
+- [~] **T-261 Live-direct single-day manuscripts (issue [#774](https://github.com/fuyucn/douyin-rec/issues/774), reopened 2026-12-04)** — **What/why**: extend the default-off daily manuscript feature to live-direct uploads without changing the executor. **Acceptance**: frozen broadcast date/account, durable cross-session accepted prefix, restart without duplicate creation, nonblocking observation with source retention, fail-closed owner/capability gates. Development and isolated tests only; no deployment, automatic activation or real publication. [Plan](plans/065_single_day_drafts.md#live-direct-extension-2026-12-04).
+  - Foundation: 77b427e8 adds the unwired daily ledger and opt-in accepted-prefix transport; 5,076 tests passed and independent foundation review passed. Actual live integration and UI/API gates remain pending preview confirmation; the ticket is not complete.
+
 - [~] **T-264 Fast Oxlint and same-budget test feedback (issue [#785](https://github.com/fuyucn/douyin-rec/issues/785), 2026-12-03)** — **What/why**: add a correctness-focused lint command and reduce test overhead beyond the CPU-only speedup in #765. **Acceptance**: executable lint diagnostics, unchanged complete test discovery and isolation, single-worker before/after measurements toward 10x, full regression/typecheck/architecture checks and independent review. No CI edits, production policy changes or deployment.
 - [~] **T-263 节点持久队列成为唯一分 P 路径（issue [#779](https://github.com/fuyucn/douyin-rec/issues/779)，2026-12-03）** — 移除新旧开关，封口分 P 进入现有节点队列；accepted 不阻断下一 P，逐 P observed 后独立清理；旧历史保留、不部署。计划：[plans/067](plans/067_rolling_queue_default.md)。
 
