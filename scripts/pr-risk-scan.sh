@@ -57,6 +57,7 @@ SENSITIVE_FILES=(
 # sensitive-file rules still apply, and any web file not listed here keeps the full content rules.
 DISPLAY_ONLY=(
   packages/web/src/lib/i18n.tsx
+  packages/web/src/lib/i18n-dict.ts
   packages/web/src/lib/notification-text.ts
   packages/web/src/lib/hub-job-steps.ts
 )

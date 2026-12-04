@@ -46,6 +46,11 @@ jobs:
         # 失败信息会列出新增/失效的具体规则与源码上下文(scripts/lint.ts)。
         run: pnpm lint
 
+      - name: "i18n dictionary check (中英对称 + 缺失 key)"
+        # 词典是纯数据模块(scripts/check-i18n.ts 直接 import),这一步挡「只有一种语言有 key」的静默缺陷;
+        # 它此前只在本地跑,所以这类缺陷能长期留在 main 上。
+        run: pnpm exec tsx scripts/check-i18n.ts
+
       - name: "Typecheck (root, 18 packages)"
         run: pnpm typecheck
 
