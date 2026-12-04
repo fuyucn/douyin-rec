@@ -128,3 +128,18 @@ Increments (each reviewable on its own, feature stays closed):
    including the persisted operation identity and fail-closed paths.
 3. Enable the API/UI combination for the three modes behind the same default-off switch.
 4. Run the full gates and independent review; no deployment, no real uploads, no historical merge, no source cleanup.
+
+### Clarifications from the user (2026-12-04, second round)
+
+- Rooms are independent like the processing queue: several rooms may record at once, but uploads are serialized per room.
+  No cross-room concurrency in the day target.
+- The check happens at **P0 of the broadcast** (when the broadcast starts): if the day has no target, create it and carry the
+  context through that broadcast; the next broadcast checks again at its own P0 and adopts an existing target directly.
+- A time-zone change only applies to broadcasts that start after the change, never to the session already recording.
+- Same-day backfill appends in submission order.
+- If the bound manuscript was deleted (or cannot accept more parts), create a new manuscript: deletion always creates one.
+  Every failed attempt is still retried and recorded locally so it can be handled manually later.
+
+Node-side resolution lives in `packages/app/src/daily-target-store.ts` (`DailyTargetStore`): `bind` at P0 freezes the
+broadcast start/date, `adopt` records the created manuscript, `rebind` records replacement (with reason and audit row).
+Native per-part observation stays in the executor checkpoint.
