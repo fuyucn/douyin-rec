@@ -109,7 +109,7 @@ or unused-code diagnostics without excluding application or test files.
 | `unicorn/no-new-array` | 1 |
 
 Of the 559 unused-code diagnostics, 432 are in the eight split
-`packages/zero-upload/src/live-pump-{a1,a2,b1,b2,c1,c2,d1,d2}.test.ts` files.
+live-pump split-test files in the zero-upload package.
 Removing that noise is preferable to a mass unrelated source cleanup.
 
 `allowTernary: true` is enabled for `eslint/no-unused-expressions`: the
@@ -119,10 +119,12 @@ more diagnostic while retaining the check for bare expressions.
 
 With Oxlint 1.96.0 on 2026-12-03, the resulting root scan checked 896 files using
 96 rules: **25 errors, 25 tracked debt, 0 new, 0 stale**, and the runner exited 0.
-The baseline has 25 distinct fingerprints, each with count 1. Direct CLI fixture
+After synchronizing main's queue changes, two removed test expressions disappeared:
+the current scan checks 900 files with 23 errors and 23 distinct fingerprints,
+each with count 1. No new diagnostics were accepted. Direct CLI fixture
 probes checked 19 files: 17 expected errors in 38 ms, then zero errors after
 correction in 35 ms. These are smoke measurements, not a controlled speedup
-benchmark. No Vitest invocation was run by the lint worker.
+benchmark.
 
 ### Hooks: nine findings
 
@@ -152,8 +154,6 @@ anything at runtime.
 
 | Location | Rules |
 | --- | --- |
-| `packages/app/src/rolling-queue.test.ts:171` | Unsafe optional chaining |
-| `packages/app/src/rolling-queue.test.ts:192` | Unsafe optional chaining |
 | `test/orchestrator/finalize-format-pipeline.test.ts:158` | Unsafe optional chaining and TS non-null assertion |
 | `test/orchestrator/output-format-pipeline.test.ts:192` | Unsafe optional chaining and TS non-null assertion |
 
@@ -176,7 +176,7 @@ or filename behavior. The findings are not all proven runtime bugs.
 
 ### Exact baseline behavior
 
-`.oxlint-baseline.json` records only the reviewed findings listed above. Each
+The root lint baseline records only the reviewed findings listed above. Each
 fingerprint contains the rule, repository-relative file, severity, exact message,
 source context for every diagnostic label, and occurrence count. Context includes
 one line before and after each labeled line. CRLF and path separators are
