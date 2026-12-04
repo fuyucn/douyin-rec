@@ -15,15 +15,15 @@ pnpm exec oxlint --threads=1 --deny-warnings --format=json .
 pnpm typecheck
 ```
 
-The first command is the `lint` script equivalent. It passes only when every
-diagnostic matches the reviewed existing-debt baseline and no baseline entry is
-stale. It reports total diagnostics and tracked debt separately from new and
-stale findings. Passing does not mean zero total diagnostics.
+The first command is the `lint` script equivalent. It passes only when the
+repository is clean: the reviewed baseline is empty, so **any** diagnostic fails,
+and a stale entry still fails too. It reports total diagnostics together with new
+and stale findings. Passing now means zero diagnostics — not "no new ones".
 
-The raw JSON command bypasses baseline comparison and currently exits 1 for the
-23 existing diagnostics. It reports rules, filenames and source locations for
-review. The runner always passes `--deny-warnings`, so warnings cannot silently
-pass. There is no public `--fix`, `--update` or baseline regeneration command.
+The raw JSON command bypasses baseline comparison and exits 0 only when the
+repository is clean. It reports rules, filenames and source locations for review.
+The runner always passes `--deny-warnings`, so warnings cannot silently pass.
+There is no public `--fix`, `--update` or baseline regeneration command.
 
 ## Rule choices
 
@@ -90,7 +90,7 @@ increases/decreases, stale entries, malformed baselines, path normalization and
 source-context changes. It never starts a nested Vitest process. Only the owner
 of the shared local Vitest slot should run these tests or the full suite.
 
-## Curated gate and tracked debt
+## Curated gate
 
 The initial default-correctness configuration reported 628 errors. The curated
 gate explicitly disables the nine rules below, removing 602 redundant-writing
@@ -117,72 +117,54 @@ conditional in `packages/orchestrator/src/transport-ssh.ts:98` calls either
 `resolve` or `reject` and is not an unused computation. This removes one
 more diagnostic while retaining the check for bare expressions.
 
-With Oxlint 1.96.0 on 2026-12-03, the resulting root scan checked 896 files using
-96 rules: **25 errors, 25 tracked debt, 0 new, 0 stale**, and the runner exited 0.
-After synchronizing main's queue changes, two removed test expressions disappeared:
-the current scan checks 900 files with 23 errors and 23 distinct fingerprints,
-each with count 1. No new diagnostics were accepted. Direct CLI fixture
-probes checked 19 files: 17 expected errors in 38 ms, then zero errors after
-correction in 35 ms. These are smoke measurements, not a controlled speedup
-benchmark.
+With Oxlint 1.96.0 on 2026-12-03 the first root scan reported 25 errors against
+an empty baseline. Synchronizing main's queue changes later removed two test
+expressions, leaving 23 distinct fingerprints (each count 1). Those 23 were burned
+down on 2026-12-04 and the baseline is now empty, so the gate fails on any
+diagnostic.
 
-### Hooks: nine findings
+The current scan checks 901 files with 96 rules and reports **0 diagnostics**. A
+raw CLI fixture probe still covers 19 files with 17 expected errors in ~38 ms and
+zero errors after correction. These are smoke measurements, not a controlled
+speedup benchmark.
 
-All paths in this table are relative to `packages/web/src/`. Review the closure
-and intended effect lifetime before changing dependencies; do not bulk-append
-dependency names or blanket-disable the rule.
+### Debt burn-down (2026-12-04)
 
-| Location | Diagnostic |
-| --- | --- |
-| `pages/rooms/shared.tsx:83` | `useCallback` missing `mark` |
-| `pages/RoomsPage.tsx:56` | `useMemo` missing `data` |
-| `pages/StatsPage.tsx:67` | `useEffect` missing `load` |
-| `pages/QueuePage.tsx:529` | `useCallback` missing `toast` |
-| `pages/QueuePage.tsx:597` | `useMemo` depends on `rows`, which changes every render |
-| `lib/dragReorder.ts:64` | `useMemo` missing `keyOf` |
-| `components/RoomRunsPanel.tsx:191` | `useMemo` has unnecessary dependency `room.key` |
-| `components/LiveUploadTimeline.tsx:16` | `useEffect` missing `newest` |
-| `modals/SettingsDialog.tsx:116` | `useEffect` missing `setServerTimezone` |
+The 23 reviewed findings were fixed rather than suppressed. Nothing was added to
+`ignorePatterns` and no rule was disabled to make lint pass.
 
-### Optional chaining: six diagnostics at four locations
+| Location | Finding | Resolution |
+| --- | --- | --- |
+| `packages/web/src/pages/rooms/shared.tsx` | `useCallback` missing `mark` | `mark` is a `useCallback(…, [])`; added to deps (no runtime change) |
+| `packages/web/src/pages/RoomsPage.tsx` | `useMemo` missing `data` | destructured `const taskOf = data.taskOf` and depend on it, so the memo still memoizes |
+| `packages/web/src/pages/StatsPage.tsx` | `useEffect` missing `load` | `load` wrapped in `useCallback([days])`; the effect depends on it, so it re-runs on exactly the same trigger as before |
+| `packages/web/src/pages/QueuePage.tsx` | `useCallback` missing `toast` | `toast` is stable (`useCallback(…, [])`); added to deps |
+| `packages/web/src/pages/QueuePage.tsx` | `useMemo` depends on `rows`, which changes every render | `rows` is now `useMemo(() => data?.rows ?? [], [data])`; downstream still recomputes every second through `now` |
+| `packages/web/src/lib/dragReorder.ts` | `useMemo` missing `keyOf` | the reorder became a pure module-level function driven by precomputed keys; `keyOf` no longer appears in a memo body, and no ref was introduced |
+| `packages/web/src/components/RoomRunsPanel.tsx` | unnecessary dependency `room.key` | removed; `room.processing` already changes with the room |
+| `packages/web/src/components/LiveUploadTimeline.tsx` | `useEffect` missing `newest` | the effect now depends on primitive fields (`newestState`, `newestUpdatedAt`, `newestActive`); adding the per-render `newest` object would have rebuilt the 10 s poll on every render |
+| `packages/web/src/modals/SettingsDialog.tsx` | `useEffect` missing `setServerTimezone` | jotai `useSetAtom` is stable; added to deps |
+| `test/orchestrator/finalize-format-pipeline.test.ts` | optional chain + non-null assertion | asserted with `expect(value).toMatch(/\.mp4$/)`, so a missing path fails instead of asserting on `undefined` |
+| `test/orchestrator/output-format-pipeline.test.ts` | same | same |
+| `packages/app/src/cli-task.ts` | bare `task` expression | removed; the following `return task` is the real use |
+| `test/app/orphan-cleanup.test.ts` (three sites) | leftover standalone `+` | removed; these were patch leftovers, not syntax |
+| `scripts/check-i18n.ts`, `test/web/nav.test.ts`, `test/web/queue-chain.test.ts` | `no-eval` | the dictionary moved out of the React module into `packages/web/src/lib/i18n-dict.ts` (pure data, `export const DICT`). The check script and both tests now `import` that constant instead of evaluating source text, so no `eval` or `Function` remains. Parsed key counts were verified unchanged (zh 1226 / en 1228) |
+| `packages/observability/src/notifier/index.ts` | `no-control-regex` | replaced with a code-point scan that rejects exactly C0, DEL and angle brackets; C1 (`U+0080–U+009F`) still passes, pinned by a new test |
+| `packages/core/src/title-template.ts` | two `no-misleading-character-class` | the character class became an alternation; a full-code-point sweep showed zero difference from the old class, and new skin-tone/keycap tests cover the two flagged branches |
 
-Keep both `eslint/no-unsafe-optional-chaining` and
-`typescript/no-non-null-asserted-optional-chain`. An optional access followed by
-an assertion, destructure or spread still needs a real value. In tests, prefer
-an explicit assertion or guard over pretending that a non-null assertion checks
-anything at runtime.
-
-| Location | Rules |
-| --- | --- |
-| `test/orchestrator/finalize-format-pipeline.test.ts:158` | Unsafe optional chaining and TS non-null assertion |
-| `test/orchestrator/output-format-pipeline.test.ts:192` | Unsafe optional chaining and TS non-null assertion |
-
-### Other remaining findings: ten diagnostics
-
-| Location | Rule and suggested triage |
-| --- | --- |
-| `packages/app/src/cli-task.ts:637` | `no-unused-expressions`: bare `task` expression |
-| `test/app/orphan-cleanup.test.ts:214` | `no-unused-expressions`: standalone `+` before a test registration |
-| `test/app/orphan-cleanup.test.ts:220` | Same leftover unary `+` pattern |
-| `test/app/orphan-cleanup.test.ts:232` | Same leftover unary `+` pattern |
-| `scripts/check-i18n.mjs:23` | `no-eval`: intentional extraction of a local source dictionary; review its trust boundary |
-| `test/web/nav.test.ts:48` | `no-eval`: the same local dictionary extraction approach |
-| `test/web/queue-chain.test.ts:30` | `no-eval`: the same local dictionary extraction approach |
-| `packages/observability/src/notifier/index.ts:58` | `no-control-regex`: deliberately rejects control characters in URLs |
-| `packages/core/src/title-template.ts:269` | Two `no-misleading-character-class` diagnostics for combining marks and emoji modifiers in an intentional emoji-removal regex |
-
-The last six diagnostics need contextual review, not automatic edits to security
-or filename behavior. The findings are not all proven runtime bugs.
+Verify the emoji regex only by equivalence: an alternation of single code points
+matches exactly the same set as the character class it replaced.
 
 ### Exact baseline behavior
 
-The root lint baseline records only the reviewed findings listed above. Each
-fingerprint contains the rule, repository-relative file, severity, exact message,
-source context for every diagnostic label, and occurrence count. Context includes
-one line before and after each labeled line. CRLF and path separators are
-normalized; absolute line numbers are not keys, so unrelated line insertions do
-not invalidate unchanged findings. Nearby source edits or changed diagnostic
-messages require review rather than matching a wildcard.
+The root lint baseline is now empty. Each fingerprint would still contain the
+rule, repository-relative file, severity, exact message, source context for every
+diagnostic label, and occurrence count, so the mechanism is intact if a future
+accepted-debt decision ever needs it. Context includes one line before and after
+each labeled line. CRLF and path separators are normalized; absolute line numbers
+are not keys, so unrelated line insertions do not invalidate unchanged findings.
+Nearby source edits or changed diagnostic messages require review rather than
+matching a wildcard.
 
 `scripts/lint.ts` runs the installed pinned Oxlint binary, checks its version
 against the baseline, and compares diagnostic multisets. Every additional
@@ -192,10 +174,11 @@ debt. Malformed baseline/CLI JSON, unsupported severity, empty source locations,
 unexpected subprocess status, stderr, signals and exit/diagnostic mismatches
 fail closed. Importing the module does not invoke Oxlint.
 
-After fixing debt, inspect the raw diagnostics and remove only the corresponding
-reviewed entries or reduce their counts. A context-only change still needs the
-old and new finding checked together. Do not regenerate the whole baseline or
-raise counts merely to make lint pass. New diagnostics should normally be fixed;
-adding accepted debt requires an explicit, separately reviewed decision. An
-Oxlint version change also requires baseline review because messages may change.
+When a finding appears, fix it or post a reviewed justification. If an entry is
+ever added, inspect the raw diagnostics and add only the corresponding reviewed
+entry or its exact count. A context-only change still needs the old and new
+finding checked together. Do not regenerate the whole baseline or raise counts
+merely to make lint pass, and never disable a rule or add an ignore pattern to
+make a finding disappear. An Oxlint version change also requires baseline review
+because messages may change.
 

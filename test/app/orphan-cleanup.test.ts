@@ -211,13 +211,13 @@ describe("maintenance 端点(T13 API 层)", () => {
     isRecording: (id: number) => recordingIds.includes(id),
     getLogs: () => [],
   });
-+
+
   it("路由注册:GET 预览 / POST 执行(未知方法不匹配)", () => {
     expect(matchRoute("GET", "/api/maintenance/orphans")).toEqual({ name: "previewOrphans" });
     expect(matchRoute("POST", "/api/maintenance/orphans")).toEqual({ name: "cleanupOrphans", needsBody: true });
     expect(matchRoute("DELETE", "/api/maintenance/orphans")).toBeNull();
   });
-+
+
   it("未显式 confirm → 400,不删任何东西", () => {
     const root = mkdtempSync(join(tmpdir(), "orphan-api-"));
     process.env.DOUYIN_REC_ROOT = root;
@@ -229,7 +229,7 @@ describe("maintenance 端点(T13 API 层)", () => {
     expect(api.previewOrphans().status).toBe(200);
     rmSync(root, { recursive: true, force: true });
   });
-+
+
   it("正在录制的任务目录 → 预览里其下空壳 xml 全部标为保留", () => {
     const root = mkdtempSync(join(tmpdir(), "orphan-api2-"));
     process.env.DOUYIN_REC_ROOT = root;

@@ -619,8 +619,6 @@ export function buildTaskCommand(getWebhook: () => string | undefined, hubStarte
       daemonLog.info("调度运行中… Ctrl-C 停止");
     });
 
-  task
-
   return task;
 }
 

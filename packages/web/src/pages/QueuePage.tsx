@@ -531,7 +531,7 @@ export function QueuePage(): ReactNode {
         setAckedKeys((prev) => { const next = new Set(prev); next.delete(key); return next; });
         toast(errMessage(e), "error");
       });
-  }, [poll, t]);
+  }, [poll, t, toast]);
   const stream = useHubStream(poll, { enabled: masterEnabled });
   useEffect(() => {
     hubAlive.current = true;
@@ -590,7 +590,8 @@ export function QueuePage(): ReactNode {
       else toast(errMessage(e), "error");
     }
   }, [poll, t, toast]);
-  const rows = data?.rows ?? [];
+  // useMemo 而不是裸 `data?.rows ?? []`：后者每次渲染新建空数组，下游 memo 无法稳定。
+  const rows = useMemo(() => data?.rows ?? [], [data]);
   const liveLanes = useMemo(() => liveUploadLanes(fleetTasks), [fleetTasks]);
   const flow = useMemo(
     () => buildQueueFlow(rows, data?.blocked ?? [], liveLanes.length, now, dataAt, sort),

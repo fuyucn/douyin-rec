@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   nodeUploadPhaseLabel,
@@ -13,24 +11,10 @@ import {
   type PartChainUpload,
   type TFunc,
 } from "../../packages/web/src/lib/queue-chain";
+import { DICT } from "../../packages/web/src/lib/i18n-dict.js";
 
-const WEB = join(__dirname, "..", "..", "packages", "web", "src");
-
-/** Same extraction as scripts/check-i18n.mjs: i18n.tsx pulls React in, so do not import it. */
-function loadDict(): { zh: Record<string, unknown>; en: Record<string, unknown> } {
-  const src = readFileSync(join(WEB, "lib", "i18n.tsx"), "utf-8");
-  const eq = src.indexOf("=", src.indexOf("const DICT"));
-  const open = src.indexOf("{", eq);
-  let depth = 0;
-  let end = -1;
-  for (let i = open; i < src.length; i++) {
-    if (src[i] === "{") depth++;
-    else if (src[i] === "}" && --depth === 0) { end = i + 1; break; }
-  }
-  return (0, eval)("(" + src.slice(open, end) + ")");
-}
-
-const dict = loadDict();
+/** 直用 i18n-dict 的数据模块：从源码文本求值改为 import 常量。 */
+const dict = DICT;
 
 function valueAt(lang: Record<string, unknown>, key: string): string | null {
   let cur: unknown = lang;
