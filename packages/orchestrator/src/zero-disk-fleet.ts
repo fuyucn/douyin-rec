@@ -55,6 +55,7 @@ export const UNSUPPORTED_REASON = "节点版本过旧,不支持由 master 管理
 
 export class ZeroDiskFleet {
   private readonly support_ = new Map<string, ZeroDiskSupport>();
+  private readonly caps_ = new Map<string, NodeCapabilities>();
   private readonly polls = new Map<string, PollResult>();
   private readonly lastPolledAt = new Map<string, number>();
   /** Receipt ids already applied by this process (the ledger's terminal guard covers a restart). */
@@ -80,6 +81,10 @@ export class ZeroDiskFleet {
   }
 
   /** May an enabled zero-disk task be pushed to this node? Fails closed on anything unconfirmed. */
+  /** Whether the probed node understands the single-day draft switch (issue #774). */
+  dailyDraft(workerId: string): boolean {
+    return this.caps_.get(workerId)?.dailyDraft === true;
+  }
   allowsPush(workerId: string): boolean {
     return this.support_.get(workerId)?.kind === "supported";
   }
@@ -106,6 +111,7 @@ export class ZeroDiskFleet {
           if (cur) throw first;
           caps = await w.transport.nodeCapabilities();
         }
+        this.caps_.set(w.id, caps);
         this.support_.set(w.id, caps.zeroDisk === true
           ? { kind: "supported", at }
           : { kind: "unsupported", at, reason: UNSUPPORTED_REASON });

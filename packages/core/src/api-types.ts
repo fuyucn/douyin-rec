@@ -798,6 +798,11 @@ export interface NodeCapabilities {
    * 否则旧节点会把「停用」当硬停、截断当前分段。缺字段 = 旧节点 → 拒绝远端排空(保持录制)。
    */
   drain?: boolean;
+  /**
+   * Node understands `singleDayDraft` in zero-disk delivery (issue #774). Missing = old bundle:
+   * the master must not ship the switch, otherwise the node creates one manuscript per session.
+   */
+  dailyDraft?: boolean;
 }
 
 /** POST /api/tasks + PATCH /api/tasks/:id 的请求体(部分字段;录制专属,hub 配置见 HubRule)。 */

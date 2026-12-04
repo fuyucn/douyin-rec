@@ -4,7 +4,7 @@ import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, rmdirSyn
 import type { Broadcast } from "./identity.js";
 import type { NodeRecording, Transport } from "./transport.js";
 import { appendMasterParts, prepareMasterUpload, beginMasterUploadRun, markMasterFailure, bindMasterPlan, validateMasterParts, hasVerifiedMasterHistory, hasCompletedDailyUploadGroups, hasMasterUploadFailure, MASTER_UPLOAD_STEPS } from "./master-upload.js";
-import { claimDailyDraft, DailyDraftWaitingError, holdDailyDraft } from "./daily-draft-upload.js";
+import { adoptDailyDraftFromPlatform, claimDailyDraft, DailyDraftWaitingError, holdDailyDraft } from "./daily-draft-upload.js";
 import type { FinalizationSnapshot, JobState, StepName, SyncLedger } from "./ledger.js";
 import { resolveSubmissionTitle, isAtomicTempName, formatPartTitle, isJobAbort, burnFlags, pipelineBurns, effectiveStageFormat, resolveOutputStem, runWithJob, resolveJobLogPath, stageSessionDir, anchorNameOfSessionBase, type PathLayout, survivingArtifacts, throwIfAborted, closeStageReady, USER_STOP, VIDEO_EXT_ALT, SIDECAR_SKIP_PREFIX, SIDECAR_UNKNOWN_PREFIX, isSidecarSkipEvent, type BurnSteps, type NotifyEvent, type ScopedLogger } from "@drec/core";
 import type { OutputFormat, UploadOpts, UploadTarget } from "@drec/core";
@@ -195,6 +195,10 @@ export interface PipelineCfg {
   outputFormat?: OutputFormat;
   /** 仅 upload 时有意义:true(默认)= 仅自己可见,false = 公开。 */
   uploadPrivate?: boolean;
+  /** Platform archive-list lookup for the cross-executor daily-draft check (issue #774). */
+  findArchiveByTitle?: (o: { cookiesPath: string; title: string }) => Promise<{
+    ok: boolean; matches: number; searched?: boolean; archive?: { bvid?: string };
+  }>;
   uploadMeta: {
     tag: string; tid: number; desc?: string;
     titleTemplate?: string;
@@ -1082,6 +1086,9 @@ async function runPipelineInner(
   ledger.setOutputStem(streamKey, dateName);
   jlog(`产物 stem: ${dateName}`);
   if (uploadTitle !== dateName) jlog(`投稿标题: ${uploadTitle}`);
+  // Cross-executor check before any create: the account's own archive list may already hold today's
+  // manuscript (created by live-direct or another node), so the master ledger cannot be the only truth.
+  await adoptDailyDraftFromPlatform(deps, streamKey, uploadTitle);
 
   // 分 P 视频标题(可选):与稿件标题分开渲染。未配置 partTitleTemplate 时不改名(行为不变)。
   const pt = cfg.uploadMeta.partTitleTemplate;

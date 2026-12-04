@@ -152,3 +152,11 @@ master 的收播后路径已用 `packages/orchestrator/src/daily-draft-ledger.ts
   已写入残余风险。
 - ① 前缀：直播路径从不下发 `acceptedPrefix`（仅 legacy/studio-submit 的完整远端列表路径），
   跨场 append 会保留远端全部分 P 再追加；无部分前缀替换路径。已核对调用链（`live-pump-session` 不传 acceptedPrefix）。
+
+### 阻塞收口（2026-12-04 第三轮）
+
+- ③ 跨执行者：收播后管线在 create 前也按标题查账号稿件列表（唯一命中 adopt、多条/列表不可用 hold）；
+  直播直传同样处理。平台现有稿件成为跨执行者唯一真相，本地台账只是缓存。查表通过 `PipelineDeps.findArchiveByTitle` 注入，
+  测试无网络时不启用。
+- ④ 旧节点：改为真实能力探测——节点 `_node-capabilities` 返回 `dailyDraft`，master 由 ZeroDiskFleet 保存探测结果，
+  `supportsDailyDraft` 接入 desired 构造；探测不到即按规则错误停用零盘，不再依赖配置标签。

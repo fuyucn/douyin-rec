@@ -36,6 +36,8 @@ export interface HubDesiredCtx {
   cookiesPath?: string;
   /** Zero-disk capability gate for one node. */
   allowsPush(workerId: string): boolean;
+  /** Probed node capability: it understands `singleDayDraft` (issue #774). */
+  supportsDailyDraft?(workerId: string): boolean;
   /** Node-side blocked-reason key (workerId|platform|roomSlug); supplied so app stays independent of orchestrator. */
   blockedKey(workerId: string, platform: string, roomSlug: string): string;
   delivery: {
@@ -95,7 +97,9 @@ export function desiredSpecsForWorker(workerId: string, ctx: HubDesiredCtx): Rem
       });
       continue;
     }
-    const dailyCapable = workerId === "local" || (capsOfThis ?? []).includes(ZERO_DISK_DAILY_DRAFT_CAPABILITY);
+    const dailyCapable = workerId === "local"
+      || ctx.supportsDailyDraft?.(workerId) === true
+      || (capsOfThis ?? []).includes(ZERO_DISK_DAILY_DRAFT_CAPABILITY);
     const { assigned, enabled: specEnabledBase } = resolveSpecAssignment(rule, workerId, capsOfThis, src.enabled);
     const zdKey = ctx.blockedKey(workerId, sync.platform, srcSlug);
     const zd = planZeroDiskSpec({

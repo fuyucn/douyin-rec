@@ -113,3 +113,38 @@ describe("desiredSpecsForWorker — 排空意图（issue #569）", () => {
   })();
 }, 10000);
 });
+
+describe("desiredSpecsForWorker — 单日稿件能力门控（issue #774）", () => {
+  const srcTask = {
+    id: 1, room: room("777"), name: null, quality: "origin", engine: "ffmpeg", danmu: 1, segmentSec: 1800,
+    scheduleStart: null, scheduleEnd: null, enabled: true, useCookie: true, cookies: null, outDir: null,
+    webhook: null, anchorName: null, rollingUpload: false, rollingEffective: false,
+    streamUpload: true, streamUploadSpool: true, outputFormat: "original",
+  } as Task;
+  const rule: HubRule = {
+    key: hubKey("douyin", "777"), platform: "douyin", roomSlug: "777", room: room("777"),
+    enabled: true, recording: { sourceTaskId: 1 }, workers: ["vps2"],
+    pipeline: { singleDayDraft: true, upload: { mode: "rolling" }, steps: { burnDanmu: false, burnLivechat: false } },
+  };
+  const ctx = (supportsDailyDraft: boolean) => ({
+    rules: [rule],
+    getTask: (id: number) => (id === 1 ? srcTask : null),
+    workers: [{ id: "vps2" }],
+    allowsPush: () => true,
+    supportsDailyDraft: () => supportsDailyDraft,
+    blockedKey: (w: string, p: string, r: string) => `${w}|${p}|${r}`,
+    delivery: {
+      lastGood: () => undefined, remember: () => {}, staleWarned: () => undefined,
+      setStale: () => {}, clearStale: () => {}, block: () => {},
+    },
+    warn: () => {},
+  });
+
+  it("ships the switch only when the probe confirms the node understands it", () => {
+    const supported = desiredSpecsForWorker("vps2", ctx(true));
+    expect(supported[0]!.zeroDiskDelivery?.singleDayDraft).toBe(true);
+    const old = desiredSpecsForWorker("vps2", ctx(false));
+    expect(old[0]!.zeroDiskDelivery).toBeUndefined();
+    expect(old[0]!.enabled).toBe(false);
+  });
+});
