@@ -3,6 +3,7 @@ import { IDLE_POLL_MS, DEFAULT_RECOVERY_WINDOW_MS } from "./live-pump-policy.js"
 import type { RunLivePumpOptions } from "./live-pump-run-options.js";
 export interface StreamAcquirer {
   living: boolean;
+  liveSessionId?: string;
   url?: string;
   headers?: Record<string, string>;
   title?: string;

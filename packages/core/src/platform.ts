@@ -47,9 +47,10 @@ export interface PlatformStream {
   /** 平台专属原始结果(子类按需用,如 douyin 的 logStreamMeta);平台无关层不碰。 */
   raw?: unknown;
   /**
-   * Platform-issued id of the current broadcast (Douyin room id_str, Bilibili live_time).
-   * Diagnostic only for now: logged on every recorder spawn to verify whether a reconnect
-   * keeps the same broadcast identity. Absent when the platform does not expose one.
+   * Platform-issued id of the current broadcast (Douyin liveId, Bilibili liveTime). The live
+   * upload uses it to keep one broadcast's state across reconnects and to archive a finished
+   * broadcast before a new one starts. Also logged on recorder spawn. Absent when the platform
+   * does not expose one; live upload then falls back to the time-gap rule.
    */
   liveSessionId?: string;
   /**
