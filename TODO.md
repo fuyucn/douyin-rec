@@ -15,8 +15,6 @@
 
 ## 进行中
 
-- [~] **T-267 补齐门禁缺口：CI 跑 check-i18n、risk-scan 归位词典模块（issue [#796](https://github.com/fuyucn/douyin-rec/issues/796)，2026-12-04）** — **做什么**：`check` job 在 lint 之后执行 `pnpm exec tsx scripts/check-i18n.ts`，挡住「只有一种语言有 key」的静默缺陷；`pr-risk-scan.sh` 的 `DISPLAY_ONLY` 补上 `i18n-dict.ts`（脚本注释本就把它算作展示模块），并加一条脚本级回归（词典文案改动 PASS / 真上传调用 RISK）。**验收**：CI 绿、回归先红后绿、不 bump 版本（`.github/`、`scripts/`、用例文件都不进产物）。
-
 - [~] **T-263 节点持久队列成为唯一分 P 路径（issue [#779](https://github.com/fuyucn/douyin-rec/issues/779)，2026-12-03）** — 移除新旧开关，封口分 P 进入现有节点队列；accepted 不阻断下一 P，逐 P observed 后独立清理；旧历史保留、不部署。计划：[plans/067](plans/067_rolling_queue_default.md)。
 
 - [~] **T-256 增加本机可选快速全量测试入口（issue [#765](https://github.com/fuyucn/douyin-rec/issues/765)，2026-12-02）** — **做什么/为什么**：默认 `pnpm test` 保留 #756 的 1–2 worker 资源预算；新增 `pnpm test:fast`（75% CPU、最少 1 worker）供多核开发机跑全量。**验收**：默认 2 worker 141.58s、fast 51.54s（5,179 passed / 42 skipped，2.75x），类型/工具链类型/arch/bundle 通过；版本 0.0.448→0.0.449。**残余**：fast 的峰值 RSS 未采样，默认与 CI 不变。
@@ -1035,6 +1033,8 @@
   属模型取舍，不是可顺手加的功能。**为什么**：冗余模型把轮询量乘了 N，是 VPS 被限流的根因之一。
 
 ## 已完成
+
+- [x] **T-267 补齐门禁缺口：CI 跑 check-i18n、risk-scan 归位词典模块（issue [#796](https://github.com/fuyucn/douyin-rec/issues/796)，2026-12-04）** — **做什么**：`check` job 在 lint 之后执行 `pnpm exec tsx scripts/check-i18n.ts`；`pr-risk-scan.sh` 的 `DISPLAY_ONLY` 补上 `i18n-dict.ts`；新增脚本级回归 `test/dev/pr-risk-scan.test.ts`。**证据**：PR #797 的 CI 步骤列表中出现 `i18n dictionary check (中英对称 + 缺失 key)` 且 success；回归先在未修状态下复现为红（词典文案改动被判 RISK），补 DISPLAY_ONLY 后转绿；`pnpm lint` 902 文件 0 诊断，typecheck / arch 通过，`test/dev` 125 项通过。**版本**：无需 bump。**残余**：本地全量 `pnpm test` 在本机高负载（load ~54、13 个 vitest 进程）下出现 12 文件超时性失败，未拿到干净的本机全量证据；以 CI 上的全量 vitest 通过为准。
 
 - [x] **T-265 CI 增加 Oxlint 门禁（issue [#791](https://github.com/fuyucn/douyin-rec/issues/791)，2026-12-04）** — **做什么**：`check` job 在 `pnpm install` 之后执行 `pnpm lint`，让 T-264 清空的基线在每次 PR / 分支推送时强制执行（此前只在本机手动跑时才生效）。**证据**：PR #793 merges `06d9b36e`；main 该提交的 CI 成功，且 run 里能看到 `Lint (Oxlint, 零诊断门禁)` 步骤；本地用临时 `no-self-compare` 文件验证过门禁会红、删掉后恢复 0 诊断。**版本**：无需 bump（`.github/` 与 `docs/` 不在 RUNTIME_PATHS）。**残余**：`scripts/check-i18n.ts` 仍不在 CI 里，建议后续单独补一步（它能提前挡住 T-266 这类缺文案）。
 - [x] **T-266 补中文缺失的上传时机文案（issue [#792](https://github.com/fuyucn/douyin-rec/issues/792)，2026-12-04）** — **做什么**：`room.editor.timingAfter` / `timingRolling` 只有英文，中文「上传时机」下拉直接显示 key 名；补「Hub 合并上传」/「节点分P上传」（与既有规范名对齐），并把两条 key 钉进 `test/web/upload-method-naming.test.ts` 的 expected map。**证据**：PR #794 merges `06e5843e`；`scripts/check-i18n.ts` 退出码 0（103 文件 / 1228 key、中英对称，改前在 main 上失败）；lint 901 文件 0 诊断；test/web 230 项通过；版本 0.0.458→0.0.459。**RISK**：pr-risk-scan 因词典上下文词与测试文件名含 upload 判 RISK，经用户确认按误命中合并。**残余**：`pr-risk-scan.sh` 的 `DISPLAY_ONLY` 清单缺 `i18n-dict.ts`（与脚本自身注释矛盾），以后改文案都会判 RISK，需要单独工具票根治。
