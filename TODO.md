@@ -15,8 +15,6 @@
 
 ## 进行中
 
-- [~] **T-264 Fast Oxlint and same-budget test feedback (issue [#785](https://github.com/fuyucn/douyin-rec/issues/785), 2026-12-03)** — **What/why**: add a correctness-focused lint command and reduce test overhead beyond the CPU-only speedup in #765. **Acceptance**: executable lint diagnostics, unchanged complete test discovery and isolation, single-worker before/after measurements toward 10x, full regression/typecheck/architecture checks and independent review. No CI edits, production policy changes or deployment.
-  - PR #787 (`fix/lint-debt-785`, e939ed4a): 23 条存量诊断全部修掉、lint 基线置空，`pnpm lint` 回到「零诊断」（900 文件 / 0 诊断）；typecheck、arch、web build、bundle、全量 5015 passed 通过；0.0.457→0.0.458。RISK 门禁判 RISK（路径关键字命中），等人工决定后才合并。10x 全量提速仍未达成，CI 未加 lint（本票验收限定）。
 - [~] **T-263 节点持久队列成为唯一分 P 路径（issue [#779](https://github.com/fuyucn/douyin-rec/issues/779)，2026-12-03）** — 移除新旧开关，封口分 P 进入现有节点队列；accepted 不阻断下一 P，逐 P observed 后独立清理；旧历史保留、不部署。计划：[plans/067](plans/067_rolling_queue_default.md)。
 
 - [~] **T-256 增加本机可选快速全量测试入口（issue [#765](https://github.com/fuyucn/douyin-rec/issues/765)，2026-12-02）** — **做什么/为什么**：默认 `pnpm test` 保留 #756 的 1–2 worker 资源预算；新增 `pnpm test:fast`（75% CPU、最少 1 worker）供多核开发机跑全量。**验收**：默认 2 worker 141.58s、fast 51.54s（5,179 passed / 42 skipped，2.75x），类型/工具链类型/arch/bundle 通过；版本 0.0.448→0.0.449。**残余**：fast 的峰值 RSS 未采样，默认与 CI 不变。
@@ -1036,6 +1034,7 @@
 
 ## 已完成
 
+- [x] **T-264 Fast Oxlint and same-budget test feedback（issue [#785](https://github.com/fuyucn/douyin-rec/issues/785)，2026-12-04）** — **做什么**：接入 Oxlint 1.96（`pnpm lint` + 版本钉基线 + fail-closed 指纹比对），并清掉全部存量诊断。**结果**：23 条 reviewed debt 按根因修掉、lint 基线置空，`pnpm lint` 实测 901 文件 / 0 诊断；词典从 `i18n.tsx` 搬到纯数据模块 `i18n-dict.ts`，check-i18n 与 6 个 web 测试改为 import 常量，仓库里不再对词典源码文本求值；隐藏潜在的 C1/emoji 边界回归。**证据**：PR #786（接入 + 增量测试入口）与 PR #787（债务清零，merges `3b00ba1c`）均合并；CI 两个 check 在 c5ec5766 上 pass；全量 402 文件 / 5015 passed / 42 skipped；typecheck、arch、web build、bundle 通过；版本 0.0.456→0.0.458（未部署）。**残余**：（1）10× 全量提速未达成（实测 63.40s→62.24s，属噪声），需要单独的成本剖析票；（2）CI 未加 lint 步骤（本票验收限定「不改 CI」），空基线目前只在人工跑 lint 时生效；（3）`scripts/check-i18n.ts` 仍有既有中英不对称（两条英文 key）未修。
 - [x] **T-262 直播直传按平台直播身份隔离场次，解除旧状态对新场的阻断（issue [#293](https://github.com/fuyucn/douyin-rec/issues/293)，2026-12-04）** — **做什么/为什么**：状态只按房间复用，旧场未确认分 P 使 `recheckBroadcast` 直接返回、`queueOwnership` 进入 protected-hold，新场整场只落盘不建稿；现场两台节点 24 份旧状态全部没有直播身份。**修复**：持久化 `PlatformStream.liveSessionId`（抖音 liveId / B 站 liveTime）；新场身份与旧状态不同时原样归档旧状态/确认日志/暂存文件（不删源、不重传旧分 P），同身份继续续传；取流缺身份且有旧身份时 fail closed。归档改为状态先行，崩溃遗留的活路径边车由新会话清理。**验收**：定向 573 passed（44 文件）、全量 4928 passed / 42 skipped（400 文件）、typecheck/arch/bundle 通过，版本 0.0.455。**部署**：master 与两台 worker 均运行 `0.0.455-0965e3`（bundle sha256 前缀 `b1f2ce7d…`），发布 `v0.0.455`，旧 bundle 备份保留；部署后两台节点均记录「历史状态缺少直播身份，本场身份已确认」并归档旧状态、开新稿；其中一台首分 P 已确认到新稿件，新稿号不属于任何归档旧稿，proof=`observed`。旧源与回执保留，未重传旧分 P、未删源。
 - [x] **T-260 上传归属与 Hub 管理解耦（issue [#744](https://github.com/fuyucn/douyin-rec/issues/744)）** — rolling 生效时由录制节点 legacy 上传，`managedBy=hub` 不再短路成 master；规则 upload 或 rolling 条件不满足才由 Hub pull。PR #776 merges `7c25e5e7`，版本 0.0.453（2026-12-02）；未部署。
 - [x] **T-259 统一上传方式命名与文档（issue [#772](https://github.com/fuyucn/douyin-rec/issues/772)）** — 三种名称统一为 Hub 合并上传 / 节点分P上传（rolling/边录边传）/ 直播直传；README 上传方式表 + `docs/upload-modes.md`，架构/多节点/CLI/Docker/AGENTS 同步；PR #773 merges `f51180dc`，版本 0.0.452（2026-12-02）。
