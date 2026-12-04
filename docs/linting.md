@@ -25,6 +25,10 @@ repository is clean. It reports rules, filenames and source locations for review
 The runner always passes `--deny-warnings`, so warnings cannot silently pass.
 There is no public `--fix`, `--update` or baseline regeneration command.
 
+CI runs `pnpm lint` in the `check` job right after `pnpm install`, so the empty
+baseline is enforced on every pull request and branch push. A new diagnostic
+turns the check red there, not only on a developer's machine.
+
 ## Rule choices
 
 The curated configuration promotes the default correctness rules from the
