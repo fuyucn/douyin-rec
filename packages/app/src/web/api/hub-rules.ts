@@ -20,7 +20,10 @@ function createHubRule(ctx: ApiCtx, input: HubRulePayload): ApiResult {
   if (recordingError) return ctx.err(400, recordingError);
   const key = hubStore.hubKey(platform.id, roomSlug);
   const existing = hubStore.getHubRule(ctx.hubDir, key);
-  const validationError = ctx.validatePipeline(input, existing?.pipeline);
+  const validationError = ctx.validatePipeline(input, existing?.pipeline, {
+    streamUpload: task.streamUpload,
+    rollingUpload: task.rollingUpload,
+  });
   if (validationError) return ctx.err(400, validationError);
   const ruleView = mergedRuleView(input, existing);
   const zeroDiskError = ctx.zeroDiskErrorFor(sourceTaskId, task.streamUpload, ruleView);
@@ -68,14 +71,17 @@ function updateHubRule(ctx: ApiCtx, key: string, input: HubRulePayload): ApiResu
   const workersError = ctx.validateWorkers(input);
   if (workersError) return ctx.err(400, workersError);
   const existing = hubStore.getHubRule(ctx.hubDir, key);
-  const pipelineError = ctx.validatePipeline(input, existing?.pipeline);
+  const sourceTaskId = input.recording?.sourceTaskId ?? existing?.recording?.sourceTaskId ?? null;
+  const sourceTask = sourceTaskId ? ctx.store.getTask(Number(sourceTaskId)) : null;
+  const pipelineError = ctx.validatePipeline(input, existing?.pipeline, {
+    streamUpload: sourceTask?.streamUpload,
+    rollingUpload: input.pipeline?.upload?.mode === "upload" ? false : sourceTask?.rollingUpload,
+  });
   if (pipelineError) return ctx.err(400, pipelineError);
   const dot = key.indexOf(".");
   const ruleSlug = dot < 0 ? key : key.slice(dot + 1);
   const recordingError = ctx.recordingError(input.recording?.sourceTaskId, ruleSlug, existing);
   if (recordingError) return ctx.err(400, recordingError);
-  const sourceTaskId = input.recording?.sourceTaskId ?? existing?.recording?.sourceTaskId ?? null;
-  const sourceTask = sourceTaskId ? ctx.store.getTask(Number(sourceTaskId)) : null;
   const ruleView = mergedRuleView(input, existing);
   const zeroDiskError = ctx.zeroDiskErrorFor(sourceTaskId, sourceTask?.streamUpload, ruleView);
   if (zeroDiskError) return ctx.err(400, zeroDiskError);

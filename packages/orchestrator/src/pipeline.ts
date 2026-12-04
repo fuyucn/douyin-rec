@@ -3,8 +3,9 @@ import { blockUploadFinalization, hasUploadFinalizationHistory } from "./upload-
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, rmdirSync } from "node:fs";
 import type { Broadcast } from "./identity.js";
 import type { NodeRecording, Transport } from "./transport.js";
-import { appendMasterParts, prepareMasterUpload, beginMasterUploadRun, markMasterFailure, bindMasterPlan, validateMasterParts, hasVerifiedMasterHistory, hasMasterUploadFailure, MASTER_UPLOAD_STEPS } from "./master-upload.js";
-import type { FinalizationSnapshot, JobState, SyncLedger } from "./ledger.js";
+import { appendMasterParts, prepareMasterUpload, beginMasterUploadRun, markMasterFailure, bindMasterPlan, validateMasterParts, hasVerifiedMasterHistory, hasCompletedDailyUploadGroups, hasMasterUploadFailure, MASTER_UPLOAD_STEPS } from "./master-upload.js";
+import { claimDailyDraft, DailyDraftWaitingError, holdDailyDraft } from "./daily-draft-upload.js";
+import type { FinalizationSnapshot, JobState, StepName, SyncLedger } from "./ledger.js";
 import { resolveSubmissionTitle, isAtomicTempName, formatPartTitle, isJobAbort, burnFlags, pipelineBurns, effectiveStageFormat, resolveOutputStem, runWithJob, resolveJobLogPath, stageSessionDir, anchorNameOfSessionBase, type PathLayout, survivingArtifacts, throwIfAborted, closeStageReady, USER_STOP, VIDEO_EXT_ALT, SIDECAR_SKIP_PREFIX, SIDECAR_UNKNOWN_PREFIX, isSidecarSkipEvent, type BurnSteps, type NotifyEvent, type ScopedLogger } from "@drec/core";
 import type { OutputFormat, UploadOpts, UploadTarget } from "@drec/core";
 import { groupSessionsInDir } from "@drec/post-process";
@@ -13,7 +14,7 @@ import { humanBytes, sumBytes } from "./format.js";
 import { associateSeasonForJob, buildWorkflow, deriveStageProducts, runWorkflowNodes, ResourcePool, type StageProducts, type WorkflowNodeKey } from "./workflow.js";
 import { deriveSegmentPlan, repairStageProductsByAlias, stageProductPaths, UPLOAD_ALIAS_DIR } from "./session-plan.js";
 import { runSegmentPipeline } from "./segment-pipeline.js";
-import { canDeferAppendVerification, DEFAULT_READBACK_WINDOW_MS, PART_GROUP_CANONICAL, readbackWithDelays } from "./verify.js";
+import { canDeferAppendVerification, DEFAULT_READBACK_WINDOW_MS, PART_GROUP_CANONICAL, readbackWithDelays, type CanonicalPartGroup } from "./verify.js";
 import { launchFinalizeFormat, type FinalizeFormatDeps } from "./finalize-format.js";
 
 /** 每任务可配的流水线步骤(默认全开;false 则跳过该产出)。 */
@@ -166,6 +167,8 @@ export function xmlKeepRule(side: "node" | "stage", stageAfterDone: boolean): bo
 }
 
 export interface PipelineCfg {
+  singleDayDraft?: boolean;
+  singleDayDraftSince?: number;
   cleanMaxGapSec: number;
   /** 断流重连合并窗(ms):结束距现在不足该窗的场暂不处理(聚类容差不受它影响,恒为同场常量)。缺省 core `SAME_BROADCAST_GAP_MS`(30 分钟)。 */
   reconnectWindowMs?: number;
@@ -880,6 +883,13 @@ export async function runPipeline(
   b: Broadcast,
   deps: PipelineDeps,
 ): Promise<{ state: JobState; bv?: string; stageReady?: true }> {
+  try {
+    claimDailyDraft(deps, b.streamKey);
+  } catch (error) {
+    if (error instanceof DailyDraftWaitingError) return { state: "pending" };
+    if (deps.ledger.dailyDrafts.get(b.streamKey)?.state === "needs_manual") return { state: "needs_manual" };
+    throw error;
+  }
   // 优先用注入的 run Logger(实现由 CLI 装配:observability 的 FileLogger);无则回退内置文件直写(兼容测试)。
   const injected = deps.makeRunLogger?.(b.streamKey);
   const jlog = injected
@@ -890,9 +900,24 @@ export async function runPipeline(
     try {
       // 同一 streamKey 的 pipeline 与手动 retryNode 共享流锁:reconciler 周期对账和
       // 用户单节点重跑永不并发操作同一场(防止 select/pull 与 retry 同时改文件/状态)。
-      const r = await (deps.pool ?? new ResourcePool()).withStreamLock(b.streamKey, () => {
+      const r = await (deps.pool ?? new ResourcePool()).withStreamLock(b.streamKey, async () => {
         throwIfAborted();
-        return runPipelineInner(b, deps, jlog);
+        const result = await runPipelineInner(b, deps, jlog);
+        const daily = deps.ledger.dailyDrafts.get(b.streamKey);
+        if (daily?.state === "pending" && daily.activeStreamKey === b.streamKey) {
+          const flags = burnFlags(deps.cfg.steps);
+          const groups: Array<{ node: StepName; group: CanonicalPartGroup }> = [
+            { node: "upload_plain", group: PART_GROUP_CANONICAL.plain },
+          ];
+          if (flags.burnDanmu) groups.push({ node: "append_danmu", group: PART_GROUP_CANONICAL.danmu });
+          if (flags.burnLivechat) groups.push({ node: "append_livechat", group: PART_GROUP_CANONICAL.livechat });
+          if (hasCompletedDailyUploadGroups(deps.ledger, b.streamKey, groups)) {
+            deps.ledger.dailyDrafts.complete(b.streamKey);
+          } else if (result.state === "needs_manual") {
+            holdDailyDraft(deps, b.streamKey, deps.ledger.get(b.streamKey)?.error ?? "daily draft requires manual review");
+          }
+        }
+        return result;
       });
       jlog(`=== pipeline end: ${r.state}${r.bv ? ` bv=${r.bv}` : ""} ===`);
       // 收尾后留存转格式(T9b):单一插入点 —— 所有 done 出口(合并 / 分段 / 各续跑 / 节点侧上传)都经此,且已在清理之后。
@@ -903,6 +928,7 @@ export async function runPipeline(
       }
       return r;
     } catch (e) {
+      if (e instanceof DailyDraftWaitingError) return { state: "pending" as const };
       if (isJobAbort(e)) {
         jlog(`用户停止,转人工(不标 failed)`);
         deps.ledger.setState(b.streamKey, "needs_manual", { error: USER_STOP });

@@ -5,7 +5,7 @@ import {
   isAppendAmbiguous, isPlainNoBv, isJobAbort, isUncertainOutcome, isUploadRateLimited, throwIfAborted,
   PROC_TRANSITIONS, type AppendPartsResult, type ArchiveRef, type CreateArchiveResult, type UploadFailurePlan, type UploadOpts,
 } from "@drec/core";
-import type { SyncLedger } from "./ledger.js";
+import type { StepName, SyncLedger } from "./ledger.js";
 import type { PipelineDeps } from "./pipeline.js";
 import type { UploadDispatch, UploadPlan } from "./node-upload-plan.js";
 import { PART_GROUP_CANONICAL, type CanonicalPartGroup } from "./verify.js";
@@ -15,6 +15,7 @@ import {
   sameUploadEvidence, validQualifiedNodeReceipt,
 } from "./node-upload-proof.js";
 import type { PartReceipt } from "@drec/core";
+import { assertDailyDraftSubmission, claimDailyDraft } from "./daily-draft-upload.js";
 
 export const MASTER_UPLOAD_STEPS = new Set(["upload_plain", "append_danmu", "append_livechat"]);
 const UPLOAD_GROUPS: readonly CanonicalPartGroup[] = Object.values(PART_GROUP_CANONICAL);
@@ -646,6 +647,25 @@ function matchesJournal(ledger: SyncLedger, key: string, expected: string): bool
   catch { return false; }
 }
 
+function hasDailyOwnerCreateProof(
+  ledger: SyncLedger,
+  key: string,
+  daily: { bv: string | null; ownerStreamKey: string | null } | undefined,
+  identity: Pick<UploadIdentity, "targetId" | "accountKey">,
+  bv: string,
+): boolean {
+  if (!daily || daily.bv !== bv || !daily.ownerStreamKey || daily.ownerStreamKey === key) return false;
+  const owner = ledger.dailyDrafts.get(daily.ownerStreamKey);
+  const ownerRow = ledger.get(daily.ownerStreamKey);
+  const ownerJournal = parseJournal(ownerRow?.uploadJournal);
+  return owner?.state === "submitted" && ownerRow?.bv === bv && !!ownerJournal && !ownerJournal.legacy
+    && ownerJournal.identity?.targetId === identity.targetId
+    && ownerJournal.identity.accountKey === identity.accountKey
+    && ownerJournal.entries.some((entry) => entry.kind === "create" && entry.state === "submitted"
+      && entry.proof === "created" && entry.bv === bv && entry.ref?.id === bv
+      && entry.ref.targetId === identity.targetId);
+}
+
 /** Validate both representations of successful submissions, never infer a missing part from visibility. */
 function consistent(ledger: SyncLedger, key: string, journal: Journal): boolean {
   const bv = ledger.get(key)?.bv;
@@ -657,7 +677,11 @@ function consistent(ledger: SyncLedger, key: string, journal: Journal): boolean 
     if (expected.size !== actual.size || [...expected].some((i) => !actual.has(i))) return false;
     if (submitted.some((e) => e.bv !== bv)) return false;
   }
-  return !bv || journal.entries.some((e) => e.kind === "create" && e.state === "submitted" && e.bv === bv);
+  if (!bv || journal.entries.some((e) => e.kind === "create" && e.state === "submitted" && e.bv === bv)) return true;
+  const daily = ledger.dailyDrafts.get(key);
+  return !!journal.identity && hasDailyOwnerCreateProof(ledger, key, daily, journal.identity, bv)
+    && journal.entries.some((entry) => entry.kind === "append" && entry.group === PART_GROUP_CANONICAL.plain
+      && entry.state === "submitted" && entry.proof === "observed" && entry.bv === bv && entry.indices.includes(0));
 }
 
 export function masterUploadFailurePlan(ledger: SyncLedger, key: string, error?: unknown): MasterUploadFailurePlan | null {
@@ -701,6 +725,7 @@ function assertMasterSubmissionActive(ledger: SyncLedger, key: string): void {
 async function submit(input: SubmitInput): Promise<string> {
   const { deps, key, group, indices, files } = input;
   throwIfAborted(key);
+  const daily = assertDailyDraftSubmission(deps, key, !!input.create);
   assertMasterSubmissionActive(deps.ledger, key);
   prepareMasterUpload(deps.ledger, key);
   const raw = deps.ledger.get(key)?.uploadJournal ?? null;
@@ -719,7 +744,13 @@ async function submit(input: SubmitInput): Promise<string> {
     throw ambiguous("invalid submission part indices");
   }
   const currentBv = deps.ledger.get(key)?.bv;
-  if ((input.create && currentBv) || (!input.create && (!input.bv || currentBv !== input.bv))) {
+  const sharedPlainAppend = !!daily?.bv && daily.bv === input.bv && !currentBv
+    && group === PART_GROUP_CANONICAL.plain && indices.includes(0);
+  if (sharedPlainAppend && !hasDailyOwnerCreateProof(deps.ledger, key, daily, boundJournal.identity!, input.bv!)) {
+    rejectJournal(deps.ledger, key, boundRaw!, boundJournal, "daily draft owner create proof is unavailable");
+  }
+  if ((input.create && currentBv) || (!input.create && (!input.bv
+    || (currentBv !== input.bv && !sharedPlainAppend)))) {
     throw ambiguous("upload archive identity changed");
   }
   const fp = await fingerprint(files);
@@ -735,6 +766,9 @@ async function submit(input: SubmitInput): Promise<string> {
   if (previous?.state === "submitted") {
     if (!consistent(deps.ledger, key, boundJournal)) throw ambiguous("submission checkpoints disagree");
     return previous.bv!;
+  }
+  if (daily?.state === "submitted" || daily?.state === "empty") {
+    throw ambiguous("daily draft member is already settled; refusing a new submission");
   }
   const entry: Submission = { kind: input.create ? "create" : "append", group, indices, fingerprint: fp.value, state: "intent" };
   const priorRateLimitAttempt = boundJournal.failure?.code === "rate-limit" && !boundJournal.failure.ambiguous
@@ -762,6 +796,12 @@ async function submit(input: SubmitInput): Promise<string> {
   }
   let receipt: CreateArchiveResult | AppendPartsResult;
   assertMasterSubmissionActive(deps.ledger, key);
+  const activeDaily = assertDailyDraftSubmission(deps, key, !!input.create);
+  const appendDaily = daily ?? activeDaily;
+  if (!input.create && appendDaily && appendDaily.ownerStreamKey !== key
+    && !hasDailyOwnerCreateProof(deps.ledger, key, activeDaily, boundJournal.identity!, input.bv!)) {
+    throw ambiguous("daily draft owner create proof is unavailable");
+  }
   try {
     if (input.create) receipt = await createArchiveReceipt(deps.upload, { ...input.create, proofOnly: true });
     else {
@@ -813,9 +853,12 @@ async function submit(input: SubmitInput): Promise<string> {
   return bv;
 }
 
-export function createMasterArchive(deps: PipelineDeps, key: string, opts: UploadOpts): Promise<string> {
+export async function createMasterArchive(deps: PipelineDeps, key: string, opts: UploadOpts): Promise<string> {
   const files = opts.videos?.length ? opts.videos : opts.video ? [opts.video] : [];
-  return submit({ deps, key, group: PART_GROUP_CANONICAL.plain, indices: files.map((_, index) => index), files, create: opts });
+  const daily = claimDailyDraft(deps, key);
+  const base = { deps, key, group: PART_GROUP_CANONICAL.plain, indices: files.map((_, index) => index), files };
+  if (daily?.bv) return submit({ ...base, bv: daily.bv });
+  return submit({ ...base, create: opts });
 }
 
 export async function appendMasterParts(
@@ -829,6 +872,31 @@ export function hasVerifiedMasterHistory(ledger: SyncLedger, key: string): boole
   const journal = parseJournal(ledger.get(key)?.uploadJournal);
   return !!journal && !journal.legacy && !journal.entries.some((entry) => entry.state === "intent" || entry.proof === "accepted")
     && consistent(ledger, key, journal);
+}
+
+export function hasCompletedDailyUploadGroups(
+  ledger: SyncLedger, key: string, groups: readonly { node: StepName; group: CanonicalPartGroup }[],
+): boolean {
+  const row = ledger.get(key);
+  const journal = parseJournal(row?.uploadJournal);
+  if (!row?.bv || !journal || journal.legacy || journal.failure || !journal.identity
+    || (journal.nodeReceipts?.length ?? 0) > 0 || !consistent(ledger, key, journal)
+    || journal.entries.some((entry) => entry.state !== "submitted"
+      || entry.proof !== (entry.kind === "create" ? "created" : "observed"))) return false;
+  return groups.length > 0 && groups.every(({ node, group }) => {
+    const state = ledger.getNodeState(key, node)?.state;
+    if (state === "skipped") {
+      return ((node === "append_danmu" && group === PART_GROUP_CANONICAL.danmu)
+        || (node === "append_livechat" && group === PART_GROUP_CANONICAL.livechat))
+        && !journal.entries.some((entry) => entry.group === group)
+        && ledger.doneParts(key, group).size === 0;
+    }
+    if (state !== "done") return false;
+    const entries = journal.entries.filter((entry) => entry.group === group && entry.state === "submitted");
+    const indices = entries.flatMap((entry) => entry.indices).sort((left, right) => left - right);
+    return indices.length > 0 && indices.every((index, offset) => index === offset)
+      && entries.every((entry) => entry.bv === row.bv);
+  });
 }
 
 export function hasMasterUploadFailure(ledger: SyncLedger, key: string): boolean {

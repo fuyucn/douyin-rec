@@ -86,6 +86,20 @@ export function mergePipeline(
   return base;
 }
 
+function managedPipeline(prev: HubPipelineConfig | undefined, patch: HubPipelineConfig | undefined): HubPipelineConfig {
+  const merged = mergePipeline(prev, patch);
+  if (merged.singleDayDraft !== true) {
+    delete merged.singleDayDraftSince;
+  } else if (prev?.singleDayDraft !== true) {
+    merged.singleDayDraftSince = Date.now();
+  } else if (prev.singleDayDraftSince === undefined) {
+    delete merged.singleDayDraftSince;
+  } else {
+    merged.singleDayDraftSince = prev.singleDayDraftSince;
+  }
+  return merged;
+}
+
 /** 兼容回退:由 room 派生 platform + roomSlug(只用于「无点 stem」的旧文件,issue #481)。 */
 function deriveKeyFromRoom(room: string): { platform: string; roomSlug: string } {
   const norm = normalizeRoom(room);
@@ -284,7 +298,7 @@ export function upsertHubRule(
     enabled: input.enabled ?? existing?.enabled ?? true,
     // pipeline **深合并**(不是整体替换):调用方(尤其 web 表单)只提交它知道的字段,
     // 整体替换会静默抹掉 cleanup / 标题模板等它没提交的字段。见 mergePipeline 注释。
-    pipeline: mergePipeline(existing?.pipeline, input.pipeline),
+    pipeline: managedPipeline(existing?.pipeline, input.pipeline),
     recording: input.recording ?? existing?.recording,
     // workers 缺省沿用已有(undefined = 全部);显式传才覆盖;null = 显式清空回「全部节点」。
     workers: input.workers === null ? undefined : input.workers ?? existing?.workers,
@@ -307,7 +321,7 @@ export function updateHubRule(
   writeRule(dir, key, toHubFile({
     room: existing.room || undefined,
     enabled: patch.enabled ?? existing.enabled,
-    pipeline: mergePipeline(existing.pipeline, patch.pipeline),
+    pipeline: managedPipeline(existing.pipeline, patch.pipeline),
     recording: patch.recording ?? existing.recording,
     // 部分更新:未传 workers 沿用已有;传了(UI 总传非空列表)才覆盖。
     workers: patch.workers ?? existing.workers,

@@ -21,7 +21,7 @@ import { useT } from "../lib/i18n";
 import { pickPlatform, scheduleInput, splitSchedule } from "../lib/labels";
 import { isValidSeasonSectionIdInput, seasonSectionIdPayload } from "../lib/room-editor-form";
 import {
-  cookieReadyFor, deriveConstraints, flowSummary, keepArchiveFromStored, methodFromStored, outputFormatFromStored, settledMethod, shownOutputFormat, storedFromForm, type FormFacts,
+  cookieReadyFor, deriveConstraints, flowSummary, keepArchiveFromStored, methodFromStored, outputFormatFromStored, settledMethod, shownOutputFormat, storedFromForm, supportsSingleDayDraft, type FormFacts,
 } from "../lib/room-form-rules";
 
 interface Props {
@@ -78,6 +78,7 @@ const BLANK: FormState = {
   burnDanmu: true,
   burnLivechat: true,
   uploadOn: false,
+  singleDayDraft: false,
   method: "after",
   uploadPrivate: true,
   tid: "21",
@@ -110,6 +111,7 @@ function fromRule(r: HubRuleDTO): FormState {
     burnLivechat: c.steps?.burnLivechat !== false,
     mergeSegments: c.steps?.mergeSegments !== false,
     ...methodFromStored(c.upload?.mode),
+    singleDayDraft: c.singleDayDraft === true,
     streamUpload: false,
     clStageSourceAfterMerge: c.cleanup?.stageSourceAfterMerge === true,
     clSourceAfterDone: c.cleanup?.sourceAfterDone === true,
@@ -256,6 +258,7 @@ export function HubRuleDialog({ open, onClose, rule, onSaved }: Props): ReactNod
       requires: form.requires,
       recording: { sourceTaskId: form.sourceTaskId },
       pipeline: {
+        singleDayDraft: form.singleDayDraft,
         steps: {
           mergeSegments: form.mergeSegments, burnDanmu: stored.burnDanmu, burnLivechat: stored.burnLivechat,
         },
@@ -283,6 +286,9 @@ export function HubRuleDialog({ open, onClose, rule, onSaved }: Props): ReactNod
     ev.preventDefault();
     if (!isEdit && form.sourceTaskId === null) { toast(t("hub.ruleDialog.sourceTaskRequired"), "error"); return; }
     if (workersInvalid) { toast(t("hub.ruleDialog.workersRequired"), "error"); return; }
+    if (form.singleDayDraft && !supportsSingleDayDraft(form)) {
+      toast(t("roomForm.singleDayDraft.unavailable"), "error"); return;
+    }
     if (form.uploadOn && !isValidSeasonSectionIdInput(form.seasonSectionId)) {
       toast(t("room.editor.fieldInvalid"), "error"); return;
     }
@@ -407,7 +413,7 @@ export function HubRuleDialog({ open, onClose, rule, onSaved }: Props): ReactNod
                       onToggle={(id) => update({ workers: toggleIn(form.workers, id) })}
                       onToggleRequire={(cap) => update({ requires: toggleIn(form.requires, cap) })} />
         <ProcessingSection value={form} onChange={update} burn={c.burn} />
-        <UploadSection value={form} onChange={update} constraints={c} procEnabled={form.procEnabled}
+        <UploadSection value={form} streamUpload={form.streamUpload} onChange={update} constraints={c} procEnabled={form.procEnabled}
                        anchorName={selectedTask?.name || rule?.anchorName || "主播名"} />
         <CleanupSection value={form} onChange={update} constraints={c} procEnabled={form.procEnabled} />
 

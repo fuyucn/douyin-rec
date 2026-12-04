@@ -55,6 +55,10 @@ export function buildTasks(ctx: ApiCtx) {
       const roomPlatform = platformForRoom(room);
       const roomSlug = roomPlatform.extractRoomSlug(room);
       const rule = hubStore.getHubRule(hubDir, hubStore.hubKey(roomPlatform.id, roomSlug));
+      if (rule?.pipeline.singleDayDraft === true) {
+        const pipelineError = ctx.validatePipeline({}, rule.pipeline, input);
+        if (pipelineError) return err(400, pipelineError);
+      }
       const zerr = zeroDiskRuleError(input.streamUpload, rule
         ? { enabled: rule.enabled, mode: rule.pipeline?.upload?.mode, workers: rule.workers, steps: rule.pipeline?.steps }
         : null);
@@ -117,6 +121,16 @@ export function buildTasks(ctx: ApiCtx) {
       // 互斥校验用**patch 后的生效值**(只改了其中一边时也要挡住另一边的存量值)。
       if (streamUploadConflicts(patch.streamUpload ?? existing.streamUpload, patch.rollingUpload ?? existing.rollingUpload)) {
         return err(400, "streamUpload 与 rollingUpload 互斥:直播直传不写盘,滚动上传靠文件");
+      }
+      const nextRoom = patch.room ?? existing.room;
+      const nextPlatform = platformForRoom(nextRoom);
+      const nextRule = hubStore.getHubRule(hubDir, hubStore.hubKey(nextPlatform.id, nextPlatform.extractRoomSlug(nextRoom)));
+      if (nextRule?.pipeline.singleDayDraft === true) {
+        const pipelineError = ctx.validatePipeline({}, nextRule.pipeline, {
+          streamUpload: patch.streamUpload ?? existing.streamUpload,
+          rollingUpload: patch.rollingUpload ?? existing.rollingUpload,
+        });
+        if (pipelineError) return err(400, pipelineError);
       }
       // Zero-disk must be valid for the room the task will actually live in after this patch,
       // not just the room it had before. A plain room change can otherwise walk a live task
