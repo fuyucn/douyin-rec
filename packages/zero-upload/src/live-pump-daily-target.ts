@@ -16,6 +16,8 @@ export interface LivePumpDailyTargets {
     finishIntent(sessionId: string, opId: string, ref?: ArchiveRef, reason?: DailyTargetRebindReason): unknown;
     clearIntent(sessionId: string, opId: string): unknown;
   };
+  /** Platform reconciliation: the account's own archive list is the cross-executor source of truth. */
+  findExisting?(title: string): Promise<{ id: string } | "ambiguous" | undefined>;
   platform: string;
   owner: string;
   timeZone: string;

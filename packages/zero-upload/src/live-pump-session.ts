@@ -77,7 +77,7 @@ export class LivePumpSession {
   private get dailySessionId(): string {
     return JSON.stringify([this.o.dailyTargets!.platform, this.state.room, this.state.liveSessionId ?? this.state.createdAt]);
   }
-  private prepareDailyTarget(input: PartSubmitInput): void {
+  private async prepareDailyTarget(input: PartSubmitInput): Promise<void> {
     const daily = this.o.dailyTargets;
     if (!daily) return;
     this.noteBroadcastStart();
@@ -97,6 +97,23 @@ export class LivePumpSession {
       }
     }
     if (!bound) throw new Error("daily target binding missing; source retained");
+    if (!this.state.bvid && !this.state.aid && daily.findExisting) {
+      // The local ledger may be empty on this executor even though the account already published
+      // today's manuscript. Ask the platform; exactly one match is adopted, ambiguity holds.
+      let found: { id: string } | "ambiguous" | undefined;
+      try { found = await daily.findExisting(this.state.title); }
+      catch (error) { throw new Error("cannot verify the day's manuscript on the platform; source retained: "
+        + String((error as Error)?.message ?? error).slice(0, 200)); }
+      if (found === "ambiguous") throw new Error("multiple archives match the day's title; source retained");
+      if (found) {
+        if (found.id !== this.state.bvid) {
+          this.state = { ...this.state, bvid: found.id };
+          this.persist();
+          try { daily.store.adopt(this.dailySessionId, { targetId: account.targetId, id: found.id }); }
+          catch { /* The ledger is a cache; append still targets the verified archive. */ }
+        }
+      }
+    }
     this.adoptDailyTarget();
   }
   private dailyOpId(index: number): string {
@@ -322,7 +339,7 @@ export class LivePumpSession {
       return { ok: false, needsManual: true, error: "legacy confirmation has no per-part observation proof; source retained" };
     if (this.state.parts.some(part => (part.confirmed || part.proof !== undefined) && !isLivePumpPartObserved(part)))
       return { ok: false, needsManual: true, error: "archive prefix lacks native observation proof; source retained" };
-    try { this.prepareDailyTarget(input); }
+    try { await this.prepareDailyTarget(input); }
     catch (error) { return { ok: false, needsManual: true, error: "daily target unavailable; source retained: " + String(error).slice(0, 200) }; }
     if (this.o.submitter)
       return this.submitPartViaSubmitter(input, existing, signal);

@@ -1,4 +1,5 @@
 import { DailyTargetStore, TaskStore, effectiveTimezone, ensureNodeIdentity, hubStore, openDb, rootDbPath, rootHubDir } from "@drec/app";
+import { findArchiveByTitle } from "@drec/zero-upload";
 import type { LivePumpDailyTargets } from "@drec/zero-upload";
 import type { PreparedStreamUpload } from "./stream-upload-setup.js";
 
@@ -21,6 +22,18 @@ export function livePumpDailyTargets(ctx: PreparedStreamUpload): LivePumpDailyTa
       platform: ctx.platform.id,
       owner: ensureNodeIdentity().nodeId,
       timeZone,
+      findExisting: async (title: string) => {
+        const found = await findArchiveByTitle({ cookiesPath: ctx.uploadCookies, title });
+        if (found.ok) {
+          const id = found.archive?.bvid?.trim();
+          if (!id) throw new Error("matched archive has no BVID; source retained");
+          return { id };
+        }
+        if (found.matches > 1) return "ambiguous";
+        if (!found.searched) throw new Error("archive list unavailable; source retained");
+        if (found.matches === 1) throw new Error("matched archive title differs; source retained");
+        return undefined;
+      },
     };
   } catch (error) {
     throw new Error("single-day draft ledger unavailable; refusing live-direct upload: "
