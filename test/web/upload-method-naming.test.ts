@@ -13,6 +13,8 @@ describe("upload method naming", () => {
     const expected = {
       zh: {
         "roomForm.method.after": "Hub 合并上传",
+        "room.editor.timingAfter": "Hub 合并上传",
+        "room.editor.timingRolling": "节点分P上传",
         "roomForm.method.rollingHint": "默认节点上传：每个分段封口后由录制节点直接上传，不合并、不回传整场；可选直播直传",
         "experimental.rollingUpload.name": "节点分P上传（边录边传）",
         "room.methodLiveStream": "直播直传",
@@ -22,6 +24,8 @@ describe("upload method naming", () => {
       },
       en: {
         "roomForm.method.after": "Hub merge upload",
+        "room.editor.timingAfter": "Hub merge",
+        "room.editor.timingRolling": "Node parts",
         "roomForm.method.rollingHint": "Default node upload: each sealed segment is uploaded by the recording node without merge or pulling the whole broadcast; optional live direct upload",
         "experimental.rollingUpload.name": "Node part upload (during recording)",
         "room.methodLiveStream": "Live direct",

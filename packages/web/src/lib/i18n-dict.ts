@@ -186,6 +186,7 @@ export const DICT = {
       editor: {
         title: "编辑房间", roomRequired: "请填写直播间地址", hubOnly: "由主控配置", rollingByMaster: "节点分P上传 / 投稿由主控配置", after: "录完之后", when: "什么时候录", whenPlaceholder: "留空 = 全天,如 20:00-02:00",
         where: "在哪录", whereHint: "都不选 = 全部节点", timing: "上传时机",
+        timingAfter: "Hub 合并上传", timingRolling: "节点分P上传",
         archiveHint: "只留存档,不投稿 B站;之后可手动处理", uploadHint: "合成后自动投稿 B站,可设仅自己可见",
         public: "公开投稿", publicHint: "关 = 仅自己可见",
         zeroDisk: "直播直传（临时落盘分 P，上传成功后清理）", zeroDiskHint: "开 = 直播数据直接传 B 站,每个分 P 先写临时文件,上传成功后清理;达到大小(默认 1.5GB)或时长上限即结算,后续续到同一稿件。仅单节点可用(本机或某个远端节点;远端节点需已升级到支持直播直传的版本)。",
