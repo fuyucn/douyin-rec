@@ -12,7 +12,7 @@ export interface LivePumpDailyTargets {
     get(sessionId: string): { ref?: ArchiveRef } | undefined;
     adopt(sessionId: string, ref: ArchiveRef): unknown;
     rebind(sessionId: string, ref: ArchiveRef, reason: DailyTargetRebindReason): unknown;
-    beginIntent(sessionId: string, opId: string, kind: "create" | "append"): unknown;
+    beginIntent(sessionId: string, opId: string, kind: "create" | "append"): { ref?: ArchiveRef };
     finishIntent(sessionId: string, opId: string, ref?: ArchiveRef, reason?: DailyTargetRebindReason): unknown;
     clearIntent(sessionId: string, opId: string): unknown;
   };

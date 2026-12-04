@@ -102,9 +102,19 @@ export class LivePumpSession {
   private dailyOpId(index: number): string {
     return this.dailySessionId + "|" + index;
   }
-  private beginDailyIntent(index: number, kind: "create" | "append"): void {
-    if (!this.o.dailyTargets) return;
-    this.o.dailyTargets.store.beginIntent(this.dailySessionId, this.dailyOpId(index), kind);
+  private beginDailyIntent(index: number, kind: "create" | "append"): "create" | "append" {
+    if (!this.o.dailyTargets) return kind;
+    const snapshot = this.o.dailyTargets.store.beginIntent(this.dailySessionId, this.dailyOpId(index), kind);
+    // A concurrent publisher may have created this day's manuscript after this session bound but
+    // before it claimed publication. Adopt it now instead of creating a second one.
+    if (snapshot.ref && !this.state.bvid && !this.state.aid) {
+      this.state = { ...this.state, bvid: snapshot.ref.id };
+      this.persist();
+      return "append";
+    }
+    if (snapshot.ref && this.state.bvid && snapshot.ref.id !== this.state.bvid)
+      throw new Error("daily target manuscript changed before publication");
+    return kind;
   }
   private finishDailyIntent(index: number, bvid?: string): void {
     if (!this.o.dailyTargets || !bvid) return;
@@ -321,8 +331,8 @@ export class LivePumpSession {
   private async submitLegacy(input: PartSubmitInput, existing: LivePumpState["parts"][number] | undefined, signal?: AbortSignal): Promise<PartSubmitResult> {
     const doFetch = this.fetchImpl ?? fetch;
     const video: StudioVideo = { filename: input.stem, title: input.title.slice(0, 80) };
-    const kind: "create" | "append" = this.state.bvid || this.state.aid ? "append" : "create";
-    try { this.beginDailyIntent(input.index, kind); }
+    let kind: "create" | "append" = this.state.bvid || this.state.aid ? "append" : "create";
+    try { kind = this.beginDailyIntent(input.index, kind); }
     catch { return { ok: false, needsManual: true, error: "daily target publication is unresolved; source retained" }; }
     const pending: LivePumpState["pending"] = {
       ...this.checkpoint.account.fields(),
@@ -497,8 +507,8 @@ export class LivePumpSession {
       return { ok: false, needsManual: true, error: "submission account changed before publication; source retained" };
     if (this.o.qualifiedDelivery && !consumeQualifiedLivePumpTransfer(input, authority))
       return { ok: false, needsManual: true, error: "sealed source changed before upload intent; source retained" };
-    const kind: "create" | "append" = this.state.bvid || this.state.aid ? "append" : "create";
-    try { this.beginDailyIntent(input.index, kind); }
+    let kind: "create" | "append" = this.state.bvid || this.state.aid ? "append" : "create";
+    try { kind = this.beginDailyIntent(input.index, kind); }
     catch { return { ok: false, needsManual: true, error: "daily target publication is unresolved; source retained" }; }
     this.state = {
       ...this.state,
