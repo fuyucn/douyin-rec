@@ -29,6 +29,9 @@ export interface DailyTargetSnapshot {
   date: string;
   revision: number;
   ref?: ArchiveRef;
+  /** Persisted publication intent, present while an outcome is unresolved or in flight. */
+  activeOpId?: string;
+  activeKind?: "create" | "append";
   binding: DailyTargetBinding;
 }
 
@@ -45,6 +48,10 @@ interface TargetRow {
   date: string;
   revision: number;
   ref: string | null;
+  owner: string;
+  activeOpId: string | null;
+  activeKind: string | null;
+  activeSince: number | null;
 }
 
 function required(value: string | undefined, name: string): void {
@@ -84,7 +91,8 @@ export class DailyTargetStore {
   constructor(private readonly db: DatabaseSync) {
     initFreshDb(db, "daily target tables", () => {
       db.exec(`CREATE TABLE IF NOT EXISTS daily_targets (
-          dayKey TEXT PRIMARY KEY, date TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0, ref TEXT
+          dayKey TEXT PRIMARY KEY, date TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0, ref TEXT,
+          owner TEXT NOT NULL, activeOpId TEXT, activeKind TEXT, activeSince INTEGER
         );
         CREATE TABLE IF NOT EXISTS daily_target_sessions (
           sessionId TEXT PRIMARY KEY, dayKey TEXT NOT NULL, binding TEXT NOT NULL
@@ -94,7 +102,7 @@ export class DailyTargetStore {
           reason TEXT NOT NULL, atMs INTEGER NOT NULL,
           PRIMARY KEY(dayKey, previous, next)
         );`);
-      assertTableColumns(db, "daily_targets", ["dayKey", "date", "revision", "ref"]);
+      assertTableColumns(db, "daily_targets", ["dayKey", "date", "revision", "ref", "owner", "activeOpId", "activeKind", "activeSince"]);
       assertTableColumns(db, "daily_target_sessions", ["sessionId", "dayKey", "binding"]);
       assertTableColumns(db, "daily_target_rebinds", ["dayKey", "previous", "next", "reason", "atMs"]);
       assertTablePrimaryKey(db, "daily_targets", ["dayKey"]);
@@ -115,9 +123,12 @@ export class DailyTargetStore {
           throw new Error("daily target binding cannot change after a broadcast starts; source retained");
         return this.snapshot(binding.sessionId);
       }
-      this.db.prepare("INSERT OR IGNORE INTO daily_targets(dayKey,date) VALUES(?,?)").run(dayKey, date);
+      this.db.prepare("INSERT OR IGNORE INTO daily_targets(dayKey,date,owner) VALUES(?,?,?)").run(dayKey, date, binding.owner);
       const target = this.target(dayKey)!;
       if (target.date !== date) throw new Error("daily target date conflicts with its binding");
+      // One uploader per day: a second executor must not adopt or re-create the same day's manuscript.
+      if (target.owner !== binding.owner)
+        throw new Error("daily target belongs to another upload owner; source retained");
       this.db.prepare("INSERT INTO daily_target_sessions(sessionId,dayKey,binding) VALUES(?,?,?)")
         .run(binding.sessionId, dayKey, JSON.stringify(binding));
       return this.snapshot(binding.sessionId);
@@ -128,22 +139,75 @@ export class DailyTargetStore {
     return this.session(sessionId) ? this.snapshot(sessionId) : undefined;
   }
 
+  /**
+   * Persisted publication intent. It serializes create/append for one day across processes and
+   * blocks a second publisher while an outcome is unknown. Repeating the same opId recovers.
+   */
+  beginIntent(sessionId: string, opId: string, kind: "create" | "append", atMs = Date.now()): DailyTargetSnapshot {
+    required(opId, "publication operation identity");
+    if (kind !== "create" && kind !== "append") throw new Error("invalid daily target publication kind");
+    if (!Number.isSafeInteger(atMs) || atMs < 0) throw new Error("invalid daily target intent time");
+    return this.transaction(() => {
+      const current = this.snapshot(sessionId);
+      if (current.activeOpId !== undefined && current.activeOpId !== opId)
+        throw new Error("another daily target publication is unresolved; source retained");
+      if (current.activeOpId === opId) return current;
+      const updated = this.db.prepare(
+        "UPDATE daily_targets SET activeOpId=?,activeKind=?,activeSince=? WHERE dayKey=? AND activeOpId IS NULL",
+      ).run(opId, kind, atMs, current.dayKey);
+      if (updated.changes !== 1) throw new Error("daily target publication ownership changed");
+      return this.snapshot(sessionId);
+    });
+  }
+
+  /** Commits the intent's archive (or replacement) and releases publication ownership atomically. */
+  finishIntent(sessionId: string, opId: string, input?: ArchiveRef, reason?: DailyTargetRebindReason): DailyTargetSnapshot {
+    return this.transaction(() => {
+      const current = this.snapshot(sessionId);
+      if (current.activeOpId !== opId) throw new Error("daily target intent no longer owns publication");
+      if (input) {
+        const ref = refValue(input);
+        if (reason) this.rebindUnlocked(current, ref, reason);
+        else this.adoptUnlocked(current, ref);
+      }
+      const updated = this.db.prepare("UPDATE daily_targets SET activeOpId=NULL,activeKind=NULL,activeSince=NULL WHERE dayKey=? AND activeOpId=?")
+        .run(current.dayKey, opId);
+      if (updated.changes !== 1) throw new Error("daily target intent ownership changed");
+      return this.snapshot(sessionId);
+    });
+  }
+
+  /** Only for a known-not-submitted outcome; unknown outcomes must keep the intent (fail closed). */
+  clearIntent(sessionId: string, opId: string): DailyTargetSnapshot {
+    return this.transaction(() => {
+      const current = this.snapshot(sessionId);
+      if (current.activeOpId !== opId) throw new Error("daily target intent is not owned by this operation");
+      this.db.prepare("UPDATE daily_targets SET activeOpId=NULL,activeKind=NULL,activeSince=NULL WHERE dayKey=? AND activeOpId=?")
+        .run(current.dayKey, opId);
+      return this.snapshot(sessionId);
+    });
+  }
+
   /** Records the manuscript created for this day. Later broadcasts on the same day append to it. */
   adopt(sessionId: string, input: ArchiveRef): DailyTargetSnapshot {
     const ref = refValue(input);
     return this.transaction(() => {
       const current = this.snapshot(sessionId);
-      if (current.ref) {
-        if (JSON.stringify(current.ref) !== JSON.stringify(ref))
-          throw new Error("daily target already holds a different manuscript; source retained");
-        return current;
-      }
-      if (ref.targetId !== current.binding.account.targetId)
-        throw new Error("daily target manuscript belongs to another upload target");
-      this.db.prepare("UPDATE daily_targets SET ref=?,revision=revision+1 WHERE dayKey=? AND ref IS NULL")
-        .run(JSON.stringify(ref), current.dayKey);
+      this.adoptUnlocked(current, ref);
       return this.snapshot(sessionId);
     });
+  }
+
+  private adoptUnlocked(current: DailyTargetSnapshot, ref: ArchiveRef): void {
+    if (current.ref) {
+      if (JSON.stringify(current.ref) !== JSON.stringify(ref))
+        throw new Error("daily target already holds a different manuscript; source retained");
+      return;
+    }
+    if (ref.targetId !== current.binding.account.targetId)
+      throw new Error("daily target manuscript belongs to another upload target");
+    this.db.prepare("UPDATE daily_targets SET ref=?,revision=revision+1 WHERE dayKey=? AND ref IS NULL")
+      .run(JSON.stringify(ref), current.dayKey);
   }
 
   /**
@@ -156,18 +220,22 @@ export class DailyTargetStore {
     if (!Number.isSafeInteger(atMs) || atMs < 0) throw new Error("invalid daily target rebind time");
     return this.transaction(() => {
       const current = this.snapshot(sessionId);
-      if (ref.targetId !== current.binding.account.targetId)
-        throw new Error("daily target manuscript belongs to another upload target");
-      if (!current.ref) throw new Error("daily target has no manuscript to replace");
-      if (JSON.stringify(current.ref) === JSON.stringify(ref))
-        throw new Error("daily target rebind requires a new manuscript");
-      this.db.prepare("INSERT OR IGNORE INTO daily_target_rebinds(dayKey,previous,next,reason,atMs) VALUES(?,?,?,?,?)")
-        .run(current.dayKey, JSON.stringify(current.ref), JSON.stringify(ref), reason, atMs);
-      const updated = this.db.prepare("UPDATE daily_targets SET ref=?,revision=revision+1 WHERE dayKey=? AND ref=?")
-        .run(JSON.stringify(ref), current.dayKey, JSON.stringify(current.ref));
-      if (updated.changes !== 1) throw new Error("daily target manuscript changed concurrently");
+      this.rebindUnlocked(current, ref, reason, atMs);
       return this.snapshot(sessionId);
     });
+  }
+
+  private rebindUnlocked(current: DailyTargetSnapshot, ref: ArchiveRef, reason: DailyTargetRebindReason, atMs = Date.now()): void {
+    if (ref.targetId !== current.binding.account.targetId)
+      throw new Error("daily target manuscript belongs to another upload target");
+    if (!current.ref) throw new Error("daily target has no manuscript to replace");
+    if (JSON.stringify(current.ref) === JSON.stringify(ref))
+      throw new Error("daily target rebind requires a new manuscript");
+    this.db.prepare("INSERT OR IGNORE INTO daily_target_rebinds(dayKey,previous,next,reason,atMs) VALUES(?,?,?,?,?)")
+      .run(current.dayKey, JSON.stringify(current.ref), JSON.stringify(ref), reason, atMs);
+    const updated = this.db.prepare("UPDATE daily_targets SET ref=?,revision=revision+1 WHERE dayKey=? AND ref=?")
+      .run(JSON.stringify(ref), current.dayKey, JSON.stringify(current.ref));
+    if (updated.changes !== 1) throw new Error("daily target manuscript changed concurrently");
   }
 
   private session(sessionId: string): SessionRow | undefined {
@@ -189,7 +257,9 @@ export class DailyTargetStore {
       throw new Error("daily target binding does not match its stored day; source retained");
     return {
       dayKey: target.dayKey, date: target.date, revision: target.revision,
-      ...(target.ref ? { ref: JSON.parse(target.ref) as ArchiveRef } : {}), binding,
+      ...(target.ref ? { ref: JSON.parse(target.ref) as ArchiveRef } : {}),
+      ...(target.activeOpId ? { activeOpId: target.activeOpId, activeKind: target.activeKind as "create" | "append" } : {}),
+      binding,
     };
   }
 

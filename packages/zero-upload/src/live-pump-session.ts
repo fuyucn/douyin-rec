@@ -99,6 +99,23 @@ export class LivePumpSession {
     if (!bound) throw new Error("daily target binding missing; source retained");
     this.adoptDailyTarget();
   }
+  private dailyOpId(index: number): string {
+    return this.dailySessionId + "|" + index;
+  }
+  private beginDailyIntent(index: number, kind: "create" | "append"): void {
+    if (!this.o.dailyTargets) return;
+    this.o.dailyTargets.store.beginIntent(this.dailySessionId, this.dailyOpId(index), kind);
+  }
+  private finishDailyIntent(index: number, bvid?: string): void {
+    if (!this.o.dailyTargets || !bvid) return;
+    this.o.dailyTargets.store.finishIntent(this.dailySessionId, this.dailyOpId(index),
+      { targetId: this.o.submitterTargetId ?? "bilibili-upos", id: bvid }, this.state.dailyTargetRebindReason);
+  }
+  private releaseDailyIntent(index: number): void {
+    if (!this.o.dailyTargets) return;
+    try { this.o.dailyTargets.store.clearIntent(this.dailySessionId, this.dailyOpId(index)); }
+    catch { /* Unknown ownership keeps the intent; source retention is the safe outcome. */ }
+  }
   private adoptDailyTarget(bvid = this.state.bvid): void {
     const daily = this.o.dailyTargets;
     // Driver results without BVID cannot establish a daily target.
@@ -304,9 +321,12 @@ export class LivePumpSession {
   private async submitLegacy(input: PartSubmitInput, existing: LivePumpState["parts"][number] | undefined, signal?: AbortSignal): Promise<PartSubmitResult> {
     const doFetch = this.fetchImpl ?? fetch;
     const video: StudioVideo = { filename: input.stem, title: input.title.slice(0, 80) };
+    const kind: "create" | "append" = this.state.bvid || this.state.aid ? "append" : "create";
+    try { this.beginDailyIntent(input.index, kind); }
+    catch { return { ok: false, needsManual: true, error: "daily target publication is unresolved; source retained" }; }
     const pending: LivePumpState["pending"] = {
       ...this.checkpoint.account.fields(),
-      kind: this.state.bvid || this.state.aid ? "append" : "create",
+      kind,
       submissionState: "intent",
       partIndex: input.index,
       stem: input.stem,
@@ -345,6 +365,7 @@ export class LivePumpSession {
         if (pending.kind === "append" && this.replaceDailyTarget(result.dailyTargetRefusal, input))
           return this.submitLegacy(input, existing, signal);
       } catch (error) { return { ok: false, needsManual: true, error: "daily target replacement blocked; source retained: " + String(error).slice(0, 200) }; }
+      if (result.retryable) this.releaseDailyIntent(input.index);
       return { ok: false, ...(result.retryable ? { retryable: true } : {}), error: result.error };
     }
     if (result.proof === "accepted") {
@@ -367,8 +388,8 @@ export class LivePumpSession {
     }
     if (!this.checkpoint.accountCurrent() || (canCommit && !canCommit()))
       return { ok: false, error: "observation cancelled or owner changed before confirmation; source retained" };
-    try { this.adoptDailyTarget(bvid); }
-    catch (error) { return { ok: false, error: "cannot adopt daily target; source retained: " + String(error).slice(0, 200) }; }
+    try { this.finishDailyIntent(input.index, bvid); }
+    catch (error) { return { ok: false, error: "cannot commit daily target; source retained: " + String(error).slice(0, 200) }; }
     const prior = this.state;
     this.state = {
       ...this.state,
@@ -477,6 +498,8 @@ export class LivePumpSession {
     if (this.o.qualifiedDelivery && !consumeQualifiedLivePumpTransfer(input, authority))
       return { ok: false, needsManual: true, error: "sealed source changed before upload intent; source retained" };
     const kind: "create" | "append" = this.state.bvid || this.state.aid ? "append" : "create";
+    try { this.beginDailyIntent(input.index, kind); }
+    catch { return { ok: false, needsManual: true, error: "daily target publication is unresolved; source retained" }; }
     this.state = {
       ...this.state,
       pending: {
@@ -523,6 +546,7 @@ export class LivePumpSession {
         if (kind === "append" && this.replaceDailyTarget(result.dailyTargetRefusal, input))
           return this.submitPartViaSubmitter(input, existing, signal);
       } catch (error) { return { ok: false, needsManual: true, error: "daily target replacement blocked; source retained: " + String(error).slice(0, 200) }; }
+      if (result.retryable) this.releaseDailyIntent(input.index);
       return result;
     }
     if (result.proof === "accepted") {
@@ -577,8 +601,8 @@ export class LivePumpSession {
     } catch (e) {
       return { ok: false, observationHeld: true, error: "cannot persist accepted upload: " + String((e as Error)?.message ?? e).slice(0, 200) };
     }
-    try { this.adoptDailyTarget(bvid); }
-    catch (error) { return { ok: false, needsManual: true, observationHeld: true, error: "cannot adopt daily target; source retained: " + String(error).slice(0, 200) }; }
+    try { this.finishDailyIntent(input.index, bvid); }
+    catch (error) { return { ok: false, needsManual: true, observationHeld: true, error: "cannot commit daily target; source retained: " + String(error).slice(0, 200) }; }
     if (!this.checkpoint.accountCurrent())
       return { ok: false, needsManual: true, observationHeld: true, error: "accepted upload account changed; source retained" };
     let observation: LivePumpObservationState | undefined;

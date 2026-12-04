@@ -112,3 +112,9 @@ export function explainRejections(rejections: readonly CapabilityRejection[], na
   });
   return `没有 worker 满足能力要求：${parts.join("；")}`;
 }
+
+/**
+ * 节点声明它理解零盘下发里的 `singleDayDraft` 语义（同一天 append 同一稿件）。旧节点没有这个
+ * 标签时，master 不能把开关发下去——否则旧节点会逐场新建，静默产生重复稿件。
+ */
+export const ZERO_DISK_DAILY_DRAFT_CAPABILITY = "zero-disk-daily-draft";

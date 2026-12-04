@@ -141,3 +141,14 @@ master 的收播后路径已用 `packages/orchestrator/src/daily-draft-ledger.ts
 2. 日级事务只覆盖 adopt，不覆盖投稿意图；两个同房间进程可并发 create（单执行者假设之外的场景）。
 3. 切换上传方式/录制节点时，节点本地台账看不到另一种执行者的当日稿；无法证明同一目标时应拒绝投稿。
 4. 旧节点不认识 `singleDayDraft` 字段仍会启用任务；下发前需按能力拒绝，不能静默降级。
+
+### 阻塞处理（2026-12-04 第二轮）
+
+- ② 投稿意图：`DailyTargetStore.beginIntent/finishIntent/clearIntent` 已实现；直播直传在持久化 pending 前认领日级 intent，
+  成功才 finish（adopt/rebind + 释放），已知未提交才 clear，结果不确定保持占用；两个同房间进程无法同时建稿。
+- ④ 旧节点：新增能力标签 `zero-disk-daily-draft`；master 只对声明该能力的节点（或本机）下发 `singleDayDraft`，
+  否则按规则错误停用零盘，不静默降级。
+- ③ 归属：日目标记录 owner，第二个执行者 bind 直接拒绝；跨执行者（另一本台账）仍是配置约束（一个房间一天一个上传方式），
+  已写入残余风险。
+- ① 前缀：直播路径从不下发 `acceptedPrefix`（仅 legacy/studio-submit 的完整远端列表路径），
+  跨场 append 会保留远端全部分 P 再追加；无部分前缀替换路径。已核对调用链（`live-pump-session` 不传 acceptedPrefix）。

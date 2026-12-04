@@ -122,3 +122,53 @@ describe("DailyTargetStore", () => {
     expect(reopened.get("session-morning")?.ref).toEqual(MANUSCRIPT);
   });
 });
+
+describe("DailyTargetStore publication intents", () => {
+  it("serializes publication for one day and blocks a second unresolved publisher", () => {
+    store.bind(binding());
+    store.beginIntent("session-morning", "op-1", "create");
+    expect(() => store.beginIntent("session-morning", "op-2", "create")).toThrow(/unresolved/);
+    const snapshot = store.finishIntent("session-morning", "op-1", MANUSCRIPT);
+    expect(snapshot.ref).toEqual(MANUSCRIPT);
+    expect(snapshot.activeOpId).toBeUndefined();
+    expect(store.beginIntent("session-morning", "op-2", "append").activeOpId).toBe("op-2");
+  });
+
+  it("recovers the same operation instead of conflicting with itself", () => {
+    store.bind(binding());
+    store.beginIntent("session-morning", "op-1", "create");
+    expect(store.beginIntent("session-morning", "op-1", "create").activeOpId).toBe("op-1");
+  });
+
+  it("keeps the intent while the outcome is unknown and clears only a safe retry", () => {
+    store.bind(binding());
+    store.beginIntent("session-morning", "op-1", "create");
+    expect(store.get("session-morning")?.activeOpId).toBe("op-1");
+    expect(() => store.beginIntent("session-morning", "op-1", "create")).not.toThrow();
+    store.clearIntent("session-morning", "op-1");
+    expect(store.get("session-morning")?.activeOpId).toBeUndefined();
+  });
+
+  it("requires the finishing operation to own the intent", () => {
+    store.bind(binding());
+    store.beginIntent("session-morning", "op-1", "create");
+    expect(() => store.finishIntent("session-morning", "op-2", MANUSCRIPT)).toThrow(/no longer owns/);
+    expect(() => store.clearIntent("session-morning", "op-2")).toThrow(/not owned/);
+  });
+
+  it("records a replacement inside the finishing operation", () => {
+    store.bind(binding());
+    store.beginIntent("session-morning", "op-1", "create");
+    store.finishIntent("session-morning", "op-1", MANUSCRIPT);
+    store.beginIntent("session-morning", "op-2", "append");
+    const rebound = store.finishIntent("session-morning", "op-2", SECOND, "archive-deleted");
+    expect(rebound.ref).toEqual(SECOND);
+    expect(rebound.activeOpId).toBeUndefined();
+  });
+
+  it("refuses a second executor for the same day", () => {
+    store.bind(binding());
+    expect(() => store.bind(binding({ sessionId: "session-afternoon", owner: "node-b" })))
+      .toThrow(/another upload owner/);
+  });
+});
