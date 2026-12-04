@@ -21,7 +21,7 @@ stale. It reports total diagnostics and tracked debt separately from new and
 stale findings. Passing does not mean zero total diagnostics.
 
 The raw JSON command bypasses baseline comparison and currently exits 1 for the
-25 existing diagnostics. It reports rules, filenames and source locations for
+23 existing diagnostics. It reports rules, filenames and source locations for
 review. The runner always passes `--deny-warnings`, so warnings cannot silently
 pass. There is no public `--fix`, `--update` or baseline regeneration command.
 

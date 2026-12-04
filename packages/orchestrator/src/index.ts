@@ -63,7 +63,7 @@ import { registerTransport } from "./transport.js";
 import type { ActiveRecordingRoom, ApplyTasksResult } from "./transport.js";
 import { LocalTransport } from "./transport-local.js";
 import { SshTransport } from "./transport-ssh.js";
-import type { EnqueueRequest, EnqueueResponse, NodeTaskDTO, ProcessReceipt, RemoteTaskSpec } from "@drec/core";
+import type { EnqueueRequest, EnqueueResponse, NodeTaskDTO, ProcessReceipt, RemoteTaskSpec, RollingOrderStatus } from "@drec/core";
 import type { FleetLink } from "./fleet-hub.js";
 
 export function registerBuiltinTransports(deps: {
@@ -82,6 +82,7 @@ export function registerBuiltinTransports(deps: {
   procChannel?: {
     enqueue(dataRoot: string, req: EnqueueRequest): EnqueueResponse;
     procStatus(dataRoot: string, jobIds: string[]): ProcessReceipt[];
+    rollingStatus?(dataRoot: string, orderKey: string): RollingOrderStatus | null;
     procCancel?(dataRoot: string, jobIds: string[]): ProcessReceipt[];
   };
   /** Fleet long connection (plans/042) for ssh workers; read per call, null → ssh only. */
@@ -102,6 +103,7 @@ export function registerBuiltinTransports(deps: {
         ? {
             enqueue: (req: EnqueueRequest) => deps.procChannel!.enqueue(cfg.dataRoot!, req),
             procStatus: (ids: string[]) => deps.procChannel!.procStatus(cfg.dataRoot!, ids),
+            ...(deps.procChannel!.rollingStatus ? { rollingStatus: (orderKey: string) => deps.procChannel!.rollingStatus!(cfg.dataRoot!, orderKey) } : {}),
             ...(deps.procChannel!.procCancel ? { procCancel: (ids: string[]) => deps.procChannel!.procCancel!(cfg.dataRoot!, ids) } : {}),
           }
         : {}),

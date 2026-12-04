@@ -1,7 +1,8 @@
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { lstatSync, realpathSync, unlinkSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import {
-  PART_KINDS, assertJobInvariants, isVideoFileName, type PartCtx,
-  type ProcessJob, type ProcessResult, type Processor,
+  PART_KINDS, assertJobInvariants, isVideoFileName, jobIdOf, partLogicalKey, qualifyObservedPart, type PartCtx,
+  type ProcessContext, type ProcessJob, type ProcessResult, type Processor,
 } from "@drec/core";
 
 const CLEANUP_PROOF_HOLD = "cleanup-part has no qualified per-part observation executor; preserve source and alias for manual review";
@@ -67,14 +68,56 @@ export function makeCleanupPartProcessor(deps: CleanupPartDeps = {}): Processor 
       if (job.replaceInputs) return "cleanup-part 自己按 ctx 精确删除,不走通用 replaceInputs";
       if (!isVideoFileName(job.inputs[0])) return "cleanup-part 输入须是视频文件(拒 xml/ass/边车): " + basename(job.inputs[0]);
       const checked = readCtx(job);
-      return checked.ok ? CLEANUP_PROOF_HOLD : checked.error;
+      if (!checked.ok) return checked.error;
+      return job.logicalKey === partLogicalKey(checked.ctx.orderKey, checked.ctx.index) ? null : CLEANUP_PROOF_HOLD;
     },
     estimateDiskBytes(): number { return 0; },
-    async run(job: ProcessJob): Promise<ProcessResult> {
+    async run(job: ProcessJob, context: ProcessContext): Promise<ProcessResult> {
+      const validationError = this.validate(job);
+      if (validationError) throw new Error(validationError);
       const checked = readCtx(job);
-      throw new Error(checked.ok ? CLEANUP_PROOF_HOLD : checked.error);
+      if (!checked.ok) throw new Error(checked.error);
+      const proof = context.observedPart?.();
+      const part = checked.ctx;
+      if (!proof || !qualifyObservedPart(proof, proof.subject)
+        || proof.subject.jobId !== jobIdOf(PART_KINDS.upload, job.logicalKey, job.generation)
+        || proof.subject.origin.orderKey !== part.orderKey || proof.subject.index !== part.index
+        || (proof.subject.origin.kind === "local" ? proof.subject.origin.generation : proof.subject.origin.planGeneration) !== job.generation
+        || proof.subject.source.path !== part.file || proof.subject.source.fp.size !== part.fp.size
+        || proof.subject.source.fp.mtimeMs !== part.fp.mtimeMs || proof.observation.ref.id !== part.bv) throw new Error(CLEANUP_PROOF_HOLD);
+      const source = proof.subject.source;
+      const suffix = relative(source.root, source.path);
+      const assertRoot = (): void => {
+        const root = lstatSync(source.root);
+        if (isAbsolute(suffix) || suffix === ".." || suffix.startsWith("../") || suffix.startsWith("..\\")
+          || realpathSync(source.root) !== source.root || !root.isDirectory()
+          || root.dev !== source.rootDev || root.ino !== source.rootIno) throw new Error("Sealed cleanup root changed; preserve source");
+      };
+      const sourcePresent = (): boolean => {
+        let current: ReturnType<typeof lstatSync>;
+        try { current = lstatSync(source.path); }
+        catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return false; throw error; }
+        if (!current.isFile() || realpathSync(source.path) !== source.path
+          || current.dev !== source.fp.dev || current.ino !== source.fp.ino || current.ctimeMs !== source.ctimeMs
+          || current.size !== source.fp.size || current.mtimeMs !== source.fp.mtimeMs) throw new Error("Sealed cleanup source changed; preserve source");
+        return true;
+      };
+      context.assertLease();
+      context.signal.throwIfAborted();
+      assertRoot();
+      if (!sourcePresent()) return { outputs: [], note: "Observed part source already absent" };
+      context.assertLease();
+      context.signal.throwIfAborted();
+      assertRoot();
+      if (!sourcePresent()) return { outputs: [], note: "Observed part source already absent" };
+      (deps.unlink ?? unlinkSync)(source.path);
+      context.log("[cleanup-part] Removed independently observed source");
+      return { outputs: [], note: "Observed part source removed" };
     },
-    async recover(): Promise<"uncertain"> { return "uncertain"; },
+    async recover(job, context): Promise<"done" | "uncertain"> {
+      try { await this.run(job, context); return "done"; }
+      catch { return "uncertain"; }
+    },
   };
 }
 

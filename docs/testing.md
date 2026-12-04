@@ -71,9 +71,11 @@ that the complete suite became 10 times faster.
 
 The #785 single-worker baseline on Node 24.15.0, pnpm 10.33.2 and Vitest 2.1.9
 was initially 69.23s wall time (4,925 passed / 45 skipped), before creating the
-CLI bundle. A matched baseline with the bundle present took 63.40s (4,928 passed /
+CLI bundle. On base 447910ae, a matched baseline with the bundle present took 63.40s (4,928 passed /
 42 skipped); the candidate took 62.24s (5,010 passed / 42 skipped). This single
-pair is about 1.02x and does not establish a full-suite speedup. A native related run for one
+pair is about 1.02x and does not establish a full-suite speedup. Later main changes
+altered the suite; these historical numbers are not a benchmark of that new head.
+A native related run for one
 new lint test file took 13.64s: it still traverses the import graph. This is a
 reduced-scope feedback measurement, not a same-suite speedup. A Vitest 5 upgrade
 stalled in the SQLite pipeline suite and was reverted; fork isolation, the

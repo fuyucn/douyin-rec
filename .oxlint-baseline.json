@@ -65,26 +65,6 @@
     },
     {
       "rule": "eslint(no-unsafe-optional-chaining)",
-      "file": "packages/app/src/rolling-queue.test.ts",
-      "severity": "error",
-      "message": "Unsafe usage of optional chaining",
-      "context": [
-        "    expect(readFileSync(alias, \"utf-8\")).toBe(\"abcdefgh\");\n    expect((readSidecar()?.segments as unknown[]).length).toBe(3);\n  });"
-      ],
-      "count": 1
-    },
-    {
-      "rule": "eslint(no-unsafe-optional-chaining)",
-      "file": "packages/app/src/rolling-queue.test.ts",
-      "severity": "error",
-      "message": "Unsafe usage of optional chaining",
-      "context": [
-        "    paths.forEach((p) => u.noteSegment(p));\n    expect((readSidecar()?.segments as unknown[]).length).toBe(3);\n    for (const recordingActive of [true, false, false]) {"
-      ],
-      "count": 1
-    },
-    {
-      "rule": "eslint(no-unsafe-optional-chaining)",
       "file": "test/orchestrator/finalize-format-pipeline.test.ts",
       "severity": "error",
       "message": "Unsafe usage of optional chaining",

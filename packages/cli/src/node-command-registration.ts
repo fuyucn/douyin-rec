@@ -134,6 +134,12 @@ function registerNodeProcCommands(program: Command): void {
       await runNodeCommandCli("proc-status", dataRoot, [b64]);
     });
   program
+    .command("_rolling-status <dataRoot> <base64>", { hidden: true })
+    .description("(internal) query node rolling receipts")
+    .action(async (dataRoot: string, b64: string) => {
+      await runNodeCommandCli("rolling-status", dataRoot, [b64]);
+    });
+  program
     .command("_proc-cancel <dataRoot> <base64>", { hidden: true })
     .description("(internal) cancel processing jobs (called by the master over ssh)")
     .action(async (dataRoot: string, b64: string) => {

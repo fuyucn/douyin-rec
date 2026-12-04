@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { existsSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { decodePartReceipt, isUploadRateLimited, PART_KINDS, type SubmittedPartReceipt } from "@drec/core";
+import { decodePartReceipt, PART_KINDS, type SubmittedPartReceipt } from "@drec/core";
 import { createUposTarget, UPOS_TARGET_ID } from "@drec/bilibili-upload";
-import { lookupArchive } from "@drec/zero-upload";
+import { lookupArchive, UposRateLimited } from "@drec/zero-upload";
 import { nativeArchive, nativeBv, nativeBytes, nativeDigest, nativeFixture, nativePolicy } from "./native-part-fixture.js";
 
 const fixtures: ReturnType<typeof nativeFixture>[] = [];
@@ -395,16 +395,16 @@ describe("qualified native delivery through the real same-row receipt store", ()
     expect(posts(value)).toHaveLength(1);
   });
 
-  it("preserves submission uncertainty while notifying the existing rate-limit gate classifier", async () => {
-    const value = fixture(), job = value.enrolled(), next = value.enrolled(2); value.claim(job);
+  it("rolls a pre-submit rate limit back to prepared and retries without transferring twice", async () => {
+    const value = fixture(), job = value.enrolled(); value.claim(job);
     value.net.metadataOverride = () => json({ code: 601, message: "upload rate limit" });
-    let failure: unknown;
-    try { await value.submit(job); } catch (error) { failure = error; }
-    expect(isUploadRateLimited(failure)).toBe(true);
-    expect(value.receiptOf(job)).toMatchObject({ stage: "submitted", submission: { state: "unknown" } });
-    value.settle(job);
-    expect(value.store.claim({ owner: value.owner, kinds: [PART_KINDS.upload], accept: row => row.jobId === next.jobId })).toBeNull();
-    expect(posts(value)).toHaveLength(1);
+    await expect(value.submit(job)).rejects.toBeInstanceOf(UposRateLimited);
+    expect(value.receiptOf(job)).toMatchObject({ stage: "prepared" });
+    expect(value.receiptOf(job)).not.toHaveProperty("submission");
+    value.net.metadataOverride = undefined;
+    expect((await value.submit(job)).kind).toBe("awaiting-observation");
+    expect(value.receiptOf(job)).toMatchObject({ stage: "submitted", submission: { state: "accepted", ref: nativeArchive } });
+    expect(posts(value)).toHaveLength(2);
     expect(value.net.transfers).toBe(1);
   });
 

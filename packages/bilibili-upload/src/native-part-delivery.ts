@@ -8,7 +8,7 @@ import {
   type PreparedPartReceipt, type SubmittedPartReceipt, type UploadFile,
 } from "@drec/core";
 import {
-  bindLivePumpAccountFetch, lookupArchive, readLivePumpAccountIdentity, submitStudio,
+  bindLivePumpAccountFetch, lookupArchive, readLivePumpAccountIdentity, submitStudio, UposRateLimited,
   type StudioArchive, type StudioInput,
 } from "@drec/zero-upload";
 import { DEFAULT_TID } from "./biliup-target.js";
@@ -239,14 +239,22 @@ export async function deliverNativePart(input: DeliverPartInput, deps: NativeDel
       ...(existing ? { aid: existing.aid } : {}), fetchImpl: submitFetch,
     });
   } catch (error) {
+    // A rate-limited metadata POST was explicitly refused; retry is safe after cooldown. Roll the
+    // intent back to prepared so upload-part can defer instead of pinning the part as unknown.
+    if (isUploadRateLimited(error)) {
+      commit({ kind: "rate-limited-before-submit" });
+      throw new UposRateLimited({ stage: "metadata", raw: String(error) });
+    }
     commit({ kind: "unknown", reason: "Metadata request outcome is uncertain; source retained; never replay POST" });
-    if (isUploadRateLimited(error)) throw new Error("upload rate limit; metadata outcome uncertain; source retained");
     return { kind: "awaiting-observation", receipt: submitted() };
   }
   if (!metadataHttpOk || !result.ok || (fence.ref ? (result.bvid !== undefined && result.bvid !== fence.ref.id)
     || (result.aid !== undefined && result.aid !== existing!.aid) : !result.bvid)) {
+    if (isUploadRateLimited(JSON.stringify(result.raw))) {
+      commit({ kind: "rate-limited-before-submit" });
+      throw new UposRateLimited(result.raw);
+    }
     commit({ kind: "unknown", reason: "Metadata response cannot prove exact archive acceptance; source retained; never replay POST" });
-    if (isUploadRateLimited(JSON.stringify(result.raw))) throw new Error("upload rate limit; metadata outcome uncertain; source retained");
   } else {
     const ref = fence.ref ?? { targetId: TARGET, id: result.bvid! };
     commit({ kind: "accepted", ref, at: deps.now() });
