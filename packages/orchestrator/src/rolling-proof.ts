@@ -9,6 +9,10 @@ export interface RollingProjection {
   status: RollingOrderStatus | null;
 }
 
+const sameIntentSemantics = (a: { archive: unknown; prefixHash: string; requiredPredecessors: readonly string[] }, b: typeof a): boolean =>
+  isDeepStrictEqual(a.archive, b.archive) && a.prefixHash === b.prefixHash
+  && isDeepStrictEqual(a.requiredPredecessors, b.requiredPredecessors);
+
 export function validRollingStatus(status: RollingOrderStatus): boolean {
   if (!status || !validRollingManifest(status.manifest) || !Array.isArray(status.parts)) return false;
   const sources = status.manifest.sources.filter(source => source.jobId);
@@ -64,7 +68,14 @@ export function advancesRollingProjection(previous: RollingProjection | null, ne
       || before.transferSha256 !== receipt.transferSha256 || before.transferredBytes !== receipt.transferredBytes
       || !isDeepStrictEqual(before.member, receipt.member)) return false;
     if (before.stage === "prepared") return true;
-    if (receipt.stage === "prepared" || !isDeepStrictEqual(before.intent, receipt.intent)) return false;
+    // A pre-submit rate-limit refusal may roll an intent back to prepared. The node never
+    // accepted a submission, so this is a retry checkpoint, not a regression of proof.
+    if (receipt.stage === "prepared")
+      return before.stage === "submitted" && before.submission.state === "intent";
+    // Retrying the metadata POST after a refusal gets a new intent timestamp; the archive
+    // prefix and predecessor set are the identity that must remain unchanged.
+    if (!sameIntentSemantics(before.intent, receipt.intent)
+      && (before.stage !== "submitted" || before.submission.state !== "intent")) return false;
     if (before.stage === "rejected") return isDeepStrictEqual(before.rejection, receipt.stage === "rejected" ? receipt.rejection : null);
     if (receipt.stage !== "submitted") return false;
     return (before.submission.state !== "accepted" || isDeepStrictEqual(before.submission, receipt.submission))

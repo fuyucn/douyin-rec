@@ -37,6 +37,9 @@ Owner approved implementation and removal of the old/new switch on 2026-12-03. T
   automatic replay is deliberately not attempted.
 - A same-broadcast successor that meets an already closed predecessor order is held for manual review;
   it never reopens or retries into the closed order.
+- Deployment order matters: upgrade workers before (or together with) the master. A new master that
+  sees an old worker's legacy `bv`/`confirmed` sidecar holds the broadcast for manual review; sources
+  are retained and the hold does not self-heal after the worker is upgraded.
 - Season association is best-effort and idempotent. A retryable failure is retried when the part job is
   re-executed, but a completed final part with no later execution leaves `seasonState=pending` as a
   manual follow-up; video submission is never replayed for it.

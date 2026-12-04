@@ -10,7 +10,7 @@ import type { ProcQueueStore } from "@drec/proc-queue";
 import { SyncLedger } from "../../packages/orchestrator/src/ledger.js";
 import { runPipeline, type PipelineDeps } from "../../packages/orchestrator/src/pipeline.js";
 import { reconcileRolling } from "../../packages/orchestrator/src/rolling-reconcile.js";
-import { observedProjection, readRollingProjection, type RollingProjection } from "../../packages/orchestrator/src/rolling-proof.js";
+import { advancesRollingProjection, observedProjection, readRollingProjection, type RollingProjection } from "../../packages/orchestrator/src/rolling-proof.js";
 import type { Broadcast } from "../../packages/orchestrator/src/identity.js";
 import type { Transport } from "../../packages/orchestrator/src/transport.js";
 import { gate, makeEnv, type Env } from "../proc-queue/helpers.js";
@@ -456,5 +456,24 @@ describe("reconciliation authority survives awaits and restart", () => {
     expect(ledger.get(KEY)?.state).toBe("pending");
     expect(context.rollingStatus).not.toHaveBeenCalled();
     context.noHubEffects();
+  });
+});
+
+describe("rolling projection after an explicit pre-submit refusal", () => {
+  it("accepts intent -> prepared -> retried intent without treating it as lost proof", () => {
+    const job = enroll(env, store, 1, { order: ORDER, workflow: "rolling" });
+    expect(store.acquireLease(PART_KINDS.upload, OWNER, { pid: process.pid }).acquired).toBe(true);
+    expect(store.claim({ kinds: [PART_KINDS.upload], owner: OWNER, accept: row => row.jobId === job.jobId })?.jobId).toBe(job.jobId);
+    checkpoint(store, job.jobId, OWNER, { kind: "prepared", nativePartKey: "native-retry",
+      transferredBytes: receiptOf(store, job.jobId).subject.source.fp.size, transferSha256: "b".repeat(64),
+      member: { title: "Part 1", description: "" } });
+    const fence = store.writeFenceForPart(job.jobId)!;
+    const intent = { archive: fence.ref, startedAt: env.now(), requiredPredecessors: fence.requiredPredecessors, prefixHash: fence.prefixHash };
+    checkpoint(store, job.jobId, OWNER, { kind: "intent", intent });
+    const before = projectionOf(statusOf([job]));
+    checkpoint(store, job.jobId, OWNER, { kind: "rate-limited-before-submit" });
+    expect(advancesRollingProjection(before, projectionOf(statusOf([job])))).toBe(true);
+    checkpoint(store, job.jobId, OWNER, { kind: "intent", intent: { ...intent, startedAt: env.now() + 1 } });
+    expect(advancesRollingProjection(before, projectionOf(statusOf([job])))).toBe(true);
   });
 });
