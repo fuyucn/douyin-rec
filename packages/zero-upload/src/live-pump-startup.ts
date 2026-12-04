@@ -2,12 +2,12 @@ import { existsSync, statSync } from "node:fs";
 import { ffprobeDuration } from "@drec/post-process";
 import { LivePumpSession } from "./live-pump-session.js";
 import { LivePumpObserver } from "./live-pump-observer.js";
-import { LivePumpSource } from "./live-pump-source.js";
+import { LivePumpSource, type StreamAcquirer } from "./live-pump-source.js";
 import { hasUnobservedLivePumpWork, livePumpStatePath, readLivePumpState, requiresLivePumpProof, type LivePumpState } from "./live-pump-state.js";
 import { livePumpHasUnconfirmed } from "./live-pump-confirmations.js";
+import { rolloverStaleState } from "./live-pump-spool-policy.js";
 import { defaultScanDtsGap, heldGapPath } from "./live-pump-spool-recovery.js";
 import { MiB } from "./live-pump-policy.js";
-import { rolloverStaleState } from "./live-pump-spool-policy.js";
 import type { RunLivePumpOptions, RunLivePumpResult } from "./live-pump-run-options.js";
 type OpenSession = {
   session: LivePumpSession;
@@ -17,8 +17,8 @@ type OpenSession = {
 } | {
   pending: RunLivePumpResult;
 };
-/** Recover old work before waiting, then decide broadcast identity again once live. */
 export class LivePumpStartup {
+  private broadcastIdentity: string | undefined;
   private opened: OpenSession | undefined;
   private opening: Promise<OpenSession> | undefined;
   private stopObservation: (() => void) | undefined;
@@ -134,6 +134,7 @@ export class LivePumpStartup {
     const session = new LivePumpSession({
       cookiesPath: this.o.cookiesPath,
       room: this.o.room,
+      ...(this.broadcastIdentity ? { liveSessionId: this.broadcastIdentity } : {}),
       spoolDir: this.o.spoolDir,
       title: this.o.title,
       tid: this.o.tid,
@@ -256,27 +257,58 @@ export class LivePumpStartup {
     catch {
     }
   }
-  private recheckBroadcast(): void {
+  /** Identity-aware rollover once the room is confirmed live. Existing work is archived as-is;
+   * a pre-wait session becomes retired so the next open() starts a fresh submission. */
+  private recheckBroadcast(incoming: StreamAcquirer): RunLivePumpResult | undefined {
     if (this.o.qualifiedDelivery) return;
-    if (!this.opened || !("session" in this.opened) || this.opened.session.hasUnconfirmed) return;
     const path = livePumpStatePath(this.o.spoolDir, this.o.room);
     const state = readLivePumpState(path);
-    if (!state || hasUnobservedLivePumpWork(state)) return;
+    if (!state) return;
+    const incomingId = incoming.liveSessionId?.trim();
+    const identityChanged = incomingId !== undefined && state.liveSessionId !== incomingId;
+    // Same known broadcast resumes in place. Legacy states without an identity keep the age
+    // rule, and only when no observation is still running (the old session owns its GET).
+    if (!identityChanged && (incomingId !== undefined || hasUnobservedLivePumpWork(state))) return;
     this.stopObservation?.();
     this.stopObservation = undefined;
-    const alert = rolloverStaleState(path, this.o.room, Date.now(), this.events.log);
-    if (!existsSync(path)) {
-      this.opened.session.retire();
-      this.opened = undefined; this.opening = undefined;
+    let alert: string | undefined;
+    try {
+      alert = rolloverStaleState(path, this.o.room, Date.now(), this.events.log, incomingId);
+    } catch (e) {
+      const error = `Broadcast state rollover failed; original state and sources retained for manual review: ${String((e as Error)?.message ?? e)}`;
+      this.events.log("[live-pump] " + error);
+      this.events.alert(error);
+      return { ok: false, error, title: state.title, segments: [], spoolDir: this.o.spoolDir, statePath: path,
+        ...(state.bvid ? { bvid: state.bvid } : {}), ...(state.aid ? { aid: state.aid } : {}) };
     }
-    else this.stopObservation = this.onSession?.(this.opened.session) || undefined;
+    if (identityChanged && existsSync(path)) {
+      const error = "Broadcast state rollover did not finish; original state and sources retained for manual review";
+      this.events.log("[live-pump] " + error);
+      this.events.alert(error);
+      return { ok: false, error, title: state.title, segments: [], spoolDir: this.o.spoolDir, statePath: path,
+        ...(state.bvid ? { bvid: state.bvid } : {}), ...(state.aid ? { aid: state.aid } : {}) };
+    }
+    if (!existsSync(path)) {
+      if (this.opened && "session" in this.opened) this.opened.session.retire();
+      this.opened = undefined;
+      this.opening = undefined;
+    }
+    else if (this.opened && "session" in this.opened)
+      this.stopObservation = this.onSession?.(this.opened.session) || undefined;
     if (alert) this.o.onAlert?.(alert);
   }
   async prepare(): Promise<RunLivePumpResult | undefined> {
+    const statePath = livePumpStatePath(this.o.spoolDir, this.o.room);
+    const idle: RunLivePumpResult = {
+      ok: true, outcome: "idle", title: this.o.title, segments: [],
+      spoolDir: this.o.spoolDir, statePath,
+    };
     let preRecoveryOpened = false;
     let preRecoverySpoolOnlyRun = false;
     if (this.o.waitForBroadcast) {
-      const st = existsSync(livePumpStatePath(this.o.spoolDir, this.o.room)) ? readLivePumpState(livePumpStatePath(this.o.spoolDir, this.o.room)) : undefined;
+      const st = existsSync(statePath) ? readLivePumpState(statePath) : undefined;
+      if (!st && existsSync(statePath))
+        throw new Error("Live upload state is unreadable; refusing recovery and capture");
       if (this.o.submit !== false && st !== undefined && (!st || st.room !== this.o.room || hasUnobservedLivePumpWork(st))) {
         this.events.log("[直播直传] 上次运行留有未确认分 P,等待开播前先恢复");
         const pre = await this.open();
@@ -291,9 +323,8 @@ export class LivePumpStartup {
         this.events.emit({ at: Date.now(), kind: "waiting" });
       const first = await this.source.waitForBroadcast();
       if (!first) {
-        const idleStatePath = livePumpStatePath(this.o.spoolDir, this.o.room);
-        if (preRecoveryOpened && (preRecoverySpoolOnlyRun || (this.opened && "session" in this.opened && this.opened.session.observationManaged)) && livePumpHasUnconfirmed(idleStatePath)) {
-          const idleState = readLivePumpState(idleStatePath);
+        if (preRecoveryOpened && (preRecoverySpoolOnlyRun || (this.opened && "session" in this.opened && this.opened.session.observationManaged)) && livePumpHasUnconfirmed(statePath)) {
+          const idleState = readLivePumpState(statePath);
           return {
             ok: false,
             ...(this.opened && "session" in this.opened && this.opened.session.observationManaged
@@ -304,19 +335,33 @@ export class LivePumpStartup {
             title: this.o.title,
             segments: [],
             spoolDir: this.o.spoolDir,
-            statePath: idleStatePath,
+            statePath: livePumpStatePath(this.o.spoolDir, this.o.room),
           };
         }
-        return {
-          ok: true,
-          outcome: "idle",
-          title: this.o.title,
-          segments: [],
-          spoolDir: this.o.spoolDir,
-          statePath: idleStatePath,
-        };
+        return idle;
       }
-      if (preRecoveryOpened) this.recheckBroadcast();
+      this.validateIdentity(first);
+      this.broadcastIdentity = first.liveSessionId?.trim();
+      const state = readLivePumpState(statePath);
+      if (!state && existsSync(statePath))
+        throw new Error("Live upload state is unreadable; refusing recovery and capture");
+      const incomingId = first.liveSessionId?.trim();
+      if (state?.liveSessionId && !incomingId) {
+        const error = "Broadcast identity cannot be safely reconciled; original state and sources retained for manual review";
+        this.events.log("[live-pump] " + error);
+        this.events.alert(error);
+        return { ok: false, error, title: state.title, segments: [], spoolDir: this.o.spoolDir, statePath,
+          ...(state.bvid ? { bvid: state.bvid } : {}), ...(state.aid ? { aid: state.aid } : {}) };
+      }
+      if (preRecoveryOpened) {
+        const failed = this.recheckBroadcast(first);
+        if (failed) return failed;
+      }
+      return;
     }
+  }
+  private validateIdentity(stream: StreamAcquirer): void {
+    if (stream.liveSessionId !== undefined && (typeof stream.liveSessionId !== "string" || !stream.liveSessionId.trim()))
+      throw new Error("Playable stream has an invalid broadcast identity; refusing recovery and capture");
   }
 }

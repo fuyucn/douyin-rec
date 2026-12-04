@@ -56,6 +56,7 @@ export interface LivePumpState {
   submissionAccount?: SubmissionAccountIdentity;
   deliveryQualification?: { version: 1; policy: LivePumpObservationPolicy };
   room: string;
+  liveSessionId?: string;
   createdAt: number;
   title: string;
   tid: number;
@@ -128,6 +129,12 @@ export function requiresLivePumpProof(state: LivePumpState): boolean {
     || state.parts.some(part => part?.proof !== undefined || part?.submissionAccount !== undefined);
 }
 
+export function isEmptyLivePumpState(state: LivePumpState): boolean {
+  return state.parts.length === 0 && state.pending === undefined && state.bvid === undefined
+    && state.aid === undefined && state.observation === undefined && state.seasonState === undefined
+    && !state.queueManaged && !state.deliveryDeferred;
+}
+
 export function isLivePumpPartObserved(part: LivePumpState["parts"][number]): boolean {
   return part?.confirmed === true && part.proof === "observed"
     && typeof part.nativeKey === "string" && part.nativeKey.length > 0
@@ -159,6 +166,8 @@ export function readLivePumpState(path: string): LivePumpState | null {
     const s = JSON.parse(readFileSync(path, "utf-8")) as LivePumpState;
     if (s.schemaVersion !== 1 || !s.room || !Array.isArray(s.parts)) return null;
     if (s.submissionProofVersion !== undefined && s.submissionProofVersion !== 1) return null;
+    if (s.liveSessionId !== undefined && (typeof s.liveSessionId !== "string"
+      || !s.liveSessionId.trim() || s.liveSessionId !== s.liveSessionId.trim())) return null;
     return s;
   } catch {
     return null;

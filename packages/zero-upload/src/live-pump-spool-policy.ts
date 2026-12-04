@@ -1,5 +1,5 @@
-import { existsSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { closeSync, existsSync, fsyncSync, openSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { isSameBroadcastGap } from "@drec/core";
 import { livePumpStatePath, readLivePumpState, requiresLivePumpProof, spoolPathsToKeep } from "./live-pump-state.js";
 import { confirmedJournalPath, livePumpHasUnconfirmed } from "./live-pump-confirmations.js";
@@ -31,21 +31,53 @@ function readActivityMs(statePath: string): number | undefined {
 }
 
 /** Preserve the old state, WAL and spools when starting a new broadcast.
- * Unknown identity or age is archived with an alert; active queue work never ages out. */
-export function rolloverStaleState(path: string, room: string, nowMs: number, log: (msg: string) => void): string | undefined {
+ * Known identities take precedence over age; legacy callers retain time-gap rollover. */
+export function rolloverStaleState(path: string, room: string, nowMs: number, log: (msg: string) => void, liveSessionId?: string): string | undefined {
+  if (liveSessionId !== undefined && (typeof liveSessionId !== "string" || !liveSessionId.trim()))
+    throw new Error("Invalid broadcast identity; refusing state rollover");
+  const directory = dirname(path);
+  const prefix = basename(path) + ARCHIVED_SUFFIX;
+  if (existsSync(directory)) {
+    for (const name of readdirSync(directory)) {
+      if (!name.startsWith(prefix)) continue;
+      const suffix = name.endsWith(".confirmed") ? ".confirmed" : name.endsWith(".activity") ? ".activity" : undefined;
+      if (suffix && !existsSync(join(directory, name.slice(0, -suffix.length))))
+        throw new Error("Incomplete live upload rollover; original sources retained for manual review");
+    }
+  }
   if (!existsSync(path)) return undefined;
-  const archive = (reason: string, alert: boolean): string => {
+  const syncDirectory = (): void => {
+    const descriptor = openSync(directory, "r");
+    try { fsyncSync(descriptor); } finally { closeSync(descriptor); }
+  };
+  const archive = (reason: string, alert: boolean, strict: boolean = false): string => {
     let archived = `${path}${ARCHIVED_SUFFIX}${nowMs}`;
-    for (let n = 1; existsSync(archived); n++) archived = `${path}${ARCHIVED_SUFFIX}${nowMs}-${n}`;
-    renameSync(path, archived);
+    for (let n = 1; existsSync(archived) || existsSync(archived + ".confirmed") || existsSync(archived + ".activity"); n++)
+      archived = `${path}${ARCHIVED_SUFFIX}${nowMs}-${n}`;
     // T-221 (review P1): the confirmation journal belongs to THIS session. A new broadcast reuses
     // the same path and the same part indexes — a stale journal left in place would make the new
     // session's parts look confirmed (skip enqueue / delete spools). Archive it beside the state.
     const journalFile = confirmedJournalPath(path);
-    if (existsSync(journalFile)) {
-      try { renameSync(journalFile, `${archived}.confirmed`); } catch { /* best effort */ }
+    const activity = activityPathOf(path);
+    if (strict) {
+      // State first: a crash mid-archive can only leave stale sidecars at the live path, and a
+      // fresh session clears them. The reverse order would leave an orphan archive sidecar whose
+      // missing base blocks every later rollover.
+      renameSync(path, archived);
+      syncDirectory();
+      for (const [from, to] of [[journalFile, archived + ".confirmed"], [activity, archived + ".activity"]]) {
+        if (!existsSync(from)) continue;
+        renameSync(from, to);
+        syncDirectory();
+      }
     }
-    try { unlinkSync(activityPathOf(path)); } catch { /* marker is disposable */ }
+    else {
+      renameSync(path, archived);
+      if (existsSync(journalFile)) {
+        try { renameSync(journalFile, archived + ".confirmed"); } catch {}
+      }
+      try { unlinkSync(activity); } catch {}
+    }
     const msg = `直播直传旧状态${reason},已原样归档到 ${archived}(含未确认分 P 与暂存文件),本场开新稿件继续录制,需人工核对旧稿件`;
     log(`[直播直传] ${reason}; archived old state to ${archived}, starting a new submission`);
     return alert ? msg : "";
@@ -55,6 +87,12 @@ export function rolloverStaleState(path: string, room: string, nowMs: number, lo
   if (state.room !== room && requiresLivePumpProof(state))
     throw new Error("Protected live upload state belongs to another room; refusing rollover");
   if (state.room !== room) return archive(`房间不匹配(${state.room})`, true) || undefined;
+  const incomingId = liveSessionId?.trim();
+  if (state.liveSessionId) {
+    if (!incomingId || state.liveSessionId === incomingId) return undefined;
+    return archive("直播身份已变化", true, true) || undefined;
+  }
+  if (incomingId) return archive("历史状态缺少直播身份,本场身份已确认", true, true) || undefined;
   // T-221: journal-aware — a part the queue already confirmed (journal entry, state row still
   // unconfirmed) is settled, so a fully-delivered queue-managed state ages out normally.
   const unconfirmed = livePumpHasUnconfirmed(path);
@@ -93,7 +131,12 @@ export function spoolSweepSafe(spoolDir: string, room: string): boolean {
     for (const f of readdirSync(spoolDir)) {
       // T-221 sidecars ride on archived names too (`…archived-123.confirmed`); they are not
       // states and a parse failure here would disable the sweep forever (review P2).
-      if (!f.startsWith(base) || f.endsWith(".confirmed") || f.endsWith(".activity")) continue;
+      if (!f.startsWith(base)) continue;
+      const suffix = f.endsWith(".confirmed") ? ".confirmed" : f.endsWith(".activity") ? ".activity" : undefined;
+      if (suffix) {
+        if (!existsSync(join(spoolDir, f.slice(0, -suffix.length)))) return false;
+        continue;
+      }
       if (!readLivePumpState(join(spoolDir, f))) return false;
     }
   } catch { /* spool dir missing: nothing to protect */ }
