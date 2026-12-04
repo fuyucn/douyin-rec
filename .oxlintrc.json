@@ -1,0 +1,50 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "unicorn", "oxc"],
+  "categories": {
+    "correctness": "error"
+  },
+  "options": {
+    "typeAware": false,
+    "typeCheck": false
+  },
+  "ignorePatterns": [
+    "**/node_modules/**",
+    "**/dist/**",
+    "**/coverage/**",
+    "packages/douyin-live/src/danmaku/proto.js",
+    "packages/douyin-live/src/danmaku/webmssdk.js"
+  ],
+  "rules": {
+    "eslint/array-callback-return": "error",
+    "eslint/no-self-compare": "error",
+    "eslint/no-unused-vars": "off",
+    "eslint/no-useless-escape": "off",
+    "eslint/no-extra-boolean-cast": "off",
+    "eslint/no-unused-expressions": ["error", { "allowTernary": true }],
+    "typescript/no-useless-empty-export": "off",
+    "unicorn/no-useless-spread": "off",
+    "unicorn/prefer-string-starts-ends-with": "off",
+    "unicorn/no-useless-fallback-in-spread": "off",
+    "unicorn/no-useless-length-check": "off",
+    "unicorn/no-new-array": "off"
+  },
+  "overrides": [
+    {
+      "files": [
+        "**/*.{jsx,tsx}",
+        "packages/web/**/*.{js,ts,mjs,cjs,mts,cts}"
+      ],
+      "plugins": ["typescript", "unicorn", "oxc", "react"],
+      "rules": {
+        "react/jsx-key": "error",
+        "react/jsx-no-duplicate-props": "error",
+        "react/jsx-no-undef": "error",
+        "react/no-danger-with-children": "error",
+        "react/void-dom-elements-no-children": "error",
+        "react/rules-of-hooks": "error",
+        "react/exhaustive-deps": "error"
+      }
+    }
+  ]
+}

@@ -44,6 +44,14 @@ describe("Vitest resource defaults", () => {
     expect(config.test?.setupFiles).toEqual(["./test/setup.ts"]);
   });
 
+  it("keeps incremental runs opt-in and within one fork worker", () => {
+    const scripts = JSON.parse(readFileSync("package.json", "utf8")).scripts as Record<string, string>;
+    expect(scripts.test).not.toContain("--changed");
+    expect(scripts["test:changed"]).toBe("tsx scripts/test-incremental.ts changed");
+    expect(scripts["test:related"]).toBe("tsx scripts/test-incremental.ts related");
+    expect(scripts["test:related"]).not.toContain("--passWithNoTests");
+  });
+
   it("registers the same fake platforms through direct and public imports", () => {
     expect(platformForRoom).toBe(platformForRoomDirect);
     expect(platformForRoom("https://live.douyin.com/test-room").id).toBe("douyin");
