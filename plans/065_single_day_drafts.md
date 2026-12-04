@@ -101,3 +101,30 @@ Status and remaining work:
   manuscript, midnight-spanning single broadcast, restart/reconnect reuse, append failure retains sources and never falls back
   to create, concurrent writers.
 - [ ] Repository gates (full test, typecheck, architecture check, web build, bundle) and independent review.
+
+## Design decisions after planner review (2026-12-04)
+
+Adopted defaults for the six open questions:
+
+1. Execution stays where the upload runs today: master for post-broadcast, the recording node for rolling and
+   live-direct. Each uploading executor holds the authoritative ledger for the rooms it publishes; a room must have
+   one executor per day. Multi-node same room or mid-day mode switches are out of scope and fail closed (source retained,
+   no second manuscript).
+2. Broadcast start is captured once and persisted with the session before the first publication; restarts, reconnects
+   and backfills reuse it. Never derive the date from process start, upload time or completion time.
+3. New broadcast vs reconnect is decided by the reliable live identity the executor already tracks
+   (`liveSessionId`/session id). When it cannot be proven, hold the part for manual handling instead of guessing.
+4. Time zone or option changes apply only to broadcasts that start after the change; already bound sessions keep their
+   frozen date and target, and disabling the option never unlinks or deletes anything.
+5. Same-day backfill and mode switches resolve the same day target and append in submission order; existing parts are
+   never reordered or re-titled.
+6. A full or deleted manuscript pauses publication with an alert; never auto-create a second manuscript.
+
+Increments (each reviewable on its own, feature stays closed):
+
+1. Revise this plan and the core contract; add the day-target resolver over the existing ledger and its tests
+   (time-zone boundary, midnight-spanning broadcast, cross-day new manuscript, same-day append, restart reuse).
+2. Wire the resolver into live-direct (`LivePumpSession`) and rolling (`runOneBiliupPart`/driver) create decisions,
+   including the persisted operation identity and fail-closed paths.
+3. Enable the API/UI combination for the three modes behind the same default-off switch.
+4. Run the full gates and independent review; no deployment, no real uploads, no historical merge, no source cleanup.
