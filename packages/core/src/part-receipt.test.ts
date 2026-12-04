@@ -202,4 +202,16 @@ describe("qualified part receipt discriminants", () => {
       attempts: 1, consumedActiveMs: 1, exhausted: true, activeDeadlineAt: null,
     });
   });
+
+  it("returns a pre-submit rate-limit intent to prepared and refuses to roll back accepted proof", () => {
+    const intent = { archive: null, startedAt: 100, requiredPredecessors: [], prefixHash: archivePrefixHash([]) };
+    const dispatched = advancePartReceipt(prepared(), { kind: "intent", intent });
+    const rolled = advancePartReceipt(dispatched, { kind: "rate-limited-before-submit" });
+    expect(rolled.stage).toBe("prepared");
+    expect(decodePartReceipt(JSON.stringify(rolled)).kind).toBe("qualified");
+    expect(advancePartReceipt(rolled, { kind: "intent", intent })).toMatchObject({
+      stage: "submitted", submission: { state: "intent" },
+    });
+    expect(() => advancePartReceipt(accepted(), { kind: "rate-limited-before-submit" })).toThrow(/unaccepted/);
+  });
 });

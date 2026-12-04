@@ -904,7 +904,21 @@ export class ProcRunner {
         try {
           const current = store.get(job.jobId);
           if (current?.state === "running" && current.partReceipt.kind === "qualified") {
-            store.settlePartExecution(job.jobId, { owner, attempts: job.attempts, expectedRevision: current.partReceipt.receipt.revision });
+            const receipt = current.partReceipt.receipt;
+            const classification = classifyRetryableFailure(e);
+            // A never-submitted part can be retried after its source is re-verified by the store.
+            // Without this, one preupload 5xx/network failure becomes a permanent uncertain row
+            // that blocks every later part of the same order.
+            if ((receipt.stage === "queued" || receipt.stage === "prepared") && classification.retry) {
+              try {
+                store.deferUnsubmittedPart(job.jobId, { owner, attempts: job.attempts, expectedRevision: receipt.revision },
+                  receipt, this.now() + retryBackoffMs(1));
+                return;
+              } catch (deferError) {
+                this.log(job.jobId + ": unsubmitted retry rejected: " + String(deferError));
+              }
+            }
+            store.settlePartExecution(job.jobId, { owner, attempts: job.attempts, expectedRevision: receipt.revision });
           }
         } catch (error) { this.log(job.jobId + ": protected settlement held: " + String(error)); }
         this.alertSafely(job, "Qualified part source and intent retained: " + msg);

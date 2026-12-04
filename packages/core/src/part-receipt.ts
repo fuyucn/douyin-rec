@@ -147,6 +147,7 @@ export type ReceiptTransition =
   | { readonly kind: "accepted"; readonly ref: ArchiveRef; readonly at: number }
   | { readonly kind: "unknown"; readonly reason: string }
   | { readonly kind: "explicit-rejection"; readonly evidence: string }
+  | { readonly kind: "rate-limited-before-submit" }
   | { readonly kind: "reserve-observation-request"; readonly now: number }
   | { readonly kind: "observation-unresolved"; readonly now: number; readonly activeMs: number }
   | {
@@ -342,6 +343,14 @@ export function advancePartReceipt(previous: PartReceipt, change: ReceiptTransit
         next = { ...base, stage: "rejected", nativePartKey: previous.nativePartKey,
           transferredBytes: previous.transferredBytes, transferSha256: previous.transferSha256, member: previous.member, intent: previous.intent,
           rejection: { kind: "confirmed-not-submitted", evidence: change.evidence } };
+        break;
+      case "rate-limited-before-submit":
+        // B站按提交次数限流（601/21566/21540/21186）是明确的"本次未提交"，可以在冷却后
+        // 重新提交。把 receipt 从 intent 退回 prepared，既保留已传输的 native 文件，也避免
+        // 把可重试的拒绝写成"结果未知"而永久挡住整场。
+        requireReceipt(previous.submission.state === "intent", "only an unaccepted metadata intent may return to prepared");
+        next = { ...base, stage: "prepared", nativePartKey: previous.nativePartKey,
+          transferredBytes: previous.transferredBytes, transferSha256: previous.transferSha256, member: previous.member };
         break;
       case "reserve-observation-request": {
         requireReceipt(previous.policy !== null, "no automatic observation policy selected");

@@ -117,7 +117,9 @@ async function executePart(job: ProcessJob, context: ProcessContext, deps: Uploa
       });
       return { outputs: [], partDelivery };
     } catch (error) {
-      if (error instanceof UposRateLimited && [601, 406].includes(Number(error.detail.code))) {
+      // UposRateLimited is only thrown for explicit pre-submit refusals (601/406/21566/21540/21186).
+      // The native target also reaches here after rolling its receipt back to prepared.
+      if (error instanceof UposRateLimited) {
         const current = currentReceipt(job, context);
         if (current.stage === "queued" || current.stage === "prepared") {
           safePreuploadRejection = true;

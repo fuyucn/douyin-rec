@@ -90,6 +90,26 @@ describe("qualified part runner ownership", () => {
     expect(store.list({ kind: PART_KINDS.cleanup })).toEqual([]);
   });
 
+  it("defers a transient failure while a qualified part is still unsubmitted", async () => {
+    const store = env.open(), job = enroll(env, store, 1, { policy: { maxAttempts: 5, maxActiveMs: 60_000, delaysMs: [0] } });
+    registerProcessor(processor({ run: async (_job: ProcessJob, context: ProcessContext) => {
+      let receipt = context.partDelivery!.current();
+      if (receipt.stage === "queued") receipt = context.partDelivery!.commit(receipt.revision, { kind: "prepared",
+        nativePartKey: "native-retry", transferredBytes: receipt.subject.source.fp.size,
+        transferSha256: "b".repeat(64), member: { title: "Part 1", description: "" } });
+      throw new Error("temporary network");
+    } }));
+    const active = runner(store);
+    await vi.waitFor(() => {
+      active.tick();
+      expect(store.get(job.jobId)?.state).toBe("pending");
+    });
+    const row = store.get(job.jobId)!;
+    expect(row.notBefore).toBeGreaterThan(env.now());
+    expect(receiptOf(store, job.jobId).stage).toBe("prepared");
+    expect(store.list({ kind: PART_KINDS.cleanup })).toEqual([]);
+  });
+
   it("recovers an ambiguous submitted row with GET only and fences a late callback after stop", async () => {
     const store = env.open(), first = enroll(env, store, 1, { policy: { maxAttempts: 5, maxActiveMs: 60_000, delaysMs: [0] } });
     store.acquireLease(PART_KINDS.upload, "old", { pid: process.pid });

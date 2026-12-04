@@ -23,7 +23,8 @@ export function startRollingQueueHost(o: {
         const open = store.list({ limit: Number.MAX_SAFE_INTEGER }).some(job => {
           const suffix = relative(root, job.inputs[0] ?? "");
           return (job.kind === PART_KINDS.upload || job.kind === PART_KINDS.cleanup)
-            && job.params.partWorkflow === "rolling" && (o.taskId === undefined || job.owner.taskId === o.taskId)
+            && (job.kind === PART_KINDS.cleanup || job.params.partWorkflow === "rolling")
+            && (o.taskId === undefined || job.owner.taskId === o.taskId)
             && suffix !== ".." && !suffix.startsWith("../") && !isAbsolute(suffix)
             && ["pending", "running", "reconciling"].includes(job.state);
         });

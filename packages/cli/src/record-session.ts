@@ -41,10 +41,21 @@ function installRecordSignals(session: RecordingSession, close: () => Promise<vo
 export async function runFileRecord(ctx: PreparedRecord, rolling?: () => RollingUploadHook): Promise<void> {
   const { makeRolling, close: closeRemux } = await prepareRecordRemux(ctx, rolling);
   const { makeNewBroadcastGate, effectiveHubConfig, startRollingQueueHost } = await import("@drec/app");
-  const queue = rolling ? startRollingQueueHost({ outDir: ctx.recording.outDir, taskId: ctx.taskId,
-    log: message => console.log(message), alert: message => {
+  let queue: ReturnType<typeof startRollingQueueHost> | undefined;
+  if (rolling) {
+    try {
+      queue = startRollingQueueHost({ outDir: ctx.recording.outDir, taskId: ctx.taskId,
+        log: message => console.log(message), alert: message => {
+          void ctx.notifier.notify({ kind: "error", stage: "节点分P上传", message }).catch(() => {});
+        } });
+    } catch (error) {
+      // The queue is an upload accelerator, not a prerequisite for capturing the only
+      // irreplaceable artifact. A locked/corrupt DB must not prevent the recorder from starting.
+      const message = "节点队列启动失败，继续录制并保留源文件: " + (error instanceof Error ? error.message : String(error));
+      console.error("[rec] " + message);
       void ctx.notifier.notify({ kind: "error", stage: "节点分P上传", message }).catch(() => {});
-    } }) : undefined;
+    }
+  }
   const close = async (): Promise<void> => { await closeRemux(); await queue?.close(); };
   const effHub = effectiveHubConfig();
   const admitNewBroadcast = makeNewBroadcastGate({
