@@ -177,9 +177,9 @@ function makeDeps(overrides: Partial<PipelineDeps> = {}, streamKey = "douyin:tes
 // streamKey "douyin:test-room:2026-06-27" → sanitized "douyin_test-room_2026-06-27"
 const STREAM_KEY = "douyin:test-room:2026-06-27";
 
-function expectFinalizationHeld(deps: TestDeps): void {
+function expectFinalizationHeld(deps: TestDeps, reason: string | RegExp = UPLOAD_FINALIZATION_HOLD): void {
   expect(deps.ledger.get(STREAM_KEY)?.state).toBe("needs_manual");
-  expect(deps.ledger.get(STREAM_KEY)?.error).toBe(UPLOAD_FINALIZATION_HOLD);
+  expect(deps.ledger.get(STREAM_KEY)?.error).toMatch(reason as never);
   for (const transport of deps.transports.values()) {
     if (vi.isMockFunction(transport.cleanup)) expect(transport.cleanup).not.toHaveBeenCalled();
   }
@@ -2018,7 +2018,7 @@ describe("runPipeline", () => {
         return { r, deps, b };
       }
 
-      it("ledger has BV + member with case and no BV → needs_manual, no append, no cleanup (table cases) | an existing BV with clean members permits shaped appends but not final completion", async () => {
+      it("ledger has BV + member with case and no BV → needs_manual, no append, no cleanup (table cases) | legacy rolling sibling blocks the Hub resume before shaped appends", async () => {
   await (async () => {
         for (const [__caseIndex, __caseRow] of ([
         ["create intent", { rolling: { uploading: { index: 0, kind: "create" as const } } }],
@@ -2028,10 +2028,11 @@ describe("runPipeline", () => {
             const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
             await ((async (_n, killed) => {
         const { r, deps, b } = await resumeWith(killed as Partial<NodeRecording>);
-        expect(r).toEqual({ state: "needs_manual", bv: EXISTING_BV });
+        // reconcileRolling marks this row nodeRolling too: legacy evidence never reaches the Hub path.
+        expect(r).toMatchObject({ state: "needs_manual", bv: EXISTING_BV });
         expect(deps.ledger.get(b.streamKey)?.state).toBe("needs_manual");
-        expect(deps.ledger.get(b.streamKey)?.error).toContain("无稿件号");
-        expect(deps.notify).toHaveBeenCalledWith(expect.objectContaining({ kind: "error", message: expect.stringContaining("无稿件号") }));
+        expect(deps.ledger.get(b.streamKey)?.error).toMatch(/无稿件号|Legacy rolling evidence/);
+        expect(deps.notify).toHaveBeenCalledWith(expect.objectContaining({ kind: "error", message: expect.stringMatching(/无稿件号|Legacy rolling evidence/) }));
         expect((deps.upload as unknown as { uploadPlain: Mock }).uploadPlain).not.toHaveBeenCalled();
         expect((deps.upload as unknown as { appendGroup: Mock }).appendGroup).not.toHaveBeenCalled();
         expect(deps.sh).not.toHaveBeenCalled();
@@ -2049,11 +2050,11 @@ describe("runPipeline", () => {
       })();
   await (async () => {
         const { r, deps, b } = await resumeWith({ rolling: { confirmed: [] } });
-        expect(r).toEqual({ state: "needs_manual", bv: EXISTING_BV });
+        expect(r).toMatchObject({ state: "needs_manual", bv: EXISTING_BV });
         expect(deps.ledger.get(b.streamKey)?.state).toBe("needs_manual");
         expect((deps.upload as unknown as { uploadPlain: Mock }).uploadPlain).not.toHaveBeenCalled();
-        expect((deps.upload as unknown as { appendGroup: Mock }).appendGroup).toHaveBeenCalled();
-        expectFinalizationHeld(deps);
+        expect((deps.upload as unknown as { appendGroup: Mock }).appendGroup).not.toHaveBeenCalled();
+        expectFinalizationHeld(deps, /Legacy rolling evidence/);
       deps.ledger.close();
       })();
 }, 60000);
@@ -2479,22 +2480,21 @@ describe("runPipeline", () => {
 });
 
 // ── 边录边传(T-33)识别短路:录制节点已自己建稿 → 绝不重复建稿 ─────────────────
-describe("runPipeline — 边录边传识别短路", () => {
-  it("rolling.bv 存在且无不确定段 → 直接 done,绝不 pull/upload | rolling.bv 但存在不确定段(ambiguous)→ needs_manual,保留源,不自动重传", async () => {
+describe("runPipeline — 旧 rolling 证据不构成完成证明", () => {
+  it("旧式 rolling.bv(无队列协议)存在且无不确定段 → needs_manual,绝不 pull/upload | 旧式 rolling.bv 但存在不确定段 → needs_manual,保留源,不自动重传", async () => {
   await (async () => {
-    const rec = makeRec({ totalGapSec: 0, tsFiles: [] }); // 段已被节点删空
+    const rec = makeRec({ totalGapSec: 0, tsFiles: [] });
     rec.rolling = { bv: "BV1rolling", confirmed: [0, 1], ambiguous: [] };
     const broadcast = makeBroadcast([{ workerId: "node-1", rec }]);
-    // 成员「文件已不存在」不被剔除(rolling.bv 且 tsFiles 空 → 预期)。
     const deps = makeDeps();
     deps.transports.get("node-1")!.exists = vi.fn().mockResolvedValue(false);
     deps.ledger.upsertPending(broadcast.streamKey);
 
     const r = await runPipeline(broadcast, deps);
-    expect(r.state).toBe("done");
-    expect(r.bv).toBe("BV1rolling");
-    expect((deps.upload as unknown as { uploadPlain: Mock }).uploadPlain).not.toHaveBeenCalled(); // 绝不重复建稿
-    expect(deps.sh).not.toHaveBeenCalled();          // 也不该走 merge/burn
+    expect(r).toMatchObject({ state: "needs_manual", nodeRolling: true });
+    expect(deps.ledger.get(broadcast.streamKey)?.state).toBe("needs_manual");
+    expect((deps.upload as unknown as { uploadPlain: Mock }).uploadPlain).not.toHaveBeenCalled();
+    expect(deps.sh).not.toHaveBeenCalled();
   })();
   await (async () => {
     const rec = makeRec({ totalGapSec: 0, tsFiles: ["/remote/s_000.ts"] });
@@ -2540,12 +2540,12 @@ describe("runPipeline — 边录边传识别短路", () => {
 }, 10000);
 
   // Issue #148: reconnect sessions of one broadcast share a BV; the master must see one submission.
-  it("同节点两会话共用一个 BV(续稿)→ 视为一稿 done;回读期望分P数=两会话确认段之和 | 同节点两会话共用 BV,但后会话磁盘仍剩未确认分段 → needs_manual(不静默 done)", async () => {
+  it("同节点两会话共用旧式 BV(续稿)→ needs_manual,不静默 done | 同节点两会话共用 BV,但后会话磁盘仍剩未确认分段 → needs_manual", async () => {
   await (async () => {
     const a = makeRec({ sessionBase: "主播名_2026-06-27_08-00-00", totalGapSec: 0, tsFiles: [] });
     a.rolling = { bv: "BV1shared", confirmed: [0, 1], ambiguous: [] };
     const b = makeRec({ sessionBase: "主播名_2026-06-27_08-40-00", totalGapSec: 0, tsFiles: [] });
-    b.rolling = { bv: "BV1shared", confirmed: [0], ambiguous: [] }; // B's indices restart at 0
+    b.rolling = { bv: "BV1shared", confirmed: [0], ambiguous: [] };
     const broadcast = makeBroadcast([
       { workerId: "node-1", rec: a },
       { workerId: "node-1", rec: b },
@@ -2556,16 +2556,9 @@ describe("runPipeline — 边录边传识别短路", () => {
     deps.ledger.upsertPending(broadcast.streamKey);
 
     const r = await runPipeline(broadcast, deps);
-    expect(r.state).toBe("done");
-    expect(r.bv).toBe("BV1shared");
+    expect(r).toMatchObject({ state: "needs_manual", nodeRolling: true });
     expect((deps.upload as unknown as { uploadPlain: Mock }).uploadPlain).not.toHaveBeenCalled();
-    await vi.waitFor(() => expect(countParts).toHaveBeenCalledWith("BV1shared"));
-    const readJobLogs = (): string => readdirSync(deps.cfg.stageDir, { recursive: true, encoding: "utf-8" })
-      .filter((f) => f.endsWith("job.log"))
-      .map((f) => readFileSync(join(deps.cfg.stageDir, f), "utf-8"))
-      .join("\n");
-    // Readback verdict: 2 + 1 confirmed segments vs 3 actual parts = consistent (a merged-index count would say 2).
-    await vi.waitFor(() => expect(readJobLogs()).toContain("分 P 数与已确认段数一致(3)"));
+    expect(countParts).not.toHaveBeenCalled();
   })();
   await (async () => {
     const a = makeRec({ sessionBase: "主播名_2026-06-27_08-00-00", totalGapSec: 0, tsFiles: [] });

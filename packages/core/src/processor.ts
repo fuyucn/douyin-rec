@@ -30,7 +30,6 @@ export const PART_KINDS = Object.freeze({
  * Plan 046 PR6 switch: when on, the recorder's seal hook only enqueues upload-part rows (方案 A)
  * instead of uploading from the recorder process. Default off: the legacy path stays byte-identical.
  */
-export const ROLLING_QUEUE_MODE_SETTING = "rollingQueueMode";
 
 /**
  * The single logical key for one part row: every producer (recorder enqueue, hub-owned skip, runner
@@ -157,6 +156,8 @@ export interface ProcessContext {
    * 通知/事件中心由 runner 负责**(plans/036 §2.2 / §2.3),处理器只管调用。
    */
   alert(msg: string): void;
+  /** Persisted season-association checkpoint at claim time (null = never attempted). */
+  seasonState?: "pending" | "done" | "failed" | null;
   /** Persist observable progress fields (step / bv / child pid). Processor never touches the store. */
   setState?(patch: {
     step?: string | null; bv?: string | null; seasonState?: "pending" | "done" | "failed" | null;

@@ -1,29 +1,19 @@
-/**
- * app/rolling-queue.ts — plan 046 PR6 (方案 A): the recorder's seal hook only enqueues upload-part rows.
- *
- * The switch (settings.ROLLING_QUEUE_MODE_SETTING, default off) is read once per factory build. When off,
- * nothing here runs and the legacy rolling-upload path stays byte-identical. When on:
- *   - the recorder never spawns biliup, never takes the node upload slot or the account gate;
- *   - each sealed part becomes one deterministic upload-part row (params.partWorkflow = "rolling" so the
- *     confirmed upload chains cleanup-part);
- *   - the serve runner is the only uploader, and cleanup-part (PR2) is the only deleter;
- *   - hub-owned rooms write only a skipped(hub-owned) row (same job id as the upload row would have had);
- *   - the legacy sidecar is imported once per confirmed part as a done row (idempotent) and, while its
- *     source still exists, gets a cleanup-part row via the normal deletion path.
- */
-import { existsSync, statSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
+import { resolve } from "node:path";
 import {
-  PART_KINDS, ROLLING_QUEUE_MODE_SETTING, jobIdOf, parseStrictBoolFlag, partLogicalKey, rollingSidecarPathOf,
-  type PartCtx, type ProcessJob,
+  PART_KINDS, QUALIFIED_PART_RECEIPT_CAPABILITY, jobIdOf, partLogicalKey, rollingSidecarPathOf,
+  type ObservationPolicy, type PartCtx, type ProcessJob, type RollingOrderStatus, type TitleContext,
 } from "@drec/core";
-import { ProcQueueStore, procQueueDbPath } from "@drec/proc-queue";
-import { TaskStore } from "./store.js";
+import { ProcQueueStore, type ProcJobRecord } from "@drec/proc-queue";
 import { drecRoot } from "./paths.js";
 import { resolveDbPath } from "./db.js";
-import { nodeAllowedRoots } from "./node-enqueue.js";
+import { enrollPart, nodeAllowedRoots } from "./node-enqueue.js";
+
+export const ROLLING_OBSERVATION_POLICY: ObservationPolicy = {
+  maxAttempts: 12, maxActiveMs: 120_000, delaysMs: [5_000, 15_000, 30_000, 60_000],
+};
 
 export interface QueueMeta {
-  /** Resolved upload metadata (same values the legacy path sends to biliup). */
   cookies: string;
   title: string;
   tid: number;
@@ -31,207 +21,111 @@ export interface QueueMeta {
   desc?: string;
   public: boolean;
   seasonSectionId?: number;
+  partTitleTemplate?: string;
+  /** Immutable rendering context for `partTitleTemplate` (plans/049 part title parity). */
+  titleCtx?: TitleContext;
 }
 
 export interface QueuePartInput {
   file: string;
-  /** 0-based part index as the recorder numbers segments; queue seq is index + 1. */
   index: number;
-  /** Explicit queue seq across sessions of the same broadcast (defaults to index + 1). */
   seq?: number;
   orderKey: string;
   bv?: string;
   meta: QueueMeta;
   expectedDurationSec?: number;
   taskId?: number;
+  /** Trusted local recording root for a standalone `record --out` outside the data root. */
+  recordRoot?: string;
   log?: (message: string) => void;
 }
 
-/**
- * Explicit-on parser for this switch, via the core strict parser (H-974): the on/off vocabulary
- * lives only in core, and an unknown stored value (a typo, a blank, an unreadable db) must mean
- * OFF — this switch disables the recorder's only upload path, so fail closed, never throw.
- */
-/**
- * Queue mode is a master-owned skip path today; a node-owned rolling task must use the legacy
- * recorder-side uploader until qualified rolling jobs are supported end to end.
- */
-export function rollingQueueModeForOwner(requested: boolean, owner: "node" | "master" | undefined): boolean {
-  return requested && owner === "master";
-}
-
-export function rollingQueueModeEnabled(dbPath: string = resolveDbPath()): boolean {
-  try {
-    if (!existsSync(dbPath)) return false;
-    const store = new TaskStore(dbPath);
-    try {
-      const r = parseStrictBoolFlag(ROLLING_QUEUE_MODE_SETTING, store.getSetting(ROLLING_QUEUE_MODE_SETTING) ?? undefined, false);
-      return r.ok && r.value;
-    } finally { store.close(); }
-  } catch {
-    return false;
-  }
-}
-
-function openQueue(log?: (m: string) => void): ProcQueueStore | null {
-  try { return new ProcQueueStore(resolveDbPath()); }
-  catch (e) { log?.("[rolling-queue] 任务表不可用: " + String((e as Error)?.message ?? e)); return null; }
-}
-
-function partJob(input: QueuePartInput, generation: number, seq: number, fp: { size: number; mtimeMs: number }): ProcessJob {
-  const logicalKey = partLogicalKey(input.orderKey, seq);
-  const ctx: PartCtx = {
-    v: 1, orderKey: input.orderKey, index: seq, file: input.file, fp,
-    ...(input.bv ? { bv: input.bv } : {}),
-  };
-  const m = input.meta;
-  return {
-    jobId: jobIdOf(PART_KINDS.upload, logicalKey, generation),
-    kind: PART_KINDS.upload, logicalKey, generation, inputs: [input.file],
-    params: {
-      ctx, partWorkflow: "rolling",
-      cookies: m.cookies, title: m.title, tid: m.tid, tag: m.tag, public: m.public,
-      ...(m.desc ? { desc: m.desc } : {}),
-      ...(m.seasonSectionId ? { seasonSectionId: m.seasonSectionId } : {}),
-      ...(input.expectedDurationSec && input.expectedDurationSec > 0 ? { expectedDurationSec: input.expectedDurationSec } : {}),
-      // One derivation shared with the processor and the job contract (core.rollingSidecarPathOf).
-      sidecarPath: rollingSidecarPathOf(input.file),
-      sidecarIndex: input.index,
-      queueOrderKey: input.orderKey,
-    },
-    replaceInputs: false,
-    owner: { ...(input.taskId !== undefined ? { taskId: input.taskId } : {}), streamKey: input.orderKey },
-    createdAt: Date.now(), orderKey: input.orderKey, seq,
-  };
-}
-
-/** Seal a part: pending/running/done/skipped all mean "this part needs no more enqueue work". */
 export type EnqueuePartResult = "queued" | "already" | "failed" | "terminal" | "blocked";
 
-function classify(r: { state: string; error?: string; existingState?: string }): EnqueuePartResult {
-  if (r.state === "pending" || r.state === "running") return "queued";
-  if (r.state === "done" || r.state === "skipped") return "already";
-  // A row already finished by another producer (e.g. skipped(hub-owned)) means this segment is handled.
-  if (r.state === "rejected" && (r.existingState === "done" || r.existingState === "skipped")) return "already";
-  // failed/cancelled/uncertain rows are terminal for automation: retrying forever would only spam.
-  if (r.state === "rejected" && (r.existingState === "failed" || r.existingState === "cancelled" || r.existingState === "uncertain")) return "terminal";
-  return "failed";
+function partJob(input: QueuePartInput, seq: number, generation: number, pinned?: ProcessJob): ProcessJob {
+  const logicalKey = partLogicalKey(input.orderKey, seq);
+  const source = statSync(input.file);
+  const ctx: PartCtx = { v: 1, orderKey: input.orderKey, index: seq, file: input.file,
+    fp: { size: source.size, mtimeMs: source.mtimeMs } };
+  const metadata = pinned ? Object.fromEntries(["cookies", "title", "tid", "tag", "desc", "public", "seasonSectionId", "partTitleTemplate", "titleCtx"]
+    .filter(key => pinned.params[key] !== undefined).map(key => [key, pinned.params[key]])) : input.meta;
+  return {
+    jobId: jobIdOf(PART_KINDS.upload, logicalKey, generation), kind: PART_KINDS.upload, logicalKey, generation,
+    inputs: [input.file], replaceInputs: false, orderKey: input.orderKey, seq,
+    owner: { streamKey: input.orderKey, ...(input.taskId !== undefined ? { taskId: input.taskId } : {}) }, createdAt: Date.now(),
+    params: { ...metadata, ctx, partWorkflow: "rolling", partReceiptVersion: 1,
+      partOrigin: { kind: "local", orderKey: input.orderKey, generation }, observationPolicy: ROLLING_OBSERVATION_POLICY,
+      sidecarPath: rollingSidecarPathOf(input.file), sidecarIndex: input.index, queueOrderKey: input.orderKey,
+      ...(input.expectedDurationSec ? { expectedDurationSec: input.expectedDurationSec } : {}),
+    },
+  };
 }
 
-/**
- * Resolve the existing row for this segment before any file/empty classification (deleted source + done
- * row). Scoped to the live generation: an older generation's row must neither mask this part nor make a
- * second job id for the same (orderKey, seq). Every row of the pair counts as handled — a pending/running
- * row under an older logical-key spelling must not be enqueued twice.
- */
-function existingRow(input: QueuePartInput, seq: number): { state: string } | null {
-  const store = openQueue(input.log);
-  if (!store) return null;
+function enqueue(input: QueuePartInput, skip: boolean): EnqueuePartResult {
+  let store: ProcQueueStore | undefined;
   try {
-    const generation = store.currentOrderGeneration(input.orderKey);
-    const rows = store.rowsForOrderSeq(input.orderKey, seq, PART_KINDS.upload, generation);
-    if (rows.length > 0) {
-      const states = new Set(rows.map((r) => r.state));
-      if (states.has("done")) return { state: "done" };
-      if (states.has("skipped")) return { state: "skipped" };
-      if (states.has("running") || states.has("pending") || states.has("reconciling")) return { state: "pending" };
-      return { state: rows[0]!.state };
+    store = new ProcQueueStore(resolveDbPath());
+    const file = existsSync(input.file) ? realpathSync(input.file) : input.file;
+    // A standalone `record --out <custom-dir>` writes outside the data root; its recorder explicitly
+    // supplies that root. Remote `_enqueue` keeps the narrower `nodeAllowedRoots` boundary.
+    const roots = [...nodeAllowedRoots(drecRoot())];
+    if (input.recordRoot) {
+      const root = resolve(input.recordRoot);
+      try { roots.push(realpathSync(root)); } catch { roots.push(root); }
     }
-    return store.get(jobIdOf(PART_KINDS.upload, partLogicalKey(input.orderKey, seq), generation));
-  } catch {
-    return null;
-  } finally { store.close(); }
-}
-
-function fpOf(file: string): { size: number; mtimeMs: number } | null {
-  try { const s = statSync(file); return { size: s.size, mtimeMs: s.mtimeMs }; } catch { return null; }
-}
-
-/** Enqueue one sealed part. "failed" is the only result the caller must treat as retryable. */
-export function enqueueRollingUploadPart(input: QueuePartInput): EnqueuePartResult {
-  const seq = input.seq ?? input.index + 1;
-  // The recorder may still list a segment cleanup-part already deleted: an existing terminal row wins
-  // over every file-based check (otherwise a deleted source would be retried forever).
-  const prior = existingRow(input, seq);
-  if (prior) {
-    if (prior.state === "done" || prior.state === "skipped") return "already";
-    // A pending/running/reconciling row already owns this part (maybe under an older key spelling):
-    // enqueueing again would create a second claimable job id for the same segment.
-    if (prior.state === "pending" || prior.state === "running" || prior.state === "reconciling") return "queued";
-    if (prior.state === "failed" || prior.state === "cancelled") return "terminal";
-  }
-  const fp = fpOf(input.file);
-  if (!fp) {
-    input.log?.("[rolling-queue] 入队失败:源文件无法 stat: " + input.file);
+    const status = store.rollingOrder(input.orderKey);
+    const prior = status?.manifest.sources.find(source => source.file === file);
+    const first = status?.manifest.sources.find(source => source.jobId);
+    const pinned = first?.jobId ? store.get(first.jobId) : null;
+    const source = { file, index: input.index, session: rollingSidecarPathOf(file) };
+    const skipSource = prior ? !prior.jobId : skip;
+    const state = store.enqueueRollingSource(source, input.orderKey, roots, skipSource ? undefined : (seq, generation, existing?: ProcJobRecord) => {
+      const job = existing ?? partJob({ ...input, file }, seq, generation, pinned ?? undefined);
+      const enrollment = enrollPart(job, roots, drecRoot(), { capabilities: [QUALIFIED_PART_RECEIPT_CAPABILITY] }, existing);
+      if (!enrollment) throw new Error("Qualified rolling enrollment is unavailable");
+      if (pinned?.partReceipt.kind === "qualified"
+        && JSON.stringify(enrollment.subject.account) !== JSON.stringify(pinned.partReceipt.receipt.subject.account)) throw new Error("Rolling upload account changed");
+      return { job, enrollment };
+    });
+    if (state === "done" || state === "skipped") return "already";
+    if (state === "pending" || state === "running" || state === "reconciling") return "queued";
+    return "terminal";
+  } catch (error) {
+    input.log?.("[rolling-queue] Admission held; preserve source: " + String((error as Error).message));
     return "failed";
-  }
-  const store = openQueue(input.log);
-  if (!store) return "failed";
-  try {
-    const generation = store.currentOrderGeneration(input.orderKey);
-    const r = store.enqueue(partJob(input, generation, seq, fp), { allowedRoots: nodeAllowedRoots(drecRoot()) });
-    const out = classify(r);
-    if (out === "failed") input.log?.("[rolling-queue] 段 " + input.index + " 入队被拒(" + r.state + "): " + (r.error ?? ""));
-    return out;
-  } catch (e) {
-    input.log?.("[rolling-queue] 段 " + input.index + " 入队异常: " + String((e as Error)?.message ?? e));
-    return "failed";
-  } finally { store.close(); }
+  } finally { store?.close(); }
 }
 
-/** Empty/fragment sealed part: a skipped placeholder keeps seq gapless for later parts. */
-export function enqueueRollingSkipPart(input: QueuePartInput): EnqueuePartResult {
-  const seq = input.seq ?? input.index + 1;
-  const prior = existingRow(input, seq);
-  if (prior) {
-    if (prior.state === "done" || prior.state === "skipped") return "already";
-    if (prior.state === "pending" || prior.state === "running" || prior.state === "reconciling") return "queued";
-    if (prior.state === "failed" || prior.state === "cancelled") return "terminal";
-  }
-  const fp = fpOf(input.file);
-  if (!fp) return "failed";
-  const store = openQueue(input.log);
-  if (!store) return "failed";
-  try {
-    const generation = store.currentOrderGeneration(input.orderKey);
-    const r = store.enqueueSourceGone(partJob(input, generation, seq, fp), { allowedRoots: nodeAllowedRoots(drecRoot()) });
-    const out: EnqueuePartResult = r.state === "skipped" || r.state === "done" ? "already"
-      : r.state === "pending" || r.state === "running" ? "queued" : "failed";
-    if (out === "failed") input.log?.("[rolling-queue] 段 " + input.index + " 占位被拒(" + r.state + "): " + (r.error ?? ""));
-    return out;
-  } catch (e) {
-    input.log?.("[rolling-queue] 段 " + input.index + " 占位异常: " + String((e as Error)?.message ?? e));
-    return "failed";
-  } finally { store.close(); }
-}
+export function enqueueRollingUploadPart(input: QueuePartInput): EnqueuePartResult { return enqueue(input, false); }
+export function enqueueRollingSkipPart(input: QueuePartInput): EnqueuePartResult { return enqueue(input, true); }
 
-export function importRollingConfirmedPart(
-  input: QueuePartInput & { bv: string; withCleanup?: boolean },
-): EnqueuePartResult {
-  input.log?.("[rolling-queue] Legacy confirmation has no qualified per-part observation; import paused, preserve source and history for manual review");
+export function importRollingConfirmedPart(input: QueuePartInput & { bv: string; withCleanup?: boolean }): EnqueuePartResult {
+  input.log?.("[rolling-queue] Legacy confirmations cannot authorize replay or deletion; manual review required");
   return "blocked";
 }
 
-/**
- * Rollback guard: does the node queue still own parts of this order?
- * Only open rows count (pending/running/reconciling/failed/uncertain): a fully drained order (every row
- * done/skipped/cancelled) must NOT block the legacy path until the 7-day GC (rework addendum 9).
- */
-export function queueOrderHasRows(orderKey: string): boolean {
-  const store = openQueue();
-  if (!store) throw new Error("proc-queue unavailable"); // unreadable queue must not look empty
-  try {
-    return store.countOpenOrderRows(orderKey, PART_KINDS.upload) > 0;
-  } finally { store.close(); }
+export function sealRollingQueue(orderKey: string, files: readonly string[], broadcastEnded: boolean): void {
+  if (files.length === 0) return;
+  // Admission stores realpaths; a recording root may be a symlink, so sealing must use the same canon.
+  const canonical = files.map(file => { try { return realpathSync(file); } catch { return file; } });
+  const store = new ProcQueueStore(resolveDbPath());
+  try { store.sealRollingSession(orderKey, rollingSidecarPathOf(canonical[0]!), canonical, broadcastEnded); }
+  finally { store.close(); }
 }
 
-/** Highest seq already recorded for one order key (restart / same-broadcast continuation base). */
+export function rollingQueueStatus(orderKey: string): RollingOrderStatus | null {
+  const store = new ProcQueueStore(resolveDbPath());
+  try { return store.rollingOrder(orderKey); } finally { store.close(); }
+}
+
+export function queueOrderHasRows(orderKey: string): boolean {
+  const store = new ProcQueueStore(resolveDbPath());
+  try { return !!store.rollingOrder(orderKey) || store.countOpenOrderRows(orderKey, PART_KINDS.upload) > 0; }
+  finally { store.close(); }
+}
+
 export function rollingQueueMaxSeq(orderKey: string): number {
-  const store = openQueue();
-  if (!store) return 0;
-  try {
-    return store.maxPartSeq(orderKey);
-  } catch {
-    return 0;
-  } finally { store.close(); }
+  const store = new ProcQueueStore(resolveDbPath());
+  try { return store.rollingOrder(orderKey)?.manifest.sources.length ?? store.maxPartSeq(orderKey); }
+  finally { store.close(); }
 }

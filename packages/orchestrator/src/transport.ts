@@ -1,5 +1,5 @@
 import { isWorkerTargeted } from "@drec/core";
-import type { ZeroDiskReport, ApplyCookiesPayload, ApplyCookiesResult, ApplyTasksResult, EnqueueRequest, EnqueueResponse, NodeCapabilities, NodeStatus, NodeTaskDTO, ProcessReceipt, ProcessJob, RemoteTaskSpec, WorkerConfig } from "@drec/core";
+import type { ZeroDiskReport, ApplyCookiesPayload, ApplyCookiesResult, ApplyTasksResult, EnqueueRequest, EnqueueResponse, NodeCapabilities, NodeStatus, NodeTaskDTO, ProcessReceipt, ProcessJob, RemoteTaskSpec, RollingOrderStatus, WorkerConfig } from "@drec/core";
 
 import type { UnclaimedSegment } from "./unclaimed.js";
 
@@ -51,6 +51,10 @@ export interface NodeRecording {
  * 旧节点 bundle 的清单没有该字段 → 一律按缺省(undefined)处理,不得当成「无意图已完成」之外的任何事。
  */
 export interface NodeRollingProgress {
+  untrusted?: boolean;
+  legacyDelivery?: boolean;
+  hubOrderKey?: string;
+  queueProtocolVersion?: 1;
   bv?: string;
   confirmed?: number[];
   ambiguous?: number[];
@@ -239,6 +243,7 @@ export interface Transport {
    * 不支持 → 抛 {@link ProcUnsupported}(节点入队后又回滚旧 bundle 的信号,N7)。
    */
   procStatus?(jobIds: string[]): Promise<ProcessReceipt[]>;
+  rollingStatus?(orderKey: string): Promise<RollingOrderStatus | null>;
   /** Request cancellation of queued jobs (`_proc-cancel`). Unsupported → ProcUnsupported. */
   procCancel?(jobIds: string[]): Promise<ProcessReceipt[]>;
 }

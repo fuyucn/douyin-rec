@@ -2,7 +2,7 @@
 import { mkdirSync, existsSync, rmSync } from "node:fs";
 import { join, basename } from "node:path";
 import { linkOrCopy } from "@drec/core";
-import { freeGBOf, type EnqueueRequest, type EnqueueResponse, type ProcessReceipt, type NodeTaskDTO, type RemoteTaskSpec, type NodeStatus } from "@drec/core";
+import { freeGBOf, type EnqueueRequest, type EnqueueResponse, type ProcessReceipt, type NodeTaskDTO, type RemoteTaskSpec, type NodeStatus, type RollingOrderStatus } from "@drec/core";
 import type { ActiveRecordingRoom, ApplyTasksResult, NodeInventory, NodeRecordingStatus, NodeTasks, Transport } from "./transport.js";
 import { ProcUnsupported } from "./transport.js";
 import { scanInventory, scanRollingSessions } from "./scan.js";
@@ -43,6 +43,7 @@ export interface LocalOpts {
   procCancel?: (jobIds: string[]) => ProcessReceipt[];
   /** 本机回执查询(与 `_proc-status` 同一执行体);缺省 = 不支持。 */
   procStatus?: (jobIds: string[]) => ProcessReceipt[];
+  rollingStatus?: (orderKey: string) => RollingOrderStatus | null;
 }
 
 export class LocalTransport implements Transport {
@@ -104,6 +105,11 @@ export class LocalTransport implements Transport {
   async enqueue(req: EnqueueRequest): Promise<EnqueueResponse> {
     if (!this.o.enqueue) throw new ProcUnsupported("本机未注入处理任务表入队");
     return this.o.enqueue(req);
+  }
+
+  async rollingStatus(orderKey: string): Promise<RollingOrderStatus | null> {
+    if (!this.o.rollingStatus) throw new ProcUnsupported("Rolling receipts are unavailable on this node");
+    return this.o.rollingStatus(orderKey);
   }
 
   async procStatus(jobIds: string[]): Promise<ProcessReceipt[]> {

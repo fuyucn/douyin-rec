@@ -69,6 +69,7 @@ export * from "./upload-owner.js";
 export * from "./upload-target.js";
 export * from "./part-receipt.js";
 export * from "./part-delivery.js";
+export * from "./rolling-order.js";
 export * from "./upload-submitter.js";
 export * from "./upload-call.js";
 /** 仅供测试:把旧式两个函数包成 UploadTarget(生产装配在 cli)。 */

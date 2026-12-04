@@ -201,7 +201,9 @@ describe("plan 059 legacy cleanup consumer containment", () => {
     expect(reopened.get(jobId)).toMatchObject({ attempts: 1, params: before.params, error: expect.any(String) });
     expect(recover).toHaveBeenCalledTimes(1);
     expect(recover).toHaveBeenCalledWith(expect.objectContaining({ jobId, params: before.params }), expect.any(Object));
-    expect(run).not.toHaveBeenCalled();
+    // recover() re-enters run() for the same row; the missing qualified proof keeps it fail-closed
+    // before any filesystem access, so this still never deletes.
+    expect(run).toHaveBeenCalledTimes(1);
     expect(exists).not.toHaveBeenCalled();
     expect(stat).not.toHaveBeenCalled();
     expect(unlink).not.toHaveBeenCalled();
@@ -212,7 +214,7 @@ describe("plan 059 legacy cleanup consumer containment", () => {
     expect(reopened.get(jobId)?.params).toEqual(before.params);
     expect(reopened.get(jobId)?.bv).toBe(before.bv);
     expect(recover).toHaveBeenCalledTimes(1);
-    expect(run).not.toHaveBeenCalled();
+    expect(run).toHaveBeenCalledTimes(1);
     expect(retryTasks).toHaveLength(0);
     expect(alerts).toHaveLength(1);
     expect(reopened.list({ kind: PART_KINDS.cleanup })).toHaveLength(1);
