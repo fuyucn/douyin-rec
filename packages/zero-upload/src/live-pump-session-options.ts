@@ -6,6 +6,7 @@ import type { LivePumpTransferProof } from "./live-pump-transfer-proof.js";
 export interface LivePumpSessionOpts {
   cookiesPath: string;
   room: string;
+  liveSessionId?: string;
   spoolDir: string;
   title: string;
   tid: number;

@@ -93,6 +93,16 @@ class LivePumpRunner {
         const stream = await this.acquire();
         if (!stream?.living || !stream.url)
           break;
+        const expectedId = this.delivery.session.snapshot().liveSessionId;
+        const incomingId = typeof stream.liveSessionId === "string" ? stream.liveSessionId.trim() || undefined : undefined;
+        // Only a confirmed different identity stops capture; a missing probe field mid-broadcast
+        // must not abort an otherwise healthy session.
+        if (expectedId && incomingId && expectedId !== incomingId) {
+          const message = "Broadcast identity changed; stopping before capturing another broadcast";
+          this.events.log("[live-pump] " + message);
+          this.events.alert(message);
+          break;
+        }
         await this.startLive(stream);
         const result = await this.capture.connect(stream);
         if ("ok" in result)

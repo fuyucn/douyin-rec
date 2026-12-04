@@ -72,6 +72,7 @@ export function createStreamUploadMedia(ctx: PreparedStreamUpload) {
       }
       return {
         living: stream.living,
+        ...(stream.liveSessionId?.trim() ? { liveSessionId: stream.liveSessionId.trim() } : {}),
         ...(stream.url ? { url: stream.url } : {}),
         ...(stream.headers ? { headers: stream.headers } : {}),
         ...(stream.title ? { title: stream.title } : {}),

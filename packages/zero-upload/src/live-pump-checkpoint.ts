@@ -1,7 +1,8 @@
-import { mkdirSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, statSync, unlinkSync } from "node:fs";
 import { basename } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { hasUnobservedLivePumpWork, isLivePumpPartObserved, livePumpStatePath, readLivePumpState, writeLivePumpState, type LivePumpState } from "./live-pump-state.js";
+import { hasUnobservedLivePumpWork, isEmptyLivePumpState, isLivePumpPartObserved, livePumpStatePath, readLivePumpState, writeLivePumpState, type LivePumpState } from "./live-pump-state.js";
+import { confirmedJournalPath } from "./live-pump-confirmations.js";
 import { markActivity, rolloverStaleState } from "./live-pump-spool-policy.js";
 import type { LivePumpSessionOpts } from "./live-pump-session-options.js";
 import { LivePumpObservation } from "./live-pump-observation.js";
@@ -9,7 +10,7 @@ import { LivePumpAccountBinding } from "./live-pump-account.js";
 import { assertQualifiedLivePumpSession, qualifiedLivePumpStateFields } from "./live-pump-qualification.js";
 
 type PendingRecoveryOwner = Pick<LivePumpState,
-  "schemaVersion" | "submissionProofVersion" | "submissionAccount" | "deliveryQualification" | "room" | "createdAt" | "bvid" | "aid" | "pending" | "queueManaged"
+  "schemaVersion" | "submissionProofVersion" | "submissionAccount" | "deliveryQualification" | "room" | "liveSessionId" | "createdAt" | "bvid" | "aid" | "pending" | "queueManaged"
 > & { title?: string; partRows: LivePumpState["parts"] };
 
 function pendingRecoveryOwner(state: LivePumpState): PendingRecoveryOwner {
@@ -17,7 +18,7 @@ function pendingRecoveryOwner(state: LivePumpState): PendingRecoveryOwner {
     schemaVersion: state.schemaVersion, submissionProofVersion: state.submissionProofVersion,
     submissionAccount: state.submissionAccount,
     deliveryQualification: state.deliveryQualification,
-    room: state.room, createdAt: state.createdAt, bvid: state.bvid, aid: state.aid,
+    room: state.room, liveSessionId: state.liveSessionId, createdAt: state.createdAt, bvid: state.bvid, aid: state.aid,
     pending: state.pending, queueManaged: state.queueManaged,
     title: !state.bvid && !state.aid ? state.title : undefined,
     partRows: state.parts.filter(part => part.index === state.pending?.partIndex),
@@ -44,12 +45,24 @@ export class LivePumpCheckpoint {
     const previous = readLivePumpState(this.statePath);
     if (previous && previous.room !== o.room)
       throw new Error("live-pump state room mismatch; source and queue history require manual review");
+    if (o.liveSessionId !== undefined && (typeof o.liveSessionId !== "string" || !o.liveSessionId.trim()))
+      throw new Error("Invalid broadcast identity; refusing state rollover");
+    const liveSessionId = o.liveSessionId?.trim();
     const held = previous && (hasUnobservedLivePumpWork(previous)
       || !new LivePumpAccountBinding(o, previous, false).current(previous));
-    const rolloverAlert = held || o.qualifiedDelivery ? undefined : rolloverStaleState(this.statePath, o.room, Date.now(), this.log);
+    const identityBound = liveSessionId || previous?.liveSessionId;
+    const rolloverAlert = o.qualifiedDelivery || (held && !identityBound)
+      ? undefined : rolloverStaleState(this.statePath, o.room, Date.now(), this.log, liveSessionId);
     if (rolloverAlert)
       o.onAlert?.(rolloverAlert);
-    const loaded = held ? previous : readLivePumpState(this.statePath);
+    const loaded = readLivePumpState(this.statePath);
+    // A state archived as "state first" can leave stale sidecars at the live path if the process
+    // died before renaming them. No state means no session can own them; clear before creating one.
+    if (!loaded && !existsSync(this.statePath)) {
+      for (const stale of [confirmedJournalPath(this.statePath), this.statePath + ".activity"]) {
+        try { unlinkSync(stale); } catch { /* absent is normal */ }
+      }
+    }
     this.resumed = !!loaded;
     if (loaded && loaded.room !== o.room) {
       throw new Error(`live-pump state room mismatch: ${loaded.room} != ${o.room}`);
@@ -59,6 +72,7 @@ export class LivePumpCheckpoint {
       submissionProofVersion: 1,
       ...qualifiedLivePumpStateFields(o),
       room: o.room,
+      ...(liveSessionId ? { liveSessionId } : {}),
       createdAt: Date.now(),
       title: o.title,
       tid: o.tid,
@@ -73,6 +87,14 @@ export class LivePumpCheckpoint {
     }
     this.account = new LivePumpAccountBinding(o, this.state, !loaded);
     this.observation = new LivePumpObservation(this, o.observationPolicy, o.observationNow);
+    if (liveSessionId && !this.state.liveSessionId && isEmptyLivePumpState(this.state)
+      && !existsSync(confirmedJournalPath(this.statePath)) && !existsSync(this.statePath + ".activity")
+      && this.account.current(this.state)) {
+      this.state = { ...this.state, liveSessionId };
+      this.persist();
+    } else if (!loaded && liveSessionId) {
+      this.persist();
+    }
   }
   get bvid(): string | undefined {
     return this.state.bvid;
