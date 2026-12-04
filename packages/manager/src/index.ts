@@ -83,7 +83,7 @@ export interface SessionOpts {
  */
 export interface RollingUploadHook {
   onSegment(filePath: string): void;
-  onSessionEnd(): Promise<void>;
+  onSessionEnd(info?: { broadcastEnded: boolean }): Promise<void>;
   /**
    * Optional issue #322 seam: implementations that register a segment and start an upload in the same call can
    * separate the two. The manager sets the gate before any segment arrives; onSegment must still register and
@@ -457,18 +457,18 @@ export class RecordingSession {
         if (ready) raw.onSegment(p);
         else buffered.push(p);
       },
-      onSessionEnd: async (): Promise<void> => {
+      onSessionEnd: async (info): Promise<void> => {
         await barrier;
         release();
-        await raw.onSessionEnd();
+        await raw.onSessionEnd(info);
       },
     };
   }
 
   /** Run the hook's session-end work once, expose it as the next hook's barrier, and never reject. */
-  private finishRolling(rolling: RollingUploadHook): Promise<void> {
+  private finishRolling(rolling: RollingUploadHook, broadcastEnded = false): Promise<void> {
     const tail = (async (): Promise<void> => {
-      try { await rolling.onSessionEnd(); }
+      try { await rolling.onSessionEnd({ broadcastEnded }); }
       catch (e) { log.error("边录边传钩子 onSessionEnd 抛错(忽略):", (e as Error)?.message ?? e); }
     })();
     this.rollingTail = tail;
@@ -534,7 +534,7 @@ export class RecordingSession {
     if (this.rolling) {
       const rolling = this.rolling;
       this.rolling = undefined; // 幂等:同一会话只收尾一次(stop 与 offline 竞态不重复处理)
-      void this.finishRolling(rolling);
+      void this.finishRolling(rolling, !stillLive);
     }
 
     // Check again after async teardown — user may have called stop() during teardown
@@ -734,6 +734,8 @@ export class RecordingSession {
   }
 
   private async stopOnce(reason: string): Promise<void> {
+    const broadcastEnded = this.rolling && this.recorder.isLive
+      ? await this.recorder.isLive().then(live => !live, () => false) : false;
     setRecorderPhase("finalizing"); // stop pulling, then seal + wait for the tail hook; the process exits after
     if (!this.recorder.providesDanmu && this.danmu) {
       await this.danmu.stop().catch(() => {});
@@ -747,7 +749,7 @@ export class RecordingSession {
     if (this.rolling) {
       const rolling = this.rolling;
       this.rolling = undefined;
-      await this.finishRolling(rolling);
+      await this.finishRolling(rolling, broadcastEnded);
     } else {
       await this.rollingTail;
     }

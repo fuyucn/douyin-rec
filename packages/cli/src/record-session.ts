@@ -39,8 +39,13 @@ function installRecordSignals(session: RecordingSession, close: () => Promise<vo
 
 /** Ordinary recording retains its admission gate, hook ownership and graceful shutdown. */
 export async function runFileRecord(ctx: PreparedRecord, rolling?: () => RollingUploadHook): Promise<void> {
-  const { makeRolling, close } = await prepareRecordRemux(ctx, rolling);
-  const { makeNewBroadcastGate, effectiveHubConfig } = await import("@drec/app");
+  const { makeRolling, close: closeRemux } = await prepareRecordRemux(ctx, rolling);
+  const { makeNewBroadcastGate, effectiveHubConfig, startRollingQueueHost } = await import("@drec/app");
+  const queue = rolling ? startRollingQueueHost({ outDir: ctx.recording.outDir, taskId: ctx.taskId,
+    log: message => console.log(message), alert: message => {
+      void ctx.notifier.notify({ kind: "error", stage: "节点分P上传", message }).catch(() => {});
+    } }) : undefined;
+  const close = async (): Promise<void> => { await closeRemux(); await queue?.close(); };
   const effHub = effectiveHubConfig();
   const admitNewBroadcast = makeNewBroadcastGate({
     outDir: ctx.recording.outDir, hubConfigPath: effHub.path, hubConfigJson: effHub.json,
@@ -56,6 +61,7 @@ export async function runFileRecord(ctx: PreparedRecord, rolling?: () => Rolling
     `quality=${ctx.recording.quality} segment=${ctx.recording.segmentSec}s out=${ctx.recording.outDir}`
   );
   console.log(`[rec] 开始录制: ${ctx.roomUrl}`);
-  await session.start(ctx.roomUrl, ctx.recording, { anchorName: "" });
+  try { await session.start(ctx.roomUrl, ctx.recording, { anchorName: "" }); }
+  catch (error) { await close(); throw error; }
   console.log("[rec] 录制中… Ctrl-C 停止");
 }

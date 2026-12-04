@@ -4,17 +4,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SyncLedger } from "../../packages/orchestrator/src/ledger.js";
 import { tryRollingShortCircuit } from "../../packages/orchestrator/src/pipeline.js";
-import type { NodeRecording } from "../../packages/orchestrator/src/transport.js";
+import type { Broadcast } from "../../packages/orchestrator/src/identity.js";
+import type { NodeRecording, Transport } from "../../packages/orchestrator/src/transport.js";
 
-const KEY = "douyin:123:2026-10-13";
+const KEY = "douyin:test-room:2026-12-03";
+const BV = "BV" + "legacy";
 let dir: string;
 let ledger: SyncLedger;
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "rolling-guard-"));
-  ledger = new SyncLedger(join(dir, "sync.db"));
+  ledger = new SyncLedger(join(dir, "drec.db"));
   ledger.upsertPending(KEY);
-  for (const s of ["syncing", "merging", "uploading"] as const) ledger.setState(KEY, s);
+  for (const state of ["syncing", "merging", "uploading"] as const) ledger.setState(KEY, state);
 });
 afterEach(() => {
   ledger.close();
@@ -22,128 +24,116 @@ afterEach(() => {
 });
 
 type Rolling = NonNullable<NodeRecording["rolling"]>;
-const mem = (workerId: string, sessionBase: string, rolling: Rolling | undefined, tsFiles: string[] = []) =>
-  ({ workerId, rec: { sessionBase, tsFiles, rolling } }) as never;
+function member(workerId: string, sessionBase: string, rolling?: Rolling, tsFiles: string[] = []): Broadcast["members"][number] {
+  return {
+    workerId,
+    rec: {
+      roomSlug: "test-room", platform: "douyin", sessionBase, tsFiles,
+      startMs: 1_000, endMs: 2_000, durationSec: 1, totalGapSec: 0, rolling,
+    },
+  };
+}
 
-function run(members: never[], countParts?: (bv: string) => Promise<number | null>) {
+function run(members: Broadcast["members"], countParts?: (bv: string) => Promise<number | null>) {
   const notify = vi.fn();
   const jlog = vi.fn();
-  const waits: number[] = [];
-  const r = tryRollingShortCircuit({
-    streamKey: KEY, cfg: { steps: { burnDanmu: false, burnLivechat: false } }, members, ledger, transports: new Map(), notify, jlog, countParts,
-    readback: { sleep: async (ms) => { waits.push(ms); } },
+  const sleep = vi.fn(async () => {});
+  const pull = vi.fn(async () => {});
+  const cleanup = vi.fn(async () => {});
+  const transports = new Map<string, Transport>(["node-1", "node-2"].map((id): [string, Transport] => [id, {
+    id, listInventory: vi.fn(async () => ({ workerId: id, recordings: [] })),
+    isDone: vi.fn(async () => true), pull, cleanup,
+  }]));
+  const result = tryRollingShortCircuit({
+    streamKey: KEY, cfg: { steps: { burnDanmu: false, burnLivechat: false } },
+    members, ledger, transports, notify, jlog, countParts, readback: { sleep },
   });
-  return { r, notify, jlog, waits };
+  return { result, notify, jlog, sleep, pull, cleanup };
 }
-const flush = (): Promise<void> => new Promise((res) => setImmediate(res));
 
-describe("#57 R1:无稿件号的建稿意图 / 不确定 → 转人工", () => {
-  it("uploading.kind=create 且无 bv → needs_manual,通知,不走常规管线", () => {
-    const { r, notify, jlog } = run([mem("n1", "s1", { uploading: { index: 0, kind: "create" } }, ["/r/s1_000.ts"])]);
-    expect(r).toEqual({ state: "needs_manual" });
-    expect(ledger.get(KEY)?.state).toBe("needs_manual");
-    expect(ledger.get(KEY)?.error).toContain("无稿件号");
-    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ kind: "error", message: expect.stringContaining("无稿件号") }));
-    expect(jlog).toHaveBeenCalledWith(expect.stringContaining("建稿中 段0"));
+function expectManual(result: ReturnType<typeof run>): void {
+  expect(result.result).toMatchObject({ state: "needs_manual" });
+  expect(ledger.get(KEY)?.state).toBe("needs_manual");
+  expect(ledger.doneParts(KEY, "plain")).toEqual(new Set());
+  expect(result.notify).not.toHaveBeenCalledWith(expect.objectContaining({ kind: "uploadDone" }));
+  expect(result.pull).not.toHaveBeenCalled();
+  expect(result.cleanup).not.toHaveBeenCalled();
+}
+
+describe("legacy intent and ambiguity remain manual without a BV", () => {
+  it.each(["create", "append"] as const)("holds an interrupted %s instead of starting the whole-order pipeline", kind => {
+    const result = run([member("node-1", "session-1", { uploading: { index: 0, kind } }, ["/recordings/session-1_000.ts"])]);
+    expectManual(result);
+    expect(result.notify).toHaveBeenCalledWith(expect.objectContaining({ kind: "error" }));
+    expect(result.jlog).toHaveBeenCalled();
+    expect(ledger.get(KEY)?.error).toBeTruthy();
   });
 
-  it("无 bv 但有不确定段 → needs_manual", () => {
-    const { r } = run([mem("n1", "s1", { confirmed: [], ambiguous: [0] }, ["/r/s1_000.ts"])]);
-    expect(r).toEqual({ state: "needs_manual" });
+  it("holds an ambiguous part even if no archive identifier survived", () => {
+    expectManual(run([member("node-1", "session-1", { confirmed: [], ambiguous: [0] }, ["/recordings/session-1_000.ts"])]));
   });
 
-  it("同场另一成员已有 bv,本成员建稿中被杀 → 仍转人工(不 done)", () => {
-    const { r } = run([
-      mem("n1", "s1", { bv: "BV1ok", confirmed: [0, 1] }),
-      mem("n1", "s2", { uploading: { index: 0, kind: "create" } }, ["/r/s2_000.ts"]),
-    ]);
-    expect(r).toEqual({ state: "needs_manual" });
+  it("does not hide an interrupted create behind another session's BV", () => {
+    expectManual(run([
+      member("node-1", "session-1", { bv: BV, confirmed: [0, 1] }),
+      member("node-1", "session-2", { uploading: { index: 0, kind: "create" } }, ["/recordings/session-2_000.ts"]),
+    ]));
     expect(ledger.get(KEY)?.bv ?? null).toBeNull();
   });
 
-  it("无 bv 的 append 意图(异常形状)/ 无进度文件 / 空进度 → 不拦,走常规路径", () => {
-    expect(run([mem("n1", "s1", undefined, ["/r/a.ts"])]).r).toBeNull();
-    expect(run([mem("n1", "s1", { confirmed: [], ambiguous: [] }, ["/r/a.ts"])]).r).toBeNull();
-    expect(run([mem("n1", "s1", { uploading: { index: 1, kind: "append" } }, ["/r/a.ts"])]).r).toBeNull();
+  it("does not certify older sidecars that have confirmations but no intent field", () => {
+    expectManual(run([member("node-1", "session-1", { bv: BV, confirmed: [0], ambiguous: [] })]));
   });
 
-  it("旧节点清单缺 uploading 字段、有 bv 且已全确认 → 照旧 done", () => {
-    const { r } = run([mem("n1", "s1", { bv: "BV1ok", confirmed: [0], ambiguous: [] })]);
-    expect(r).toEqual({ state: "done", bv: "BV1ok" });
-  });
-});
-
-describe("#57 R1:剩余未确认视频含同节点无稿件号成员", () => {
-  it("同节点另一会话无 bv 且仍有 ts → needs_manual(不静默 done 丢片)", () => {
-    const { r, jlog } = run([
-      mem("n1", "s1", { bv: "BV1ok", confirmed: [0] }),
-      mem("n1", "s2", undefined, ["/r/s2_000.ts", "/r/s2_001.ts"]),
-    ]);
-    expect(r).toEqual({ state: "needs_manual", bv: "BV1ok" });
-    expect(jlog).toHaveBeenCalledWith(expect.stringContaining("2 个未确认分段"));
+  it("treats confirmations without a BV as historical evidence, not permission to upload", () => {
+    expectManual(run([member("node-1", "session-1", { confirmed: [0], ambiguous: [] })]));
   });
 
-  it("其它节点的无 bv 冗余录像不计入 → 仍 done(原口径)", () => {
-    const { r } = run([
-      mem("n1", "s1", { bv: "BV1ok", confirmed: [0] }),
-      mem("n2", "s1", undefined, ["/r/s1_000.ts"]),
-    ]);
-    expect(r).toEqual({ state: "done", bv: "BV1ok" });
+  it("leaves a recording with no rolling sidecar untouched", () => {
+    expect(run([member("node-1", "session-1", undefined, ["/recordings/session-1_000.ts"])]).result).toBeNull();
   });
 });
 
-describe("#57 R1:多稿件文案", () => {
-  it("同节点多会话各自建稿 → 文案写明同节点多会话并列出各稿件号", () => {
-    const { r, notify, jlog } = run([
-      mem("n1", "s1", { bv: "BV1aaa", confirmed: [0] }),
-      mem("n1", "s2", { bv: "BV1bbb", confirmed: [0] }),
-    ]);
-    expect(r).toEqual({ state: "needs_manual" });
-    const err = ledger.get(KEY)?.error ?? "";
-    expect(err).toContain("同节点多会话各自建稿");
-    expect(err).toContain("BV1aaa");
-    expect(err).toContain("BV1bbb");
-    expect(err).not.toContain("多节点各建稿");
-    expect(jlog).toHaveBeenCalledWith(expect.stringContaining("同节点多会话"));
-    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("同节点多会话") }));
+describe("legacy multi-session and multi-node safety", () => {
+  it("holds when a second session on the same node retains unconfirmed sources", () => {
+    expectManual(run([
+      member("node-1", "session-1", { bv: BV, confirmed: [0] }),
+      member("node-1", "session-2", undefined, ["/recordings/session-2_000.ts", "/recordings/session-2_001.ts"]),
+    ]));
   });
 
-  it("不同节点各建稿 → 仍报多节点各建稿", () => {
-    const { r } = run([
-      mem("n1", "s1", { bv: "BV1aaa", confirmed: [0] }),
-      mem("n2", "s1", { bv: "BV1bbb", confirmed: [0] }),
-    ]);
-    expect(r).toEqual({ state: "needs_manual" });
-    expect(ledger.get(KEY)?.error).toContain("多节点各建稿");
+  it("does not use a redundant recording on another node to certify the legacy uploader", () => {
+    expectManual(run([
+      member("node-1", "session-1", { bv: BV, confirmed: [0] }),
+      member("node-2", "session-1", undefined, ["/recordings/session-1_000.ts"]),
+    ]));
+  });
+
+  it.each(["node-1", "node-2"])("holds conflicting archives even when the second writer is %s", secondWorker => {
+    expectManual(run([
+      member("node-1", "session-1", { bv: BV, confirmed: [0] }),
+      member(secondWorker, "session-2", { bv: "BV" + "other", confirmed: [0] }),
+    ]));
+    expect(ledger.get(KEY)?.bv ?? null).toBeNull();
   });
 });
 
-describe("#57 R1 / #327: rolling delayed multi-read read-back after done", () => {
-  it("first read short, later read matches -> no alert, done unchanged, delayed reads used", async () => {
-    const countParts = vi.fn().mockResolvedValueOnce(1).mockResolvedValue(2);
-    const { r, notify, jlog, waits } = run([mem("n1", "s1", { bv: "BV1ok", confirmed: [0, 1] })], countParts);
-    expect(r).toEqual({ state: "done", bv: "BV1ok" });
-    await flush();
-    expect(countParts).toHaveBeenCalledTimes(2);
-    expect(waits).toEqual([120_000, 120_000]);
-    expect(jlog).toHaveBeenCalledWith(expect.stringContaining("一致"));
-    expect(notify.mock.calls.map(([e]) => e.kind)).toEqual(["uploadDone"]);
-    expect(ledger.getNodeStates(KEY).find((n) => n.node === "clean_verify")).toBeUndefined();
-  });
-
+describe("public part counts are not qualified rolling completion proof", () => {
   it.each([
-    ["persistent short", async () => 1],
-    ["persistent higher", async () => 5],
-    ["unreadable (null)", async () => null],
-    ["throws", async () => { throw new Error("boom"); }],
-  ] as const)("%s -> one error notify + clean_verify flagged on the job; job stays done", async (_n, cp) => {
-    const { r, notify } = run([mem("n1", "s1", { bv: "BV1ok", confirmed: [0, 1] })], cp);
-    expect(r).toEqual({ state: "done", bv: "BV1ok" });
-    await flush();
-    expect(ledger.get(KEY)?.state).toBe("done");
-    expect(notify.mock.calls.map(([e]) => e.kind)).toEqual(["uploadDone", "error"]);
-    const node = ledger.getNodeStates(KEY).find((n) => n.node === "clean_verify");
-    expect(node?.state).toBe("done");
-    expect(node?.error).toContain("边录边传回读核验");
+    ["matching", async () => 2],
+    ["short", async () => 1],
+    ["higher", async () => 5],
+    ["unreadable", async () => null],
+    ["failed", async () => { throw new Error("Readback failed"); }],
+  ] as const)("does not publish done or schedule delayed count reads for a %s result", async (_name, readCount) => {
+    const countParts = vi.fn(readCount);
+    const result = run([member("node-1", "session-1", { bv: BV, confirmed: [0, 1], ambiguous: [] })], countParts);
+    expectManual(result);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(countParts).not.toHaveBeenCalled();
+    expect(result.sleep).not.toHaveBeenCalled();
+    expect(ledger.getNodeStates(KEY)).toEqual([]);
+    expect(ledger.get(KEY)?.bv ?? null).toBeNull();
+    expect(result.notify).not.toHaveBeenCalledWith(expect.objectContaining({ kind: "uploadDone" }));
   });
 });

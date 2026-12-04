@@ -15,7 +15,7 @@ import { isDeepStrictEqual } from "node:util";
 import {
   assertJobInvariants, getProcessor, stageSessionDir, type EnqueueRequest, type EnqueueResponse, type EnqueueResult, type ProcessJob,
   PART_KINDS, type PartCtx, type ProcessReceipt, type Processor,
-  QUALIFIED_PART_RECEIPT_CAPABILITY, validObservationPolicy, type PartOrigin,
+  QUALIFIED_PART_RECEIPT_CAPABILITY, validObservationPolicy, type PartOrigin, type RollingOrderStatus,
 } from "@drec/core";
 import { BatchRejected, ProcQueueStore, procQueueDbPath, type PartReceiptEnrollment, type ProcJobRecord } from "@drec/proc-queue";
 import { readLivePumpAccountIdentity } from "@drec/zero-upload";
@@ -159,14 +159,14 @@ export function localizeUploadPart(job: ProcessJob, existing?: ProcJobRecord | n
     ctx: { ...ctx, file, fp: { size: st.size, mtimeMs: st.mtimeMs } } } };
 }
 
-function enrollPart(job: ProcessJob, roots: readonly string[], dataRoot: string, opts: HandleEnqueueOpts, existing?: ProcJobRecord | null): PartReceiptEnrollment | undefined {
+export function enrollPart(job: ProcessJob, roots: readonly string[], dataRoot: string, opts: HandleEnqueueOpts, existing?: ProcJobRecord | null): PartReceiptEnrollment | undefined {
   if (job.kind !== PART_KINDS.upload) return undefined;
   if (job.params.partWorkflow === "whole-order") throw new Error("Node whole-order upload was removed");
   if (job.params.partReceipt !== undefined) throw new Error("Caller-supplied part proof is forbidden");
-  if (job.params.partReceiptVersion !== 1 || job.params.partWorkflow !== "whole-order") {
+  if (job.params.partReceiptVersion !== 1 || job.params.partWorkflow !== "rolling") {
     if (job.params.partReceiptVersion === undefined && job.params.partOrigin === undefined
       && existing?.partReceipt.kind !== "qualified") return undefined;
-    throw new Error("Fresh pinned whole-order part receipt version is required");
+    throw new Error("Fresh pinned rolling part receipt version is required");
   }
   if (!opts.capabilities?.includes(QUALIFIED_PART_RECEIPT_CAPABILITY)) {
     throw new Error("Qualified part receipt capability is unavailable");
@@ -315,6 +315,14 @@ export function handleProcStatus(dataRoot: string, jobIds: string[], dbPath?: st
 }
 
 /** `_proc-status` 的 base64 参数解码(JSON 字符串数组;非法抛错)。 */
+export function handleRollingStatus(dataRoot: string, orderKey: string, dbPath?: string): RollingOrderStatus | null {
+  if (!orderKey) throw new Error("Rolling order key is required");
+  const path = nodeQueueDbPath(dataRoot, dbPath);
+  if (!existsSync(path)) return null;
+  const store = new ProcQueueStore(path, { readOnly: true });
+  try { return store.rollingOrder(orderKey); } finally { store.close(); }
+}
+
 export function decodeJobIds(b64: string): string[] {
   const buf = Buffer.from(b64, "base64");
   if (buf.toString("base64").replace(/=+$/, "") !== b64.replace(/=+$/, "")) throw new Error("非法 base64");

@@ -39,8 +39,8 @@ vi.mock("@drec/app", () => ({
   makeNotifier: vi.fn(() => ({ notify: fake.notify })),
   shouldSendWebhook: vi.fn(() => true), webhookTogglesFromEnv: vi.fn(() => ({})),
   makeNewBroadcastGate: vi.fn(() => fake.gate), effectiveHubConfig: vi.fn(),
-  makeRollingUploadHookFactory: vi.fn(() => fake.rolling), rollingQueueModeEnabled: () => true,
-  rollingQueueModeForOwner: (requested: boolean, owner: string | undefined) => requested && owner === "master",
+  makeRollingUploadHookFactory: vi.fn(() => fake.rolling),
+  startRollingQueueHost: vi.fn(() => ({ close: fake.closeQueue })),
   TaskStore: vi.fn(function () { return { listTasks: fake.listTasks, close: fake.closeStore }; }),
   resolveDbPath: () => "/test-data/tasks.db", rootHubDir: () => "/test-data/hub",
   shouldDecideUploadOwner: vi.fn(), uploadOwnerForTask: vi.fn(),
@@ -163,30 +163,21 @@ it.each([
   expect(runStreamUploadRecord).not.toHaveBeenCalled();
 });
 
-it("rolling upload keeps hub ownership, skip receipts and alerts, and suppresses remux", async () => {
+it("rolling upload starts the node queue and routes alerts without remux", async () => {
   vi.stubEnv("DOUYIN_REC_HUB_MASTER", "1");
   vi.mocked(app.shouldSendWebhook).mockReturnValue(false);
   const task = { id: 7, room: "test-room" };
   fake.listTasks.mockReturnValue([task]);
-  vi.mocked(app.shouldDecideUploadOwner).mockReturnValue(true);
-  vi.mocked(app.uploadOwnerForTask).mockReturnValue("master");
-  vi.mocked(app.masterOwnedWithoutRule).mockReturnValue(true);
   await record(["--rolling-upload", "1", "--task-id", "7", "--output-format", "mkv"]);
-  expect(app.shouldDecideUploadOwner).toHaveBeenCalledWith(task, true);
-  expect(app.TaskStore).toHaveBeenCalledWith("/test-data/tasks.db");
-  expect(fake.closeStore).toHaveBeenCalledTimes(1);
   const hook = vi.mocked(app.makeRollingUploadHookFactory).mock.calls[0][0];
-  expect(hook).toMatchObject({ enabled: true, queueMode: true, platform: "douyin", roomSlug: "test-room", taskId: 7 });
-  expect(hook.uploadOwner?.()).toBe("master");
-  expect(app.uploadOwnerForTask).toHaveBeenLastCalledWith(task, "/test-data/hub");
-  const part = { file: "part.ts", index: 0, seq: 2, streamKey: "test-stream" };
-  expect(hook.enqueueHubSkipped?.(part)).toBe(true);
-  expect(app.enqueueHubOwnedSkip).toHaveBeenCalledWith({ ...part, taskId: 7 });
-  expect(console.error).toHaveBeenCalledWith(expect.stringContaining("没有 uploader(task=7)"));
+  expect(hook).toMatchObject({ enabled: true, platform: "douyin", roomSlug: "test-room", taskId: 7 });
+  expect(app.startRollingQueueHost).toHaveBeenCalledWith(expect.objectContaining({
+    outDir: "/test-data/recordings", taskId: 7,
+  }));
   const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
   hook.notify?.("upload failed");
-  await vi.waitFor(() => expect(stdout).toHaveBeenCalledWith(expect.stringContaining("@@DREC_ALERT@@")));
-  expect(fake.notify).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(stdout).toHaveBeenCalledWith(expect.stringContaining(
+    '@@DREC_ALERT@@{"stage":"节点分P上传","message":"upload failed"')));
   expect(sessionOptions().makeRolling).toBe(fake.rolling);
   expect(core.initRecorderState).toHaveBeenCalledWith(expect.objectContaining({ mode: "rolling" }));
   expect(app.RemuxQueue.open).not.toHaveBeenCalled();

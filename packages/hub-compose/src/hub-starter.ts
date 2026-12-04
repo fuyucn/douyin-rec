@@ -71,7 +71,7 @@ export function createHubStarter(deps: HubStarterDeps): HubStarter {
         satisfiesCapabilities, blockedKey,
         ResourcePool, openUploadLimitStore } = await import("@drec/orchestrator");
       const { ffprobeVideo } = await import("@drec/post-process");
-      const { handleEnqueue, handleProcStatus, handleProcCancel } = await import("@drec/app");
+      const { handleEnqueue, handleProcStatus, handleProcCancel, handleRollingStatus } = await import("@drec/app");
       const { statSync } = await import("node:fs");
       const { countVideoParts, hubStore, resolveRuleSyncRoom, desiredSpecsForWorker, workerStore, rootHubDir, rootHubConfig, rootConfigDir, rootStageDir, rootLogsDir, drecRoot, listNodeTasks, applyRemoteTasks, recordRoomSessions } = await import("@drec/app");
       const { FileLogger } = await import("@drec/observability");
@@ -180,6 +180,7 @@ export function createHubStarter(deps: HubStarterDeps): HubStarter {
         procChannel: {
           enqueue: (dataRoot, req) => handleEnqueue(dataRoot, req, { dbPath: opts.dbPath, capabilities: advertisedCapabilities() }),
           procStatus: (dataRoot, ids) => handleProcStatus(dataRoot, ids, opts.dbPath),
+          rollingStatus: (dataRoot, orderKey) => handleRollingStatus(dataRoot, orderKey, opts.dbPath),
           procCancel: (dataRoot, ids) => handleProcCancel(dataRoot, ids, opts.dbPath),
         },
         // adopt=false:本机源任务保持用户可编辑(managedBy 不置 hub),只有远端节点的同步任务才锁编辑。

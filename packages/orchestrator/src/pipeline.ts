@@ -13,8 +13,9 @@ import { humanBytes, sumBytes } from "./format.js";
 import { associateSeasonForJob, buildWorkflow, deriveStageProducts, runWorkflowNodes, ResourcePool, type StageProducts, type WorkflowNodeKey } from "./workflow.js";
 import { deriveSegmentPlan, repairStageProductsByAlias, stageProductPaths, UPLOAD_ALIAS_DIR } from "./session-plan.js";
 import { runSegmentPipeline } from "./segment-pipeline.js";
-import { canDeferAppendVerification, DEFAULT_READBACK_WINDOW_MS, PART_GROUP_CANONICAL, readbackWithDelays } from "./verify.js";
+import { canDeferAppendVerification, DEFAULT_READBACK_WINDOW_MS, PART_GROUP_CANONICAL } from "./verify.js";
 import { launchFinalizeFormat, type FinalizeFormatDeps } from "./finalize-format.js";
+import { reconcileRolling } from "./rolling-reconcile.js";
 
 /** 每任务可配的流水线步骤(默认全开;false 则跳过该产出)。 */
 export interface PipelineSteps {
@@ -599,7 +600,6 @@ export async function finalizeOnly(
 /** 回读总窗口默认值(issue #92 旁路校验沿用的同一旋钮,#327 起也是删源前回读的窗口)。 */
 export const DEFAULT_SIDE_CHECK_DELAY_MS = DEFAULT_READBACK_WINDOW_MS;
 
-const realSleep = (ms: number): Promise<void> => new Promise((r) => { setTimeout(r, ms).unref?.(); });
 
 export async function finalizeAfterUpload(o: {
   streamKey: string;
@@ -648,138 +648,20 @@ export function tryRollingShortCircuit(o: {
   /** Clock for the bounded queue hold (test seam); default Date.now. */
   nowMs?: () => number;
 }): { state: JobState; bv?: string } | null {
-  const { streamKey, members, ledger, jlog, cfg } = o;
-  const nowMs = o.nowMs ?? Date.now;
-  if (ledger.get(streamKey)?.bv) return null; // 已有 BV(续跑) → 交给既有续跑路径
-  // #57 R1 止血(检查与动作见 blockUnsettledWithoutBv):先于 rolled/bvs 判定,也先于下面的队列 hold -
-  // 建稿意图/不确定段是人工案,不是「队列还在传」,被 hold 遮住就永远停在 pending(rework addendum 10)。
-  if (blockUnsettledWithoutBv({ streamKey, members, ledger, jlog, notify: o.notify })) return { state: "needs_manual" };
-  // plan 046 PR6 hold: a queue-mode session (sidecar carries queueOrderKey) is still being uploaded part by
-  // part by the node's runner - before the first bv AND while it still has segments on disk (parts 2..N).
-  // Running the whole-order pipeline now would pull/merge and upload a SECOND archive for this broadcast
-  // (irreversible), so the master waits. The wait is bounded: a sidecar that stopped being written for
-  // longer than QUEUE_HOLD_MAX_WAIT_MS means a wedged queue, and the case goes to a human instead of
-  // holding forever (never a silent re-upload: needs_manual has no automatic path back into the pipeline).
-  const queued = members.filter((m) => m.rec.rolling?.queueOrderKey
-    && (!m.rec.rolling?.bv || m.rec.tsFiles.length > 0));
-  if (queued.length > 0) {
-    const detail = queued.map((m) => m.workerId + ":" + m.rec.sessionBase).join(";");
-    const lastWrite = Math.max(...queued.map((m) => m.rec.rolling?.updatedAt ?? 0));
-    const expired = lastWrite > 0 && nowMs() - lastWrite > QUEUE_HOLD_MAX_WAIT_MS;
-    if (expired) {
-      const why = "边录边传队列模式:节点队列超过 " + Math.round(QUEUE_HOLD_MAX_WAIT_MS / 3600_000) + " 小时无进展(" + detail + ")";
-      jlog(why + " → 转人工(不重传,请核对队列后重试)");
-      ledger.setState(streamKey, "needs_manual", { error: why + ",请人工核对队列/分段后处理" });
-      o.notify({ kind: "error", stage: "上传", message: streamKey + " " + why + ",已转人工核对" });
-      return { state: "needs_manual" };
-    }
-    const holdError = "边录边传队列模式:节点队列仍在上传分 P(" + detail + "),master 暂不上传;队列收口后自动重试";
-    // Hold, never a terminal verdict: the reconciler only re-enters the retryable states pending /
-    // failed (reconciler.ts RETRYABLE). needs_manual would skip every later pass and strand a
-    // healthy queue session until a human retries, so the hold lands on pending. force is required
-    // because the whitelist has no syncing/uploading -> pending edge, and this only moves the row
-    // back to "not started" (nothing was uploaded by this pass).
-    const prev = ledger.get(streamKey);
-    // Never reopen a terminal or human-decided row from a hold (addendum 13 P2): done has no out-edges,
-    // and needs_manual carries a decision a hold must not overwrite.
-    if (prev?.state === "needs_manual" || prev?.state === "done") {
-      jlog("边录边传队列模式:本场当前为 " + prev.state + " → 保持原状,不因队列 hold 重开");
-      return { state: prev.state, ...(prev.bv ? { bv: prev.bv } : {}) };
-    }
-    const firstHold = (prev?.error ?? "") !== holdError;
-    // Do not rewrite an unchanged hold: every reconcile pass would otherwise bump updatedAt and append a
-    // state event for a long-running hold (addendum 12 low).
-    if (firstHold || prev?.state !== "pending") {
-      ledger.setState(streamKey, "pending", { error: holdError }, { force: prev?.state !== "pending" });
-    }
-    if (firstHold) {
-      jlog("边录边传队列模式:节点队列尚未收口 [" + detail + "] → 暂不建稿/上传(保留源,队列收口后自动重试)");
-      o.notify({ kind: "error", stage: "上传", message: streamKey + " 边录边传:节点队列仍在上传,已暂缓整场上传(未重复投稿)" });
-    }
-    return { state: "pending" };
-  }
-  const rolled = members.filter((m) => m.rec.rolling?.bv);
-  if (rolled.length === 0) return null;
-  const bvs = [...new Set(rolled.map((m) => m.rec.rolling!.bv!))];
-  if (bvs.length > 1) {
-    // 区分根因:同一节点上的多个会话各自建稿(并列稿件)vs 不同节点各建稿。稿件号只进日志/通知,不进仓库。
-    const perNode = new Map<string, Set<string>>();
-    for (const m of rolled) (perNode.get(m.workerId) ?? perNode.set(m.workerId, new Set()).get(m.workerId)!).add(m.rec.rolling!.bv!);
-    const sameNode = [...perNode.entries()].filter(([, set]) => set.size > 1);
-    const list = bvs.join(",");
-    const why = sameNode.length > 0
-      ? `同节点多会话各自建稿(${sameNode.map(([w, set]) => `${w}:${[...set].join("/")}`).join(";")}),稿件并列`
-      : `多节点各建稿(${list})`;
-    jlog(`边录边传识别:${why} → 转人工(绝不自动重传,防重复投稿)`);
-    ledger.setState(streamKey, "needs_manual", { error: `边录边传:${why},请人工核对合并或删重复稿` });
-    o.notify({ kind: "error", stage: "上传", message: `${streamKey} 边录边传:${why},已转人工核对` });
-    return { state: "needs_manual" };
-  }
-  const bv = bvs[0];
-  const ambiguous = rolled.flatMap((m) => m.rec.rolling?.ambiguous ?? []);
-  if (ambiguous.length > 0) {
-    jlog(`边录边传识别:BV=${bv} 但存在结果不确定段(${ambiguous.join(",")})→ 转人工(保留源,不自动重传)`);
-    ledger.setState(streamKey, "needs_manual", { error: `边录边传:BV=${bv} 有不确定段 ${ambiguous.join(",")},请人工核对分 P` });
-    o.notify({ kind: "error", stage: "上传", message: `${streamKey} 边录边传:存在不确定分 P,已转人工` });
-    return { state: "needs_manual", bv };
-  }
-  // 磁盘上仍剩分段 = 进程在 onSessionEnd 前被杀(确认段会被删,故「还剩 ts」= 未确认)→ 丢片风险,转人工。
-  // 同节点上**无稿件号**的成员(如同节点后一个会话尚未开始上传)的视频也算未确认:它们不在该 BV 里,
-  // 不计入 → 静默 done 会丢整个会话。其它节点的无稿件号成员是冗余录像,保持原口径不计。
-  const rolledNodes = new Set(rolled.map((m) => m.workerId));
-  const residual = members
-    .filter((m) => m.rec.rolling?.bv || rolledNodes.has(m.workerId))
-    .flatMap((m) => m.rec.tsFiles);
-  if (residual.length > 0) {
-    jlog(`边录边传识别:BV=${bv} 但磁盘仍剩 ${residual.length} 个未确认分段 → 转人工(不静默 done,防丢片)`);
-    ledger.setState(streamKey, "needs_manual", { error: `边录边传:BV=${bv} 仍有 ${residual.length} 个未确认分段,请人工核对补传` });
-    o.notify({ kind: "error", stage: "上传", message: `${streamKey} 边录边传:仍有未确认分段,已转人工` });
-    return { state: "needs_manual", bv };
-  }
-  // 录制节点已建稿且全部确认 → master 直接收口 done。节点侧已删各确认段源视频,这里只标记完成
-  // (本函数不删源、不看 uploadMode/sourceAfterDone)。
-  jlog(`边录边传识别:录制节点已建稿 BV=${bv}(确认 ${rolled.flatMap((m) => m.rec.rolling?.confirmed ?? []).length} 段)→ 直接 done,绝不重复建稿`);
-  if (pipelineBurns(cfg.steps)) {
-    const msg = `${streamKey} 该场按起录时配置收口,新配置(烧录)下一场生效`;
-    jlog(`边录边传识别:当前规则烧录已开启,与起录时配置不一致 → ${msg}(仍按 rolling 收口 done,BV=${bv})`);
-    o.notify({ kind: "error", stage: "节点分P上传", message: `${msg}(BV=${bv})` });
-  }
-  // Persist the broadcast's time span so the same-broadcast guard can later tell a genuinely new broadcast
-  // (gap > 60 min) from a drifted duplicate (issue #292). Rolling jobs return before selectWinner records any.
-  // The span is bookkeeping: a failure to record it must not block closing the job, but it is never silent.
-  try {
-    const span = new Map<string, { startMs: number; endMs: number; durationSec: number }>();
-    for (const m of rolled) {
-      const cur = span.get(m.workerId);
-      span.set(m.workerId, {
-        startMs: Math.min(cur?.startMs ?? Infinity, m.rec.startMs ?? 0),
-        endMs: Math.max(cur?.endMs ?? 0, m.rec.endMs ?? 0),
-        durationSec: (cur?.durationSec ?? 0) + (m.rec.durationSec ?? 0),
-      });
-    }
-    ledger.recordCandidates(
-      streamKey,
-      [...span].map(([workerId, v]) => ({ workerId, coverage: 1, totalGapSec: 0, ...v })),
-      rolled[0]!.workerId,
-    );
-  } catch (e) {
-    jlog(`边录边传识别:记录本场时间跨度失败(${String((e as Error)?.message ?? e).slice(0, 120)}),同场判定将按未知处理`);
-  }
-  ledger.setBv(streamKey, bv);
-  ledger.markDone(streamKey, bv);
-  o.notify({ kind: "uploadDone", bv, url: `https://www.bilibili.com/video/${bv}`, streamKey });
-  // 延后回读核验(#57 R1 / #327):fire-and-forget,不阻塞 done;任何异常吞掉(只记日志)。
-  // 节点已删确认段源,这里没有清理可拦:持续不符 → 通知一次 + 在台账 clean_verify 记「done 带备注」(见 readbackRollingParts)。
-  // Sessions of one broadcast share this BV (issue #148) and each numbers its segments from 0, so the expected
-  // part count is the sum of every session's confirmed list, not the size of the merged index set.
-  const confirmedTotal = rolled.reduce((n, m) => n + new Set(m.rec.rolling?.confirmed ?? []).size, 0);
-  if (o.countParts && confirmedTotal > 0) {
-    void readbackRollingParts({
-      countParts: o.countParts, bv, expected: confirmedTotal, streamKey, jlog, ledger, notify: o.notify,
-      windowMs: o.readback?.windowMs ?? DEFAULT_SIDE_CHECK_DELAY_MS, sleep: o.readback?.sleep ?? realSleep,
-    });
-  }
-  return { state: "done", bv };
+  const legacy = o.members.some(member => {
+    const rolling = member.rec.rolling;
+    return rolling && rolling.queueProtocolVersion !== 1 && (rolling.bv || rolling.uploading || rolling.queueOrderKey || rolling.hubOrderKey
+      || rolling.confirmed?.length || rolling.ambiguous?.length || rolling.untrusted || rolling.legacyDelivery);
+  });
+  if (!legacy) return null;
+  const row = o.ledger.get(o.streamKey);
+  if (row?.state === "done" || row?.state === "needs_manual") return { state: row.state, bv: row.bv };
+  const reason = "Legacy rolling confirmation is not qualified per-part proof; manual review required";
+  const held = o.ledger.holdUnqualifiedFinalization(o.ledger.captureFinalizationSnapshot(o.streamKey), reason);
+  o.jlog(reason);
+  if (held === "held") o.notify({ kind: "error", stage: "节点分P上传", message: reason });
+  const current = o.ledger.get(o.streamKey);
+  return { state: current?.state ?? "pending", bv: current?.bv };
 }
 
 /**
@@ -827,39 +709,6 @@ function describeUnsettled(r: NonNullable<NodeRecording["rolling"]>): string {
 }
 
 /**
- * rolling 收口 done 后延后多次回读稿件分 P 数,与已确认段数对照(issue #327)。
- * 一致 → 仅记日志;窗口耗尽仍不符 / 读不到 → 通知**一次** + 台账 `clean_verify` 步骤记「done 带备注」
- * (与旧旁路校验同一口径,不改 job 终态)。为什么不转 needs_manual:job 已 done(done 无出边,转人工要 force)、
- * 节点侧确认段源早已删、上传本身以 biliup 返回码为准;强行改终态会与账本状态规则冲突并被周期对账/hub-recheck 来回翻。
- */
-async function readbackRollingParts(o: {
-  countParts: (bv: string) => Promise<number | null>;
-  bv: string;
-  expected: number;
-  streamKey: string;
-  jlog: (m: string) => void;
-  ledger: SyncLedger;
-  notify: (e: NotifyEvent) => void;
-  windowMs: number;
-  sleep: (ms: number) => Promise<void>;
-}): Promise<void> {
-  const { bv, streamKey, jlog, ledger } = o;
-  try {
-    const v = await readbackWithDelays({ expected: o.expected, bv, countParts: o.countParts, windowMs: o.windowMs, sleep: o.sleep });
-    if (v.kind === "ok") { jlog(`边录边传回读核验 ${streamKey} BV=${bv}: 分 P 数与已确认段数一致(${v.actual})`); return; }
-    const note = v.kind === "mismatch"
-      ? `边录边传回读核验:已确认 ${v.expected} 段、稿件实际 ${v.actual} 个分 P(已等待 ${Math.round(o.windowMs / 60_000)} 分钟仍${v.actual > v.expected ? "偏多,可能重复分 P" : "不足"};节点源已删,仅标记)`
-      : `边录边传回读核验:读取分 P 数失败(${v.kind === "unknown" ? v.reason : "未知"},已等待 ${Math.round(o.windowMs / 60_000)} 分钟,未核验)`;
-    jlog(`${note} BV=${bv}`);
-    ledger.logStep(streamKey, "clean_verify", "done", note);
-    ledger.syncNodeState(streamKey, "clean_verify", "done", { error: note });
-    o.notify({ kind: "error", stage: "上传", message: `${streamKey} ${note}(bv=${bv}),请在创作中心确认分 P` });
-  } catch (e) {
-    jlog(`边录边传回读核验 ${streamKey} BV=${bv}: 异常(${String((e as Error)?.message ?? e)}),未核验`);
-  }
-}
-
-/**
  * Fallback per-session log (`<stageSub>/job.log`), used only when no run logger is injected (tests).
  * Production injects the logger from the CLI, which writes under the logs dir instead of stage (issue #334).
  * 每场专属日志(append-only)。
@@ -898,7 +747,7 @@ export async function runPipeline(
       // 收尾后留存转格式(T9b):单一插入点 —— 所有 done 出口(合并 / 分段 / 各续跑 / 节点侧上传)都经此,且已在清理之后。
       // fire-and-forget:不 await(launch 永不 reject),done 判定与上传路径不受影响。
       // stage 交付模式的正常终点(stageReady,清理之后)同样派发;其余 needs_manual(失败 / 不确定 / 用户停止)一律不派发。
-      if (r.state === "done" || r.stageReady === true) {
+      if (!r.nodeRolling && (r.state === "done" || r.stageReady === true)) {
         void launchFinalizeFormat({ b, deps, stageSub: stageSessionDir(deps.cfg.stageDir, b.streamKey), log: jlog });
       }
       return r;
@@ -918,8 +767,10 @@ async function runPipelineInner(
   b: Broadcast,
   deps: PipelineDeps,
   jlog: (msg: string) => void,
-): Promise<{ state: JobState; bv?: string; stageReady?: true }> {
+): Promise<{ state: JobState; bv?: string; stageReady?: true; nodeRolling?: true }> {
   const { transports, ledger, notify, cfg } = deps;
+  const rolling = await reconcileRolling({ streamKey: b.streamKey, members: b.members, ledger, transports, notify, jlog });
+  if (rolling) return rolling;
   const existing = ledger.get(b.streamKey);
   if (existing?.state === "needs_manual" && hasUploadFinalizationHistory(ledger, b.streamKey)) {
     return { state: "needs_manual", bv: existing.bv };

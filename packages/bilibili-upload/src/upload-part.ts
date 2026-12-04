@@ -6,6 +6,7 @@ import {
   type PartCtx, type PartReceipt, type ProcessContext, type ProcessJob, type ProcessResult,
   type Processor, type UploadTarget,
 } from "@drec/core";
+import { seasonCheckpointState } from "@drec/bilibili-api";
 import type { addArchiveToSeasonIfConfigured } from "@drec/bilibili-api";
 import { UposRateLimited } from "@drec/zero-upload";
 import { cookiesOf, params, type BiliupDeps, type Supervisor } from "./biliup.js";
@@ -43,7 +44,7 @@ export async function runOneBiliupPart(
 function validateQualified(job: ProcessJob): string | null {
   const raw = Object.getOwnPropertyDescriptor(job, "params")?.value as ProcessJob["params"] | undefined;
   if (raw?.partWorkflow === "whole-order") return "Node whole-order upload was removed; source retained for manual review";
-  if (raw?.partReceiptVersion !== 1 || raw.partWorkflow !== "whole-order") return UPLOAD_PART_PROOF_HOLD;
+  if (raw?.partReceiptVersion !== 1 || raw.partWorkflow !== "rolling") return UPLOAD_PART_PROOF_HOLD;
   if (raw.observationPolicy !== null && !validObservationPolicy(raw.observationPolicy))
     return "Explicit null or a valid selected observation policy is required; source retained";
   const origin = raw.partOrigin as import("@drec/core").PartOrigin | undefined;
@@ -91,6 +92,9 @@ async function executePart(job: ProcessJob, context: ProcessContext, deps: Uploa
   } };
   if (receipt.stage === "submitted") {
     const partDelivery = await target.deliverPart({ ...base, mode: "observe", receipt });
+    // Recovery: a retryable season failure (or a crash after acceptance) is retried here when the
+    // runner re-runs the job. observePart() stays GET-only; only full runs may POST the association.
+    if (!observeOnly) await associateDeliveredSeason(deps, selected, { outputs: [], partDelivery }, cookies, context);
     return { outputs: [], partDelivery };
   }
   if (observeOnly || receipt.stage === "rejected") throw new Error("No protected submission to observe; source retained");
@@ -128,10 +132,11 @@ async function executePart(job: ProcessJob, context: ProcessContext, deps: Uploa
   const slot = deps.slot;
   if (slot && !(await slot.acquire("queue", deps.slotWaitMs ?? 6 * 3600_000)))
     return { outputs: [], retry: { reason: "slot-busy", notBefore: (deps.now ?? Date.now)() + RETRY_BACKOFF_MS } };
+  let delivered: ProcessResult;
   try {
     base.assertOwner();
     const gate = deps.gate?.();
-    return gate ? await gate.run(deps.accountKey?.(cookies) ?? "", deliver) : await deliver();
+    delivered = gate ? await gate.run(deps.accountKey?.(cookies) ?? "", deliver) : await deliver();
   } catch (error) {
     if (safePreuploadRejection) {
       const current = currentReceipt(job, context);
@@ -140,6 +145,39 @@ async function executePart(job: ProcessJob, context: ProcessContext, deps: Uploa
     }
     throw error;
   } finally { slot?.release(); }
+  // Season association is best-effort and idempotent; it runs after the upload slot is released and
+  // never turns a successful submission into a failed retry. The checkpoint makes later parts retry
+  // a pending association without resubmitting video.
+  await associateDeliveredSeason(deps, selected, delivered, cookies, context);
+  return delivered;
+}
+
+/** Apply the configured Bilibili season association for an accepted submission. */
+export async function associateDeliveredSeason(
+  deps: UploadPartDeps,
+  selected: { seasonSectionId?: number },
+  delivered: ProcessResult,
+  cookies: string,
+  context: Pick<ProcessContext, "seasonState" | "setState" | "log">,
+): Promise<void> {
+  const sectionId = selected.seasonSectionId;
+  if (!sectionId || context.seasonState === "done" || context.seasonState === "failed") return;
+  const partDelivery = delivered.partDelivery;
+  if (!partDelivery || partDelivery.kind === "deferred-before-submit" || partDelivery.kind === "hold") return;
+  const receipt = partDelivery.receipt;
+  const ref = "submission" in receipt && receipt.submission.state === "accepted" ? receipt.submission.ref : null;
+  const addSeason = deps.addSeason;
+  if (!ref || !addSeason) return;
+  try {
+    const outcome = await addSeason({
+      bvid: ref.id, cookiesPath: cookies, sectionId,
+      reconcileFirst: context.seasonState === "pending", note: message => context.log(message),
+    });
+    context.setState?.({ seasonState: seasonCheckpointState(outcome) });
+  } catch (error) {
+    // addArchiveToSeasonIfConfigured already converts failures into outcomes; this is defensive.
+    context.log("season association failed; checkpoint left unchanged: " + String((error as Error)?.message ?? error).slice(0, 160));
+  }
 }
 
 export function makeUploadPartProcessor(deps: UploadPartDeps = {}): Processor {

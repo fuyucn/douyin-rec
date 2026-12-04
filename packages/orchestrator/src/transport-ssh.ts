@@ -7,7 +7,7 @@ import { encodeEnqueue, isJobAbort, normalizeZeroDiskReport, type ZeroDiskReport
 import type { ActiveRecordingRoom, ApplyTasksResult, NodeInventory, NodeRecording, NodeRecordingStatus, NodeRollingSession, NodeTasks, Transport } from "./transport.js";
 import { CookieSyncUnsupported, ProcUnsupported } from "./transport.js";
 import { parseUnclaimedPayload } from "./unclaimed.js";
-import type { NodeCapabilities, NodeStatus, ApplyCookiesPayload, ApplyCookiesResult } from "@drec/core";
+import { validRollingManifest, type RollingOrderStatus, type NodeCapabilities, type NodeStatus, type ApplyCookiesPayload, type ApplyCookiesResult } from "@drec/core";
 
 export interface SshOpts {
   id: string; host: string; dataRoot: string;
@@ -428,6 +428,22 @@ export class SshTransport implements Transport {
   }
 
   /** 回执查询(`_proc-status`)。unknown command → {@link ProcUnsupported}(节点回滚旧 bundle 的信号,N7)。 */
+  async rollingStatus(orderKey: string): Promise<RollingOrderStatus | null> {
+    const b64 = Buffer.from(JSON.stringify([orderKey]), "utf8").toString("base64");
+    let out: string;
+    try { out = await this.node("rolling-status", [b64], "status"); }
+    catch (error) {
+      if (isUnknownCommandError(error)) throw new ProcUnsupported("Node bundle does not support rolling receipts");
+      throw error;
+    }
+    const parsed = JSON.parse(out) as { status?: RollingOrderStatus | null; error?: string };
+    if (parsed.error) throw new Error(parsed.error);
+    if (parsed.status === null) return null;
+    if (!parsed.status || !validRollingManifest(parsed.status.manifest) || !Array.isArray(parsed.status.parts)
+      || parsed.status.manifest.orderKey !== orderKey) throw new Error("Invalid rolling receipt response");
+    return parsed.status;
+  }
+
   async procStatus(jobIds: string[]): Promise<ProcessReceipt[]> {
     const b64 = Buffer.from(JSON.stringify(jobIds), "utf8").toString("base64");
     let out: string;

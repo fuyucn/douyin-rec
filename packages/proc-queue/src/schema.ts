@@ -63,6 +63,9 @@ CREATE TABLE IF NOT EXISTS proc_order_cursor(
   generation INTEGER NOT NULL,
   lastClaimedAt INTEGER NOT NULL,
   PRIMARY KEY(orderKey, generation));
+CREATE TABLE IF NOT EXISTS proc_rolling_orders(
+  orderKey TEXT PRIMARY KEY,
+  manifest TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS proc_lease_reservation(
   kind TEXT PRIMARY KEY,
   reservedAt INTEGER NOT NULL,

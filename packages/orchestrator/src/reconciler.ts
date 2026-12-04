@@ -12,6 +12,7 @@ import { clusterBroadcasts, type Broadcast } from "./identity.js";
 import type { HubBlockedBroadcastDTO, StatsSessionInput } from "@drec/core";
 import { gateWorkers, explainRejections, isWorkerAssigned, isWorkerTargeted } from "@drec/core";
 import { JobDispatcher } from "./job-dispatcher.js";
+import { readRollingProjection } from "./rolling-proof.js";
 
 const RETRY_SKIP_DELAY_MS = 60_000;
 const RETRY_SKIP_MAX_MS = MAX_BACKOFF_MS;
@@ -823,6 +824,13 @@ private cleanupBackfillDue(streamKey: string, segmentMode = false): string | nul
       if (cfg) cfgByKey.set(key, cfg);
       return [{ ...source, streamKey: key }];
     }) : collected.broadcasts;
+    for (const { streamKey: key } of this.ledger.listKeys()) {
+      if (onlyDue && !onlyDue.has(key)) continue;
+      const job = this.ledger.get(key);
+      if (!readRollingProjection(job?.uploadJournal) || broadcasts.some(b => b.streamKey === key)) continue;
+      const identity = streamIdentity(key);
+      if (identity) broadcasts.push({ streamKey: key, ...identity, startMs: job!.startMs ?? 0, members: [] });
+    }
     if (onlyDue) {
       const present = new Set(broadcasts.map((b) => b.streamKey));
       for (const key of onlyDue) {
@@ -857,6 +865,38 @@ private cleanupBackfillDue(streamKey: string, segmentMode = false): string | nul
     const blockedNow = new Map<string, HubBlockedBroadcastDTO>();
     for (const b of broadcasts) {
       try {
+        const rolling = readRollingProjection(this.ledger.get(b.streamKey)?.uploadJournal)
+          || b.members.some(member => member.rec.rolling !== undefined);
+        if (rolling) {
+          // Terminal rows never re-enter the rolling reconciler: a done projection is already
+          // committed, and a manual hold must be released by a human (runNow), not by a scan.
+          const job = this.ledger.get(b.streamKey);
+          if (job?.state === "done") {
+            // Keep the unclaimed-recording alert: another session may not belong to this done manuscript.
+            this.alertUnclaimedOnDone(b, job);
+            continue;
+          }
+          if (job?.state === "needs_manual") continue;
+          // A live recorder still owns its sidecar/queue. Judging now would treat its in-flight
+          // intent as interrupted; wait until the owner pid/heartbeat goes stale.
+          const ownerBusy = b.members.filter((m) => m.rec.rolling?.active === true);
+          if (ownerBusy.length > 0) {
+            if (onlyDue) this.deferUploadRetry(b.streamKey, "rolling upload still owns the broadcast", false);
+            const nodes = [...new Set(ownerBusy.map((m) => m.workerId))].sort().join(",");
+            this.logSkipOnce(`rolling:${b.streamKey}`, nodes, () => console.info(
+              `[reconciler] ${b.streamKey} 边录边传进程仍在处理会话(${nodes}),本轮跳过`,
+            ));
+            continue;
+          }
+          this.clearSkipLog(`rolling:${b.streamKey}`);
+          this.ledger.upsertPending(b.streamKey, b.startMs);
+          const cfg = cfgByKey.get(b.streamKey) ?? this.pipelineDeps.cfg;
+          const settled = this.dispatcher.tryDispatch(b.streamKey, async () => {
+            await this._runPipeline(b, { ...this.pipelineDeps, transports, cfg });
+          });
+          if (settled) dispatched.push(settled);
+          continue;
+        }
         // 过滤后无成员 → 房间没开 hub / 选中 worker 没人录到 → 跳过(不建 job)。
         if (b.members.length === 0) {
           if (onlyDue) this.stopUploadRetry(b.streamKey, "no eligible source recordings are available");
@@ -1195,6 +1235,10 @@ private cleanupBackfillDue(streamKey: string, segmentMode = false): string | nul
     const found = pickBroadcast(broadcasts, baseKey);
     if (!found || found.members.length === 0) {
       return { ok: false, error: `没有可跑的录像: ${baseKey}`, code: 404 };
+    }
+    if (isNewSubmission && (readRollingProjection(this.ledger.get(baseKey)?.uploadJournal)
+      || found.members.some(member => member.rec.rolling !== undefined))) {
+      return { ok: false, error: "节点分 P 队列不能作为 Hub 新稿重跑", code: 409, forceable: false };
     }
 
     const members = winnerWorker

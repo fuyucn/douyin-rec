@@ -19,6 +19,7 @@ import { ffmpegEngine, mesioEngine } from "@drec/record-engine";
 import { existsSync } from "node:fs";
 import { cleanupPartProcessor, reconcilePartProcessor, remuxProcessor } from "@drec/processors";
 import { createUposTarget, makeUploadPartProcessor } from "@drec/bilibili-upload";
+import { addArchiveToSeasonIfConfigured } from "@drec/bilibili-api";
 import { openNodeUploadGate, openNodeUploadSlot, resolveUploadAccountKey, rootBiliupCookies } from "@drec/app";
 
 // ── 平台 ────────────────────────────────────────────────────────────────────
@@ -67,7 +68,7 @@ const nodePartDependencies = {
     return existsSync(local) ? local : null;
   },
 };
-registerProcessor(makeUploadPartProcessor(nodePartDependencies));
+registerProcessor(makeUploadPartProcessor({ ...nodePartDependencies, addSeason: addArchiveToSeasonIfConfigured }));
 
 // ── 弹幕 ──────────────────────────────────────────────────────────────────────
 // 弹幕不再走「按名查 provider」注册表 —— 已收进 Platform.connectDanmu()(抖音见 @drec/douyin-live

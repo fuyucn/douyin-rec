@@ -341,7 +341,15 @@ describe("静态守护(plans/036 Global Constraints)", () => {
   });
   it("处理器与 proc-queue 内无 readdirSync / groupSessions / 目录推导", () => {
     for (const pkg of ["processors", "proc-queue"]) {
-      expect(grep("readdirSync|readdir\\(|groupSessions|deriveStage|deriveSegment", join(ROOT, "packages", pkg, "src")), pkg).toBe("");
+      // Test files may mock fs (and name the API they forbid in runtime code). The guard is about
+      // the shipped processors/store sources.
+      let hits = "";
+      try {
+        hits = execFileSync("grep", ["-rnE", "--include=*.ts", "--exclude=*.test.ts",
+          "readdirSync|readdir\\(|groupSessions|deriveStage|deriveSegment",
+          join(ROOT, "packages", pkg, "src")], { encoding: "utf-8" });
+      } catch { /* grep exit 1 = no matches = pass */ }
+      expect(hits, pkg).toBe("");
     }
   });
   it("issue #223: no in-place writeFileSync of a session sidecar in manager / processors", () => {

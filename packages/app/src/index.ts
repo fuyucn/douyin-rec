@@ -25,7 +25,7 @@ export type { WorkerConfig } from "./worker-store.js";
 export { listHubJobs, readHubJobLog, jobLogPath, jobLogPaths, hubStageDir, hubLogsDir, buildQueueView, latestRunPerRoom } from "./hub-jobs.js";
 export type { HubJobView, HubJobEvent, BuildQueueOpts, LatestRunPerRoom } from "./hub-jobs.js";
 export { CONTROL_DB_NAME, dbDir, procQueueDbPath, rootDbPath, rootStatsDbPath } from "./paths.js";
-export { handleEnqueue, handleProcStatus, nodeAllowedRoots, assertJobInvariantsReal, realpathDeep, decodeJobIds, encodeJobIds, remoteEnqueueKinds, handleProcCancel } from "./node-enqueue.js";
+export { handleEnqueue, handleProcStatus, handleRollingStatus, nodeAllowedRoots, assertJobInvariantsReal, realpathDeep, decodeJobIds, encodeJobIds, remoteEnqueueKinds, handleProcCancel } from "./node-enqueue.js";
 export { drecRoot, rootHubDir, rootHubConfig, rootStageDir, rootLogsDir, rootOutputLayoutPath, readOutputLayout, rootOutputDir, rootBiliupCookies, DEFAULT_ROOT, ensureNodeIdentity, rootNodeIdentityPath } from "./paths.js";
 export type { NodeIdentity } from "./paths.js";
 export { recordRoomSessions, readStatsSessions, lastCollectionAt, buildStats, roomStatsDbPath, STATS_RETAIN_MS, STATS_MERGE_GAP_MS } from "./room-stats.js";
@@ -71,9 +71,10 @@ export type { NodeUploadGateOpts } from "./node-upload-gate.js";
 export { RollingUploader, makeRollingUploadHookFactory, resolveRollingUploadMeta } from "./rolling-upload.js";
 // Plan 046 PR6 (方案 A): recorder-side enqueue-only adapters and the settings switch reader.
 export {
-  rollingQueueModeEnabled, rollingQueueModeForOwner, enqueueRollingUploadPart, enqueueRollingSkipPart, importRollingConfirmedPart,
+  enqueueRollingUploadPart, enqueueRollingSkipPart, importRollingConfirmedPart,
   queueOrderHasRows,
 } from "./rolling-queue.js";
+export { startRollingQueueHost } from "./rolling-host.js";
 export { resolveStreamUploadMeta, resolveStreamUploadTitle, resolveStreamPartTitle } from "./rolling-upload.js";
 export { refreshLocalRollingEffective, rollingSpecFields } from "./rolling-effective.js";
 // Zero-disk on a side node (issue #331): node preflight / status + receipt files / master-side delivery object builder.

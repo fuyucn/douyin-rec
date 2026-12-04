@@ -517,6 +517,13 @@ export const NODE_COMMANDS: Readonly<Record<string, NodeCommand>> = Object.freez
   }),
 
   // Processing receipts (plans/036 §2.4): request = base64(JSON jobId array). Unknown jobIds are absent.
+  "rolling-status": guarded(async (dataRoot, [b64]) => {
+    const { decodeJobIds, handleRollingStatus } = await import("@drec/app");
+    const keys = decodeJobIds(b64);
+    if (keys.length !== 1) throw new Error("Exactly one rolling order key is required");
+    return json({ status: handleRollingStatus(dataRoot, keys[0]!) });
+  }),
+
   "proc-status": guarded(async (dataRoot, [b64]) => {
     const { decodeJobIds, handleProcStatus } = await import("@drec/app");
     return json({ receipts: handleProcStatus(dataRoot, decodeJobIds(b64)) });

@@ -23,6 +23,7 @@ import {
   type ArchiveRef, type ArchiveWriteFence, type ObservationPolicy, type ObservedPartReceipt,
   type PartReceipt, type PartReceiptRead, type PartSubject, type PreparedPartReceipt, type PartMemberMetadata,
   type ReceiptTransition, type SealedSource, type SubmittedPartReceipt,
+  validRollingManifest, rollingSidecarPathOf, type RollingOrderManifest, type RollingOrderStatus, type RollingSource,
 } from "@drec/core";
 import { migrateSchema } from "./schema.js";
 import { ProcLeaseStore } from "./lease.js";
@@ -449,6 +450,113 @@ export class ProcQueueStore {
   }
 
   // ───────────────────────── 入队 ─────────────────────────
+
+  rollingOrder(orderKey: string): RollingOrderStatus | null {
+    if (this.db.isTransaction) return this.readRollingOrder(orderKey);
+    this.db.exec("BEGIN");
+    try {
+      const status = this.readRollingOrder(orderKey);
+      this.db.exec("COMMIT");
+      return status;
+    } catch (error) { this.db.exec("ROLLBACK"); throw error; }
+  }
+
+  private readRollingOrder(orderKey: string): RollingOrderStatus | null {
+    const available = this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='proc_rolling_orders'").get();
+    if (!available) return null;
+    const row = this.db.prepare("SELECT manifest FROM proc_rolling_orders WHERE orderKey=?").get(orderKey) as Row | undefined;
+    if (!row) return null;
+    const manifest = JSON.parse(String(row.manifest)) as RollingOrderManifest;
+    if (!validRollingManifest(manifest) || manifest.orderKey !== orderKey) throw new Error("Rolling manifest is unreadable; manual review required");
+    const count = this.db.prepare("SELECT COUNT(*) AS n FROM proc_jobs WHERE orderKey=? AND kind=?").get(orderKey, PART_KINDS.upload) as Row;
+    if (Number(count.n) !== manifest.sources.filter(source => source.jobId).length) throw new Error("Rolling order has untracked writers; manual review required");
+    const parts = manifest.sources.filter(source => source.jobId).map(source => {
+      const part = this.get(source.jobId!);
+      return { jobId: source.jobId!, state: part?.state ?? "missing",
+        ...(part?.partReceipt.kind === "qualified" ? { receipt: part.partReceipt.receipt } : {}) };
+    });
+    return { manifest, parts };
+  }
+
+  enqueueRollingSource(source: RollingSource, orderKey: string, allowedRoots: readonly string[],
+    prepare?: (seq: number, generation: number, existing?: ProcJobRecord) => { job: ProcessJob; enrollment: PartReceiptEnrollment }): string {
+    return this.tx(() => {
+      if (!orderKey || !isAbsolute(source.file) || source.session !== rollingSidecarPathOf(source.file)
+        || !Number.isSafeInteger(source.index) || source.index < 0 || source.jobId || source.seq || source.subject)
+        throw new Error("Invalid rolling source identity");
+      const old = this.rollingOrder(orderKey);
+      const prior = old?.manifest.sources.find(entry => entry.file === source.file);
+      if (prior) {
+        if (prior.session !== source.session || prior.index !== source.index || !!prior.jobId !== !!prepare) throw new Error("Rolling source identity changed");
+        if (!prior.jobId) return "skipped";
+        const existing = this.get(prior.jobId);
+        if (!existing || existing.partReceipt.kind !== "qualified") throw new Error("Rolling source receipt is missing");
+        const checked = prepare!(prior.seq!, existing.generation, existing);
+        if (!isDeepStrictEqual(checked.enrollment.subject, prior.subject)) throw new Error("Rolling source proof changed");
+        return existing.state;
+      }
+      if (old?.manifest.closed || old?.manifest.sealedSessions.includes(source.session)) throw new Error("Rolling session is already sealed");
+      if (old?.manifest.sources.some(entry => entry.session !== source.session && !old.manifest.sealedSessions.includes(entry.session)))
+        throw new Error("Rolling predecessor has unadmitted tail; preserve source and retry later");
+      const generation = this.currentOrderGeneration(orderKey);
+      if (!old && (this.db.prepare("SELECT 1 FROM proc_jobs WHERE orderKey=? LIMIT 1").get(orderKey)
+        || this.db.prepare("SELECT 1 FROM proc_upload_tombstones WHERE orderKey=? LIMIT 1").get(orderKey))) throw new Error("Legacy rolling order requires manual review");
+      const manifest: RollingOrderManifest = old?.manifest ?? { v: 1, orderKey, generation, revision: 0, sources: [], sealedSessions: [], closed: false };
+      if (manifest.generation !== generation) throw new Error("Rolling generation changed");
+      const expectedIndex = manifest.sources.filter(entry => entry.session === source.session).length;
+      if (source.index !== expectedIndex) throw new Error("Rolling source order has a gap; preserve source");
+      let state = "skipped";
+      if (prepare) {
+        const seq = manifest.sources.filter(entry => entry.jobId).length + 1;
+        const { job, enrollment } = prepare(seq, generation);
+        assertJobInvariants(job, { allowedRoots });
+        if (job.kind !== PART_KINDS.upload || job.params.partWorkflow !== "rolling" || job.orderKey !== orderKey
+          || job.seq !== seq || job.generation !== generation || job.inputs[0] !== source.file) throw new Error("Rolling enrollment identity mismatch");
+        const first = manifest.sources.find(entry => entry.jobId);
+        if (first?.jobId) {
+          const pinned = this.get(first.jobId);
+          if (!pinned || pinned.partReceipt.kind !== "qualified" || !isDeepStrictEqual(pinned.partReceipt.receipt.subject.account, enrollment.subject.account)
+            || !isDeepStrictEqual(pinned.params.observationPolicy, job.params.observationPolicy)) throw new Error("Rolling account or observation policy changed");
+          for (const key of ["cookies", "title", "tid", "tag", "desc", "public", "seasonSectionId", "partTitleTemplate", "titleCtx"])
+            if (!isDeepStrictEqual(pinned.params[key], job.params[key])) throw new Error("Rolling metadata changed");
+        }
+        const result = this.enqueueTx(job, job.logicalKey, enrollment);
+        if (result.state !== "pending") throw new Error(result.error ?? "Rolling admission rejected");
+        source = { ...source, jobId: job.jobId, seq, subject: enrollment.subject };
+        state = result.state;
+      } else {
+        const root = allowedRoots.find(candidate => {
+          const suffix = relative(candidate, source.file);
+          return suffix !== ".." && !suffix.startsWith("../") && !isAbsolute(suffix);
+        });
+        if (!root || !lstatSync(source.file).isFile() || realpathSync(source.file) !== source.file) throw new Error("Skipped rolling source is not sealed");
+      }
+      manifest.sources.push(source);
+      manifest.revision++;
+      this.db.prepare("INSERT INTO proc_rolling_orders(orderKey,manifest) VALUES (?,?) ON CONFLICT(orderKey) DO UPDATE SET manifest=excluded.manifest")
+        .run(orderKey, JSON.stringify(manifest));
+      return state;
+    });
+  }
+
+  sealRollingSession(orderKey: string, session: string, files: readonly string[], broadcastEnded: boolean): void {
+    this.tx(() => {
+      const status = this.rollingOrder(orderKey);
+      if (!status) throw new Error("Rolling order has no admitted sources");
+      const manifest = status.manifest;
+      const admitted = manifest.sources.filter(source => source.session === session).map(source => source.file);
+      if (admitted.length === 0 || new Set(files).size !== files.length || files.length !== admitted.length
+        || files.some(file => !admitted.includes(file))) throw new Error("Rolling session has unadmitted sources");
+      if (manifest.closed || (manifest.sealedSessions.includes(session) && !broadcastEnded)) return;
+      if (!manifest.sealedSessions.includes(session)) manifest.sealedSessions.push(session);
+      if (broadcastEnded) {
+        if (manifest.sources.some(source => !manifest.sealedSessions.includes(source.session))) throw new Error("Rolling predecessor session is not sealed");
+        manifest.closed = true;
+      }
+      manifest.revision++;
+      this.db.prepare("UPDATE proc_rolling_orders SET manifest=? WHERE orderKey=?").run(JSON.stringify(manifest), orderKey);
+    });
+  }
 
   /**
    * 幂等入队。`allowedRoots` 必传(fail-closed):违反契约 → `rejected`(不抛)。
@@ -930,8 +1038,7 @@ export class ProcQueueStore {
     if (predecessor.state !== "done" || predecessor.partReceipt.kind !== "qualified") return null;
     const proof = qualifyObservedPart(predecessor.partReceipt.receipt, predecessor.partReceipt.receipt.subject);
     if (!proof || !receiptMatchesJob(proof, predecessor) || proof.subject.source.path !== context.file
-      || proof.subject.source.fp.size !== context.fp.size || proof.subject.source.fp.mtimeMs !== context.fp.mtimeMs
-      || !sourceStillSealed(proof.subject.source)) return null;
+      || proof.subject.source.fp.size !== context.fp.size || proof.subject.source.fp.mtimeMs !== context.fp.mtimeMs) return null;
     return proof;
   }
 

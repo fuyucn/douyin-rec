@@ -5,6 +5,7 @@ import type { HubJobState, HubNodeStateName, HubStepName } from "@drec/core";
 import { hasPinnedPartProof, qualifyNodeUpload, sameUploadEvidence } from "./node-upload-proof.js";
 import type { UploadPlan } from "./node-upload-plan.js";
 import { PART_GROUP_CANONICAL } from "./verify.js";
+import { advancesRollingProjection, observedProjection, readRollingProjection, type RollingProjection } from "./rolling-proof.js";
 
 /**
  * 写端等锁预算(issue #428):台账有多个写端(serve 长连接、直播直传收尾的 record 子进程每次
@@ -436,6 +437,36 @@ export class SyncLedger {
       steps: this.db.prepare("SELECT * FROM sync_job_steps WHERE streamKey=? ORDER BY rowid").all(streamKey),
       events: this.db.prepare("SELECT * FROM sync_job_events WHERE streamKey=? ORDER BY rowid").all(streamKey),
     });
+  }
+
+  saveRollingProjection(snapshot: FinalizationSnapshot, projection: RollingProjection): "done" | "pending" {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      if (this.finalizationImage(snapshot.streamKey) !== snapshot.image) throw new Error("Rolling projection authority changed");
+      const row = this.get(snapshot.streamKey);
+      const old = readRollingProjection(row?.uploadJournal);
+      if (!row || row.uploadPlan || (row.uploadJournal && !old) || (row.bv && !old)
+        || !["pending", "settling", "syncing", "merging", "uploading", "retrying", "failed", "done"].includes(row.state)
+        || !advancesRollingProjection(old, projection)) throw new Error("Rolling evidence conflicts with existing history");
+      const proof = observedProjection(projection);
+      if ((row.bv && row.bv !== proof?.bv) || (row.state === "done" && !proof)) throw new Error("Rolling completion evidence changed");
+      const indices = projection.status?.manifest.sources.filter(source => source.jobId).map(source => source.seq!) ?? [];
+      const done = this.doneParts(snapshot.streamKey, PART_GROUP_CANONICAL.plain);
+      if (this.db.prepare("SELECT 1 FROM sync_parts WHERE streamKey=? AND groupName<>? LIMIT 1").get(snapshot.streamKey, PART_GROUP_CANONICAL.plain)
+        || [...done].some(index => !indices.includes(index)) || (!proof && done.size > 0)) throw new Error("Rolling completion checkpoints conflict");
+      if (row.uploadJournal !== JSON.stringify(projection) || (!proof && row.state !== "pending")) {
+        this.db.prepare("UPDATE sync_jobs SET uploadJournal=?, state=?, updatedAt=? WHERE streamKey=?")
+          .run(JSON.stringify(projection), proof ? row.state : "pending", this.now(), snapshot.streamKey);
+      }
+      if (proof && row.state !== "done") {
+        for (const index of indices) this.markPartDone(snapshot.streamKey, PART_GROUP_CANONICAL.plain, index);
+        this.syncNodeState(snapshot.streamKey, "node_upload", "done");
+        this.logStep(snapshot.streamKey, "node_upload", "done", "Closed node rolling order: every native member independently observed");
+        if (!this.markDone(snapshot.streamKey, proof.bv)) throw new Error("Rolling completion state changed");
+      }
+      this.db.exec("COMMIT");
+      return proof ? "done" : "pending";
+    } catch (error) { this.db.exec("ROLLBACK"); throw error; }
   }
 
   captureFinalizationSnapshot(streamKey: string): FinalizationSnapshot {

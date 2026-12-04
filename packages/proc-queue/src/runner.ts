@@ -722,6 +722,7 @@ export class ProcRunner {
       },
       log: (m) => this.log(`${job.jobId}: ${m}`),
       alert: (m) => this.o.alert(job.owner.taskId, m),
+      seasonState: job.seasonState,
     };
     if (job.kind === PART_KINDS.cleanup) context.observedPart = () => {
       context.assertLease();

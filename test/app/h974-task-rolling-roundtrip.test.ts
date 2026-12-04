@@ -17,9 +17,7 @@ import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ROLLING_QUEUE_MODE_SETTING } from "@drec/core";
 import { TaskStore } from "../../packages/app/src/store.js";
-import { rollingQueueModeEnabled } from "../../packages/app/src/rolling-queue.js";
 
 const ROOT = join(__dirname, "..", "..");
 const VOCAB = "0/1、on/off、yes/no、true/false";
