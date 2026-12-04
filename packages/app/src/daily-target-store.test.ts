@@ -62,9 +62,10 @@ describe("DailyTargetStore", () => {
     expect(afterMidnight.ref).toBeUndefined();
   });
 
+  const AFTERNOON = "broadcast-afternoon";
   it("lets the afternoon broadcast of the same day append to the morning manuscript", () => {
     store.adopt(store.bind(binding()).binding.sessionId, MANUSCRIPT);
-    const afternoon = store.bind(binding({ sessionId: "session-afternoon", startMs: Date.parse("2026-09-02T05:00:00Z") }));
+    const afternoon = store.bind(binding({ sessionId: AFTERNOON, startMs: Date.parse("2026-09-02T05:00:00Z") }));
     expect(afternoon.ref).toEqual(MANUSCRIPT);
   });
 
@@ -168,7 +169,7 @@ describe("DailyTargetStore publication intents", () => {
 
   it("refuses a second executor for the same day", () => {
     store.bind(binding());
-    expect(() => store.bind(binding({ sessionId: "session-afternoon", owner: "node-b" })))
+    expect(() => store.bind(binding({ sessionId: AFTERNOON, owner: "node-b" })))
       .toThrow(/another upload owner/);
   });
 });
