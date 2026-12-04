@@ -41,6 +41,11 @@ jobs:
       - name: "Install (root)"
         run: pnpm install --frozen-lockfile
 
+      - name: "Lint (Oxlint, 零诊断门禁)"
+        # 基线 entries 为空 + 版本钉:任何新诊断都会红,不是「零新增」。
+        # 失败信息会列出新增/失效的具体规则与源码上下文(scripts/lint.ts)。
+        run: pnpm lint
+
       - name: "Typecheck (root, 18 packages)"
         run: pnpm typecheck
 
