@@ -1,0 +1,247 @@
+{
+  "version": 1,
+  "oxlintVersion": "1.96.0",
+  "entries": [
+    {
+      "rule": "eslint(no-control-regex)",
+      "file": "packages/observability/src/notifier/index.ts",
+      "severity": "error",
+      "message": "Unexpected control characters",
+      "context": [
+        "  if (!/^https?:\\/\\//i.test(room)) return room;\n  if (/[\\u0000-\\u001f\\u007f<>]/.test(room)) return room;\n  return `<${room}>`;",
+        "  if (!/^https?:\\/\\//i.test(room)) return room;\n  if (/[\\u0000-\\u001f\\u007f<>]/.test(room)) return room;\n  return `<${room}>`;"
+      ],
+      "count": 1
+    },
+    {
+      "rule": "eslint(no-eval)",
+      "file": "scripts/check-i18n.mjs",
+      "severity": "error",
+      "message": "eval can be harmful.",
+      "context": [
+        "for (; i < src.length; i++) { if (src[i] === \"{\") depth++; else if (src[i] === \"}\") { depth--; if (!depth) { end = i + 1; break; } } }\nconst dict = eval(\"(\" + src.slice(src.indexOf(\"{\", eq), end) + \")\");\n// 带路径的扁平化(保留完整嵌套路径)"
+      ],
+      "count": 1
+    },
+    {
+      "rule": "eslint(no-eval)",
+      "file": "test/web/nav.test.ts",
+      "severity": "error",
+      "message": "eval can be harmful.",
+      "context": [
+        "    }\n    const dict = (0, eval)(\"(\" + dictSrc.slice(open, end) + \")\") as {\n      zh: { queue: { nodeQueue: { kinds: Record<string, string> } } };"
+      ],
+      "count": 1
+    },
+    {
+      "rule": "eslint(no-eval)",
+      "file": "test/web/queue-chain.test.ts",
+      "severity": "error",
+      "message": "eval can be harmful.",
+      "context": [
+        "  }\n  return (0, eval)(\"(\" + src.slice(open, end) + \")\");\n}"
+      ],
+      "count": 1
+    },
+    {
+      "rule": "eslint(no-misleading-character-class)",
+      "file": "packages/core/src/title-template.ts",
+      "severity": "error",
+      "message": "Unexpected combining class in character class.",
+      "context": [
+        "const EMOJI_RE =\n  /[\\p{Extended_Pictographic}\\p{Regional_Indicator}\\u200D\\uFE0F\\u20E3\\u{1F3FB}-\\u{1F3FF}]/gu;\n"
+      ],
+      "count": 1
+    },
+    {
+      "rule": "eslint(no-misleading-character-class)",
+      "file": "packages/core/src/title-template.ts",
+      "severity": "error",
+      "message": "Unexpected emoji modifier in character class.",
+      "context": [
+        "const EMOJI_RE =\n  /[\\p{Extended_Pictographic}\\p{Regional_Indicator}\\u200D\\uFE0F\\u20E3\\u{1F3FB}-\\u{1F3FF}]/gu;\n"
+      ],
+      "count": 1
+    },
+    {
+      "rule": "eslint(no-unsafe-optional-chaining)",
+      "file": "test/orchestrator/finalize-format-pipeline.test.ts",
+      "severity": "error",
+      "message": "Unsafe usage of optional chaining",
+      "context": [
+        "    const video = ((h.deps as unknown as { upload: { uploadPlain: Mock } }).upload.uploadPlain as Mock).mock.calls[0]![0] as { video?: string; videos?: string[] };\n    expect((video.video ?? video.videos?.[0]!).endsWith(\".mp4\")).toBe(true);\n    h.deps.ledger.close();"
+      ],
+      "count": 1
+    },
+    {
+      "rule": "eslint(no-unsafe-optional-chaining)",
+      "file": "test/orchestrator/output-format-pipeline.test.ts",
+      "severity": "error",
+      "message": "Unsafe usage of optional chaining",
+      "context": [
+        "    const uploaded = (h.deps.upload as unknown as { uploadPlain: Mock }).uploadPlain.mock.calls[0]![0] as { videos?: string[]; video?: string };\n    expect((uploaded.video ?? uploaded.videos?.[0]!).endsWith(\".mp4\")).toBe(true);\n    h.deps.ledger.close();"
+      ],
+      "count": 1
+    },
+    {
+      "rule": "eslint(no-unused-expressions)",
+      "file": "packages/app/src/cli-task.ts",
+      "severity": "error",
+      "message": "Expected expression to be used",
+      "context": [
+        "\n  task\n"
+      ],
+      "count": 1
+    },
+    {
+      "rule": "eslint(no-unused-expressions)",
+      "file": "test/app/orphan-cleanup.test.ts",
+      "severity": "error",
+      "message": "Expected expression to be used",
+      "context": [
+        "  });\n+\n  it(\"未显式 confirm → 400,不删任何东西\", () => {"
+      ],
+      "count": 1
+    },
+    {
+      "rule": "eslint(no-unused-expressions)",
+      "file": "test/app/orphan-cleanup.test.ts",
+      "severity": "error",
+      "message": "Expected expression to be used",
+      "context": [
+        "  });\n+\n  it(\"正在录制的任务目录 → 预览里其下空壳 xml 全部标为保留\", () => {"
+      ],
+      "count": 1
+    },
+    {
+      "rule": "eslint(no-unused-expressions)",
+      "file": "test/app/orphan-cleanup.test.ts",
+      "severity": "error",
+      "message": "Expected expression to be used",
+      "context": [
+        "  });\n+\n  it(\"路由注册:GET 预览 / POST 执行(未知方法不匹配)\", () => {"
+      ],
+      "count": 1
+    },
+    {
+      "rule": "react-hooks(exhaustive-deps)",
+      "file": "packages/web/src/components/LiveUploadTimeline.tsx",
+      "severity": "error",
+      "message": "React Hook useEffect has a missing dependency: 'newest'",
+      "context": [
+        "  useEffect(() => {\n    if (!newest) return;\n    let stop = false;",
+        "    return () => { stop = true; if (timer) clearTimeout(timer); };\n  }, [taskId, newest?.summary.updatedAt, newest?.summary.state]);\n"
+      ],
+      "count": 1
+    },
+    {
+      "rule": "react-hooks(exhaustive-deps)",
+      "file": "packages/web/src/components/RoomRunsPanel.tsx",
+      "severity": "error",
+      "message": "React Hook useMemo has unnecessary dependency: room.key",
+      "context": [
+        "  // cfg 交给 RunCard 画「计划图」(进行中 run 还没写 steps 时靠它画出待办节点)。\n  const cfg = useMemo(() => (room.processing?.pipeline ?? undefined) as FlowCfg | undefined, [room.key, room.processing]);\n"
+      ],
+      "count": 1
+    },
+    {
+      "rule": "react-hooks(exhaustive-deps)",
+      "file": "packages/web/src/lib/dragReorder.ts",
+      "severity": "error",
+      "message": "React Hook useMemo has a missing dependency: 'keyOf'",
+      "context": [
+        "    if (!order) return items;\n    const byKey = new Map(items.map((it) => [keyOf(it), it]));\n    const next: T[] = [];",
+        "    // keyOf 由调用方内联定义(每次渲染新引用),故不进 deps:重排只由 items/order 驱动。\n  }, [items, order]);\n"
+      ],
+      "count": 1
+    },
+    {
+      "rule": "react-hooks(exhaustive-deps)",
+      "file": "packages/web/src/modals/SettingsDialog.tsx",
+      "severity": "error",
+      "message": "React Hook useEffect has a missing dependency: 'setServerTimezone'",
+      "context": [
+        "        setTzEffective(r.effective);\n        setServerTimezone(r.effective || r.default);\n      })",
+        "      .catch(() => {});\n  }, [open]);\n"
+      ],
+      "count": 1
+    },
+    {
+      "rule": "react-hooks(exhaustive-deps)",
+      "file": "packages/web/src/pages/QueuePage.tsx",
+      "severity": "error",
+      "message": "React Hook useCallback has a missing dependency: 'toast'",
+      "context": [
+        "    api.ackHubJob(key, { note: \"用户确认已处理\" })\n      .then(() => { toast(t(\"queue.ack.done\"), \"success\"); void poll(); })\n      .catch((e: unknown) => {",
+        "      });\n  }, [poll, t]);\n  const stream = useHubStream(poll, { enabled: masterEnabled });"
+      ],
+      "count": 1
+    },
+    {
+      "rule": "react-hooks(exhaustive-deps)",
+      "file": "packages/web/src/pages/QueuePage.tsx",
+      "severity": "error",
+      "message": "React hook useMemo depends on `rows`, which changes every render",
+      "context": [
+        "    () => buildQueueFlow(rows, data?.blocked ?? [], liveLanes.length, now, dataAt, sort),\n    [rows, data?.blocked, liveLanes.length, now, dataAt, sort],\n  );",
+        "  }, [poll, t, toast]);\n  const rows = data?.rows ?? [];\n  const liveLanes = useMemo(() => liveUploadLanes(fleetTasks), [fleetTasks]);"
+      ],
+      "count": 1
+    },
+    {
+      "rule": "react-hooks(exhaustive-deps)",
+      "file": "packages/web/src/pages/RoomsPage.tsx",
+      "severity": "error",
+      "message": "React Hook useMemo has a missing dependency: 'data'",
+      "context": [
+        "  const hiddenKeys = useMemo(() => (master ? new Set<string>() : new Set(rooms.filter((r) => {\n    const task = data.taskOf(r);\n    return task ? isUnassignedHidden(task) : false;",
+        "    return task ? isUnassignedHidden(task) : false;\n  }).map((r) => r.key))), [master, rooms, data.taskOf]);\n  const visible = master || showUnassigned ? rooms : rooms.filter((r) => !hiddenKeys.has(r.key));"
+      ],
+      "count": 1
+    },
+    {
+      "rule": "react-hooks(exhaustive-deps)",
+      "file": "packages/web/src/pages/StatsPage.tsx",
+      "severity": "error",
+      "message": "React Hook useEffect has a missing dependency: 'load'",
+      "context": [
+        "  };\n  useEffect(() => { load(); }, [days]);\n",
+        "  };\n  useEffect(() => { load(); }, [days]);\n"
+      ],
+      "count": 1
+    },
+    {
+      "rule": "react-hooks(exhaustive-deps)",
+      "file": "packages/web/src/pages/rooms/shared.tsx",
+      "severity": "error",
+      "message": "React Hook useCallback has a missing dependency: 'mark'",
+      "context": [
+        "      // successful read), so a first load must not sit read-only until the 5 s poll fires.\n      void api.listTasks().then((ts) => { setTasks(ts); mark(\"tasks\", true); }).catch(() => mark(\"tasks\", false));\n      try {",
+        "    }\n  }, [refreshRuns]);\n  // Push-driven (hub stream) with bounded backoff polling fallback; same as the queue page."
+      ],
+      "count": 1
+    },
+    {
+      "rule": "typescript(no-non-null-asserted-optional-chain)",
+      "file": "test/orchestrator/finalize-format-pipeline.test.ts",
+      "severity": "error",
+      "message": "Optional chain expressions can return undefined by design: using a non-null assertion is unsafe and wrong.",
+      "context": [
+        "    const video = ((h.deps as unknown as { upload: { uploadPlain: Mock } }).upload.uploadPlain as Mock).mock.calls[0]![0] as { video?: string; videos?: string[] };\n    expect((video.video ?? video.videos?.[0]!).endsWith(\".mp4\")).toBe(true);\n    h.deps.ledger.close();",
+        "    const video = ((h.deps as unknown as { upload: { uploadPlain: Mock } }).upload.uploadPlain as Mock).mock.calls[0]![0] as { video?: string; videos?: string[] };\n    expect((video.video ?? video.videos?.[0]!).endsWith(\".mp4\")).toBe(true);\n    h.deps.ledger.close();"
+      ],
+      "count": 1
+    },
+    {
+      "rule": "typescript(no-non-null-asserted-optional-chain)",
+      "file": "test/orchestrator/output-format-pipeline.test.ts",
+      "severity": "error",
+      "message": "Optional chain expressions can return undefined by design: using a non-null assertion is unsafe and wrong.",
+      "context": [
+        "    const uploaded = (h.deps.upload as unknown as { uploadPlain: Mock }).uploadPlain.mock.calls[0]![0] as { videos?: string[]; video?: string };\n    expect((uploaded.video ?? uploaded.videos?.[0]!).endsWith(\".mp4\")).toBe(true);\n    h.deps.ledger.close();",
+        "    const uploaded = (h.deps.upload as unknown as { uploadPlain: Mock }).uploadPlain.mock.calls[0]![0] as { videos?: string[]; video?: string };\n    expect((uploaded.video ?? uploaded.videos?.[0]!).endsWith(\".mp4\")).toBe(true);\n    h.deps.ledger.close();"
+      ],
+      "count": 1
+    }
+  ]
+}

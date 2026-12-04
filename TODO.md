@@ -15,6 +15,7 @@
 
 ## 进行中
 
+- [~] **T-264 Fast Oxlint and same-budget test feedback (issue [#785](https://github.com/fuyucn/douyin-rec/issues/785), 2026-12-03)** — **What/why**: add a correctness-focused lint command and reduce test overhead beyond the CPU-only speedup in #765. **Acceptance**: executable lint diagnostics, unchanged complete test discovery and isolation, single-worker before/after measurements toward 10x, full regression/typecheck/architecture checks and independent review. No CI edits, production policy changes or deployment.
 - [~] **T-263 节点持久队列成为唯一分 P 路径（issue [#779](https://github.com/fuyucn/douyin-rec/issues/779)，2026-12-03）** — 移除新旧开关，封口分 P 进入现有节点队列；accepted 不阻断下一 P，逐 P observed 后独立清理；旧历史保留、不部署。计划：[plans/067](plans/067_rolling_queue_default.md)。
 
 - [~] **T-256 增加本机可选快速全量测试入口（issue [#765](https://github.com/fuyucn/douyin-rec/issues/765)，2026-12-02）** — **做什么/为什么**：默认 `pnpm test` 保留 #756 的 1–2 worker 资源预算；新增 `pnpm test:fast`（75% CPU、最少 1 worker）供多核开发机跑全量。**验收**：默认 2 worker 141.58s、fast 51.54s（5,179 passed / 42 skipped，2.75x），类型/工具链类型/arch/bundle 通过；版本 0.0.448→0.0.449。**残余**：fast 的峰值 RSS 未采样，默认与 CI 不变。

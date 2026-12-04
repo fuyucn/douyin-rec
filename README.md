@@ -77,6 +77,9 @@ pnpm build        # （可选）tsc 逐文件转译到 dist/，供调试
 For bounded test execution, memory diagnostics and the test-tooling typecheck,
 see [Testing](./docs/testing.md).
 
+Run `pnpm lint` for the pinned Oxlint correctness gate. See
+[Linting](./docs/linting.md) for rule coverage and the exact existing-debt baseline.
+
 `pnpm bundle` 把全部依赖 + 补丁内联成一个自包含文件 `dist/douyin-rec.mjs`（~2.9MB），拷到任何有 node + ffmpeg 的机器即可运行（无需 `node_modules`）。它顺便规避了 tsx 的 `development` 条件坑（见「已知限制」）。也可 `npm i -g .` 装成全局命令 `douyin-rec`。
 
 ## 快速开始
