@@ -189,7 +189,8 @@ describe("分段路径产物容器(mergeSegments=false,存档)", () => {
     expect(h.deps.transports.get("node-1")?.cleanup).not.toHaveBeenCalled();
     expect(h.remuxOuts.every((p) => p.endsWith(".mp4"))).toBe(true);
     const uploaded = (h.deps.upload as unknown as { uploadPlain: Mock }).uploadPlain.mock.calls[0]![0] as { videos?: string[]; video?: string };
-    expect((uploaded.video ?? uploaded.videos?.[0]!).endsWith(".mp4")).toBe(true);
+    // 断言「有路径且是 mp4」：可选链直接交给 toMatch，undefined 会让断言失败而不是静默跳过。
+    expect(uploaded.video ?? uploaded.videos?.[0]).toMatch(/\.mp4$/);
     h.deps.ledger.close();
   });
 });

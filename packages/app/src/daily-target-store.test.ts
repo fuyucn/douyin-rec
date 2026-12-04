@@ -9,6 +9,7 @@ import { DailyTargetStore, type DailyTargetBinding } from "./daily-target-store.
 const ACCOUNT: SubmissionAccountIdentity = { targetId: "bilibili-upos", accountHash: "account-a" };
 const OTHER_ACCOUNT: SubmissionAccountIdentity = { targetId: "bilibili-upos", accountHash: "account-b" };
 const MANUSCRIPT: ArchiveRef = { targetId: "bilibili-upos", id: "BV1first" };
+const AFTERNOON = "broadcast-afternoon";
 const SECOND: ArchiveRef = { targetId: "bilibili-upos", id: "BV1second" };
 
 let directory: string;
@@ -62,7 +63,6 @@ describe("DailyTargetStore", () => {
     expect(afterMidnight.ref).toBeUndefined();
   });
 
-  const AFTERNOON = "broadcast-afternoon";
   it("lets the afternoon broadcast of the same day append to the morning manuscript", () => {
     store.adopt(store.bind(binding()).binding.sessionId, MANUSCRIPT);
     const afternoon = store.bind(binding({ sessionId: AFTERNOON, startMs: Date.parse("2026-09-02T05:00:00Z") }));

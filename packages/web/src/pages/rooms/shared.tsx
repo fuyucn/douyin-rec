@@ -93,7 +93,7 @@ export function useRoomsData(): RoomsData {
     } finally {
       setLoaded(true);
     }
-  }, [refreshRuns]);
+  }, [refreshRuns, mark]);
   // Push-driven (hub stream) with bounded backoff polling fallback; same as the queue page.
   // worker 上 `/api/hub/stream` 是 master 端点 → 不订阅(handle 恒 stale=false,banner 不显示),
   // 只靠下面的 30 s 轮询刷数据。

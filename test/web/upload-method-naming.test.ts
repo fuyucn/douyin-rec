@@ -1,20 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { runInNewContext } from "node:vm";
+import { DICT } from "../../packages/web/src/lib/i18n-dict.js";
 
-const text = readFileSync(join(import.meta.dirname, "..", "..", "packages", "web", "src", "lib", "i18n.tsx"), "utf8");
-const start = text.indexOf("=", text.indexOf("const DICT")) + 1;
-const dictionaries = runInNewContext("(" + text.slice(start, text.lastIndexOf("\n};") + 3).trim().replace(/;$/, "") + ")") as Record<string, Record<string, unknown>>;
-
+/** 文案直接来自 i18n-dict 数据模块，不再对源码文本求值。 */
 const at = (language: string, key: string): unknown =>
-  key.split(".").reduce<unknown>((current, part) => (current as Record<string, unknown> | undefined)?.[part], dictionaries[language]);
+  key.split(".").reduce<unknown>((current, part) => (current as Record<string, unknown> | undefined)?.[part],
+    language === "zh" ? DICT.zh : DICT.en);
 
 describe("upload method naming", () => {
   it("resolves the canonical three names in both active dictionaries", () => {
     const expected = {
       zh: {
         "roomForm.method.after": "Hub 合并上传",
+        "room.editor.timingAfter": "Hub 合并上传",
+        "room.editor.timingRolling": "节点分P上传",
         "roomForm.method.rollingHint": "默认节点上传：每个分段封口后由录制节点直接上传，不合并、不回传整场；可选直播直传",
         "experimental.rollingUpload.name": "节点分P上传（边录边传）",
         "room.methodLiveStream": "直播直传",
@@ -24,6 +24,8 @@ describe("upload method naming", () => {
       },
       en: {
         "roomForm.method.after": "Hub merge upload",
+        "room.editor.timingAfter": "Hub merge",
+        "room.editor.timingRolling": "Node parts",
         "roomForm.method.rollingHint": "Default node upload: each sealed segment is uploaded by the recording node without merge or pulling the whole broadcast; optional live direct upload",
         "experimental.rollingUpload.name": "Node part upload (during recording)",
         "room.methodLiveStream": "Live direct",

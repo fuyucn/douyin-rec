@@ -485,7 +485,7 @@ describe("新增房间的接线(T-157:建房间不自动开播)", () => {
 }, 10000);
 
   it("创建成功的文案中英都有", () => {
-    const dict = readFileSync(join(__dirname, "..", "..", "packages", "web", "src", "lib", "i18n.tsx"), "utf-8");
+    const dict = readFileSync(join(__dirname, "..", "..", "packages", "web", "src", "lib", "i18n-dict.ts"), "utf-8");
     expect(dict.match(/\baddedPaused\s*:/g) ?? []).toHaveLength(2);
   });
 });

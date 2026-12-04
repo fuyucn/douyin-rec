@@ -125,7 +125,7 @@ export function SettingsDialog({ open, onClose, onOpenQr, onOpenPaste }: Props):
       .getHubResources()
       .then((r) => { setResources(r.resources); setResSource(r.source); })
       .catch(() => {});
-  }, [open]);
+  }, [open, setServerTimezone]);
 
   /** 保存资源闸门。后端拒绝时把原因原样显示(非法值/无法持久化),不假装成功。 */
   const saveResources = async (): Promise<void> => {

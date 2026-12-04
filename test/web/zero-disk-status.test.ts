@@ -27,7 +27,7 @@ describe("zeroDiskView", () => {
     expect(zeroDiskView(dto({ run: "refused" })).key).toBe("room.zeroDisk.refused");
   })();
   await (() => {
-    const src = readFileSync(join(__dirname, "..", "..", "packages", "web", "src", "lib", "i18n.tsx"), "utf-8");
+    const src = readFileSync(join(__dirname, "..", "..", "packages", "web", "src", "lib", "i18n-dict.ts"), "utf-8");
     for (const name of ["refused", "refusedAccountMismatch", "refusedAccountUnknown", "refusedCredential", "refusedCredentialUnreadable", "refusedDelivery"]) {
       const hits = src.match(new RegExp(`\\b${name}\\s*:`, "g")) ?? [];
       expect(hits.length, `${name} must be defined in zh and en`).toBe(2);

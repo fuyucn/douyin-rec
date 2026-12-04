@@ -44,6 +44,9 @@ describe("notifier", () => {
       expect(formatRoomUrl("javascript:alert(1)")).toBe("javascript:alert(1)");
       expect(formatRoomUrl("https://x\n画质")).toBe("https://x\n画质");
       expect(formatRoomUrl("https://x/<bad>")).toBe("https://x/<bad>");
+      // C1 区(\u0080–\u009f)不在拦截范围(与历史口径一致):
+      // 改成按码点判定后必须仍然包进 <>,不能顺手把 C1 也算成控制字符。
+      expect(formatRoomUrl("https://x\u0085y")).toBe("<https://x\u0085y>");
     })();
   await (() => {
       expect(formatMessage({ kind: "recordStart", anchor: "", room: url, quality: "origin" }))
