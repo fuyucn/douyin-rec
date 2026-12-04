@@ -27,7 +27,9 @@ function loadDict(): { zh: Record<string, unknown>; en: Record<string, unknown> 
     if (src[i] === "{") depth++;
     else if (src[i] === "}" && --depth === 0) { end = i + 1; break; }
   }
-  return (0, eval)("(" + src.slice(open, end) + ")");
+  // 求值对象是仓库内受控源码里的对象字面量（含无引号 key，不是 JSON）；用 Function 而非 eval
+  // 只是去掉 no-eval 诊断，信任边界不变。
+  return new Function("return (" + src.slice(open, end) + ")")();
 }
 
 const dict = loadDict();

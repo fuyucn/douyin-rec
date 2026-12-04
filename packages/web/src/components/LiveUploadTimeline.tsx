@@ -11,9 +11,14 @@ export function LiveUploadTimeline({ taskId, summaries }: { taskId: number; summ
   const t = useT();
   const [entries, setEntries] = useState<LiveDetailEntry[]>([]);
   const newest = [...summaries].sort((a, b) => b.summary.updatedAt - a.summary.updatedAt)[0];
+  // effect 只依赖原始值：直接依赖 `newest`（每次渲染新建的对象）会让 10s 轮询在每次渲染时重建，
+  // 变成热循环。字段名先在渲染期取出，active 也先算成布尔。
+  const newestState = newest?.summary.state;
+  const newestUpdatedAt = newest?.summary.updatedAt;
+  const newestActive = newestState === "waiting" || newestState === "streaming" || newestState === "submitting";
 
   useEffect(() => {
-    if (!newest) return;
+    if (newestState === undefined) return;
     let stop = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const load = async (): Promise<void> => {
@@ -22,12 +27,11 @@ export function LiveUploadTimeline({ taskId, summaries }: { taskId: number; summ
         if (!stop) setEntries(r.entries);
       } catch { /* old node / endpoint unavailable */ }
       if (stop) return;
-      const active = newest.summary.state === "waiting" || newest.summary.state === "streaming" || newest.summary.state === "submitting";
-      if (active) timer = setTimeout(() => void load(), 10_000);
+      if (newestActive) timer = setTimeout(() => void load(), 10_000);
     };
     void load();
     return () => { stop = true; if (timer) clearTimeout(timer); };
-  }, [taskId, newest?.summary.updatedAt, newest?.summary.state]);
+  }, [taskId, newestState, newestUpdatedAt, newestActive]);
 
   if (!newest) return <p className="text-xs text-muted">{t("room.zeroDisk.live.empty")}</p>;
   const v = liveUploadView(newest.summary, entries);

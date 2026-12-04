@@ -50,12 +50,25 @@ export class NullNotifier implements Notifier {
 }
 
 /**
+ * 控制字符（C0 U+0000–U+001F 与 DEL U+007F）或尖括号会让 Discord 的链接边界失效。
+ * 按码点判而不是写字符类正则：口径**恰好**是这两段加尖括号（C1 U+0080–U+009F 本来就不拦）。
+ */
+function hasBrokenLinkBoundary(value: string): boolean {
+  for (const ch of value) {
+    const codePoint = ch.codePointAt(0);
+    if (codePoint === undefined) continue;
+    if (codePoint < 0x20 || codePoint === 0x7f || ch === "<" || ch === ">") return true;
+  }
+  return false;
+}
+
+/**
  * Discord 链接边界（issue #588）：只有合法 http(s) URL 才包进 `<...>`，让客户端在 `>` 处结束链接，
  * 不再把后面的全角标点/中文并进链接。纯房号、空串、无 scheme 短链、控制字符/尖括号一律原样返回。
  */
 export function formatRoomUrl(room: string): string {
   if (!/^https?:\/\//i.test(room)) return room;
-  if (/[\u0000-\u001f\u007f<>]/.test(room)) return room;
+  if (hasBrokenLinkBoundary(room)) return room;
   return `<${room}>`;
 }
 

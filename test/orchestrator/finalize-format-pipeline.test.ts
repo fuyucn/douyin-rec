@@ -155,7 +155,8 @@ describe("T9b survivor remux: upload containment and history-free stage controls
     h.deps.ledger.upsertPending(STREAM_KEY);
     await runPipeline(broadcast(tsFiles), h.deps);
     const video = ((h.deps as unknown as { upload: { uploadPlain: Mock } }).upload.uploadPlain as Mock).mock.calls[0]![0] as { video?: string; videos?: string[] };
-    expect((video.video ?? video.videos?.[0]!).endsWith(".mp4")).toBe(true);
+    // 断言「有路径且是 mp4」：可选链直接交给 toMatch，undefined 会让断言失败而不是静默跳过。
+    expect(video.video ?? video.videos?.[0]).toMatch(/\.mp4$/);
     h.deps.ledger.close();
   });
 

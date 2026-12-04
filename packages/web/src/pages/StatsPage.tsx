@@ -4,7 +4,7 @@
  * Same visual language as Rooms/Queue: page head + telemetry band + table-shell/`tasks` tables,
  * so the stats screen reads as part of the product rather than a debug dump.
  */
-import { useEffect, useMemo, useRef, useState, Fragment, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, Fragment, type ReactNode } from "react";
 import { Activity, BarChart3, Clock, FolderOpen, Server, Users } from "lucide-react";
 import { api, type StatsDTO } from "../api/client";
 import { Button } from "../components/Button";
@@ -55,7 +55,8 @@ export function StatsPage(): ReactNode {
   const [loading, setLoading] = useState(false);
 
   const reqIdRef = useRef(0);
-  const load = (): void => {
+  // load 只在 days 变化时换身份，effect 依赖它即与原来「days 变化才重拉」等价。
+  const load = useCallback((): void => {
     const myId = ++reqIdRef.current;
     setLoading(true);
     setErr(null);
@@ -63,8 +64,8 @@ export function StatsPage(): ReactNode {
       .then((d) => { if (reqIdRef.current === myId) setData(d); })
       .catch((e) => { if (reqIdRef.current === myId) setErr(String(e?.message ?? e)); })
       .finally(() => { if (reqIdRef.current === myId) setLoading(false); });
-  };
-  useEffect(() => { load(); }, [days]);
+  }, [days]);
+  useEffect(() => { load(); }, [load]);
 
   const dowLabels = DOW_KEYS.map((k) => t(k));
   const heatMax = useMemo(() => {

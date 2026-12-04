@@ -9,7 +9,7 @@
  *   onCommit resolve 后清空本地顺序,由外部刷新回来的权威顺序接管(避免轮询中途闪回)。
  * - disabled(只读场景)或列表只有一项时不启动拖拽;拖拽期间新增的项自动尾插。
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import type { DragEvent } from "react";
 
 export interface UseDragReorderOpts<T> {
@@ -40,6 +40,29 @@ export interface DragReorder<T> {
   itemProps: (key: string) => DragItemDomProps;
 }
 
+/**
+ * 按本地拖拽顺序重排 items。纯函数，只在渲染时算：重排只由 items 内容与 order 驱动，
+ * 不必把调用方内联定义的 keyOf（每次渲染新引用）放进 memo 依赖。
+ */
+function reorder<T>(items: T[], keys: string[], order: string[] | null): T[] {
+  if (!order) return items;
+  const byKey = new Map<string, T>();
+  items.forEach((item, index) => {
+    const key = keys[index];
+    if (key !== undefined) byKey.set(key, item);
+  });
+  const next: T[] = [];
+  for (const k of order) {
+    const it = byKey.get(k);
+    if (it) {
+      next.push(it);
+      byKey.delete(k);
+    }
+  }
+  for (const it of byKey.values()) next.push(it); // 拖拽期间新增的项尾插
+  return next;
+}
+
 const sameOrder = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === b.length && a.every((k, i) => k === b[i]);
 
@@ -59,21 +82,7 @@ export function useDragReorder<T>(opts: UseDragReorderOpts<T>): DragReorder<T> {
     setOrder((prev) => (dragKey === null && prev && prev.join("\u0000") === baseSignature ? null : prev));
   }, [baseSignature, dragKey]);
 
-  const ordered = useMemo(() => {
-    if (!order) return items;
-    const byKey = new Map(items.map((it) => [keyOf(it), it]));
-    const next: T[] = [];
-    for (const k of order) {
-      const it = byKey.get(k);
-      if (it) {
-        next.push(it);
-        byKey.delete(k);
-      }
-    }
-    for (const it of byKey.values()) next.push(it); // 拖拽期间新增的项尾插
-    return next;
-    // keyOf 由调用方内联定义(每次渲染新引用),故不进 deps:重排只由 items/order 驱动。
-  }, [items, order]);
+  const ordered = reorder(items, baseKeys, order);
 
   const move = (from: string, to: string): void => {
     setOrder((prev) => {

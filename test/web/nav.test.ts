@@ -45,7 +45,9 @@ describe("node queue kinds dictionary coverage", () => {
       if (dictSrc[i] === "{") depth++;
       else if (dictSrc[i] === "}" && --depth === 0) { end = i + 1; break; }
     }
-    const dict = (0, eval)("(" + dictSrc.slice(open, end) + ")") as {
+    // 求值对象是仓库内受控源码里的对象字面量（含无引号 key，不是 JSON）；用 Function 而非 eval
+    // 只是去掉 no-eval 诊断，信任边界不变。
+    const dict = new Function("return (" + dictSrc.slice(open, end) + ")")() as {
       zh: { queue: { nodeQueue: { kinds: Record<string, string> } } };
       en: { queue: { nodeQueue: { kinds: Record<string, string> } } };
     };

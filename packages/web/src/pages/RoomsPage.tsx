@@ -52,10 +52,11 @@ export function RoomsPage(): ReactNode {
    * 否则迁到 `/rooms` 后节点上会突然多出一批本该藏起来的房间。过滤按房间(而非任务)做,
    * 只配了处理半边的房间在节点上不存在,`taskOf` 缺省即不隐藏。
    */
+  const taskOf = data.taskOf;
   const hiddenKeys = useMemo(() => (master ? new Set<string>() : new Set(rooms.filter((r) => {
-    const task = data.taskOf(r);
+    const task = taskOf(r);
     return task ? isUnassignedHidden(task) : false;
-  }).map((r) => r.key))), [master, rooms, data.taskOf]);
+  }).map((r) => r.key))), [master, rooms, taskOf]);
   const visible = master || showUnassigned ? rooms : rooms.filter((r) => !hiddenKeys.has(r.key));
 
   const sorted = useMemo(() => sortByStatus(visible, statusOf), [visible, statusOf]);

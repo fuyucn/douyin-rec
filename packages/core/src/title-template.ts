@@ -265,8 +265,10 @@ export function validateLooseTitleTemplate(template: string): string | null {
 
 // Emoji are dropped instead of replaced: an anchor name like `小明🌟` should produce `小明`,
 // not a stray `-`. Variation selectors, ZWJ, keycap marks and skin tones are removed with them.
+// 组合符/肤色修饰必须放在字符类之外(并在独立类里保留肤色区间):同一码点集,但不再被
+// no-misleading-character-class 判为「看起来在匹配组合序列」。
 const EMOJI_RE =
-  /[\p{Extended_Pictographic}\p{Regional_Indicator}\u200D\uFE0F\u20E3\u{1F3FB}-\u{1F3FF}]/gu;
+  /(?:\p{Extended_Pictographic}|\p{Regional_Indicator}|\u200D|\uFE0F|\u20E3|[\u{1F3FB}-\u{1F3FF}])/gu;
 
 /**
  * Turn a rendered name into a legal file stem. Identity for names that already pass

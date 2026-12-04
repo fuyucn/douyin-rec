@@ -163,6 +163,11 @@ describe("sanitizeStem", () => {
     expect(sanitizeStem("👨‍👩‍👧某某")).toBe("某某");
     expect(sanitizeStem("🇨🇳某某")).toBe("某某");
   });
+  it("肤色修饰与 keycap 仍被删除(emoji 正则拆成 alternation 后不能丢这两段)", () => {
+    expect(sanitizeStem("👍🏽")).toBe("");
+    // keycap = "1" + VS16 + U+20E3:只删组合符,数字本身是合法 stem 字符。
+    expect(sanitizeStem("1️⃣")).toBe("1");
+  });
   it("名字全是非法字符:不留前导下划线", () => {
     expect(resolveOutputStem({ sessionBase: "🌟🌟_2026-09-12_14-30-05", timeZone: "Asia/Shanghai" })).toBe("2026-09-12");
   });

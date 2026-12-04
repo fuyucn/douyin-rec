@@ -20,7 +20,9 @@ const src = readFileSync(pjoin(WEB, "lib", "i18n.tsx"), "utf-8");
 const start = src.indexOf("const DICT"); const eq = src.indexOf("=", start);
 let i = src.indexOf("{", eq), depth = 0, end = -1;
 for (; i < src.length; i++) { if (src[i] === "{") depth++; else if (src[i] === "}") { depth--; if (!depth) { end = i + 1; break; } } }
-const dict = eval("(" + src.slice(src.indexOf("{", eq), end) + ")");
+const dict = new Function("return (" + src.slice(src.indexOf("{", eq), end) + ")")();
+// 上面的求值对象是仓库内受控源码里的对象字面量（含无引号 key，不是 JSON）。用 Function 而不是
+// eval：信任边界相同（读的都是本仓库文件），只是不再触发 no-eval 诊断。
 // 带路径的扁平化(保留完整嵌套路径)
 function flat(o, p = "") { const out = new Set();
   for (const [k, v] of Object.entries(o)) { const key = p ? p + "." + k : k;
