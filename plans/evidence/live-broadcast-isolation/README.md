@@ -67,3 +67,17 @@ New regressions in `packages/zero-upload/src/live-pump-broadcast.test.ts` cover:
 - If the platform changes its broadcast id mid-broadcast, the runner stops before capturing a
   second broadcast; the remaining delivery finishes under the old session.
 - Deleting archived states manually remains a human decision; the fix never deletes them.
+
+## Deployment (2026-12-04, Asia/Shanghai)
+
+- Master and both recording nodes run `0.0.455-0965e3`; bundle SHA-256 prefix
+  `b1f2ce7d…`; previous node bundle kept as `douyin-rec.mjs.rollback-0.0.453`.
+- Master image tag `douyin-rec:rollback-0.0.453-9a0508` kept for rollback.
+- Release `v0.0.455` carries the amd64 worker archive whose bundle hash matches the
+  deployed bundle.
+- After the restart, both nodes logged `历史状态缺少直播身份,本场身份已确认; archived old
+  state … starting a new submission` and created a new state with `liveSessionId`.
+- One node then confirmed its first part into a **new** archive: the archive id does not
+  match any archived old id and the part proof is `observed`. The other node's new
+  session was still recording its first part.
+- No old source, journal, or receipt was deleted or resubmitted.
