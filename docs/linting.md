@@ -123,7 +123,7 @@ expressions, leaving 23 distinct fingerprints (each count 1). Those 23 were burn
 down on 2026-12-04 and the baseline is now empty, so the gate fails on any
 diagnostic.
 
-The current scan checks 900 files with 96 rules and reports **0 diagnostics**. A
+The current scan checks 901 files with 96 rules and reports **0 diagnostics**. A
 raw CLI fixture probe still covers 19 files with 17 expected errors in ~38 ms and
 zero errors after correction. These are smoke measurements, not a controlled
 speedup benchmark.

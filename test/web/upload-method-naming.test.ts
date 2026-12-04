@@ -1,14 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { runInNewContext } from "node:vm";
+import { DICT } from "../../packages/web/src/lib/i18n-dict.js";
 
-const text = readFileSync(join(import.meta.dirname, "..", "..", "packages", "web", "src", "lib", "i18n-dict.ts"), "utf8");
-const start = text.indexOf("=", text.indexOf("const DICT")) + 1;
-const dictionaries = runInNewContext("(" + text.slice(start, text.lastIndexOf("\n};") + 3).trim().replace(/;$/, "") + ")") as Record<string, Record<string, unknown>>;
-
+/** 文案直接来自 i18n-dict 数据模块，不再对源码文本求值。 */
 const at = (language: string, key: string): unknown =>
-  key.split(".").reduce<unknown>((current, part) => (current as Record<string, unknown> | undefined)?.[part], dictionaries[language]);
+  key.split(".").reduce<unknown>((current, part) => (current as Record<string, unknown> | undefined)?.[part],
+    language === "zh" ? DICT.zh : DICT.en);
 
 describe("upload method naming", () => {
   it("resolves the canonical three names in both active dictionaries", () => {

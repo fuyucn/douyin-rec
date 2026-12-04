@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { runInNewContext } from "node:vm";
 import { roomModeIndicators, type RoomIndicatorSource } from "../../packages/web/src/lib/room-mode-indicators.js";
+import { DICT } from "../../packages/web/src/lib/i18n-dict.js";
 
 const source = (recording: unknown, processing: unknown): RoomIndicatorSource => ({ recording, processing } as RoomIndicatorSource);
 const kinds = (recording: unknown, processing: unknown): string[] => roomModeIndicators(source(recording, processing)).map(indicator => indicator.kind);
@@ -10,10 +8,7 @@ const kinds = (recording: unknown, processing: unknown): string[] => roomModeInd
 describe("compact room indicator facts", () => {
   it("resolves every dynamic label and description in both interface languages | does not invent archive or upload configuration for an unbound task", async () => {
   await (() => {
-    const text = readFileSync(join(__dirname, "../../packages/web/src/lib/i18n-dict.ts"), "utf8");
-    const start = text.indexOf("=", text.indexOf("const DICT")) + 1;
-    const expression = text.slice(start, text.lastIndexOf("\n};") + 3).trim().replace(/;$/, "");
-    const dictionaries = runInNewContext("(" + expression + ")");
+    // 文案直接来自 i18n-dict 数据模块，不再对源码文本求值。
     const fixtures = [
       source({ danmu: 0, enabled: true, rollingUpload: true, rollingEffective: true, streamUpload: false },
         { enabled: true, workers: ["local"], pipeline: { steps: { burnDanmu: false, burnLivechat: false } } }),
@@ -28,8 +23,9 @@ describe("compact room indicator facts", () => {
       indicator.labelKey, ...(indicator.detailKeys ?? []), ...(indicator.shortLabelKey ? [indicator.shortLabelKey] : []),
     ]));
     for (const language of ["zh", "en"]) {
+      const dictionaries = language === "zh" ? DICT.zh : DICT.en;
       for (const key of new Set(keys)) {
-        const value = key.split(".").reduce((current, part) => current?.[part], dictionaries[language]);
+        const value = key.split(".").reduce<unknown>((current, part) => (current as Record<string, unknown> | undefined)?.[part], dictionaries);
         expect(value, language + ": " + key).toEqual(expect.any(String));
         expect(value).not.toBe("");
       }
