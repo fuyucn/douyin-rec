@@ -29,7 +29,9 @@ export type LivePumpHandoffReceipt = {
   status: "blocked";
   detail: string;
 };
+import type { LivePumpDailyTargets } from "./live-pump-daily-target.js";
 export interface RunLivePumpOptions {
+  dailyTargets?: LivePumpDailyTargets;
   onAlert?: (message: string) => void;
   cookiesPath: string;
   room: string;

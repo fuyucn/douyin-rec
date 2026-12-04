@@ -1,3 +1,4 @@
+import { dailyTargetRefusal, type DailyTargetRebindReason } from "./live-pump-daily-target.js";
 import { isUploadRateLimited } from "@drec/core";
 import { appendStudioPart, submitStudio, type StudioVideo, type SubmitResult } from "./upos-stream.js";
 import type { LivePumpState } from "./live-pump-state.js";
@@ -33,7 +34,7 @@ type LegacyPublication = {
 
 type LegacyPublicationResult =
   | { ok: true; proof: "accepted"; bvid?: string; aid?: number }
-  | { ok: false; error: string; retryable?: boolean };
+  | { ok: false; error: string; retryable?: boolean; dailyTargetRefusal?: DailyTargetRebindReason };
 
 /** Map one metadata request; intent and confirmation writes remain owned by the session. */
 function publishOnce(o: LegacyPublication): Promise<SubmitResult> {
@@ -82,7 +83,7 @@ export async function publishLegacyLivePumpPart(o: LegacyPublication): Promise<L
     if (ok) return { ok: true, proof: "accepted", ...(bvid ? { bvid } : {}), ...(aid ? { aid } : {}) };
     const detail = `${o.kind} failed: ${JSON.stringify(raw).slice(0, 300)}`;
     lastError = detail;
-    if (!isUploadRateLimited(detail)) return { ok: false, error: detail };
+    if (!isUploadRateLimited(detail)) return { ok: false, error: detail, dailyTargetRefusal: dailyTargetRefusal(raw) };
     try { o.submitGate?.noteRateLimited(); } catch { /* Accounting must never block publication. */ }
     const waitMs = Math.min(baseMs * 2 ** attempt, 300_000);
     o.log(

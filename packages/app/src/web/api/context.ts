@@ -232,9 +232,16 @@ export function buildCtx(deps: ApiDeps): ApiCtx {
       && (!Number.isSafeInteger(existing.singleDayDraftSince) || existing.singleDayDraftSince! < 0)) {
       return "singleDayDraft is missing a valid server activation time; disable and save it before enabling it again";
     }
-    if (dailyPipeline.singleDayDraft === true
-      && (dailyPipeline.upload?.mode !== "upload" || recording?.streamUpload === true || recording?.rollingUpload === true)) {
-      return "singleDayDraft requires post-broadcast upload; archive, rolling upload and live-direct are not supported";
+    // Single-day drafts cover every upload path (issue #774): post-broadcast, rolling and live-direct.
+    // Only the archive/stage mode does not publish, so it has nothing to merge into a day manuscript.
+    if (dailyPipeline.singleDayDraft === true && dailyPipeline.upload?.mode === "stage") {
+      return "singleDayDraft requires an upload mode; archive only does not publish manuscripts";
+    }
+    // Rolling alone still creates one manuscript per session until the queue executor can seed the
+    // day's archive (issue #788). Live-direct (a rolling sub-mode) is wired via the zero-disk delivery.
+    if (dailyPipeline.singleDayDraft === true && dailyPipeline.upload?.mode === "rolling"
+      && recording?.streamUpload !== true) {
+      return "singleDayDraft for rolling upload is pending issue #788; enable it for post-broadcast or live-direct instead";
     }
     // upload.mode 只认 stage/upload/rolling(issue #40);未给 = 沿用,不校验。
     const mode = input.pipeline?.upload?.mode as unknown;

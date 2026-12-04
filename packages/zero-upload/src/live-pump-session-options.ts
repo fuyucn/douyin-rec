@@ -3,7 +3,9 @@ import type { DtsGap } from "@drec/post-process";
 import type { SubmitGate } from "./live-pump-legacy-publication.js";
 import type { LivePumpObservationPolicy } from "./live-pump-state.js";
 import type { LivePumpTransferProof } from "./live-pump-transfer-proof.js";
+import type { LivePumpDailyTargets } from "./live-pump-daily-target.js";
 export interface LivePumpSessionOpts {
+  dailyTargets?: LivePumpDailyTargets;
   cookiesPath: string;
   room: string;
   liveSessionId?: string;

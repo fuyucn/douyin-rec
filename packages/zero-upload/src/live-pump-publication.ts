@@ -1,3 +1,4 @@
+import { dailyTargetRefusal, type DailyTargetRebindReason } from "./live-pump-daily-target.js";
 import type { PartSubmitter, SubmissionAccountIdentity } from "@drec/core";
 
 interface ArchiveMetadata {
@@ -33,6 +34,7 @@ type PublicationFailure = {
   error: string;
   needsManual?: true;
   retryable?: true;
+  dailyTargetRefusal?: DailyTargetRebindReason;
 };
 
 type PublicationResult = { ok: true; proof: "accepted" | "observed"; bvid?: string; aid?: number } | PublicationFailure;
@@ -67,6 +69,8 @@ function publicationFailure(error: unknown): PublicationFailure {
   return {
     ok: false,
     error: String(err?.message ?? error).slice(0, 300),
+    ...(err?.name === "UploadDriverError" && err.failure === "fatal"
+      ? { dailyTargetRefusal: dailyTargetRefusal(error) } : {}),
     ...(needsManual ? { needsManual: true } : {}),
     ...(retryable ? { retryable: true } : {}),
   };

@@ -58,6 +58,10 @@ export interface LivePumpState {
   room: string;
   liveSessionId?: string;
   createdAt: number;
+  /** Frozen at first confirmed live stream, before any part publication. */
+  broadcastStartMs?: number;
+  /** Durable authorization for replacing an explicitly deleted/full daily manuscript. */
+  dailyTargetRebindReason?: "archive-deleted" | "archive-full";
   title: string;
   tid: number;
   tag: string;
@@ -165,6 +169,8 @@ export function readLivePumpState(path: string): LivePumpState | null {
   try {
     const s = JSON.parse(readFileSync(path, "utf-8")) as LivePumpState;
     if (s.schemaVersion !== 1 || !s.room || !Array.isArray(s.parts)) return null;
+    if (s.broadcastStartMs !== undefined && (!Number.isSafeInteger(s.broadcastStartMs) || s.broadcastStartMs < 0)) return null;
+    if (s.dailyTargetRebindReason !== undefined && s.dailyTargetRebindReason !== "archive-deleted" && s.dailyTargetRebindReason !== "archive-full") return null;
     if (s.submissionProofVersion !== undefined && s.submissionProofVersion !== 1) return null;
     if (s.liveSessionId !== undefined && (typeof s.liveSessionId !== "string"
       || !s.liveSessionId.trim() || s.liveSessionId !== s.liveSessionId.trim())) return null;

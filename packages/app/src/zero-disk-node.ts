@@ -376,6 +376,8 @@ export function buildZeroDiskDelivery(o: {
   /** Node data root as configured on the master (for the fallback credential path). */
   workerDataRoot?: string;
   masterCookiesPath?: string;
+  /** Room rule enabled single-day drafts; the node then resolves one manuscript per broadcast day. */
+  singleDayDraft?: boolean;
 }): ZeroDiskDeliveryBuild {
   const accountKey = resolveUploadAccountKey(o.masterCookiesPath);
   if (!isKnownAccountKey(accountKey)) {
@@ -386,6 +388,7 @@ export function buildZeroDiskDelivery(o: {
     ok: true,
     delivery: {
       v: 1,
+      ...(o.singleDayDraft === true ? { singleDayDraft: true as const } : {}),
       meta: {
         tid: meta.tid,
         tag: meta.tag,

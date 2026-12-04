@@ -124,3 +124,20 @@ master 的收播后路径已用 `packages/orchestrator/src/daily-draft-ledger.ts
   `SAME_BROADCAST_GAP_MS` 冲突，需确认后以日期为准。
 - 稿件删除仅能由平台侧发现（append 报错）；是否需要额外的主动探测（每天开播前查一次 BVID 是否还在），
   还是等到第一次 append 失败再换稿（更省请求）。
+
+## 实施状态（2026-12-04，draft PR）
+
+已落地（默认关闭，未部署）：
+
+- `DailyTargetStore`（节点台账）+ P0 `bind` / `adopt` / `rebind`（含 `archive-deleted`、`archive-full` 审计）。
+- 直播直传：`LivePumpSession` 在首段前绑定当日目标，有目标走 append，create 成功后 adopt；仅明确「稿件不存在/满额」允许换新稿；
+  台账异常、结果不确定一律保源阻塞。`broadcastStartMs` 在首次确认开播时冻结；重启/重连只读。
+- 零盘下发带 `singleDayDraft` 开关（master 规则 → 节点），节点只在该开关打开时启用台账。
+- API/UI：收播后与直播直传可开；普通 rolling 仍拒绝并指向 #788。
+
+独立 review 指出的未完成项（启用任何房间前必须解决，PR 保持 draft）：
+
+1. 跨场 append 未携带前一场分 P 前缀；提交器路径可能因前缀校验拒绝（safe）或缺少完整前缀校验（需补）。
+2. 日级事务只覆盖 adopt，不覆盖投稿意图；两个同房间进程可并发 create（单执行者假设之外的场景）。
+3. 切换上传方式/录制节点时，节点本地台账看不到另一种执行者的当日稿；无法证明同一目标时应拒绝投稿。
+4. 旧节点不认识 `singleDayDraft` 字段仍会启用任务；下发前需按能力拒绝，不能静默降级。

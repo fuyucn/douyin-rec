@@ -5,6 +5,7 @@ import {
 } from "@drec/zero-upload";
 import { buildLivePumpSubmitter } from "./live-pump-submitter.js";
 import { streamPartMaxMs } from "./stream-part-duration.js";
+import { livePumpDailyTargets } from "./live-pump-daily.js";
 import { createStreamUploadMedia } from "./stream-upload-media.js";
 import { createStreamUploadLifecycle } from "./stream-upload-lifecycle.js";
 import { sweepStreamUploadSpools } from "./stream-upload-spools.js";
@@ -54,7 +55,9 @@ function pumpOptions(
     ...(life.submitGate ? { submitGate: life.submitGate } : {}), log: console.log,
   });
   const diskMinGB = streamUploadDiskMinGB();
+  const dailyTargets = livePumpDailyTargets(ctx);
   return {
+    ...(dailyTargets ? { dailyTargets } : {}),
     submitter, cookiesPath: ctx.uploadCookies, room: ctx.pumpRoom, spoolDir: ctx.pumpFilesDir,
     ...(diskMinGB !== undefined ? { diskMinGB } : {}),
     fetch: media.fetch, quality: media.quality, spoolName: media.spoolName, title: media.title,

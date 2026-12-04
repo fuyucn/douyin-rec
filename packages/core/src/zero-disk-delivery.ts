@@ -41,6 +41,8 @@ export interface ZeroDiskDelivery {
   accountKey: string;
   /** Fallback path of the upload login file ON THE NODE; only a path travels, never its content. */
   credentialPath?: string;
+  /** The room rule enabled single-day drafts (issue #774); absent = off. */
+  singleDayDraft?: true;
 }
 
 export type ZeroDiskDeliveryParse =
@@ -113,6 +115,7 @@ export function parseZeroDiskDelivery(raw: unknown): ZeroDiskDeliveryParse {
       },
       accountKey: raw.accountKey,
       ...(credentialPath ? { credentialPath } : {}),
+      ...(raw.singleDayDraft === true ? { singleDayDraft: true as const } : {}),
     },
   };
 }

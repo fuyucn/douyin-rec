@@ -104,18 +104,20 @@ describe("single-day draft form configuration (#774)", () => {
     expect(ok(payloadFromForm({ ...form, singleDayDraft: false }, ctx)).processing?.pipeline?.singleDayDraft).toBe(false);
   });
 
-  it("blocks archive, rolling upload and live-direct without silently dropping the enabled flag", () => {
+  it("supports every upload path and blocks only archive without silently dropping the enabled flag", () => {
     const form = { ...formFromRoom(mkRoom()), singleDayDraft: true, burnDanmu: false, burnLivechat: false };
-    for (const patch of [
-      { uploadOn: false },
-      { method: "rolling" as const },
-      { streamUpload: true },
-    ]) {
-      const incompatible = { ...form, ...patch };
-      expect(supportsSingleDayDraft(incompatible)).toBe(false);
-      expect(payloadFromForm(incompatible, ctx)).toEqual({ ok: false, error: "singleDayDraft" });
-      expect(payloadFromForm({ ...incompatible, singleDayDraft: false }, ctx).ok).toBe(true);
+    for (const patch of [{ method: "rolling" as const, streamUpload: true }]) {
+      const compatible = { ...form, ...patch };
+      expect(supportsSingleDayDraft(compatible)).toBe(true);
+      expect(payloadFromForm(compatible, ctx).ok).toBe(true);
     }
+    const rollingOnly = { ...form, method: "rolling" as const, streamUpload: false };
+    expect(supportsSingleDayDraft(rollingOnly)).toBe(false);
+    expect(payloadFromForm(rollingOnly, ctx)).toEqual({ ok: false, error: "singleDayDraft" });
+    const archive = { ...form, uploadOn: false };
+    expect(supportsSingleDayDraft(archive)).toBe(false);
+    expect(payloadFromForm(archive, ctx)).toEqual({ ok: false, error: "singleDayDraft" });
+    expect(payloadFromForm({ ...archive, singleDayDraft: false }, ctx).ok).toBe(true);
   });
 
   it("includes the flag on create and edit but never writes processing from a worker", () => {

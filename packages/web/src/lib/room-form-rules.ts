@@ -48,7 +48,9 @@ export interface Lock {
 }
 
 export function supportsSingleDayDraft(f: Pick<FormFacts, "uploadOn" | "method" | "streamUpload">): boolean {
-  return f.uploadOn && f.method === "after" && !f.streamUpload;
+  // Post-broadcast and live-direct merge into one manuscript per broadcast day (issue #774).
+  // Plain rolling waits for the queue executor seed (issue #788).
+  return f.uploadOn && (f.method !== "rolling" || f.streamUpload);
 }
 
 export interface Constraints {

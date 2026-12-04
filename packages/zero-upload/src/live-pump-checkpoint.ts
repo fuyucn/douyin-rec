@@ -10,7 +10,7 @@ import { LivePumpAccountBinding } from "./live-pump-account.js";
 import { assertQualifiedLivePumpSession, qualifiedLivePumpStateFields } from "./live-pump-qualification.js";
 
 type PendingRecoveryOwner = Pick<LivePumpState,
-  "schemaVersion" | "submissionProofVersion" | "submissionAccount" | "deliveryQualification" | "room" | "liveSessionId" | "createdAt" | "bvid" | "aid" | "pending" | "queueManaged"
+  "schemaVersion" | "submissionProofVersion" | "submissionAccount" | "deliveryQualification" | "room" | "liveSessionId" | "createdAt" | "broadcastStartMs" | "dailyTargetRebindReason" | "bvid" | "aid" | "pending" | "queueManaged"
 > & { title?: string; partRows: LivePumpState["parts"] };
 
 function pendingRecoveryOwner(state: LivePumpState): PendingRecoveryOwner {
@@ -19,6 +19,7 @@ function pendingRecoveryOwner(state: LivePumpState): PendingRecoveryOwner {
     submissionAccount: state.submissionAccount,
     deliveryQualification: state.deliveryQualification,
     room: state.room, liveSessionId: state.liveSessionId, createdAt: state.createdAt, bvid: state.bvid, aid: state.aid,
+    broadcastStartMs: state.broadcastStartMs, dailyTargetRebindReason: state.dailyTargetRebindReason,
     pending: state.pending, queueManaged: state.queueManaged,
     title: !state.bvid && !state.aid ? state.title : undefined,
     partRows: state.parts.filter(part => part.index === state.pending?.partIndex),

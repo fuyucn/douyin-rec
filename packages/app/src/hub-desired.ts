@@ -107,6 +107,7 @@ export function desiredSpecsForWorker(workerId: string, ctx: HubDesiredCtx): Rem
       build: () => buildZeroDiskDelivery({
         platform: sync.platform,
         roomSlug: srcSlug,
+        ...(rule.pipeline?.singleDayDraft === true ? { singleDayDraft: true } : {}),
         ...(ctx.cookiesPath ? { masterCookiesPath: ctx.cookiesPath } : {}),
         ...(worker?.dataRoot ? { workerDataRoot: worker.dataRoot } : {}),
       }),
