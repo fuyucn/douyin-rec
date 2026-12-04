@@ -1,3 +1,6 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it, expect } from "vitest";
 import { desiredSpecsForWorker } from "../../packages/app/src/hub-desired.js";
 import { hubKey, type HubRule } from "../../packages/app/src/hub-store.js";
@@ -126,10 +129,16 @@ describe("desiredSpecsForWorker — 单日稿件能力门控（issue #774）", (
     enabled: true, recording: { sourceTaskId: 1 }, workers: ["vps2"],
     pipeline: { singleDayDraft: true, upload: { mode: "rolling" }, steps: { burnDanmu: false, burnLivechat: false } },
   };
+  // buildZeroDiskDelivery must identify the master's upload account; give it a fake login file.
+  const cookiesPath = join(mkdtempSync(join(tmpdir(), "hub-daily-")), "cookies.json");
+  writeFileSync(cookiesPath, JSON.stringify({ cookie_info: { cookies: [
+    { name: "SESSDATA", value: "fake" }, { name: "DedeUserID", value: "42" },
+  ] } }));
   const ctx = (supportsDailyDraft: boolean) => ({
     rules: [rule],
     getTask: (id: number) => (id === 1 ? srcTask : null),
     workers: [{ id: "vps2" }],
+    cookiesPath,
     allowsPush: () => true,
     supportsDailyDraft: () => supportsDailyDraft,
     blockedKey: (w: string, p: string, r: string) => `${w}|${p}|${r}`,
