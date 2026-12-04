@@ -53,6 +53,7 @@ function driver(o: {
   publishStreamed?: (input: PublishStreamedInput) => Promise<PublishStreamedResult>;
   findRecent?: UploadTarget["findRecent"];
   streamPublish?: boolean;
+  acceptedStreamPrefix?: boolean;
   retryAttempts?: number;
   accounting?: { noteSubmit(): void; noteRateLimited(): void };
   /** Override the wait to prove a stop interrupts a genuinely pending cooldown. */
@@ -89,7 +90,7 @@ function driver(o: {
         : err instanceof Transient
           ? { kind: "transient", reason: "t" }
           : { kind: "permanent", reason: String((err as Error)?.message ?? err) },
-    capabilities: { appendGranularity: "single", seasons: false, ...(o.streamPublish === false ? {} : { streamPublish: true }) },
+    capabilities: { appendGranularity: "single", seasons: false, ...(o.streamPublish === false ? {} : { streamPublish: true }), acceptedStreamPrefix: o.acceptedStreamPrefix },
     ...(o.publishStreamed
       ? { publishStreamed: async (input: PublishStreamedInput) => {
         calls.push(input);
@@ -453,6 +454,52 @@ describe("upload driver: streamed publish", () => {
     expect(calls).toHaveLength(1);
   })();
 }, 10000);
+
+  it("allows a later publication with an exact accepted prefix without promoting the earlier proof", async () => {
+    const { d, store, calls } = driver({ acceptedStreamPrefix: true,
+      publishStreamed: async () => ({ proof: "accepted", ref: REF }) });
+    store.save("t:a1", { targetId: "t", archiveId: "a1", parts: [
+      { index: 1, size: 4, mtimeMs: 0, nativeKey: "stem0", title: "First", proof: "accepted", acceptedAt: "2026-12-04T00:00:00Z" },
+    ] });
+    const acceptedPrefix = { ref: REF, parts: [{ nativeKey: "stem0", title: "First", proof: "accepted" as const }] };
+    await expect(d.appendStreamedPart({ cred: CRED, ref: REF, name: "stem1", acceptedPrefix }))
+      .resolves.toEqual({ confirmed: [], accepted: [2] });
+    expect(calls).toMatchObject([{ acceptedPrefix, mustContain: ["stem0"] }]);
+    expect(store.load("t:a1")!.parts.map(part => part.proof)).toEqual(["accepted", "accepted"]);
+  });
+
+  it("refuses a reordered durable prefix before dispatch", async () => {
+    const { d, store, calls } = driver({ acceptedStreamPrefix: true,
+      publishStreamed: async () => ({ proof: "accepted", ref: REF }) });
+    store.save("t:a1", { targetId: "t", archiveId: "a1", parts: [
+      { index: 1, size: 4, mtimeMs: 0, nativeKey: "stem0", title: "First", proof: "accepted" },
+      { index: 2, size: 4, mtimeMs: 0, nativeKey: "stem1", title: "Second", proof: "accepted" },
+    ] });
+    await expect(d.appendStreamedPart({ cred: CRED, ref: REF, name: "stem2", acceptedPrefix: { ref: REF, parts: [
+      { nativeKey: "stem1", title: "Second", proof: "accepted" },
+      { nativeKey: "stem0", title: "First", proof: "accepted" },
+    ] } })).rejects.toMatchObject({ failure: "needs-manual" });
+    expect(calls).toHaveLength(0);
+    expect(store.load("t:a1")!.parts).toHaveLength(2);
+  });
+
+  it.each(["old-target", "wrong-ref", "missing-prefix-part", "changed-title", "proof-regressed"])(
+    "refuses a conflicting accepted prefix before dispatch: %s", async scenario => {
+      const { d, store, calls } = driver({ acceptedStreamPrefix: scenario !== "old-target",
+        publishStreamed: async () => ({ proof: "accepted", ref: REF }) });
+      store.save("t:a1", { targetId: "t", archiveId: "a1", parts: [
+        { index: 1, size: 4, mtimeMs: 0, nativeKey: "stem0", title: "First",
+          proof: scenario === "proof-regressed" ? "observed" : "accepted" },
+      ] });
+      const acceptedPrefix = { ref: scenario === "wrong-ref" ? { ...REF, id: "other" } : REF, parts: [
+        { nativeKey: scenario === "missing-prefix-part" ? "different" : "stem0",
+          title: scenario === "changed-title" ? "Changed" : "First", proof: "accepted" as const },
+      ] };
+      await expect(d.appendStreamedPart({ cred: CRED, ref: REF, name: "stem1", acceptedPrefix }))
+        .rejects.toMatchObject({ failure: "needs-manual" });
+      expect(calls).toHaveLength(0);
+      expect(store.load("t:a1")!.parts).toHaveLength(1);
+    });
 
   it("the create checkpoint starts at P1, so the next part is P2", async () => {
     const { d, store } = driver({ publishStreamed: async (input) => input.ref

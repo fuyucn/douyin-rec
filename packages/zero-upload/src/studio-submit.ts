@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { UA, controlSignal, csrfOf } from "./upos-http.js";
 import { lookupArchive, type StudioArchive, type StudioVideo } from "./studio-archive.js";
 import { biliupCookieHeader } from "@drec/bilibili-api";
+import { snapshotStreamedArchivePrefix, type StreamedArchivePrefix } from "@drec/core";
 
 export interface StudioInput {
   cookiesPath: string;
@@ -97,8 +98,18 @@ export async function appendStudioPart(o: {
   aid?: number;
   video: StudioVideo;
   mustContain?: readonly string[];
+  acceptedPrefix?: StreamedArchivePrefix;
   fetchImpl?: typeof fetch;
 }): Promise<SubmitResult & { archive?: StudioArchive }> {
+  let acceptedPrefix: StreamedArchivePrefix | undefined;
+  if (o.acceptedPrefix !== undefined) {
+    try {
+      acceptedPrefix = snapshotStreamedArchivePrefix(o.acceptedPrefix,
+        { targetId: "bilibili-upos", id: o.bvid ?? "" }, o.video.filename);
+    } catch {
+      return { ok: false, raw: { error: "invalid accepted archive prefix; refusing to append" } };
+    }
+  }
   const found = await lookupArchive({
     cookiesPath: o.cookiesPath,
     ...(o.bvid ? { bvid: o.bvid } : {}),
@@ -112,16 +123,53 @@ export async function appendStudioPart(o: {
   if ((o.bvid && existing.bvid !== o.bvid) || (o.aid && existing.aid !== o.aid)) {
     return { ok: false, raw: { error: "archive identity mismatch; refusing to append" } };
   }
+  const remoteKeys = new Set(existing.videos.map(video => video.filename));
+  if (acceptedPrefix && (remoteKeys.size !== existing.videos.length
+    || acceptedPrefix.parts.some(part => part.proof === "observed" && !remoteKeys.has(part.nativeKey))))
+    return { ok: false, raw: { error: "observed archive prefix is missing or conflicting; refusing to append" } };
   if (o.mustContain !== undefined && (!Array.isArray(o.mustContain)
     || Array.from(o.mustContain).some((nativeKey) => typeof nativeKey !== "string"
       || nativeKey.trim().length === 0
-      || !existing.videos.some((video) => video.filename === nativeKey)))) {
+      || (!remoteKeys.has(nativeKey) && !acceptedPrefix?.parts.some(part => part.nativeKey === nativeKey))))) {
     return { ok: false, raw: { error: "required native predecessor is missing or invalid; refusing to append" } };
   }
-  if (existing.videos.some((v) => v.filename === o.video.filename)) {
+  const predecessors: StudioVideo[] = [];
+  let prefixIndex = 0;
+  for (const video of existing.videos) {
+    const savedIndex = acceptedPrefix?.parts.findIndex(part => part.nativeKey === video.filename) ?? -1;
+    if (acceptedPrefix && savedIndex < 0) {
+      if (video.filename !== o.video.filename || prefixIndex !== acceptedPrefix.parts.length
+        || existing.videos.at(-1)?.filename !== video.filename)
+        return { ok: false, raw: { error: "archive contains an unknown or misplaced part; refusing to append" } };
+      continue;
+    }
+    if (savedIndex >= 0) {
+      if (savedIndex < prefixIndex)
+        return { ok: false, raw: { error: "archive predecessor order changed; refusing to append" } };
+      while (prefixIndex < savedIndex) {
+        const part = acceptedPrefix!.parts[prefixIndex++]!;
+        predecessors.push({ filename: part.nativeKey, title: part.title, ...(part.desc !== undefined ? { desc: part.desc } : {}) });
+      }
+      const saved = acceptedPrefix!.parts[savedIndex]!;
+      if ((video.title !== undefined && video.title !== saved.title)
+        || (video.desc !== undefined && video.desc !== (saved.desc ?? "")))
+        return { ok: false, raw: { error: "archive predecessor metadata changed; refusing to append" } };
+      predecessors.push({ ...video, title: saved.title, ...(saved.desc !== undefined ? { desc: saved.desc } : {}) });
+      prefixIndex++;
+      continue;
+    }
+    predecessors.push(video);
+  }
+  while (prefixIndex < (acceptedPrefix?.parts.length ?? 0)) {
+    const part = acceptedPrefix!.parts[prefixIndex++]!;
+    predecessors.push({ filename: part.nativeKey, title: part.title, ...(part.desc !== undefined ? { desc: part.desc } : {}) });
+  }
+  if (existing.videos.some(video => video.filename === o.video.filename)) {
+    if (acceptedPrefix?.parts.some(part => !remoteKeys.has(part.nativeKey)))
+      return { ok: false, raw: { error: "new part is visible without its complete predecessor list; refusing to append" } };
     return { ok: true, aid: existing.aid, ...(existing.bvid ? { bvid: existing.bvid } : {}), raw: { idempotent: true }, archive: existing };
   }
-  const videos: StudioInput["videos"] = [...existing.videos, o.video].map((v) => ({
+  const videos: StudioInput["videos"] = [...predecessors, o.video].map((v) => ({
     ...(v.cid ? { cid: String(v.cid) } : {}),
     filename: v.filename,
     ...(v.title ? { title: v.title } : {}),
@@ -143,7 +191,7 @@ export async function appendStudioPart(o: {
     archive: {
       ...existing,
       videos: [
-        ...existing.videos,
+        ...predecessors,
         {
           ...(o.video.cid ? { cid: o.video.cid } : {}),
           filename: o.video.filename,

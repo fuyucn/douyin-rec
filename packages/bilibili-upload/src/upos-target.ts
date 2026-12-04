@@ -247,7 +247,7 @@ export function createUposTarget(deps: UposTargetDeps = {}): UploadTarget {
     id: UPOS_TARGET_ID,
     platformIds: ["bilibili"],
     // Group append is biliup's argv shape; UPOS appends one part per edit call, by construction.
-    capabilities: { appendGranularity: "single", seasons: false, streamPublish: true },
+    capabilities: { appendGranularity: "single", seasons: false, streamPublish: true, acceptedStreamPrefix: true },
 
     deliverPart: input => deliverNativePart(input, {
       fetchImpl: fetchImpl ?? fetch, now: deps.now ?? Date.now,
@@ -399,6 +399,7 @@ export function createUposTarget(deps: UposTargetDeps = {}): UploadTarget {
           bvid: input.ref.id,
           video,
           ...(input.mustContain !== undefined ? { mustContain: input.mustContain } : {}),
+          ...(input.acceptedPrefix !== undefined ? { acceptedPrefix: input.acceptedPrefix } : {}),
           ...(fetchImpl ? { fetchImpl } : {}),
         });
       } catch (e) {

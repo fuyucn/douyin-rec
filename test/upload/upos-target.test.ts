@@ -389,7 +389,7 @@ describe("upos target: contract surface", () => {
     const t = createUposTarget({ statSize: () => 1 });
     expect(t.id).toBe(UPOS_TARGET_ID);
     expect(t.platformIds).toEqual(["bilibili"]);
-    expect(t.capabilities).toEqual({ appendGranularity: "single", seasons: false, streamPublish: true });
+    expect(t.capabilities).toEqual({ appendGranularity: "single", seasons: false, streamPublish: true, acceptedStreamPrefix: true });
     expect(t.hardPolicy()).toEqual({ visibility: "private", watermark: false, copyright: "self" });
     expect(t.defaults().tid).toBe(21);
     expect(t.defaults().titleMaxLength).toBe(80);
