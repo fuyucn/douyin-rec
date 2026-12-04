@@ -10,7 +10,7 @@
  * Credentials are deliberately absent: the implementation is already bound to one account, so a
  * runner cannot switch accounts between parts.
  */
-import type { ArchiveRef, UploadPolicy } from "./upload-target.js";
+import type { ArchiveRef, StreamedArchivePrefix, UploadPolicy } from "./upload-target.js";
 
 export interface SubmitArchiveMeta {
   title: string;
@@ -48,6 +48,7 @@ export interface PartSubmitter {
     account?: SubmissionAccountIdentity;
     ref: ArchiveRef;
     mustContain?: readonly string[];
+    acceptedPrefix?: StreamedArchivePrefix;
     name: string;
     title?: string;
     size?: number;

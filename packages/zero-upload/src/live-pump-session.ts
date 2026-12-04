@@ -12,6 +12,8 @@ import type { LivePumpSessionOpts, PartSubmitInput, PartSubmitResult, SpoolResub
 import { LivePumpCheckpoint } from "./live-pump-checkpoint.js";
 import { matchesObservedInput, sameObservedSource } from "./live-pump-observed-source.js";
 import { qualifiedLivePumpTransfer, consumeQualifiedLivePumpTransfer, matchesSealedLivePumpTransfer, createLivePumpTransferAuthority, type LivePumpTransferAuthority } from "./live-pump-transfer-proof.js";
+import { readLivePumpAccountIdentity } from "./live-pump-account.js";
+import type { DailyTargetRebindReason } from "./live-pump-daily-target.js";
 import { selectQualifiedLivePumpOptions } from "./live-pump-qualification.js";
 
 /** Stable session interface; remote publication and local checkpoint writes share one owner. */
@@ -64,6 +66,103 @@ export class LivePumpSession {
     seasonOnly?: boolean;
   }): void {
     this.checkpoint.persist(opts);
+  }
+  /** Called on first playable live stream; reconnects and restarts never move the day. */
+  noteBroadcastStart(now = Date.now()): void {
+    if (!this.o.dailyTargets || this.state.broadcastStartMs !== undefined) return;
+    // Old/resumed states have no authoritative start timestamp: createdAt is an approximation (近似).
+    this.state = { ...this.state, broadcastStartMs: this.sessionInfo.resumed ? this.state.createdAt : now };
+    this.persist();
+  }
+  private get dailySessionId(): string {
+    return JSON.stringify([this.o.dailyTargets!.platform, this.state.room, this.state.liveSessionId ?? this.state.createdAt]);
+  }
+  private async prepareDailyTarget(input: PartSubmitInput): Promise<void> {
+    const daily = this.o.dailyTargets;
+    if (!daily) return;
+    this.noteBroadcastStart();
+    const account = this.checkpoint.account.request().account
+      ?? readLivePumpAccountIdentity(this.o.cookiesPath, this.o.submitterTargetId ?? "bilibili-upos");
+    let bound = daily.store.get(this.dailySessionId);
+    // P0 is the only point that may bind an existing day's archive to a fresh broadcast.
+    if (input.index === 0 && !this.state.bvid && !this.state.aid && !this.state.dailyTargetRebindReason) {
+      bound ??= daily.store.bind({
+        platform: daily.platform, roomSlug: this.state.room, account, owner: daily.owner,
+        sessionId: this.dailySessionId, startMs: this.state.broadcastStartMs!, timeZone: daily.timeZone,
+      });
+      if (bound.ref) {
+        if (bound.ref.targetId !== account.targetId) throw new Error("daily target account target mismatch; source retained");
+        this.state = { ...this.state, bvid: bound.ref.id };
+        this.persist();
+      }
+    }
+    if (!bound) throw new Error("daily target binding missing; source retained");
+    if (!this.state.bvid && !this.state.aid && daily.findExisting) {
+      // The local ledger may be empty on this executor even though the account already published
+      // today's manuscript. Ask the platform; exactly one match is adopted, ambiguity holds.
+      let found: { id: string } | "ambiguous" | undefined;
+      try { found = await daily.findExisting(this.state.title); }
+      catch (error) { throw new Error("cannot verify the day's manuscript on the platform; source retained: "
+        + String((error as Error)?.message ?? error).slice(0, 200)); }
+      if (found === "ambiguous") throw new Error("multiple archives match the day's title; source retained");
+      if (found) {
+        if (found.id !== this.state.bvid) {
+          this.state = { ...this.state, bvid: found.id };
+          this.persist();
+          try { daily.store.adopt(this.dailySessionId, { targetId: account.targetId, id: found.id }); }
+          catch { /* The ledger is a cache; append still targets the verified archive. */ }
+        }
+      }
+    }
+    this.adoptDailyTarget();
+  }
+  private dailyOpId(index: number): string {
+    return this.dailySessionId + "|" + index;
+  }
+  private beginDailyIntent(index: number, kind: "create" | "append"): "create" | "append" {
+    if (!this.o.dailyTargets) return kind;
+    const snapshot = this.o.dailyTargets.store.beginIntent(this.dailySessionId, this.dailyOpId(index), kind);
+    // A concurrent publisher may have created this day's manuscript after this session bound but
+    // before it claimed publication. Adopt it now instead of creating a second one.
+    if (snapshot.ref && !this.state.bvid && !this.state.aid) {
+      this.state = { ...this.state, bvid: snapshot.ref.id };
+      this.persist();
+      return "append";
+    }
+    if (snapshot.ref && this.state.bvid && snapshot.ref.id !== this.state.bvid)
+      throw new Error("daily target manuscript changed before publication");
+    return kind;
+  }
+  private finishDailyIntent(index: number, bvid?: string): void {
+    if (!this.o.dailyTargets || !bvid) return;
+    this.o.dailyTargets.store.finishIntent(this.dailySessionId, this.dailyOpId(index),
+      { targetId: this.o.submitterTargetId ?? "bilibili-upos", id: bvid }, this.state.dailyTargetRebindReason);
+  }
+  private releaseDailyIntent(index: number): void {
+    if (!this.o.dailyTargets) return;
+    try { this.o.dailyTargets.store.clearIntent(this.dailySessionId, this.dailyOpId(index)); }
+    catch { /* Unknown ownership keeps the intent; source retention is the safe outcome. */ }
+  }
+  private adoptDailyTarget(bvid = this.state.bvid): void {
+    const daily = this.o.dailyTargets;
+    // Driver results without BVID cannot establish a daily target.
+    if (!daily || !bvid) return;
+    const ref = { targetId: this.o.submitterTargetId ?? "bilibili-upos", id: bvid };
+    if (this.state.dailyTargetRebindReason && daily.store.get(this.dailySessionId)?.ref?.id === bvid) return;
+    if (this.state.dailyTargetRebindReason)
+      daily.store.rebind(this.dailySessionId, ref, this.state.dailyTargetRebindReason);
+    else
+      daily.store.adopt(this.dailySessionId, ref);
+  }
+  private replaceDailyTarget(reason: DailyTargetRebindReason | undefined, input: PartSubmitInput): boolean {
+    if (!this.o.dailyTargets || !reason || input.index !== 0 || this.state.parts.some(isLivePumpPartObserved)) return false;
+    const bound = this.o.dailyTargets.store.get(this.dailySessionId);
+    if (!bound?.ref || bound.ref.id !== this.state.bvid) throw new Error("daily target changed before replacement; source retained");
+    // Write replacement authorization and create intent together, before the next request.
+    this.state = { ...this.state, bvid: undefined, aid: undefined, dailyTargetRebindReason: reason,
+      pending: { ...this.state.pending!, kind: "create" } };
+    this.persist();
+    return true;
   }
   get bvid(): string | undefined {
     return this.checkpoint.bvid;
@@ -240,6 +339,8 @@ export class LivePumpSession {
       return { ok: false, needsManual: true, error: "legacy confirmation has no per-part observation proof; source retained" };
     if (this.state.parts.some(part => (part.confirmed || part.proof !== undefined) && !isLivePumpPartObserved(part)))
       return { ok: false, needsManual: true, error: "archive prefix lacks native observation proof; source retained" };
+    try { await this.prepareDailyTarget(input); }
+    catch (error) { return { ok: false, needsManual: true, error: "daily target unavailable; source retained: " + String(error).slice(0, 200) }; }
     if (this.o.submitter)
       return this.submitPartViaSubmitter(input, existing, signal);
     return this.submitLegacy(input, existing, signal);
@@ -247,9 +348,12 @@ export class LivePumpSession {
   private async submitLegacy(input: PartSubmitInput, existing: LivePumpState["parts"][number] | undefined, signal?: AbortSignal): Promise<PartSubmitResult> {
     const doFetch = this.fetchImpl ?? fetch;
     const video: StudioVideo = { filename: input.stem, title: input.title.slice(0, 80) };
+    let kind: "create" | "append" = this.state.bvid || this.state.aid ? "append" : "create";
+    try { kind = this.beginDailyIntent(input.index, kind); }
+    catch { return { ok: false, needsManual: true, error: "daily target publication is unresolved; source retained" }; }
     const pending: LivePumpState["pending"] = {
       ...this.checkpoint.account.fields(),
-      kind: this.state.bvid || this.state.aid ? "append" : "create",
+      kind,
       submissionState: "intent",
       partIndex: input.index,
       stem: input.stem,
@@ -283,8 +387,14 @@ export class LivePumpSession {
       rateLimitAttempts: this.o.rateLimitAttempts,
       signal,
     });
-    if (!result.ok)
+    if (!result.ok) {
+      try {
+        if (pending.kind === "append" && this.replaceDailyTarget(result.dailyTargetRefusal, input))
+          return this.submitLegacy(input, existing, signal);
+      } catch (error) { return { ok: false, needsManual: true, error: "daily target replacement blocked; source retained: " + String(error).slice(0, 200) }; }
+      if (result.retryable) this.releaseDailyIntent(input.index);
       return { ok: false, ...(result.retryable ? { retryable: true } : {}), error: result.error };
+    }
     if (result.proof === "accepted") {
       return this.recordAcceptedAndObserve(input, existing, pending.kind, result.bvid, result.aid, signal);
     }
@@ -305,6 +415,8 @@ export class LivePumpSession {
     }
     if (!this.checkpoint.accountCurrent() || (canCommit && !canCommit()))
       return { ok: false, error: "observation cancelled or owner changed before confirmation; source retained" };
+    try { this.finishDailyIntent(input.index, bvid); }
+    catch (error) { return { ok: false, error: "cannot commit daily target; source retained: " + String(error).slice(0, 200) }; }
     const prior = this.state;
     this.state = {
       ...this.state,
@@ -343,6 +455,7 @@ export class LivePumpSession {
         }],
       pending: undefined,
       observation: undefined,
+      dailyTargetRebindReason: undefined,
     };
     try {
       this.persist();
@@ -411,7 +524,9 @@ export class LivePumpSession {
       return { ok: false, needsManual: true, error: "submission account changed before publication; source retained" };
     if (this.o.qualifiedDelivery && !consumeQualifiedLivePumpTransfer(input, authority))
       return { ok: false, needsManual: true, error: "sealed source changed before upload intent; source retained" };
-    const kind: "create" | "append" = this.state.bvid || this.state.aid ? "append" : "create";
+    let kind: "create" | "append" = this.state.bvid || this.state.aid ? "append" : "create";
+    try { kind = this.beginDailyIntent(input.index, kind); }
+    catch { return { ok: false, needsManual: true, error: "daily target publication is unresolved; source retained" }; }
     this.state = {
       ...this.state,
       pending: {
@@ -453,8 +568,14 @@ export class LivePumpSession {
         private: this.state.private,
       },
     });
-    if (!result.ok)
+    if (!result.ok) {
+      try {
+        if (kind === "append" && this.replaceDailyTarget(result.dailyTargetRefusal, input))
+          return this.submitPartViaSubmitter(input, existing, signal);
+      } catch (error) { return { ok: false, needsManual: true, error: "daily target replacement blocked; source retained: " + String(error).slice(0, 200) }; }
+      if (result.retryable) this.releaseDailyIntent(input.index);
       return result;
+    }
     if (result.proof === "accepted") {
       return this.recordAcceptedAndObserve(input, existing, kind, result.bvid, result.aid, signal);
     }
@@ -507,6 +628,8 @@ export class LivePumpSession {
     } catch (e) {
       return { ok: false, observationHeld: true, error: "cannot persist accepted upload: " + String((e as Error)?.message ?? e).slice(0, 200) };
     }
+    try { this.finishDailyIntent(input.index, bvid); }
+    catch (error) { return { ok: false, needsManual: true, observationHeld: true, error: "cannot commit daily target; source retained: " + String(error).slice(0, 200) }; }
     if (!this.checkpoint.accountCurrent())
       return { ok: false, needsManual: true, observationHeld: true, error: "accepted upload account changed; source retained" };
     let observation: LivePumpObservationState | undefined;
@@ -604,6 +727,8 @@ export class LivePumpSession {
   private cleanupConfirmed(observedRepeatIndex?: number): void {
     if (this.o.cleanupConfirmedSpool === false || this.stateUntrusted)
       return;
+    try { this.adoptDailyTarget(); }
+    catch { return; } // A failed ledger write must never authorize source cleanup.
     const durable = readLivePumpState(this.checkpoint.statePath);
     if (!durable || (observedRepeatIndex !== undefined && !this.observedRepeatCandidate(durable, observedRepeatIndex)))
       return;
@@ -642,7 +767,12 @@ export class LivePumpSession {
   resubmitUnconfirmedPart(signal?: AbortSignal): Promise<SpoolResubmitResult> {
     return this.recovery.resubmitUnconfirmedPart(signal);
   }
-  recover(signal?: AbortSignal): Promise<RecoveryResult> {
-    return this.recovery.recover(signal);
+  async recover(signal?: AbortSignal): Promise<RecoveryResult> {
+    const result = await this.recovery.recover(signal);
+    if (result.ok && this.o.dailyTargets && this.state.bvid) {
+      try { this.adoptDailyTarget(); }
+      catch (error) { return { ok: false, needsManual: true, reason: "cannot restore daily target; source retained: " + String(error).slice(0, 200) }; }
+    }
+    return result;
   }
 }

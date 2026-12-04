@@ -58,6 +58,8 @@ export interface ZeroDiskSyncDeps {
 export interface ZeroDiskSync {
   /** May an enabled zero-disk task be pushed to this node? Fails closed on anything unconfirmed. */
   allowsPush(workerId: string): boolean;
+  /** Node-side capability probe result: it understands `singleDayDraft`. */
+  supportsDailyDraft(workerId: string): boolean;
   /** Live upload snapshots per non-local worker, for the console. */
   liveRooms(platform: string, roomSlug: string): Array<Record<string, unknown> & { workerId: string; workerName: string }>;
   /** Targets the master currently expects to run zero-disk: (room, non-local node) pairs. */
@@ -121,6 +123,7 @@ export function createZeroDiskSync(deps: ZeroDiskSyncDeps): ZeroDiskSync {
 
   return {
     allowsPush: (workerId) => fleet.allowsPush(workerId),
+    supportsDailyDraft: (workerId) => fleet.dailyDraft(workerId),
 
     liveRooms: (platform, roomSlug) => deps.workers()
       .filter((w) => w.kind !== "local")

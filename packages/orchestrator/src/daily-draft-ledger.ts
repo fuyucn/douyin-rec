@@ -131,6 +131,20 @@ export class DailyDraftStore {
     this.db.prepare("UPDATE sync_daily_draft_members SET checkpointed=1 WHERE streamKey=?").run(streamKey);
   }
 
+  /** Adopt a manuscript that already exists on the platform for this day (cross-executor check). */
+  adopt(streamKey: string, bv: string): DailyDraftSnapshot {
+    if (!bv.trim()) throw new Error("daily draft adoption requires an archive identity");
+    return this.transaction(() => {
+      const member = this.requireMember(streamKey);
+      this.assertActive(streamKey, member);
+      if (member.state !== "pending") throw new Error(member.error ?? `daily draft member is ${member.state}`);
+      if (member.bv !== null && member.bv !== bv) throw new Error("daily draft archive identity conflict");
+      this.db.prepare("UPDATE sync_daily_drafts SET bv=COALESCE(bv,?) WHERE dayKey=?").run(bv, member.dayKey);
+      this.db.prepare("UPDATE sync_daily_draft_members SET checkpointed=1 WHERE streamKey=?").run(streamKey);
+      return this.get(streamKey)!;
+    });
+  }
+
   canStart(streamKey: string): boolean {
     const member = this.read(streamKey);
     if (!member) return true;

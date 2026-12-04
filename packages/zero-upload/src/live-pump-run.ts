@@ -104,6 +104,7 @@ class LivePumpRunner {
           break;
         }
         await this.startLive(stream);
+        this.delivery.session.noteBroadcastStart();
         const result = await this.capture.connect(stream);
         if ("ok" in result)
           return result;

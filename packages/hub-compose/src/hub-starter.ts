@@ -15,6 +15,7 @@ import type { HubStarter } from "@drec/app";
 import type { PipelineCfg } from "@drec/orchestrator";
 import { createBiliupFileTarget, readVideoParts } from "@drec/bilibili-upload";
 import { advertisedCapabilities, isUploadingMode, platformForRoom, registerChild, resolveDiskMinGB, resolveJobLogPath, throwIfAborted, ttlMemoAsync } from "@drec/core";
+import { findArchiveByTitle } from "@drec/zero-upload";
 import { normalizeSeasonSectionId, resolveSeasonSectionId } from "@drec/bilibili-api";
 import type { EnqueueRequest, HubResources, RecordingWorkerStatusDTO, RemoteTaskSpec, RollingDeliveryDTO, WorkerStatus } from "@drec/core";
 import {
@@ -453,6 +454,7 @@ export function createHubStarter(deps: HubStarterDeps): HubStarter {
             ...(defaultSeasonSectionId ? { seasonSectionId: defaultSeasonSectionId } : {}),
           },
           timeZone: effectiveTimezone(opts.store),
+          findArchiveByTitle: (o: { cookiesPath: string; title: string }) => findArchiveByTitle(o),
         },
       };
 
@@ -559,6 +561,7 @@ export function createHubStarter(deps: HubStarterDeps): HubStarter {
         workers: loadWorkers(),
         cookiesPath: hubCfg.cookies,
         allowsPush: zeroDisk.allowsPush,
+        supportsDailyDraft: zeroDisk.supportsDailyDraft,
         blockedKey,
         delivery: zeroDisk.delivery,
         warn: opts.warn,

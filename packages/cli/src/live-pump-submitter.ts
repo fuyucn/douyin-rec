@@ -178,6 +178,7 @@ export function buildLivePumpSubmitter(o: LivePumpSubmitterOpts): PartSubmitter 
         ...(req.title ? { title: req.title } : {}),
         ...(req.size !== undefined ? { size: req.size } : {}),
         ...(req.mustContain ? { mustContain: req.mustContain } : {}),
+        ...(req.acceptedPrefix ? { acceptedPrefix: req.acceptedPrefix } : {}),
         ...(req.signal ? { signal: req.signal } : {}),
       });
       return { confirmed: out.confirmed, accepted: out.accepted };

@@ -20,7 +20,9 @@ import type {
   UploadFile,
   UploadPolicy,
   UploadTarget,
+  StreamedArchivePrefix,
 } from "@drec/core";
+import { snapshotStreamedArchivePrefix } from "@drec/core";
 import type { UploadCheckpoint, UploadPartRecord, UploadStateStore } from "./state-store.js";
 
 export interface UploadRuntimeDeps {
@@ -120,6 +122,7 @@ export interface StreamedArchiveRequest {
 
 export interface StreamedPartRequest {
   mustContain?: readonly string[];
+  acceptedPrefix?: StreamedArchivePrefix;
   cred: CredentialRef;
   ref: ArchiveRef;
   name: string;
@@ -355,9 +358,10 @@ export function createUploadDriver(deps: UploadRuntimeDeps): UploadDriver {
     return indexes;
   }
 
-  function acceptedPart(key: string, ref: ArchiveRef, part: UploadPartRecord): number {
+  function acceptedPart(key: string, ref: ArchiveRef, part: UploadPartRecord, acceptedPrefix?: StreamedArchivePrefix): number {
     const existing = store.load(key) ?? { targetId: ref.targetId, archiveId: ref.id, parts: [] };
-    if (existing.parts.some((record) => record.proof === "accepted")) {
+    if (existing.parts.some(record => record.proof === "accepted"
+      && !acceptedPrefix?.parts.some(prior => prior.nativeKey === record.nativeKey))) {
       throw new UploadDriverError("needs-manual", "An accepted part remains unobserved; refusing another archive append");
     }
     const index = existing.parts.length + 1;
@@ -556,18 +560,36 @@ export function createUploadDriver(deps: UploadRuntimeDeps): UploadDriver {
         throw new UploadDriverError("fatal", "目标不支持流式发布（publishStreamed 缺失）");
       }
       const key = checkpointKey(req.ref.targetId, req.ref.id);
-      if (store.load(key)?.parts.some((part) => part.proof === "accepted")) {
+      let acceptedPrefix: StreamedArchivePrefix | undefined;
+      if (req.acceptedPrefix !== undefined) {
+        if (target.capabilities.acceptedStreamPrefix !== true)
+          throw new UploadDriverError("needs-manual", "Target cannot preserve an accepted archive prefix");
+        try { acceptedPrefix = snapshotStreamedArchivePrefix(req.acceptedPrefix, req.ref, req.name); }
+        catch (error) { throw new UploadDriverError("needs-manual", String(error)); }
+      }
+      if (!acceptedPrefix && store.load(key)?.parts.some((part) => part.proof === "accepted")) {
         throw new UploadDriverError("needs-manual", "An accepted part remains unobserved; refusing another archive append");
       }
       const policy: UploadPolicy = target.hardPolicy();
       for (let attempt = 0; attempt < attempts; attempt++) {
         assertNotStopped("流式追加", req.signal);
         const prior = store.load(key);
+        let prefixIndex = -1;
         if (prior && (prior.targetId !== req.ref.targetId || prior.archiveId !== req.ref.id
-          || prior.parts.some(part => part.proof !== "observed" || !part.nativeKey))) {
+          || prior.parts.some(part => {
+            if (!part.nativeKey || (part.proof !== "observed" && part.proof !== "accepted")) return true;
+            if (!acceptedPrefix) return part.proof !== "observed";
+            const savedIndex = acceptedPrefix.parts.findIndex(candidate => candidate.nativeKey === part.nativeKey);
+            const saved = acceptedPrefix.parts[savedIndex];
+            if (savedIndex <= prefixIndex) return true;
+            prefixIndex = savedIndex;
+            return !saved || (part.title !== undefined && saved.title !== part.title)
+              || (part.proof === "observed" && saved.proof !== "observed");
+          }))) {
           throw new UploadDriverError("needs-manual", "Archive prefix lacks observed native identities; refusing an unsafe edit");
         }
-        const mustContain = [...new Set([...(req.mustContain ?? []), ...(prior?.parts.map(part => part.nativeKey!) ?? [])])];
+        const mustContain = [...new Set([...(req.mustContain ?? []), ...(prior?.parts.map(part => part.nativeKey!) ?? []),
+          ...(acceptedPrefix?.parts.map(part => part.nativeKey) ?? [])])];
         noteSubmit();
         let acknowledged = false;
         try {
@@ -576,6 +598,7 @@ export function createUploadDriver(deps: UploadRuntimeDeps): UploadDriver {
             ref: req.ref,
             name: req.name,
             mustContain,
+            ...(acceptedPrefix ? { acceptedPrefix } : {}),
             ...(req.title ? { title: req.title } : {}),
           });
           if (res.proof === "unknown") {
@@ -605,7 +628,7 @@ export function createUploadDriver(deps: UploadRuntimeDeps): UploadDriver {
             mtimeMs: 0,
             nativeKey: req.name,
             ...(file.title ? { title: file.title } : {}),
-          });
+          }, acceptedPrefix);
           return { confirmed: [], accepted: [index] };
         } catch (err) {
           if (err instanceof UploadDriverError) throw err;

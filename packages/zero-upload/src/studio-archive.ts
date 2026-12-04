@@ -65,8 +65,8 @@ function archiveFromViewData(data: unknown, strict = false): StudioArchive | nul
     videos.push({
       ...(cid > 0 ? { cid } : {}),
       filename,
-      ...(typeof v.title === "string" && v.title ? { title: v.title } : {}),
-      ...(typeof v.desc === "string" && v.desc ? { desc: v.desc } : {}),
+      ...(typeof v.title === "string" ? { title: v.title } : {}),
+      ...(typeof v.desc === "string" ? { desc: v.desc } : {}),
     });
   }
   const tag = strict ? a.tag as string : String(a.tag ?? "").trim();

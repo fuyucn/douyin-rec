@@ -102,6 +102,95 @@ const create = (t: ReturnType<typeof target>): Promise<unknown> =>
   t.publishStreamed!({ cred: CRED(), ref: null, name: "stem0", title: "P1", archive: ARCHIVE } satisfies PublishStreamedInput);
 
 describe("publishStreamed: append classification", () => {
+  it("restores frozen metadata omitted by the member view while filling accepted gaps", async () => {
+    const f = fakeFetch({ viewArchive: {
+      archive: { aid: 7, bvid: REF.id, title: "T", tid: 21 },
+      videos: [{ filename: "stem1", cid: 12 }],
+    } });
+    await expect(target(f.impl).publishStreamed!({
+      cred: CRED(), ref: REF, name: "stem2", title: "P3", acceptedPrefix: { ref: REF, parts: [
+        { nativeKey: "stem0", title: "Original P1", proof: "accepted" },
+        { nativeKey: "stem1", title: "Original P2", desc: "Original description", proof: "observed" },
+      ] },
+    })).resolves.toEqual({ proof: "accepted", ref: REF });
+    expect(f.posts[0]!.body.videos).toEqual([
+      { filename: "stem0", title: "Original P1", desc: "" },
+      { filename: "stem1", title: "Original P2", desc: "Original description" },
+      { filename: "stem2", title: "P3", desc: "" },
+    ]);
+  });
+
+  it.each([false, true])("holds explicitly cleared descriptions, candidate visible: %s", async visible => {
+    const videos = [{ filename: "stem0", title: "P1", desc: "" }];
+    if (visible) videos.push({ filename: "stem1", title: "P2", desc: "" });
+    const f = fakeFetch({ viewArchive: {
+      archive: { aid: 7, bvid: REF.id, title: "T", tid: 21 }, videos,
+    } });
+    await expect(target(f.impl).publishStreamed!({
+      cred: CRED(), ref: REF, name: "stem1", title: "P2",
+      acceptedPrefix: { ref: REF, parts: [
+        { nativeKey: "stem0", title: "P1", desc: "original", proof: "accepted" },
+      ] },
+    })).resolves.toEqual({ proof: "unknown", ref: null });
+    expect(f.posts).toHaveLength(0);
+  });
+
+  it.each(["extra-part", "candidate-before-prefix", "changed-title", "changed-description"])(
+    "holds conflicting remote state without editing it: %s", async scenario => {
+      const videos = [
+        { filename: "stem0", title: scenario === "changed-title" ? "Manual edit" : "P1",
+          desc: scenario === "changed-description" ? "Manual description" : "original" },
+        { filename: "stem1", title: "P2" },
+      ];
+      if (scenario === "extra-part") videos.push({ filename: "unknown", title: "Manual part" });
+      if (scenario === "candidate-before-prefix") videos.unshift({ filename: "stem2", title: "P3" });
+      const f = fakeFetch({ viewArchive: { archive: { aid: 7, bvid: REF.id, title: "T", tid: 21 }, videos } });
+      await expect(target(f.impl).publishStreamed!({ cred: CRED(), ref: REF, name: "stem2", title: "P3",
+        acceptedPrefix: { ref: REF, parts: [
+          { nativeKey: "stem0", title: "P1", desc: "original", proof: "accepted" },
+          { nativeKey: "stem1", title: "P2", proof: "accepted" },
+        ] },
+      })).resolves.toEqual({ proof: "unknown", ref: null });
+      expect(f.posts).toHaveLength(0);
+    });
+
+  it.each(["wrong-ref", "duplicate-key", "missing-title", "missing-observed", "reordered", "new-key-before-prefix", "uncovered-predecessor"])(
+    "refuses an unsafe accepted prefix: %s", async scenario => {
+      const parts: Array<{ nativeKey: string; title: string; proof: "accepted" | "observed" }> = [
+        { nativeKey: "stem0", title: "P1", proof: "accepted" },
+        { nativeKey: "stem1", title: "P2", proof: "accepted" },
+      ];
+      if (scenario === "duplicate-key") parts[1]!.nativeKey = "stem0";
+      if (scenario === "missing-title") parts[0]!.title = "";
+      if (scenario === "missing-observed") parts[0]!.proof = "observed";
+      const videos = scenario === "reordered" ? [{ filename: "stem1" }, { filename: "stem0" }, { filename: "stem2" }]
+        : scenario === "new-key-before-prefix" ? [{ filename: "stem2" }] : [];
+      const f = fakeFetch({ viewArchive: { archive: { aid: 7, bvid: REF.id, title: "T", tid: 21 }, videos } });
+      await expect(target(f.impl).publishStreamed!({ cred: CRED(), ref: REF, name: "stem2",
+        acceptedPrefix: { ref: scenario === "wrong-ref" ? { ...REF, id: "other" } : REF, parts },
+        ...(scenario === "uncovered-predecessor" ? { mustContain: ["unknown"] } : {}),
+      })).resolves.toEqual({ proof: "unknown", ref: null });
+      expect(f.posts).toHaveLength(0);
+    });
+
+  it("retains the accepted daily prefix when the member view has not caught up", async () => {
+    const f = fakeFetch({});
+    await expect(target(f.impl).publishStreamed!({
+      cred: CRED(), ref: REF, name: "stem2", title: "Next broadcast",
+      mustContain: ["stem0", "stem1"],
+      acceptedPrefix: { ref: REF, parts: [
+        { nativeKey: "stem0", title: "First broadcast P1", desc: "first", proof: "accepted" },
+        { nativeKey: "stem1", title: "First broadcast P2", desc: "second", proof: "accepted" },
+      ] },
+    })).resolves.toEqual({ proof: "accepted", ref: REF });
+    expect(f.posts).toHaveLength(1);
+    expect(f.posts[0]!.body.videos).toEqual([
+      { filename: "stem0", title: "First broadcast P1", desc: "first" },
+      { filename: "stem1", title: "First broadcast P2", desc: "second" },
+      { filename: "stem2", title: "Next broadcast", desc: "" },
+    ]);
+  });
+
   it("refuses a lagged predecessor snapshot even when the new native key is present: case (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of ([false, true]).entries()) {
       try {

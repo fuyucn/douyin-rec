@@ -8,6 +8,7 @@ export async function probeNodeCapabilities(dataRoot: string): Promise<{
   diskFreeGB: number;
   zeroDisk: boolean;
   drain: boolean;
+  dailyDraft: boolean;
 }> {
   let diskFreeGB = 0;
   try {
@@ -17,5 +18,5 @@ export async function probeNodeCapabilities(dataRoot: string): Promise<{
   } catch {
     /* directory missing */
   }
-  return { diskFreeGB, zeroDisk: true, drain: true };
+  return { diskFreeGB, zeroDisk: true, drain: true, dailyDraft: true };
 }

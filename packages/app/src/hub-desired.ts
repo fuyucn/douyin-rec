@@ -13,7 +13,7 @@
  *     不一致时只告警,绝不让房间缺席)。
  */
 import {
-  isWorkerTargeted, resolveSpecAssignment, STREAM_UPLOAD_SPOOL_REQUIRED, zeroDiskRuleError,
+  isWorkerTargeted, resolveSpecAssignment, STREAM_UPLOAD_SPOOL_REQUIRED, zeroDiskRuleError, ZERO_DISK_DAILY_DRAFT_CAPABILITY,
   type RemoteTaskSpec, type ZeroDiskDelivery,
 } from "@drec/core";
 import { resolveRuleSyncRoom, type HubRule } from "./hub-store.js";
@@ -36,6 +36,8 @@ export interface HubDesiredCtx {
   cookiesPath?: string;
   /** Zero-disk capability gate for one node. */
   allowsPush(workerId: string): boolean;
+  /** Probed node capability: it understands `singleDayDraft` (issue #774). */
+  supportsDailyDraft?(workerId: string): boolean;
   /** Node-side blocked-reason key (workerId|platform|roomSlug); supplied so app stays independent of orchestrator. */
   blockedKey(workerId: string, platform: string, roomSlug: string): string;
   delivery: {
@@ -95,6 +97,9 @@ export function desiredSpecsForWorker(workerId: string, ctx: HubDesiredCtx): Rem
       });
       continue;
     }
+    const dailyCapable = workerId === "local"
+      || ctx.supportsDailyDraft?.(workerId) === true
+      || (capsOfThis ?? []).includes(ZERO_DISK_DAILY_DRAFT_CAPABILITY);
     const { assigned, enabled: specEnabledBase } = resolveSpecAssignment(rule, workerId, capsOfThis, src.enabled);
     const zdKey = ctx.blockedKey(workerId, sync.platform, srcSlug);
     const zd = planZeroDiskSpec({
@@ -103,10 +108,14 @@ export function desiredSpecsForWorker(workerId: string, ctx: HubDesiredCtx): Rem
       assigned,
       enabled: specEnabledBase,
       allowsPush: ctx.allowsPush(workerId),
-      ruleError: zeroDiskRuleError(src.streamUpload, { enabled: rule.enabled, mode: rule.pipeline?.upload?.mode, workers: rule.workers, steps: rule.pipeline?.steps }),
+      ruleError: zeroDiskRuleError(src.streamUpload, { enabled: rule.enabled, mode: rule.pipeline?.upload?.mode, workers: rule.workers, steps: rule.pipeline?.steps })
+        ?? (rule.pipeline?.singleDayDraft === true && !dailyCapable
+          ? "节点未声明单日稿件能力（zero-disk-daily-draft），不能启用直播直传的单日稿件"
+          : null),
       build: () => buildZeroDiskDelivery({
         platform: sync.platform,
         roomSlug: srcSlug,
+        ...(rule.pipeline?.singleDayDraft === true && dailyCapable ? { singleDayDraft: true } : {}),
         ...(ctx.cookiesPath ? { masterCookiesPath: ctx.cookiesPath } : {}),
         ...(worker?.dataRoot ? { workerDataRoot: worker.dataRoot } : {}),
       }),

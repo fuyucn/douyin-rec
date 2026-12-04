@@ -108,6 +108,7 @@ export interface UploadTargetCapabilities {
    * shape, and a runner must not pretend otherwise (plans/049 stage 2b-2b).
    */
   streamPublish?: boolean;
+  acceptedStreamPrefix?: boolean;
 }
 
 /** 上传子进程的观察钩子：目标实现把底层进度事件透传出去,编排层据此回报进度(不参与判定)。 */
@@ -180,11 +181,22 @@ export interface UploadPartObservation {
  * bytes a second time; this operation only submits metadata. A target that cannot do that leaves
  * publishStreamed undefined and capabilities.streamPublish false.
  */
+export interface StreamedArchivePrefix {
+  ref: ArchiveRef;
+  parts: readonly {
+    nativeKey: string;
+    title: string;
+    desc?: string;
+    proof: "accepted" | "observed";
+  }[];
+}
+
 export interface PublishStreamedInput {
   cred: CredentialRef;
   /** null = this is the first part: create the archive. */
   ref: ArchiveRef | null;
   mustContain?: readonly string[];
+  acceptedPrefix?: StreamedArchivePrefix;
   /** File name the transport already produced for these bytes. */
   name: string;
   /** Part title. */

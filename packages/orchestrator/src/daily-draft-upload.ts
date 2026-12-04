@@ -44,6 +44,36 @@ function hold(deps: PipelineDeps, key: string, reason: string): never {
   throw new Error(message);
 }
 
+/**
+ * The master ledger may be empty even though the account already published this day's manuscript
+ * (the room switched from live-direct, or the node created it). Use the platform's archive list as
+ * the authority: exactly one title match is adopted; ambiguity or an unreadable list holds.
+ */
+export async function adoptDailyDraftFromPlatform(
+  deps: PipelineDeps, key: string, title: string,
+): Promise<void> {
+  const daily = deps.ledger.dailyDrafts.get(key);
+  if (!daily || daily.bv !== null || daily.state !== "pending") return;
+  const lookup = deps.cfg.findArchiveByTitle;
+  // Tests and older compositions may not expose the platform lookup; without it the ledger stays
+  // authoritative and the behaviour is unchanged.
+  if (!lookup) return;
+  let found;
+  try {
+    found = await lookup({ cookiesPath: deps.cfg.cookies, title });
+  } catch (error) {
+    hold(deps, key, "cannot read the account's archive list: " + String((error as Error)?.message ?? error).slice(0, 200));
+  }
+  if (!found.searched) hold(deps, key, "the account's archive list is unavailable; source retained");
+  if (found.matches > 1) hold(deps, key, "several archives match this day's title; source retained");
+  if (found.matches === 1 && !found.ok) hold(deps, key, "the matching archive could not be verified; source retained");
+  const bv = found.archive?.bvid?.trim();
+  if (!found.ok) return; // zero matches: a real new manuscript.
+  if (!bv) hold(deps, key, "the matching archive has no BVID; source retained");
+  try { deps.ledger.dailyDrafts.adopt(key, bv); }
+  catch (error) { hold(deps, key, "cannot adopt the existing archive: " + String((error as Error)?.message ?? error).slice(0, 200)); }
+}
+
 export function holdDailyDraft(deps: PipelineDeps, key: string, reason: string): void {
   try {
     const daily = deps.ledger.dailyDrafts.get(key);
