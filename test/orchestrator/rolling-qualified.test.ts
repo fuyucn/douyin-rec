@@ -474,6 +474,10 @@ describe("rolling projection after an explicit pre-submit refusal", () => {
     checkpoint(store, job.jobId, OWNER, { kind: "rate-limited-before-submit" });
     expect(advancesRollingProjection(before, projectionOf(statusOf([job])))).toBe(true);
     checkpoint(store, job.jobId, OWNER, { kind: "intent", intent: { ...intent, startedAt: env.now() + 1 } });
-    expect(advancesRollingProjection(before, projectionOf(statusOf([job])))).toBe(true);
+    const retried = projectionOf(statusOf([job]));
+    expect(advancesRollingProjection(before, retried)).toBe(true);
+    const changed = structuredClone(statusOf([job]));
+    (changed.parts[0]!.receipt as unknown as { intent: { prefixHash: string } }).intent.prefixHash = "c".repeat(64);
+    expect(advancesRollingProjection(retried, projectionOf(changed))).toBe(false);
   });
 });

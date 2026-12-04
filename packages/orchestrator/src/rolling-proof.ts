@@ -72,12 +72,15 @@ export function advancesRollingProjection(previous: RollingProjection | null, ne
     // accepted a submission, so this is a retry checkpoint, not a regression of proof.
     if (receipt.stage === "prepared")
       return before.stage === "submitted" && before.submission.state === "intent";
-    // Retrying the metadata POST after a refusal gets a new intent timestamp; the archive
-    // prefix and predecessor set are the identity that must remain unchanged.
-    if (!sameIntentSemantics(before.intent, receipt.intent)
-      && (before.stage !== "submitted" || before.submission.state !== "intent")) return false;
-    if (before.stage === "rejected") return isDeepStrictEqual(before.rejection, receipt.stage === "rejected" ? receipt.rejection : null);
+    if (before.stage === "rejected")
+      return receipt.stage === "rejected" && isDeepStrictEqual(before.intent, receipt.intent)
+        && isDeepStrictEqual(before.rejection, receipt.rejection);
     if (receipt.stage !== "submitted") return false;
+    // Only a retry after a still-unconfirmed intent may move its start timestamp. Once the node
+    // recorded accepted or unknown, the complete intent must stay byte-identical.
+    if (before.submission.state === "intent"
+      ? !sameIntentSemantics(before.intent, receipt.intent)
+      : !isDeepStrictEqual(before.intent, receipt.intent)) return false;
     return (before.submission.state !== "accepted" || isDeepStrictEqual(before.submission, receipt.submission))
       && (before.observation.state !== "observed" || isDeepStrictEqual(before.observation, receipt.observation));
   });
