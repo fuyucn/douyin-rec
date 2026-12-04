@@ -2,7 +2,7 @@
 
 ## Goal
 
-T-261 / #779: make the approved node-owned rolling design the only implementation for new broadcasts. Remove the experimental old/new switch rather than retaining two upload backends. Related work: #755 (per-part evidence), #744 (upload ownership), #769 (removed whole-order uploading).
+T-262 / #779: make the approved node-owned rolling design the only implementation for new broadcasts. Remove the experimental old/new switch rather than retaining two upload backends. Related work: #755 (per-part evidence), #744 (upload ownership), #769 (removed whole-order uploading).
 
 ## Acceptance
 

@@ -82,6 +82,30 @@ function jobViewOf(job: RawJob, attached: AttachedTables, rates: Map<string, num
   };
 }
 
+function dailyDraftsForJobs(db: DatabaseSync, streamKeys: readonly string[]): Map<string, NonNullable<HubJobView["dailyDraft"]>> {
+  const out = new Map<string, NonNullable<HubJobView["dailyDraft"]>>();
+  if (streamKeys.length === 0) return out;
+  const tables = db.prepare(
+    "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('sync_daily_drafts','sync_daily_draft_members')",
+  ).all();
+  if (tables.length !== 2) return out;
+  for (let start = 0; start < streamKeys.length; start += 900) {
+    const chunk = streamKeys.slice(start, start + 900);
+    const rows = db.prepare(
+      "SELECT member.streamKey, target.date, target.timeZone, target.bv, member.state, member.error " +
+      "FROM sync_daily_draft_members AS member JOIN sync_daily_drafts AS target ON target.dayKey=member.dayKey " +
+      "WHERE member.streamKey IN (" + chunk.map(() => "?").join(",") + ")",
+    ).all(...chunk) as unknown as Array<{
+      streamKey: string; date: string; timeZone: string; bv: string | null; state: string; error: string | null;
+    }>;
+    for (const row of rows) out.set(row.streamKey, {
+      date: row.date, timeZone: row.timeZone, bv: row.bv ?? null,
+      state: row.state, error: row.error ?? null,
+    });
+  }
+  return out;
+}
+
 function estimateRemaining(rate: number, videoDurationSec: number, currentStepSec: number): number | null {
   const remaining = Math.round(rate * videoDurationSec - currentStepSec);
   return remaining > 0 ? remaining : null;
@@ -140,7 +164,12 @@ export function listHubJobs(syncDbPath: string, opts: ListHubJobsOpts = {}): Hub
     // Fetch related tables in batches and bucket rows in memory. The previous per-job approach
     // issued four queries per job, slowing queue reads at the 200-active-job limit.
     const attached = batchAttached(db, jobs.map((j) => j.streamKey), schema);
-    const views = jobs.map((job) => jobViewOf(job, attached, rates, now, stageDir, logsDir));
+    const dailyDrafts = dailyDraftsForJobs(db, jobs.map((job) => job.streamKey));
+    const views = jobs.map((job) => {
+      const view = jobViewOf(job, attached, rates, now, stageDir, logsDir);
+      const dailyDraft = dailyDrafts.get(job.streamKey);
+      return dailyDraft ? { ...view, dailyDraft } : view;
+    });
     return { jobs: views, total };
   } finally {
     db.close();

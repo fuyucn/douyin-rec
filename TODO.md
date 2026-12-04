@@ -15,8 +15,8 @@
 
 ## 进行中
 
-- [~] **T-261 节点持久队列成为唯一分 P 路径（issue [#779](https://github.com/fuyucn/douyin-rec/issues/779)，2026-12-03）** — 移除新旧开关，封口分 P 进入现有节点队列；accepted 不阻断下一 P，逐 P observed 后独立清理；旧历史保留、不部署。计划：[plans/067](plans/067_rolling_queue_default.md)。
-
+- [~] **T-262 节点持久队列成为唯一分 P 路径（issue [#779](https://github.com/fuyucn/douyin-rec/issues/779)，2026-12-03）** — 移除新旧开关，封口分 P 进入现有节点队列；accepted 不阻断下一 P，逐 P observed 后独立清理；旧历史保留、不部署。计划：[plans/067](plans/067_rolling_queue_default.md)。
+- [~] **T-261 单日稿件（issue [#774](https://github.com/fuyucn/douyin-rec/issues/774)）** — 默认关闭；新场按平台/房间/配置时区开播日期共用稿件，首场创建、后续依序追加。实现、两路独立复审与本地验证完成：4,918 passed / 42 skipped，类型/Web 构建/架构/bundle/隔离界面试跑通过；版本 0.0.454。登记恢复、重新启用、空字幕与落库失败均有回归；历史任务不追认。待 PR 审核与 RISK 门禁，不自动合并、不部署、不真实上传或清理线上源文件。[计划及证据](plans/065_single_day_drafts.md)（2026-12-03）。
 
 - [~] **T-256 增加本机可选快速全量测试入口（issue [#765](https://github.com/fuyucn/douyin-rec/issues/765)，2026-12-02）** — **做什么/为什么**：默认 `pnpm test` 保留 #756 的 1–2 worker 资源预算；新增 `pnpm test:fast`（75% CPU、最少 1 worker）供多核开发机跑全量。**验收**：默认 2 worker 141.58s、fast 51.54s（5,179 passed / 42 skipped，2.75x），类型/工具链类型/arch/bundle 通过；版本 0.0.448→0.0.449。**残余**：fast 的峰值 RSS 未采样，默认与 CI 不变。
 

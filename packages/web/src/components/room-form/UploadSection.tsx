@@ -3,12 +3,15 @@ import { ExperimentalBadge } from "../ExperimentalBadge";
 import { Switch } from "../Switch";
 import { useT } from "../../lib/i18n";
 import type { Constraints, Lock, UploadMethod } from "../../lib/room-form-rules";
+import { supportsSingleDayDraft } from "../../lib/room-form-rules";
 import { previewPartTitles, previewTitle } from "../../lib/title-preview";
 import { SectionHeader } from "./parts";
 import { SeasonSectionField } from "./SeasonSectionField";
+import { SingleDayDraftField } from "./SingleDayDraftField";
 
 export interface UploadValue {
   uploadOn: boolean;
+  singleDayDraft: boolean;
   method: UploadMethod;
   uploadPrivate: boolean;
   tid: string;
@@ -22,6 +25,7 @@ export interface UploadValue {
 
 interface Props {
   value: UploadValue;
+  streamUpload: boolean;
   onChange: (patch: Partial<UploadValue>) => void;
   constraints: Pick<Constraints, "rolling">;
   /** 处理关闭时上传无从发生,整区禁用。 */
@@ -89,7 +93,7 @@ function TemplateField({ label, hint, placeholder, value, presets, preview, onCh
   );
 }
 
-export function UploadSection({ value: v, onChange, constraints: c, procEnabled, anchorName }: Props): ReactNode {
+export function UploadSection({ value: v, streamUpload, onChange, constraints: c, procEnabled, anchorName }: Props): ReactNode {
   const t = useT();
   const locks: Record<UploadMethod, Lock> = { after: { locked: false }, rolling: c.rolling };
   return (
@@ -97,6 +101,8 @@ export function UploadSection({ value: v, onChange, constraints: c, procEnabled,
       <SectionHeader title={t("hub.ruleDialog.uploadSection")}
                      toggle={{ checked: procEnabled && v.uploadOn, onChange: (x) => onChange({ uploadOn: x }), disabled: !procEnabled }} />
       <p className="text-xs text-muted -mt-1">{t(v.uploadOn ? "hub.ruleDialog.uploadOnHint" : "hub.ruleDialog.uploadOffHint")}</p>
+      <SingleDayDraftField checked={v.singleDayDraft} available={procEnabled && supportsSingleDayDraft({ ...v, streamUpload })}
+                           onChange={(singleDayDraft) => onChange({ singleDayDraft })} />
       {procEnabled && v.uploadOn && (
         <>
           <span className="field-label">{t("roomForm.method.label")}</span>

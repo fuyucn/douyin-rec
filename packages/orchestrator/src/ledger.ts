@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { initFreshDb } from "@drec/core";
 import type { HubJobState, HubNodeStateName, HubStepName } from "@drec/core";
+import { isDailyDraftRecoveryHold, DailyDraftStore, type DailyDraftRegistration } from "./daily-draft-ledger.js";
 import { hasPinnedPartProof, qualifyNodeUpload, sameUploadEvidence } from "./node-upload-proof.js";
 import type { UploadPlan } from "./node-upload-plan.js";
 import { PART_GROUP_CANONICAL } from "./verify.js";
@@ -30,6 +31,8 @@ const EXPECTED_SCHEMA: ReadonlyArray<readonly [string, readonly string[]]> = [
   ["sync_job_steps", ["streamKey", "step", "phase", "at", "detail"]],
   ["sync_node_states", ["streamKey", "node", "state", "error", "attempts", "updatedAt"]],
   ["sync_parts", ["streamKey", "groupName", "partIndex", "updatedAt"]],
+  ["sync_daily_drafts", ["dayKey", "platform", "roomSlug", "date", "timeZone", "bv", "ownerStreamKey", "activeStreamKey", "identity"]],
+  ["sync_daily_draft_members", ["streamKey", "dayKey", "startMs", "endMs", "state", "error", "claimed", "checkpointed"]],
 ];
 
 function sleepSync(ms: number): void {
@@ -163,10 +166,12 @@ export interface NodeStateRow {
 
 export class SyncLedger {
   private db: DatabaseSync;
+  readonly dailyDrafts: DailyDraftStore;
   constructor(private readonly dbPath: string) {
     this.db = new DatabaseSync(dbPath);
     try {
       this.initSchema();
+      this.dailyDrafts = new DailyDraftStore(this.db);
     } catch (e) {
       // 连接打开成功但初始化(initWal/建表)失败 → 先关连接再抛,不泄漏文件句柄(issue #428 复审)。
       try { this.db.close(); } catch { /* 已关闭 */ }
@@ -205,6 +210,15 @@ export class SyncLedger {
       this.db.exec(`CREATE TABLE IF NOT EXISTS sync_parts(
         streamKey TEXT NOT NULL, groupName TEXT NOT NULL, partIndex INTEGER NOT NULL,
         updatedAt INTEGER NOT NULL, PRIMARY KEY(streamKey, groupName, partIndex))`);
+      this.db.exec(`CREATE TABLE IF NOT EXISTS sync_daily_drafts(
+        dayKey TEXT PRIMARY KEY, platform TEXT NOT NULL, roomSlug TEXT NOT NULL, date TEXT NOT NULL,
+        timeZone TEXT NOT NULL, bv TEXT, ownerStreamKey TEXT, activeStreamKey TEXT, identity TEXT)`);
+      this.db.exec(`CREATE TABLE IF NOT EXISTS sync_daily_draft_members(
+        streamKey TEXT PRIMARY KEY, dayKey TEXT NOT NULL REFERENCES sync_daily_drafts(dayKey),
+        startMs INTEGER NOT NULL, endMs INTEGER NOT NULL,
+        state TEXT NOT NULL CHECK(state IN ('pending','submitted','empty','needs_manual')), error TEXT,
+        claimed INTEGER NOT NULL DEFAULT 0, checkpointed INTEGER NOT NULL DEFAULT 0)`);
+      this.db.exec("CREATE INDEX IF NOT EXISTS idx_daily_draft_order ON sync_daily_draft_members(dayKey,startMs,streamKey)");
       this.assertSchema();
     });
     this.initWal();
@@ -284,6 +298,29 @@ export class SyncLedger {
     if (t <= this.lastNow) t = this.lastNow + 1;
     this.lastNow = t;
     return t;
+  }
+  enrollDailyDraft(input: DailyDraftRegistration): { isNew: boolean } {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const existing = this.get(input.streamKey);
+      const recoverableHold = existing?.state === "needs_manual"
+        && isDailyDraftRecoveryHold(existing.error)
+        && !existing.bv && !existing.uploadJournal && !existing.uploadPlan && !existing.uploadStatus && !existing.winnerWorker
+        && this.getCandidates(input.streamKey).length === 0 && this.getNodeStates(input.streamKey).length === 0
+        && this.getSteps(input.streamKey).length === 0;
+      if (existing && !this.dailyDrafts.get(input.streamKey) && !recoverableHold) {
+        this.db.exec("COMMIT");
+        return { isNew: false };
+      }
+      const result = this.upsertPending(input.streamKey, input.startMs);
+      this.dailyDrafts.register(input);
+      if (recoverableHold) this.db.prepare("UPDATE sync_jobs SET startMs=? WHERE streamKey=?").run(input.startMs, input.streamKey);
+      this.db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
   upsertPending(streamKey: string, startMs?: number): { isNew: boolean } {
     const existing = this.get(streamKey);
@@ -421,6 +458,7 @@ export class SyncLedger {
           this.setBvAndSeasonState(streamKey, success.bv, "pending");
         } else this.setBv(streamKey, success.bv);
         for (const index of success.indices) this.markPartDone(streamKey, success.group, index);
+        if (this.dailyDrafts.get(streamKey)) this.dailyDrafts.checkpoint(streamKey, success.bv);
       }
       this.db.exec("COMMIT");
     } catch (error) {

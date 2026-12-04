@@ -2,12 +2,14 @@ import { describe, it, expect, vi, type Mock } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { cleanupSourcesShared, consecutiveSidecarSkips, removeEmptyStageDir, xmlKeepRule, runPipeline, SIDECAR_SKIP_PREFIX, SIDECAR_UNKNOWN_PREFIX, type PipelineCfg, type PipelineDeps } from "./pipeline.js";
 import { ResourcePool } from "./workflow.js";
-import { appendMasterParts, bindMasterPlan, createMasterArchive, masterUploadFailurePlan } from "./master-upload.js";
+import { appendMasterParts, bindMasterPlan, createMasterArchive, hasCompletedDailyUploadGroups, masterUploadFailurePlan } from "./master-upload.js";
 import { SyncLedger } from "./ledger.js";
+import { claimDailyDraft, holdDailyDraft } from "./daily-draft-upload.js";
 import { UPLOAD_FINALIZATION_HOLD } from "./upload-finalization.js";
-import { APPEND_AMBIGUOUS_MARKER, closeStageReady, STAGE_READY } from "@drec/core";
+import { APPEND_AMBIGUOUS_MARKER, closeStageReady, stageSessionDir, STAGE_READY } from "@drec/core";
 import { addArchiveToSeasonIfConfigured } from "@drec/bilibili-api";
 import type { Broadcast } from "./identity.js";
 import type { NodeRecording, Transport } from "./transport.js";
@@ -108,8 +110,8 @@ type TestDeps = Omit<PipelineDeps, "sh" | "upload" | "notify"> & {
   ledger: SyncLedger;
 };
 
-function makeDeps(overrides: Partial<PipelineDeps> = {}): TestDeps {
-  const ledger = freshLedger();
+function makeDeps(overrides: Partial<PipelineDeps> = {}, streamKey = "douyin:test-room:2026-06-27"): TestDeps {
+  const ledger = overrides.ledger ?? freshLedger();
   // 核验的「重查等 B站 pages 同步」默认 5 次 × 3s 退避(≈45s);测试全局注入 no-op 免真等。
   // (与 append 重试同一注入点;生产走真实 setTimeout。)
   const t1 = makeTransport("node-1");
@@ -123,7 +125,7 @@ function makeDeps(overrides: Partial<PipelineDeps> = {}): TestDeps {
     uploadMeta: { tag: "直播录像", tid: 21, desc: "直播录像" },
     ...(overrides.cfg ?? {}),
   };
-  const stageSub = join(cfg.stageDir, "douyin_test-room_2026-06-27");
+  const stageSub = stageSessionDir(cfg.stageDir, streamKey);
   const fallbackStem = "主播名_2026-06-27";
   const stemOf = (cmd: string): string => {
     const quoted = /--out-base\s+'([^']+)'/.exec(cmd);
@@ -200,8 +202,8 @@ function stageSubOf(deps: TestDeps): string {
 }
 
 /** 模拟 merge 子命令的真实产物(源 .ts/.xml + plain.mp4/.xml),喂 workflow 安全阀。 */
-function writePlainArtifacts(deps: TestDeps): void {
-  const sub = stageSubOf(deps);
+function writePlainArtifacts(deps: TestDeps, streamKey = STREAM_KEY): void {
+  const sub = stageSessionDir(deps.cfg.stageDir, streamKey);
   mkdirSync(sub, { recursive: true });
   const dateName = "主播名_2026-06-27";
   writeFileSync(join(sub, "src.ts"), "x");
@@ -376,6 +378,174 @@ describe("runPipeline P0 execution trace (#49)", () => {
 }, 60000);
 });
 
+describe("runPipeline daily drafts", () => {
+  it.each(["manual review", "identity mismatch"])("reports a failed daily hold during %s", (scenario) => {
+    const directory = mkdtempSync(join(tmpdir(), "daily-hold-failure-"));
+    const ledger = new SyncLedger(join(directory, "drec.db"));
+    const deps = makeDeps({ ledger });
+    const startMs = Date.UTC(2026, 5, 27, 8);
+    ledger.enrollDailyDraft({
+      streamKey: STREAM_KEY, platform: "douyin", roomSlug: "test-room",
+      startMs, endMs: startMs + 3_600_000, timeZone: "UTC",
+    });
+    claimDailyDraft(deps, STREAM_KEY);
+    const failure = new Error("simulated daily hold write failure");
+    const persist = vi.spyOn(ledger.dailyDrafts, "hold").mockImplementation(() => { throw failure; });
+    const report = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      if (scenario === "manual review") holdDailyDraft(deps, STREAM_KEY, "review required");
+      else {
+        deps.cfg.timeZone = "Asia/Shanghai";
+        expect(() => claimDailyDraft(deps, STREAM_KEY)).toThrow("frozen time zone changed");
+        expect(ledger.get(STREAM_KEY)?.state).toBe("needs_manual");
+      }
+      expect(persist).toHaveBeenCalledOnce();
+      expect(report).toHaveBeenCalledWith("[daily-draft] failed to persist hold for " + STREAM_KEY, failure);
+      expect(ledger.dailyDrafts.get(STREAM_KEY)).toMatchObject({ state: "pending", activeStreamKey: STREAM_KEY });
+    } finally {
+      persist.mockRestore();
+      report.mockRestore();
+      ledger.close();
+      rmSync(deps.cfg.stageDir, { recursive: true, force: true });
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    { label: "creates once and appends the next same-day session after restart with enrollment disabled", failAppend: false, ownerHistory: "intact", dropAfterIntent: false },
+    { label: "never creates after a same-day append failure and retains source files on retry", failAppend: true, ownerHistory: "intact", dropAfterIntent: false },
+    { label: "never appends when the owner create proof is missing after restart", failAppend: false, ownerHistory: "missing", dropAfterIntent: false },
+    { label: "never appends when the owner create proof is malformed after restart", failAppend: false, ownerHistory: "malformed", dropAfterIntent: false },
+    { label: "never appends when the owner upload history is deleted after restart", failAppend: false, ownerHistory: "deleted", dropAfterIntent: false },
+    { label: "rechecks owner create proof immediately before a shared-BV append", failAppend: false, ownerHistory: "missing", dropAfterIntent: true },
+    { label: "rechecks deleted owner upload history immediately before a shared-BV append", failAppend: false, ownerHistory: "deleted", dropAfterIntent: true },
+  ])("$label", async ({ failAppend, ownerHistory, dropAfterIntent }) => {
+    const directory = mkdtempSync(join(tmpdir(), "pipeline-daily-"));
+    const databasePath = join(directory, "drec.db");
+    let ledger = new SyncLedger(databasePath);
+    const secondKey = STREAM_KEY + "_1200";
+    const first = makeDeps({ ledger, rmStage: vi.fn(async () => {}) });
+    const second = makeDeps({ ledger, rmStage: vi.fn(async () => {}) }, secondKey);
+    const startMs = Date.UTC(2026, 5, 27, 8);
+    const broadcasts = [STREAM_KEY, secondKey].map((streamKey, index): Broadcast => {
+      const sessionStart = startMs + index * 4 * 3_600_000;
+      return {
+        ...makeBroadcast([{ workerId: "node-1", rec: makeRec({
+          sessionBase: index === 0 ? "主播名_2026-06-27_08-00-00" : "主播名_2026-06-27_12-00-00",
+          startMs: sessionStart, endMs: sessionStart + 3_600_000, xmlPath: undefined,
+        }) }]),
+        streamKey, startMs: sessionStart,
+      };
+    });
+    const firstUpload = first.upload as unknown as { uploadPlain: Mock; appendGroup: Mock };
+    const secondUpload = second.upload as unknown as { uploadPlain: Mock; appendGroup: Mock };
+    const proofBlocked = ownerHistory !== "intact";
+    const submitted = !failAppend && !proofBlocked;
+    const appendCalls = proofBlocked ? 0 : 1;
+    let restoreCheckpoint: (() => void) | undefined;
+    firstUpload.uploadPlain.mockResolvedValue(SHARED_BV2);
+    if (failAppend) secondUpload.appendGroup.mockRejectedValue(new Error("append transport interrupted"));
+    try {
+      for (const [index, deps] of [first, second].entries()) {
+        const broadcast = broadcasts[index]!;
+        deps.cfg.singleDayDraft = true;
+        deps.cfg.singleDayDraftSince = startMs - 1;
+        deps.cfg.timeZone = "UTC";
+        deps.cfg.steps = { burnDanmu: false, burnLivechat: false };
+        deps.cfg.cleanup = { sourceAfterDone: true, stageSourceAfterMerge: true, stageAfterDone: true };
+        ledger.enrollDailyDraft({
+          streamKey: broadcast.streamKey, platform: broadcast.platform, roomSlug: broadcast.roomSlug,
+          startMs: broadcast.startMs, endMs: broadcast.startMs + 3_600_000, timeZone: "UTC",
+        });
+        writePlainArtifacts(deps, broadcast.streamKey);
+      }
+      expect(await runPipeline(broadcasts[0]!, first)).toEqual({ state: "needs_manual", bv: SHARED_BV2 });
+      expectFinalizationHeld(first);
+      expect(ledger.dailyDrafts.get(STREAM_KEY)).toMatchObject({
+        state: "submitted", bv: SHARED_BV2, ownerStreamKey: STREAM_KEY, activeStreamKey: null,
+      });
+      expect(ledger.dailyDrafts.canStart(secondKey)).toBe(true);
+      expect(firstUpload.uploadPlain).toHaveBeenCalledTimes(1);
+      expect(firstUpload.appendGroup).not.toHaveBeenCalled();
+
+      ledger.close();
+      ledger = new SyncLedger(databasePath);
+      first.ledger = ledger;
+      second.ledger = ledger;
+      let ownerEvidenceRemoved = false;
+      const removeOwnerEvidence = () => {
+        const database = new DatabaseSync(databasePath);
+        try {
+          if (ownerHistory === "deleted") database.prepare("DELETE FROM sync_jobs WHERE streamKey=?").run(STREAM_KEY);
+          else database.prepare("UPDATE sync_jobs SET uploadJournal=? WHERE streamKey=?").run(ownerHistory === "malformed" ? "{}" : null, STREAM_KEY);
+        } finally {
+          database.close();
+        }
+        ownerEvidenceRemoved = true;
+      };
+      if (proofBlocked) {
+        if (dropAfterIntent) {
+          const saveJournal = ledger.saveUploadJournal.bind(ledger);
+          const checkpoint = vi.spyOn(ledger, "saveUploadJournal").mockImplementation((...args) => {
+            saveJournal(...args);
+            if (args[0] === secondKey && JSON.parse(args[2]).entries?.some((entry: { state: string }) => entry.state === "intent")) {
+              removeOwnerEvidence();
+            }
+          });
+          restoreCheckpoint = () => checkpoint.mockRestore();
+        } else removeOwnerEvidence();
+      }
+      second.cfg.singleDayDraft = false;
+      delete second.cfg.singleDayDraftSince;
+      expect(ledger.dailyDrafts.get(secondKey)).toMatchObject({ state: "pending", bv: SHARED_BV2 });
+      expect(await runPipeline(broadcasts[1]!, second)).toMatchObject({ state: "needs_manual" });
+      expect(secondUpload.uploadPlain).not.toHaveBeenCalled();
+      expect(secondUpload.appendGroup).toHaveBeenCalledTimes(appendCalls);
+      if (!proofBlocked) expect(secondUpload.appendGroup).toHaveBeenCalledWith(expect.objectContaining({ bv: SHARED_BV2, public: false }));
+      if (proofBlocked) {
+        expect(ownerEvidenceRemoved).toBe(true);
+        if (ownerHistory === "deleted") expect(ledger.get(STREAM_KEY)).toBeNull();
+        else expect(ledger.get(STREAM_KEY)!.uploadJournal).toBe(ownerHistory === "malformed" ? "{}" : null);
+        expect(ledger.get(secondKey)).toMatchObject({
+          state: "needs_manual", bv: null, error: expect.stringContaining("daily draft owner create proof is unavailable"),
+        });
+      }
+      const journal = ledger.get(secondKey)!.uploadJournal!;
+      expect(JSON.parse(journal).entries).toEqual(proofBlocked && !dropAfterIntent ? [] : [expect.objectContaining({
+        kind: "append", group: "plain", indices: [0], state: submitted ? "submitted" : "intent",
+      })]);
+      expect(ledger.dailyDrafts.get(secondKey)).toMatchObject({
+        state: submitted ? "submitted" : "needs_manual", bv: SHARED_BV2, ownerStreamKey: STREAM_KEY,
+        activeStreamKey: submitted ? null : secondKey,
+      });
+      if (submitted) {
+        expect(ledger.get(secondKey)).toMatchObject({ bv: SHARED_BV2, error: UPLOAD_FINALIZATION_HOLD });
+        expect(ledger.doneParts(secondKey, "plain")).toEqual(new Set([0]));
+      } else {
+        expect(ledger.doneParts(secondKey, "plain")).toEqual(new Set());
+      }
+      expect(await runPipeline(broadcasts[1]!, second)).toMatchObject({ state: "needs_manual" });
+      expect(ledger.get(secondKey)!.uploadJournal).toBe(journal);
+      expect(firstUpload.uploadPlain).toHaveBeenCalledTimes(1);
+      expect(secondUpload.uploadPlain).not.toHaveBeenCalled();
+      expect(secondUpload.appendGroup).toHaveBeenCalledTimes(appendCalls);
+      for (const [index, deps] of [first, second].entries()) {
+        const sub = stageSessionDir(deps.cfg.stageDir, broadcasts[index]!.streamKey);
+        expect(readFileSync(join(sub, "src.ts"), "utf8")).toBe("x");
+        expect(readFileSync(join(sub, "danmu.xml"), "utf8")).toBe("x");
+        expect(deps.rmStage).not.toHaveBeenCalled();
+        for (const transport of deps.transports.values()) expect(transport.cleanup).not.toHaveBeenCalled();
+      }
+    } finally {
+      restoreCheckpoint?.();
+      ledger.close();
+      rmSync(first.cfg.stageDir, { recursive: true, force: true });
+      rmSync(second.cfg.stageDir, { recursive: true, force: true });
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("runPipeline", () => {
   it("merged historical done resume holds a pending season without network or re-uploading | a legacy row with no season state is never associated", async () => {
   await (async () => {
@@ -455,6 +625,73 @@ describe("runPipeline", () => {
       for (const f of ["s_000.ts", "s_001.ts", "s_002.ts", "danmu.xml"]) writeFileSync(join(sub, f), "x");
       return deps;
     }
+
+    it.each([
+      { style: "danmu", hasWindow: false },
+      { style: "danmu", hasWindow: true },
+      { style: "livechat", hasWindow: false },
+      { style: "livechat", hasWindow: true },
+    ] as const)("settles a daily segment draft with empty optional $style products (window=$hasWindow)", async ({ style, hasWindow }) => {
+      const deps = segmentDeps();
+      const burnSegment = vi.fn(async () => {});
+      deps.burnSegment = burnSegment;
+      deps.cfg.steps = { mergeSegments: false, burnDanmu: style === "danmu", burnLivechat: style === "livechat" };
+      const sessionStart = Date.UTC(2026, 5, 27, 8);
+      const broadcast = makeBroadcast([{ workerId: "node-1", rec: makeRec({
+        startMs: sessionStart, endMs: sessionStart + 3_600_000,
+        tsFiles: ["/remote/s_000.ts"], xmlPath: hasWindow ? "/remote/danmu.xml" : undefined,
+      }) }]);
+      broadcast.startMs = sessionStart;
+      const nextKey = STREAM_KEY + "_next";
+      try {
+        for (const [index, streamKey] of [STREAM_KEY, nextKey].entries()) {
+          const startMs = broadcast.startMs + index * 7_200_000;
+          deps.ledger.enrollDailyDraft({
+            streamKey, platform: broadcast.platform, roomSlug: broadcast.roomSlug,
+            startMs, endMs: startMs + 3_600_000, timeZone: "UTC",
+          });
+        }
+        expect(await runPipeline(broadcast, deps)).toEqual({ state: "needs_manual", bv: "BV123" });
+        expect(burnSegment).toHaveBeenCalledTimes(hasWindow ? 1 : 0);
+        const appendNode = style === "danmu" ? "append_danmu" : "append_livechat";
+        expect(deps.ledger.getNodeState(STREAM_KEY, appendNode)?.state).toBe("skipped");
+        expect(deps.ledger.doneParts(STREAM_KEY, appendNode).size).toBe(0);
+        expect(deps.ledger.doneParts(STREAM_KEY, "plain")).toEqual(new Set([0]));
+        expect(deps.ledger.dailyDrafts.get(STREAM_KEY)).toMatchObject({ state: "submitted", activeStreamKey: null });
+        expect(deps.ledger.dailyDrafts.canStart(nextKey)).toBe(true);
+        expect((deps.upload as unknown as { uploadPlain: Mock }).uploadPlain).toHaveBeenCalledTimes(1);
+        expect((deps.upload as unknown as { appendGroup: Mock }).appendGroup).not.toHaveBeenCalled();
+        expectFinalizationHeld(deps);
+      } finally {
+        deps.ledger.close();
+        rmSync(deps.cfg.stageDir, { recursive: true, force: true });
+      }
+    });
+
+    it.each(["pending", "failed", "checkpoint", "submitted", "plain-skipped", "plain-receipt-missing"] as const)(
+      "rejects unsafe daily optional-group completion: %s", async (scenario) => {
+        const deps = segmentDeps();
+        const broadcast = makeBroadcast([{ workerId: "node-1", rec: makeRec() }]);
+        deps.ledger.upsertPending(STREAM_KEY);
+        try {
+          await seedVerifiedMasterArchive(deps, broadcast, BV_EXISTING, scenario === "submitted" ? ["append_danmu"] : []);
+          deps.ledger.syncNodeState(STREAM_KEY, "upload_plain", scenario === "plain-skipped" ? "skipped" : "done");
+          deps.ledger.syncNodeState(STREAM_KEY, "append_danmu", scenario === "pending" || scenario === "failed" ? scenario : "skipped");
+          if (scenario === "checkpoint") deps.ledger.markPartDone(STREAM_KEY, "append_danmu", 0);
+          if (scenario === "plain-receipt-missing") {
+            const raw = deps.ledger.get(STREAM_KEY)!.uploadJournal!;
+            deps.ledger.saveUploadJournal(STREAM_KEY, raw, JSON.stringify({ ...JSON.parse(raw), entries: [] }));
+          }
+          expect(hasCompletedDailyUploadGroups(deps.ledger, STREAM_KEY, [
+            { node: "upload_plain", group: "plain" },
+            { node: "append_danmu", group: "append_danmu" },
+          ])).toBe(false);
+        } finally {
+          deps.ledger.close();
+          rmSync(deps.cfg.stageDir, { recursive: true, force: true });
+        }
+      },
+    );
 
     it("segment case retries only explicitly rejected members, then holds finalization (table cases) | shapes ordered segment create and append requests, then holds finalization", async () => {
   await (async () => {

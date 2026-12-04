@@ -47,6 +47,8 @@ export interface HubResources {
 }
 
 export interface HubPipelineConfig {
+  singleDayDraft?: boolean;
+  singleDayDraftSince?: number;
   /**
    * 产出哪些(默认全 true)。
    * - `mergeSegments`(默认 true):整场所有会话/分段合并成**一片** plain 再烧录/上传。
@@ -287,6 +289,13 @@ export interface HubJobDTO {
   candidates: HubJobCandidateDTO[];
   bv: string | null;
   error: string | null;
+  dailyDraft?: {
+    date: string;
+    timeZone: string;
+    bv: string | null;
+    state: string;
+    error: string | null;
+  };
   /** 自动重试已失败次数。 */
   fails: number;
   updatedAt: number;

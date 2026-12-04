@@ -29,6 +29,8 @@ import { Switch } from "../components/Switch";
 import { CleanupSection } from "../components/room-form/CleanupSection";
 import { SeasonSectionField } from "../components/room-form/SeasonSectionField";
 import { RuleSwitch, ToggleRow } from "../components/room-form/parts";
+import { SingleDayDraftField } from "../components/room-form/SingleDayDraftField";
+import { supportsSingleDayDraft } from "../lib/room-form-rules";
 import { nodeCaps } from "../lib/capabilities";
 import { errMessage, usePlatformCookieStatuses, useToast } from "../lib/hooks";
 import { useT } from "../lib/i18n";
@@ -161,6 +163,7 @@ export function RoomEditor({ room, managed, onClose, onSaved, onDelete }: Props)
   const reportInvalid = (error: PayloadError): void => {
     if (error === "room") { setStep("record"); toast(t("room.editor.roomRequired"), "error"); return; }
     if (error === "schedule") { setStep("record"); toast(t("rooms.scheduleInvalid"), "error"); return; }
+    if (error === "singleDayDraft") { setStep("upload"); toast(t("roomForm.singleDayDraft.unavailable"), "error"); return; }
     setStep(caps.editPipeline ? "upload" : "record");
     toast(t("room.editor.fieldInvalid"), "error");
   };
@@ -435,6 +438,8 @@ export function RoomEditor({ room, managed, onClose, onSaved, onDelete }: Props)
                         />
                         {!form.uploadOn && <p className="text-xs text-muted mt-1">{t("room.editor.uploadOffHint")}</p>}
                       </div>
+                      <SingleDayDraftField checked={form.singleDayDraft} available={form.procEnabled && supportsSingleDayDraft(form)}
+                                           onChange={(singleDayDraft) => update({ singleDayDraft })} />
                     {form.uploadOn && (
                     <>
                   <div className="rm-ctx">
