@@ -83,7 +83,7 @@ export const DICT = {
     danmuKind: { off: "关闭", gift: "含礼物", anon: "匿名" },
     dialog: {
 
-      room: "直播间（房间号或 URL）", roomPlaceholder: "36464127515 或 https://live.douyin.com/...",
+      room: "直播间（房间号或 URL）", roomPlaceholder: "100001 或 https://live.douyin.com/...",
 
       webhook: "通知 Webhook（Discord）", webhookPlaceholder: "可选，留空回落全局 webhook",
       webhookPlaceholderSet: "已设置(不回显);留空保持不变,粘贴新值可覆盖", webhookClear: "清除已保存的 webhook",
@@ -503,7 +503,7 @@ export const DICT = {
         idLabel: "id: {id}", nameLabel: "名称 / name", namePlaceholder: "友好名(留空则用 host)",
         kindLabel: "类型 / kind", localKindHint: "主控自身,类型不可改",
         hostLabel: "host", hostPlaceholder: "100.x.y.z 或 host.ts.net",
-        dataRootLabel: "dataRoot", dataRootPlaceholder: "/home/ubuntu/drec 或 /data",
+        dataRootLabel: "dataRoot", dataRootPlaceholder: "/data/drec 或 /data",
         capsLabel: "能力标签 / capabilities", capsPlaceholder: "如 danmu:douyin, burn, upload",
         capsHint: "逗号分隔。拿不到弹幕的节点不要标 danmu:<平台>;需要弹幕的房间用 requires 门控。",
         testOk: "连接成功 · dataRoot 可达", testFailed: "连接失败:{error}", unknownError: "未知错误",
@@ -714,7 +714,7 @@ export const DICT = {
     danmuKind: { off: "Off", gift: "Gifts", anon: "Anonymous" },
     dialog: {
 
-      room: "Room (id or URL)", roomPlaceholder: "36464127515 or https://live.douyin.com/...",
+      room: "Room (id or URL)", roomPlaceholder: "100001 or https://live.douyin.com/...",
 
       webhook: "Notify Webhook (Discord)", webhookPlaceholder: "optional, empty = fall back to global",
       webhookPlaceholderSet: "Already set (not echoed); leave empty to keep, paste a new URL to replace", webhookClear: "Clear the saved webhook",
@@ -1131,7 +1131,7 @@ export const DICT = {
         idLabel: "id: {id}", nameLabel: "Name", namePlaceholder: "Friendly name (defaults to host)",
         kindLabel: "Kind", localKindHint: "Master itself, kind can't be changed",
         hostLabel: "Host", hostPlaceholder: "100.x.y.z or host.ts.net",
-        dataRootLabel: "dataRoot", dataRootPlaceholder: "/home/ubuntu/drec or /data",
+        dataRootLabel: "dataRoot", dataRootPlaceholder: "/data/drec or /data",
         capsLabel: "Capabilities", capsPlaceholder: "e.g. danmu:douyin, burn, upload",
         capsHint: "Comma-separated. Don't tag danmu:<platform> on nodes that can't receive danmu; gate rooms with requires.",
         testOk: "Connected · dataRoot reachable", testFailed: "Connection failed: {error}", unknownError: "Unknown error",
