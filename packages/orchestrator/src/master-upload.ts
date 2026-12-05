@@ -576,8 +576,8 @@ export async function validateMasterParts(
     if (requireComplete && files.length > 0) throw ambiguous("completed upload group has no submission evidence");
     return;
   }
-  if (journal.entries.some((entry) => entry.state === "intent" || entry.proof === "accepted")) {
-    throw ambiguous("submission has no qualified observation; refusing completion");
+  if (journal.entries.some((entry) => entry.state === "intent")) {
+    throw ambiguous("submission has an unresolved intent; refusing completion");
   }
   const submittedEntries = journal.entries.filter((entry) => entry.group === group && entry.state === "submitted");
   for (const entry of submittedEntries) {
@@ -603,10 +603,11 @@ export async function validateMasterParts(
   if (requireComplete) {
     const expected = new Set(files.map((_, index) => index));
     const submitted = new Set(submittedEntries.flatMap((entry) => entry.indices));
+    const observed = new Set(submittedEntries.filter((entry) => entry.proof !== "accepted").flatMap((entry) => entry.indices));
     const checkpointed = ledger.doneParts(key, group);
     const sameIndices = (left: Set<number>, right: Set<number>): boolean =>
       left.size === right.size && [...left].every((index) => right.has(index));
-    if (!sameIndices(submitted, expected) || !sameIndices(checkpointed, expected)) {
+    if (!sameIndices(submitted, expected) || !sameIndices(checkpointed, observed)) {
       rejectJournal(ledger, key, raw!, journal, "completed upload group does not cover the current part plan");
     }
   }
@@ -672,7 +673,7 @@ function consistent(ledger: SyncLedger, key: string, journal: Journal): boolean 
   const groups = UPLOAD_GROUPS;
   for (const group of groups) {
     const submitted = journal.entries.filter((e) => e.group === group && e.state === "submitted");
-    const expected = new Set(submitted.flatMap((e) => e.indices));
+    const expected = new Set(submitted.filter((entry) => entry.proof !== "accepted").flatMap((e) => e.indices));
     const actual = ledger.doneParts(key, group);
     if (expected.size !== actual.size || [...expected].some((i) => !actual.has(i))) return false;
     if (submitted.some((e) => e.bv !== bv)) return false;
@@ -762,7 +763,7 @@ async function submit(input: SubmitInput): Promise<string> {
     || (previous.fingerprint !== fp.value && previous.state !== "not-submitted")))) {
     throw ambiguous("upload inputs changed since submission");
   }
-  if (boundJournal.entries.some((e) => e.state === "intent" || e.proof === "accepted")) throw ambiguous("unresolved submission intent; refusing to resend");
+  if (boundJournal.entries.some((e) => e.state === "intent")) throw ambiguous("unresolved submission intent; refusing to resend");
   if (previous?.state === "submitted") {
     if (!consistent(deps.ledger, key, boundJournal)) throw ambiguous("submission checkpoints disagree");
     return previous.bv!;
@@ -781,7 +782,7 @@ async function submit(input: SubmitInput): Promise<string> {
   catch {
     const latestRaw = deps.ledger.get(key)?.uploadJournal ?? null;
     const latest = parseJournal(latestRaw);
-    if (latest?.entries.some((entry) => entry.state === "intent" || entry.proof === "accepted")) throw ambiguous("unresolved submission intent; refusing to resend");
+    if (latest?.entries.some((entry) => entry.state === "intent")) throw ambiguous("unresolved submission intent; refusing to resend");
     const completed = latest?.entries.find((entry) => entry.group === group && entry.kind === (input.create ? "create" : "append")
       && entry.state === "submitted" && JSON.stringify(entry.indices) === JSON.stringify(indices) && entry.fingerprint === fp.value);
     if (completed && consistent(deps.ledger, key, latest!)) return completed.bv!;
@@ -832,9 +833,6 @@ async function submit(input: SubmitInput): Promise<string> {
     || (input.create ? receipt.proof !== "created" : !["accepted", "observed"].includes(receipt.proof))) {
     return preserveSubmissionReceipt(deps, key, intent, boundJournal, entry, "target returned no matching submission receipt");
   }
-  if (receipt.proof === "accepted") {
-    return preserveSubmissionReceipt(deps, key, intent, boundJournal, entry, "qualified observation is still required");
-  }
   if (!sameFileStamps(files, fp.stamps)) {
     return preserveSubmissionReceipt(deps, key, intent, boundJournal, entry, "the source file changed after submission");
   }
@@ -843,7 +841,7 @@ async function submit(input: SubmitInput): Promise<string> {
   const completed = JSON.stringify(boundJournal);
   try {
     deps.ledger.saveUploadJournal(key, intent, completed, {
-      bv, group, indices, seasonPending: !!input.create && !!deps.cfg.uploadMeta.seasonSectionId,
+      bv, group, indices: receipt.proof === "accepted" ? [] : indices, seasonPending: !!input.create && !!deps.cfg.uploadMeta.seasonSectionId,
     });
   } catch (error) {
     if (matchesJournal(deps.ledger, key, completed) && consistent(deps.ledger, key, boundJournal)) return bv;
@@ -874,6 +872,19 @@ export function hasVerifiedMasterHistory(ledger: SyncLedger, key: string): boole
     && consistent(ledger, key, journal);
 }
 
+export function hasResumableMasterHistory(ledger: SyncLedger, key: string): boolean {
+  const journal = parseJournal(ledger.get(key)?.uploadJournal);
+  return !!journal && !journal.legacy && !journal.failure?.ambiguous
+    && !journal.entries.some((entry) => entry.state === "intent") && consistent(ledger, key, journal);
+}
+
+export function submittedMasterPartCount(ledger: SyncLedger, key: string, group: CanonicalPartGroup): number {
+  if (!hasResumableMasterHistory(ledger, key)) return 0;
+  const journal = parseJournal(ledger.get(key)?.uploadJournal)!;
+  return new Set(journal.entries.filter((entry) => entry.group === group && entry.state === "submitted")
+    .flatMap((entry) => entry.indices)).size;
+}
+
 export function hasCompletedDailyUploadGroups(
   ledger: SyncLedger, key: string, groups: readonly { node: StepName; group: CanonicalPartGroup }[],
 ): boolean {
@@ -902,7 +913,7 @@ export function hasCompletedDailyUploadGroups(
 export function hasMasterUploadFailure(ledger: SyncLedger, key: string): boolean {
   const raw = ledger.get(key)?.uploadJournal;
   const journal = parseJournal(raw);
-  return !!raw && (!journal || !!journal.failure || journal.entries.some((e) => e.state === "intent" || e.proof === "accepted"));
+  return !!raw && (!journal || !!journal.failure || journal.entries.some((e) => e.state === "intent"));
 }
 
 /** Pipeline-returned failures and thrown failures share one counting rule. */

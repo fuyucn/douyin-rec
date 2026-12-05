@@ -36,22 +36,23 @@ function fixture() {
 }
 
 describe("master submission evidence", () => {
-  it("commits created evidence but holds accepted append without a part checkpoint", async () => {
+  it("continues after accepted append without promoting it to an observed part checkpoint", async () => {
     const f = fixture();
     await createMasterArchive(f.deps, KEY, f.opts);
     f.append.mockResolvedValueOnce({ proof: "accepted" } as never);
-    await expect(appendMasterParts(f.deps, KEY, ARCHIVE, "append_danmu", [0], [f.files[1]], true))
-      .rejects.toThrow("[append-ambiguous]");
+    await appendMasterParts(f.deps, KEY, ARCHIVE, "append_danmu", [0], [f.files[1]], true);
     const j = JSON.parse(f.ledger.get(KEY)!.uploadJournal!);
     expect(j.entries.map((e: { proof: string }) => e.proof)).toEqual(["created", "accepted"]);
     expect(f.ledger.doneParts(KEY, "plain")).toEqual(new Set([0]));
     expect(f.ledger.doneParts(KEY, "append_danmu")).toEqual(new Set());
     expect(f.ledger.get(KEY)?.bv).toBe(ARCHIVE);
-    expect(j.entries[1]).toMatchObject({ state: "intent", proof: "accepted", bv: ARCHIVE });
+    expect(j.entries[1]).toMatchObject({ state: "submitted", proof: "accepted", bv: ARCHIVE, indices: [0] });
     expect(masterUploadHasUnresolvedSubmission(f.ledger, KEY)).toBe(true);
-    await expect(appendMasterParts(f.deps, KEY, ARCHIVE, "append_danmu", [0], [f.files[1]], true))
-      .rejects.toThrow("[append-ambiguous]");
+    await appendMasterParts(f.deps, KEY, ARCHIVE, "append_danmu", [0], [f.files[1]], true);
     expect(f.append).toHaveBeenCalledTimes(1);
+    await appendMasterParts(f.deps, KEY, ARCHIVE, "append_livechat", [0], [f.files[2]], true);
+    expect(f.append).toHaveBeenCalledTimes(2);
+    expect(f.ledger.doneParts(KEY, "append_livechat")).toEqual(new Set([0]));
   });
 
   it("records every part index for a multi-file archive create", async () => {

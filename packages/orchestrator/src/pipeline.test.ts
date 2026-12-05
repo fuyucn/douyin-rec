@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { cleanupSourcesShared, consecutiveSidecarSkips, removeEmptyStageDir, xmlKeepRule, runPipeline, SIDECAR_SKIP_PREFIX, SIDECAR_UNKNOWN_PREFIX, type PipelineCfg, type PipelineDeps } from "./pipeline.js";
-import { ResourcePool } from "./workflow.js";
+import { deriveStageProducts, ResourcePool } from "./workflow.js";
 import { appendMasterParts, bindMasterPlan, createMasterArchive, hasCompletedDailyUploadGroups, masterUploadFailurePlan } from "./master-upload.js";
 import { SyncLedger } from "./ledger.js";
 import { claimDailyDraft, holdDailyDraft } from "./daily-draft-upload.js";
@@ -259,6 +259,56 @@ async function seedVerifiedMasterArchive(
 
 // plans/051 P0 / issue #49: characterization, not a new executor or an idealized DAG.
 // Keep these beside the existing helpers instead of cloning a second PipelineDeps fixture.
+describe("nonblocking accepted master submissions (#799)", () => {
+  it("merged workflow submits both append groups before final readback while retaining all sources", async () => {
+    const deps = makeDeps({ countParts: async () => 3, sideCheckDelayMs: 0, rmStage: vi.fn(async () => {}) });
+    const append = vi.fn<UploadTarget["append"]>(async () => ({ proof: "accepted" }));
+    deps.upload = { ...deps.upload, append };
+    deps.cfg.cleanup = { sourceAfterDone: true, stageAfterDone: true };
+    const broadcast = makeBroadcast([{ workerId: "node-1", rec: makeRec() }]);
+    deps.ledger.upsertPending(STREAM_KEY);
+    try {
+      expect(await runPipeline(broadcast, deps)).toEqual({ state: "needs_manual", bv: "BV123" });
+      expect(append).toHaveBeenCalledTimes(2);
+      expect((deps.upload as unknown as { uploadPlain: Mock }).uploadPlain).toHaveBeenCalledTimes(1);
+      expect(deps.countParts).toHaveBeenCalledTimes(1);
+      expect(deps.ledger.doneParts(STREAM_KEY, "append_danmu")).toEqual(new Set());
+      expect(deps.ledger.doneParts(STREAM_KEY, "append_livechat")).toEqual(new Set());
+      expect(deps.ledger.isStepDone(STREAM_KEY, "append_danmu")).toBe(true);
+      expect(deps.ledger.isStepDone(STREAM_KEY, "append_livechat")).toBe(true);
+      for (const transport of deps.transports.values()) expect(transport.cleanup).not.toHaveBeenCalled();
+      expect(deps.rmStage).not.toHaveBeenCalled();
+      expect(existsSync(stageSubOf(deps))).toBe(true);
+    } finally { deps.ledger.close(); }
+  });
+
+  it("merged restart skips a completed accepted group and submits only the remaining group", async () => {
+    const dbPath = join(mkdtempSync(join(tmpdir(), "accepted-resume-")), "control.db");
+    const deps = makeDeps({ ledger: new SyncLedger(dbPath), countParts: async () => 3, sideCheckDelayMs: 0 });
+    const broadcast = makeBroadcast([{ workerId: "node-1", rec: makeRec() }]);
+    deps.ledger.upsertPending(STREAM_KEY);
+    const append = vi.fn<UploadTarget["append"]>(async () => ({ proof: "accepted" }));
+    try {
+      await seedVerifiedMasterArchive(deps, broadcast, "BV123");
+      deps.upload = { ...deps.upload, append };
+      const { danmuMp4: danmu, livechatMp4: livechat } = deriveStageProducts(stageSubOf(deps))!;
+      writeFileSync(danmu, "danmu");
+      writeFileSync(livechat, "livechat");
+      await appendMasterParts(deps, STREAM_KEY, "BV123", "append_danmu", [0], [danmu], true);
+      deps.ledger.logStep(STREAM_KEY, "append_danmu", "done");
+      deps.ledger.close();
+      deps.ledger = new SyncLedger(dbPath);
+      expect(await runPipeline(broadcast, deps)).toEqual({ state: "needs_manual", bv: "BV123" });
+      expect(append).toHaveBeenCalledTimes(2);
+      expect(append.mock.calls.map(([input]) => input.files.map(({ path }) => path))).toEqual([[danmu], [livechat]]);
+      expect((deps.upload as unknown as { uploadPlain: Mock }).uploadPlain).not.toHaveBeenCalled();
+      expect(deps.countParts).toHaveBeenCalledTimes(1);
+      expect(readFileSync(danmu, "utf8")).toBe("danmu");
+      expect(readFileSync(livechat, "utf8")).toBe("livechat");
+    } finally { deps.ledger.close(); }
+  });
+});
+
 describe("runPipeline P0 execution trace (#49)", () => {
   const noBurn = { burnDanmu: false, burnLivechat: false };
   const skippedBurns = [
@@ -796,6 +846,42 @@ describe("runPipeline", () => {
         deps.ledger.upsertPending(b.streamKey);
         return runPipeline(b, deps);
       }
+
+      it("accepted segment appends continue through every part exactly once before final readback", async () => {
+        const countParts = vi.fn(async () => 9);
+        const deps = segUploadDeps({ countParts, sideCheckDelayMs: 0 });
+        const append = vi.fn<UploadTarget["append"]>(async () => ({ proof: "accepted" }));
+        deps.upload = { ...deps.upload, append };
+        try {
+          expect(await runSeg(deps)).toEqual({ state: "needs_manual", bv: "BV123" });
+          expect((deps.upload as unknown as { uploadPlain: Mock }).uploadPlain).toHaveBeenCalledTimes(1);
+          expect(append).toHaveBeenCalledTimes(8);
+          const files = append.mock.calls.flatMap(([input]) => input.files.map(({ path }) => path));
+          expect(files).toHaveLength(8);
+          expect(new Set(files).size).toBe(8);
+          expect(countParts).toHaveBeenCalledTimes(1);
+          expect(deps.ledger.doneParts(STREAM_KEY, "plain")).toEqual(new Set([0]));
+          for (const transport of deps.transports.values()) expect(transport.cleanup).not.toHaveBeenCalled();
+          expect(deps.rmStage).not.toHaveBeenCalled();
+        } finally { deps.ledger.close(); }
+      });
+
+      it("a real segment append failure after accepted stops subsequent parts without retry", async () => {
+        const countParts = vi.fn(async () => 9);
+        const deps = segUploadDeps({ countParts, sideCheckDelayMs: 0 });
+        const append = vi.fn<UploadTarget["append"]>(async () => ({ proof: "accepted" }))
+          .mockResolvedValueOnce({ proof: "accepted" })
+          .mockRejectedValueOnce(new Error("connection lost after append request"));
+        deps.upload = { ...deps.upload, append };
+        try {
+          await expect(runSeg(deps)).rejects.toThrow("[append-ambiguous] connection lost after append request");
+          expect(append).toHaveBeenCalledTimes(2);
+          expect(countParts).not.toHaveBeenCalled();
+          expect(masterUploadFailurePlan(deps.ledger, STREAM_KEY)).toMatchObject({ class: "verify-manual", retryable: false });
+          for (const transport of deps.transports.values()) expect(transport.cleanup).not.toHaveBeenCalled();
+          expect(deps.rmStage).not.toHaveBeenCalled();
+        } finally { deps.ledger.close(); }
+      });
 
       it("matching configured counts cannot authorize segment source cleanup | short configured counts leave segment sources held without readback or uploadDone", async () => {
   await (async () => {
