@@ -3,7 +3,7 @@ import { blockUploadFinalization, hasUploadFinalizationHistory } from "./upload-
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, rmdirSync } from "node:fs";
 import type { Broadcast } from "./identity.js";
 import type { NodeRecording, Transport } from "./transport.js";
-import { appendMasterParts, prepareMasterUpload, beginMasterUploadRun, markMasterFailure, bindMasterPlan, validateMasterParts, hasVerifiedMasterHistory, hasCompletedDailyUploadGroups, hasMasterUploadFailure, MASTER_UPLOAD_STEPS } from "./master-upload.js";
+import { appendMasterParts, prepareMasterUpload, beginMasterUploadRun, markMasterFailure, bindMasterPlan, validateMasterParts, hasVerifiedMasterHistory, hasResumableMasterHistory, submittedMasterPartCount, hasCompletedDailyUploadGroups, hasMasterUploadFailure, MASTER_UPLOAD_STEPS } from "./master-upload.js";
 import { adoptDailyDraftFromPlatform, claimDailyDraft, DailyDraftWaitingError, holdDailyDraft } from "./daily-draft-upload.js";
 import type { FinalizationSnapshot, JobState, StepName, SyncLedger } from "./ledger.js";
 import { resolveSubmissionTitle, isAtomicTempName, formatPartTitle, isJobAbort, burnFlags, pipelineBurns, effectiveStageFormat, resolveOutputStem, runWithJob, resolveJobLogPath, stageSessionDir, anchorNameOfSessionBase, type PathLayout, survivingArtifacts, throwIfAborted, closeStageReady, USER_STOP, VIDEO_EXT_ALT, SIDECAR_SKIP_PREFIX, SIDECAR_UNKNOWN_PREFIX, isSidecarSkipEvent, type BurnSteps, type NotifyEvent, type ScopedLogger } from "@drec/core";
@@ -619,7 +619,25 @@ export async function finalizeAfterUpload(o: {
   notify: (e: NotifyEvent) => void;
   commitDone?: () => void;
 }): Promise<CleanupOutcome> {
-  const blocked = blockUploadFinalization(o.deps.ledger, o.streamKey, o.log, undefined, o.notify);
+  let snapshot: FinalizationSnapshot | undefined;
+  let blocked: string;
+  try {
+    if (hasResumableMasterHistory(o.deps.ledger, o.streamKey) && !hasVerifiedMasterHistory(o.deps.ledger, o.streamKey)) {
+      snapshot = o.deps.ledger.captureFinalizationSnapshot(o.streamKey);
+      const expected = Object.values(PART_GROUP_CANONICAL).reduce((total, group) =>
+        total + submittedMasterPartCount(o.deps.ledger, o.streamKey, group), 0);
+      if (expected > 0 && o.deps.countParts) {
+        const result = await readbackWithDelays({
+          expected, bv: o.bv, countParts: o.deps.countParts,
+          windowMs: o.deps.sideCheckDelayMs ?? DEFAULT_SIDE_CHECK_DELAY_MS,
+          sleep: o.deps.sleep ?? ((delay) => new Promise<void>((resolve) => setTimeout(resolve, delay))),
+        });
+        o.log(`Final upload readback: expected ${expected}, result ${JSON.stringify(result)}; source cleanup still requires qualified observation`);
+      }
+    }
+  } finally {
+    blocked = blockUploadFinalization(o.deps.ledger, o.streamKey, o.log, snapshot, o.notify);
+  }
   return { ok: false, failed: [], blocked };
 }
 
@@ -856,7 +874,7 @@ async function runPipelineInner(
   if (existing?.bv && blockUnsettledWithoutBv({ streamKey, members: b.members, ledger, jlog, notify })) {
     return { state: "needs_manual", bv: existing.bv };
   }
-  if (cfg.uploadMode === "upload" && existing?.bv && !hasVerifiedMasterHistory(ledger, streamKey)) {
+  if (cfg.uploadMode === "upload" && existing?.bv && !hasResumableMasterHistory(ledger, streamKey)) {
     const error = "existing archive has no verified master submission evidence; refusing automatic append";
     ledger.setState(streamKey, "needs_manual", { error: error });
     notify({ kind: "error", stage: "上传", message: "已有稿件号但缺少可验证的主控提交记录，无法安全判断哪些分P已落地；已停止续传，请人工核对" });
@@ -1366,7 +1384,7 @@ async function resumeAppends(
     if (ledger.isStepDone(streamKey, g.step)) { jlog(`append 跳过(已完成): ${g.step}`); continue; }
     if (files.length === 0) continue;
     // Legacy multi-file groups have no atomic submission evidence. New journals fence the whole batch.
-    if (files.length > 1 && !hasVerifiedMasterHistory(ledger, streamKey)) {
+    if (files.length > 1 && !hasResumableMasterHistory(ledger, streamKey)) {
       jlog(`续跑无法安全处理多段组 ${g.step}(${files.length} 段,可能已 append 部分)→ 转人工`);
       ledger.setState(streamKey, "needs_manual", { error: `续跑遇多段组 ${g.step}(${files.length} 段),无法安全续传,请人工核对分 P` });
       notify({ kind: "error", stage: "上传", message: `${bv} 续跑遇多段组 ${g.step},无法安全续传,请人工核对分 P` });

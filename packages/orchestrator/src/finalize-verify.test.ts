@@ -11,6 +11,7 @@ function fakeLedger(parts: Record<string, number[]>) {
     holds: [] as Array<{ snapshot: { streamKey: string; image: string }; reason: string }>,
   };
   const ledger = {
+    get: () => undefined,
     captureFinalizationSnapshot: (streamKey: string) => ({ streamKey, image: JSON.stringify(parts) }),
     holdUnqualifiedFinalization: (snapshot: { streamKey: string; image: string }, reason: string) => {
       calls.holds.push({ snapshot, reason });
