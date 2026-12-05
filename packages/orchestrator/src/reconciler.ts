@@ -401,9 +401,14 @@ export class Reconciler {
       if (broadcast.members.some((member) => member.rec.rolling?.bv || member.rec.rolling?.active)) continue;
       if (existingJob && !this.ledger.dailyDrafts.get(broadcast.streamKey) && !recoverableHold) continue;
       try {
+        const startMs = broadcast.startMs;
+        const endMs = Math.max(...broadcast.members.map((member) => member.rec.endMs));
+        if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) {
+          throw new Error("daily draft registration has invalid session times");
+        }
         const result = this.ledger.enrollDailyDraft({
           streamKey: broadcast.streamKey, platform: broadcast.platform, roomSlug: broadcast.roomSlug,
-          startMs: broadcast.startMs, endMs: Math.max(...broadcast.members.map((member) => member.rec.endMs)),
+          startMs: Math.floor(startMs), endMs: Math.ceil(endMs),
           timeZone: cfg.timeZone ?? this.timeZone?.() ?? processTimeZone(),
         });
         if (result.isNew) created.add(broadcast.streamKey);
