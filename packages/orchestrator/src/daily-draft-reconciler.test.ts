@@ -90,6 +90,43 @@ async function setupEnrollmentFailure() {
 }
 
 describe("daily draft dispatch", () => {
+  it("keeps a fractional session crossing midnight in one daily draft after restart", async () => {
+    const midnight = Date.parse("2026-06-23T00:00:00Z");
+    const session = recording(midnight - 0.25);
+    const { ledger, reconciler, run, restart } = setup([session]);
+    const key = "douyin:test-room:2026-06-22";
+
+    await reconciler.reconcileAll();
+    const enrolled = ledger.dailyDrafts.get(key);
+    expect(enrolled).toMatchObject({
+      date: "2026-06-22", startMs: midnight - 1, endMs: midnight + 600_000,
+      state: "submitted", bv: "BV_TEST", ownerStreamKey: key,
+    });
+
+    const recovered = restart();
+    await recovered.reconciler.reconcileAll();
+    expect(recovered.ledger.listKeys().map(({ streamKey }) => streamKey)).toEqual([key]);
+    expect(recovered.ledger.dailyDrafts.get(key)).toEqual(enrolled);
+    expect(recovered.ledger.get(key)?.state).toBe("done");
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { name: "NaN end", endMs: Number.NaN },
+    { name: "infinite end", endMs: Number.POSITIVE_INFINITY },
+    { name: "end before start within one millisecond", endMs: START + 0.25 },
+  ])("blocks enrollment for $name", async ({ endMs }) => {
+    const { ledger, reconciler, run } = setup([{ ...recording(START + 0.75), endMs }]);
+    const key = "douyin:test-room:2026-06-22";
+
+    await reconciler.reconcileAll();
+
+    expect(ledger.get(key)?.state).toBe("needs_manual");
+    expect(ledger.get(key)?.error).toContain("daily draft registration has invalid session times");
+    expect(ledger.dailyDrafts.get(key)).toBeUndefined();
+    expect(run).not.toHaveBeenCalled();
+  });
+
   it.each([
     { name: "ordinary retry", force: false, suffix: "" },
     { name: "forced retry", force: true, suffix: "" },
