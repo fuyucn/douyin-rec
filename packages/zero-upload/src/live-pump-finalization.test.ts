@@ -40,6 +40,24 @@ describe("LivePumpFinalization 的停止语义", () => {
     expect(ctx.ac.signal.aborted).toBe(true);
   });
 
+  it("停止已先发生（注册时 signal 已 aborted）也按优雅停止放行末段上传", () => {
+    const stop = new AbortController();
+    stop.abort();
+    const f = fin(true, stop);
+    const ctx = ctxOf();
+    f.register(sink(), ctx, f.connect());
+    expect(ctx.ac.signal.aborted).toBe(false);
+  });
+
+  it("注册时 signal 已 aborted 且无本地回退 → 仍中止", () => {
+    const stop = new AbortController();
+    stop.abort();
+    const f = fin(false, stop);
+    const ctx = ctxOf();
+    f.register(sink(), ctx, f.connect());
+    expect(ctx.ac.signal.aborted).toBe(true);
+  });
+
   it("致命连接中断仍立即中止，即使环境是优雅停止", () => {
     const stop = new AbortController();
     const f = fin(true, stop);
