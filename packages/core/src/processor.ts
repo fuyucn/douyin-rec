@@ -572,6 +572,17 @@ export interface ProcessReceipt {
   targetState?: UploadTargetState | null;
 }
 
+/** `_proc-status` 回执信封:回执列表 + 队列/表是否存在(权威性标记)。 */
+export interface ProcStatusResult {
+  receipts: ProcessReceipt[];
+  /**
+   * true = 节点处理任务表存在且查询成功,回执是权威的(缺席 jobId = 确实未入队)。
+   * false = 任务表文件不存在,回执(可能为空)不构成「确实没有任务」的判定。
+   * 旧节点不返回该字段 → 调用方按 false(未知,fail-closed)处理。
+   */
+  queuePresent: boolean;
+}
+
 const isRecord = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
 
 function decodeJob(raw: unknown, i: number): ProcessJob {

@@ -6,10 +6,10 @@ import { describe, it, expect, vi } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { EnqueueRequest, EnqueueResponse, NotifyEvent, ProcessReceipt } from "@drec/core";
+import type { EnqueueRequest, EnqueueResponse, NotifyEvent, ProcessReceipt, ProcStatusResult } from "@drec/core";
 import { parseJobId } from "@drec/core";
 import {
-  dispatchSurvivorRemux, ENQUEUE_CHUNK, NO_EXECUTOR_WARN_MS, parseFollowups, planSurvivorRemux, pollFollowups, STAGE_TARGET,
+  dispatchSurvivorRemux, ENQUEUE_CHUNK, NO_EXECUTOR_WARN_MS, parseFollowups, planSurvivorRemux, pollFollowups, POLL_FAILURE_GRACE_MS, STAGE_TARGET,
   type StageProcChannel,
 } from "./finalize-format.js";
 import { SyncLedger } from "./ledger.js";
@@ -56,7 +56,7 @@ function fakeEnqueue(handler?: (req: EnqueueRequest, call: number) => EnqueueRes
     return { v: 1, results: req.jobs.map((j) => ({ jobId: j.jobId.replace(/@#g/, "@7-1#g"), state: "pending" as const })) };
   });
 }
-function node(id: string, enqueue = fakeEnqueue(), procStatus: Transport["procStatus"] = vi.fn(async () => [])): Transport {
+function node(id: string, enqueue = fakeEnqueue(), procStatus: Transport["procStatus"] = vi.fn(async () => ({ receipts: [], queuePresent: true }))): Transport {
   return { id, enqueue, procStatus } as unknown as Transport;
 }
 const noop = (): void => {};
@@ -183,7 +183,7 @@ describe("dispatchSurvivorRemux:派发与记账", () => {
     const stageEnq = fakeEnqueue();
     const { ledger, fu } = await run({
       plan: plan({ stageSub }), transports: new Map([["node-1", node("node-1", nodeEnq)]]),
-      stageProc: { enqueue: stageEnq, procStatus: async () => [] },
+      stageProc: { enqueue: stageEnq, procStatus: async () => ({ receipts: [], queuePresent: true }) },
     });
     expect(nodeEnq).toHaveBeenCalledTimes(1);
     expect(stageEnq).toHaveBeenCalledTimes(1);
@@ -363,8 +363,8 @@ describe("pollFollowups:对账轮询回执", () => {
     await dispatchSurvivorRemux({ streamKey: KEY, plan: plan(), transports, ledger, log: noop });
     return { ledger, transports, procStatus: t.procStatus as ReturnType<typeof vi.fn> };
   }
-  const receipts = (ledger: SyncLedger, state: ProcessReceipt["state"], leaseAlive: boolean): ProcessReceipt[] =>
-    parseFollowups(ledger.getFollowups(KEY))!.items.map((i) => ({ jobId: i.jobId, state, leaseAlive }));
+  const receipts = (ledger: SyncLedger, state: ProcessReceipt["state"], leaseAlive: boolean): ProcStatusResult =>
+    ({ receipts: parseFollowups(ledger.getFollowups(KEY))!.items.map((i) => ({ jobId: i.jobId, state, leaseAlive })), queuePresent: true });
 
   it("pending 且无存活执行者:首次只记起点;≥60s 才告警,且只告警一次;不回落、不重派 | 60s 阈值钉死字面量(不随常量变):59.999s 不告警、60s 告警(R14)", async () => {
   await (async () => {
@@ -459,7 +459,7 @@ describe("pollFollowups:对账轮询回执", () => {
     expect(events).toHaveLength(0);
   })();
   await (async () => {
-    const ps = vi.fn(async () => []);
+    const ps = vi.fn(async () => ({ receipts: [], queuePresent: true }));
     const s = await seed(ps as never);
     await pollFollowups({ ledger: s.ledger, transports: s.transports, now: () => T0 });
     const fu = parseFollowups(s.ledger.getFollowups(KEY))!;
@@ -472,7 +472,7 @@ describe("pollFollowups:对账轮询回执", () => {
   it("节点任务 failed / uncertain → 终结并标注(节点 runner 已自行告警),job 状态不变 | 暂时不可达 → 本轮跳过、仍开放,下轮继续", async () => {
   await (async () => {
     let ledgerRef!: SyncLedger;
-    const ps = vi.fn(async () => receipts(ledgerRef, "failed", true).map((r) => ({ ...r, error: "校验失败" })));
+    const ps = vi.fn(async () => ({ receipts: receipts(ledgerRef, "failed", true).receipts.map((r) => ({ ...r, error: "校验失败" })), queuePresent: true }));
     const s = await seed(ps as never);
     ledgerRef = s.ledger;
     const events: NotifyEvent[] = [];
@@ -511,12 +511,86 @@ describe("pollFollowups:对账轮询回执", () => {
   await (async () => {
     const stageSub = stageWith([`${BASE}_000.ts`, `${BASE}.session.json`]);
     const ledger = freshLedger();
-    const stageProcStatus = vi.fn(async (ids: string[]): Promise<ProcessReceipt[]> => ids.map((jobId) => ({ jobId, state: "done" as const, leaseAlive: true })));
+    const stageProcStatus = vi.fn(async (ids: string[]): Promise<ProcStatusResult> => ({ receipts: ids.map((jobId) => ({ jobId, state: "done" as const, leaseAlive: true })), queuePresent: true }));
     const stageProc: StageProcChannel = { enqueue: fakeEnqueue(), procStatus: stageProcStatus };
     await dispatchSurvivorRemux({ streamKey: KEY, plan: plan({ stageSub, cleanup: { sourceAfterDone: true } }), transports: new Map(), stageProc, ledger, log: noop });
     await pollFollowups({ ledger, transports: new Map(), stageProc, now: () => T0 });
     expect(stageProcStatus).toHaveBeenCalledTimes(1);
     expect(parseFollowups(ledger.getFollowups(KEY))!.open).toBe(false);
+  })();
+}, 10000);
+
+  it("queuePresent:false → 不标 missing、保持开放;宽限期后告警一次(去重);恢复后重置(issue #484)", async () => {
+  await (async () => {
+    let qp = false;
+    let ledgerRef!: SyncLedger;
+    const ps = vi.fn(async () => ({ receipts: [], queuePresent: qp }));
+    const s = await seed(ps as never);
+    ledgerRef = s.ledger;
+    const events: NotifyEvent[] = [];
+    const poll = (now: number) => pollFollowups({ ledger: s.ledger, transports: s.transports, notify: (e) => events.push(e), now: () => now });
+    // 首次:记录失败起点,不告警,不标 missing
+    await poll(T0);
+    let fu = parseFollowups(s.ledger.getFollowups(KEY))!;
+    expect(fu.items.every((i) => i.state !== "missing")).toBe(true);
+    expect(fu.open).toBe(true);
+    expect(events).toHaveLength(0);
+    expect(fu.pollFailSince?.["node-1"]).toBe(T0);
+    // 宽限期内:不告警
+    await poll(T0 + POLL_FAILURE_GRACE_MS - 1);
+    expect(events).toHaveLength(0);
+    // 宽限期到:告警一次
+    await poll(T0 + POLL_FAILURE_GRACE_MS);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ kind: "error", stage: "同步" });
+    fu = parseFollowups(s.ledger.getFollowups(KEY))!;
+    expect(fu.pollAlerted).toContain("node-1");
+    // 之后持续失败:不再重复告警
+    await poll(T0 + 10 * POLL_FAILURE_GRACE_MS);
+    expect(events).toHaveLength(1);
+    // 恢复:queuePresent=true,不标 missing,清除失败追踪
+    qp = true;
+    await poll(T0 + 11 * POLL_FAILURE_GRACE_MS);
+    fu = parseFollowups(s.ledger.getFollowups(KEY))!;
+    expect(fu.pollFailSince?.["node-1"]).toBeUndefined();
+    expect(fu.pollAlerted?.includes("node-1")).toBe(false);
+    // 恢复后队列确实没有该 job → 标 missing(权威空队列)
+    expect(fu.items.every((i) => i.state === "missing")).toBe(true);
+    expect(fu.open).toBe(false);
+  })();
+}, 10000);
+
+  it("回执查询抛错(非 ProcUnsupported)→ 每轮记日志,宽限期后告警一次(去重);恢复后重置(issue #484)", async () => {
+  await (async () => {
+    let fail = true;
+    let ledgerRef!: SyncLedger;
+    const ps = vi.fn(async () => { if (fail) throw new Error("ssh rc=255: connection refused"); return { receipts: receipts(ledgerRef, "done", true).receipts, queuePresent: true }; });
+    const s = await seed(ps as never);
+    ledgerRef = s.ledger;
+    const events: NotifyEvent[] = [];
+    const poll = (now: number) => pollFollowups({ ledger: s.ledger, transports: s.transports, notify: (e) => events.push(e), now: () => now });
+    // 首次失败:记录起点,不告警,不标 missing
+    await poll(T0);
+    let fu = parseFollowups(s.ledger.getFollowups(KEY))!;
+    expect(fu.items.every((i) => i.state !== "missing")).toBe(true);
+    expect(fu.open).toBe(true);
+    expect(events).toHaveLength(0);
+    // 宽限期内:不告警
+    await poll(T0 + POLL_FAILURE_GRACE_MS - 1);
+    expect(events).toHaveLength(0);
+    // 宽限期到:告警一次
+    await poll(T0 + POLL_FAILURE_GRACE_MS);
+    expect(events).toHaveLength(1);
+    // 之后持续失败:不再重复告警
+    await poll(T0 + 10 * POLL_FAILURE_GRACE_MS);
+    expect(events).toHaveLength(1);
+    // 恢复:查询成功,清除失败追踪,正常处理回执
+    fail = false;
+    await poll(T0 + 11 * POLL_FAILURE_GRACE_MS);
+    fu = parseFollowups(s.ledger.getFollowups(KEY))!;
+    expect(fu.pollFailSince?.["node-1"]).toBeUndefined();
+    expect(fu.pollAlerted?.includes("node-1")).toBe(false);
+    expect(fu.open).toBe(false); // 回执 done → 终结
   })();
 }, 10000);
 });

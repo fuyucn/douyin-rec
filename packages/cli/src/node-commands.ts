@@ -526,7 +526,7 @@ export const NODE_COMMANDS: Readonly<Record<string, NodeCommand>> = Object.freez
 
   "proc-status": guarded(async (dataRoot, [b64]) => {
     const { decodeJobIds, handleProcStatus } = await import("@drec/app");
-    return json({ receipts: handleProcStatus(dataRoot, decodeJobIds(b64)) });
+    return json(handleProcStatus(dataRoot, decodeJobIds(b64)));
   }),
 
   // Cancel processing jobs (plans/038): pending rows are cancelled directly; running rows are closed out by the runner.

@@ -22,7 +22,7 @@ import { existsSync } from "node:fs";
 import {
   jobIdOf, sessionBaseOf, STAGE_CONTAINERS, survivingArtifacts,
   type EnqueueRequest, type EnqueueResponse, type EnqueueResult, type NotifyEvent, type OutputFormat, type ProcessJob,
-  type ProcessReceipt, type StageFormat,
+  type ProcessReceipt, type ProcStatusResult, type StageFormat,
 } from "@drec/core";
 import type { Broadcast } from "./identity.js";
 import type { SyncLedger } from "./ledger.js";
@@ -33,6 +33,11 @@ import { ProcUnsupported, type Transport } from "./transport.js";
 export const STAGE_TARGET = "@stage";
 /** 「节点无执行者」告警的持续时长门槛(F4)。 */
 export const NO_EXECUTOR_WARN_MS = 60_000;
+/**
+ * 持续轮询失败(回执查询报错 / 任务表缺失)的告警宽限期(issue #484)。
+ * 宽限期内只记日志,不告警;超过后每个受影响节点告警一次(去重),恢复后重置。
+ */
+export const POLL_FAILURE_GRACE_MS = 300_000;
 /** 入队失败(瞬时)后由对账轮询重入队的次数上限;耗尽即放弃并告警(原文件未动)。 */
 export const MAX_ENQUEUE_RETRIES = 3;
 /** 重入队退避基数(ms):第 n 次重试前等 `BASE * 2^(n-1)`。 */
@@ -45,7 +50,7 @@ const NATIVE_SOURCE_EXTS = [".ts", ".flv"];
 /** 本机处理任务表通道(组合根注入;与 `_enqueue` / `_proc-status` 同一执行体)。 */
 export interface StageProcChannel {
   enqueue(req: EnqueueRequest): Promise<EnqueueResponse> | EnqueueResponse;
-  procStatus(jobIds: string[]): Promise<ProcessReceipt[]> | ProcessReceipt[];
+  procStatus(jobIds: string[]): Promise<ProcStatusResult> | ProcStatusResult;
 }
 
 /** `PipelineDeps.finalizeFormat`:存在 = 启用收尾后转格式;`stageProc` 缺省 → stage 副本跳过并标注。 */
@@ -87,6 +92,13 @@ export interface Followups {
   notes: string[];
   /** 已就「入队失败」告警过的目标(每节点一次,首次失败时发;耗尽另发一条不受此限)。 */
   enqueueAlerted?: string[];
+  /**
+   * 持续轮询失败追踪(issue #484):target → 本轮失败起始时刻(ms)。
+   * 查询成功 / 任务表存在时清除对应条目;宽限期后告警一次并记入 {@link pollAlerted}。
+   */
+  pollFailSince?: Record<string, number>;
+  /** 本事件(incident)内已就持续轮询失败告警过的目标(去重;恢复后清除)。 */
+  pollAlerted?: string[];
 }
 
 export function parseFollowups(json: string | null | undefined): Followups | null {
@@ -348,6 +360,45 @@ export function launchFinalizeFormat(o: {
 // ───────────────────────── 对账轮询 ─────────────────────────
 
 /**
+ * 追踪某目标的持续轮询失败(issue #484):首次记录起点,宽限期后告警一次(去重)。
+ * 返回是否改动了 `fu`(需要持久化)。
+ */
+function trackPollFailure(
+  fu: Followups, target: string, at: number,
+  o: { notify?: (e: NotifyEvent) => void; log?: (msg: string) => void },
+  streamKey: string,
+): boolean {
+  const since = fu.pollFailSince?.[target];
+  if (since === undefined) {
+    fu.pollFailSince = { ...fu.pollFailSince, [target]: at };
+    return true;
+  }
+  if (!fu.pollAlerted?.includes(target) && at - since >= POLL_FAILURE_GRACE_MS) {
+    fu.pollAlerted = [...(fu.pollAlerted ?? []), target];
+    const label = labelOf(target);
+    const msg = `${streamKey} ${label} 回执查询持续失败超过 ${POLL_FAILURE_GRACE_MS / 1000}s,留存转格式状态无法确认(原文件已保留)`;
+    o.log?.(`[finalize-format] ${msg}`);
+    o.notify?.({ kind: "error", stage: "同步", message: msg });
+    return true;
+  }
+  return false;
+}
+
+/** 查询成功且任务表存在时清除该目标的失败追踪( genuine recovery )。返回是否改动。 */
+function resetPollFailure(fu: Followups, target: string): boolean {
+  let changed = false;
+  if (fu.pollFailSince && target in fu.pollFailSince) {
+    delete fu.pollFailSince[target];
+    changed = true;
+  }
+  if (fu.pollAlerted?.includes(target)) {
+    fu.pollAlerted = fu.pollAlerted.filter((x) => x !== target);
+    changed = true;
+  }
+  return changed;
+}
+
+/**
  * 对账期轮询跟随项的回执(reconciler 每轮调一次)。**永不抛**:单目标失败(不可达等)只跳过本轮,下轮再来。
  * 只写 followups 与告警,不碰 job 状态。
  */
@@ -372,16 +423,16 @@ export async function pollFollowups(o: {
       for (const target of targets) {
         const items = open.filter((i) => i.target === target);
         const label = labelOf(target);
-        let receipts: ProcessReceipt[];
+        let result: ProcStatusResult;
         try {
           if (target === STAGE_TARGET) {
             if (!o.stageProc) throw new ProcUnsupported("本机未注入处理任务表通道");
-            receipts = await o.stageProc.procStatus(items.map((i) => i.jobId));
+            result = await o.stageProc.procStatus(items.map((i) => i.jobId));
           } else {
             const t = o.transports.get(target);
             if (!t) continue; // 节点暂不在当前 hub 配置里:保持开放,下轮再看
             if (!t.procStatus) throw new ProcUnsupported("transport 不支持回执查询");
-            receipts = await t.procStatus(items.map((i) => i.jobId));
+            result = await t.procStatus(items.map((i) => i.jobId));
           }
         } catch (e) {
           if (e instanceof ProcUnsupported) {
@@ -391,9 +442,22 @@ export async function pollFollowups(o: {
             if (!fu.notes.includes(n)) fu.notes.push(n);
             o.log?.(`[finalize-format] ${row.streamKey} ${n}`);
             changed = true;
+          } else {
+            // 普通查询失败(不可达等):每轮记日志;宽限期后告警一次(去重)(issue #484)。
+            o.log?.(`[finalize-format] ${row.streamKey} ${label} 回执查询失败: ${msgOf(e)}`);
+            if (trackPollFailure(fu, target, now(), o, row.streamKey)) changed = true;
           }
-          continue; // 其它错误(不可达等):本轮跳过
+          continue;
         }
+        const { receipts, queuePresent } = result;
+        if (!queuePresent) {
+          // 节点任务表缺失:回执不构成权威空队列。不标 missing、不终态化;每轮记日志,宽限期后告警一次(issue #484)。
+          o.log?.(`[finalize-format] ${row.streamKey} ${label} 节点任务表缺失,回执不构成权威空队列`);
+          if (trackPollFailure(fu, target, now(), o, row.streamKey)) changed = true;
+          continue;
+        }
+        // 查询成功且任务表存在:清除该目标的失败追踪( genuine recovery )。
+        if (resetPollFailure(fu, target)) changed = true;
         const byId = new Map(receipts.map((r) => [r.jobId, r]));
         const due: FollowupItem[] = [];
         const failedNow: FollowupItem[] = [];
