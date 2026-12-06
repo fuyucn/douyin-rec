@@ -79,7 +79,14 @@ export function runIncremental(args: string[]): number {
   const result = spawnSync(process.execPath, [vitest, ...vitestArguments(plan)], {
     cwd: root,
     stdio: "inherit",
-    env: { ...process.env, NODE_OPTIONS: (process.env.NODE_OPTIONS ?? "") + " --max-old-space-size=1024" },
+    env: {
+      ...process.env,
+      VITEST_MAX_FORKS: "1",
+      VITEST_MIN_FORKS: "1",
+      VITEST_MAX_THREADS: "1",
+      VITEST_MIN_THREADS: "1",
+      NODE_OPTIONS: (process.env.NODE_OPTIONS ?? "") + " --max-old-space-size=1024",
+    },
   });
   if (result.error) throw result.error;
   return result.status ?? 1;

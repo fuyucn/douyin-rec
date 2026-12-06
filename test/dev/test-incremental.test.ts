@@ -1,9 +1,63 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, renameSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
-import { parseChanges, planRun, readChanges, requiresFullSuite, vitestArguments } from "../../scripts/test-incremental.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { parseChanges, planRun, readChanges, requiresFullSuite, runIncremental, vitestArguments } from "../../scripts/test-incremental.js";
+
+vi.mock("node:child_process", async importOriginal => ({
+  ...await importOriginal<typeof import("node:child_process")>(),
+  spawnSync: vi.fn(),
+}));
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.resetAllMocks();
+});
+
+describe("incremental launcher", () => {
+  it("pins the actual child environment without mutating inherited limits or losing its exit status", () => {
+    const inherited = {
+      VITEST_MAX_FORKS: "6",
+      VITEST_MIN_FORKS: "5",
+      VITEST_MAX_THREADS: "6",
+      VITEST_MIN_THREADS: "5",
+      NODE_OPTIONS: "--trace-warnings",
+      DREC_TEST_ENVIRONMENT_MARKER: "preserved",
+    };
+    for (const [name, value] of Object.entries(inherited)) vi.stubEnv(name, value);
+    vi.mocked(spawnSync).mockReturnValue({
+      pid: 1, output: [], stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), status: 7, signal: null,
+    });
+
+    expect(runIncremental(["related", "test/dev/test-incremental.test.ts"])).toBe(7);
+    expect(spawnSync).toHaveBeenCalledOnce();
+    const [executable, vitestArgs, options] = vi.mocked(spawnSync).mock.calls[0];
+    expect(executable).toBe(process.execPath);
+    expect(vitestArgs).toEqual(expect.arrayContaining([
+      "related", "--run", "--no-passWithNoTests", "--maxWorkers=1", "--minWorkers=1",
+    ]));
+    expect(options?.stdio).toBe("inherit");
+    const expectedEnvironment = {
+      ...inherited,
+      VITEST_MAX_FORKS: "1",
+      VITEST_MIN_FORKS: "1",
+      VITEST_MAX_THREADS: "1",
+      VITEST_MIN_THREADS: "1",
+      NODE_OPTIONS: "--trace-warnings --max-old-space-size=1024",
+    };
+    for (const [name, value] of Object.entries(expectedEnvironment)) expect(options?.env?.[name], name).toBe(value);
+    for (const [name, value] of Object.entries(inherited)) expect(process.env[name]).toBe(value);
+  });
+
+  it("propagates a startup error instead of reporting successful feedback", () => {
+    const error = new Error("Cannot start test process");
+    vi.mocked(spawnSync).mockReturnValue({
+      pid: 0, output: [], stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), status: null, signal: null, error,
+    });
+    expect(() => runIncremental(["related", "test/dev/test-incremental.test.ts"])).toThrow(error);
+  });
+});
 
 describe("incremental selection", () => {
   it("overrides related mode's implicit empty-selection success", () => {

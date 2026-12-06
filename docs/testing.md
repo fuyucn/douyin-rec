@@ -21,10 +21,23 @@ Do not run both commands just to validate the same change.
   change when module mocks take effect, even when they expose the same registry.
 
 This project has one reserved local test slot: one Vitest invocation with one
-worker across all worktrees. Use `pnpm test --maxWorkers=1 --minWorkers=1` for
+worker across all worktrees. Use the environment-pinned command below for
 local full verification. Check existing processes before starting; do not wait
 for another project's test permission or stop another project's processes.
 Worker limits within an invocation do not enforce this cross-worktree slot.
+
+In Vitest 2, inherited `VITEST_MAX_FORKS` and `VITEST_MIN_FORKS` populate pool
+options, which take precedence over command-line `maxWorkers` and `minWorkers`.
+For a reproducible single-worker full run, pin the pool environment for that
+command only:
+
+    VITEST_MAX_FORKS=1 VITEST_MIN_FORKS=1 VITEST_MAX_THREADS=1 VITEST_MIN_THREADS=1 pnpm test --maxWorkers=1 --minWorkers=1
+
+Verify the actual coordinator/worker process tree as well as the final summary
+and exit status. Command-line limits alone do not prove a one-worker run.
+Do not compare a run with inherited pool overrides against one without them
+as a same-budget speed measurement. These overrides do not change the default
+or historical fast-entry worker policies.
 
 ## Historical CPU-budget full run
 
@@ -54,6 +67,9 @@ compare the working tree against another revision, including committed changes.
 `test:related` accepts explicit source or test paths and follows Vitest's
 import graph, including dynamic imports with literal paths.
 It does not include other working-tree changes automatically.
+Both incremental commands pin the child fork and thread pool maximum/minimum
+limits to one, overriding inherited `VITEST_*` pool limits without mutating the
+parent environment. They retain the existing coordinator and fork heap budgets.
 
 The wrapper classifies Git-relative paths, so hidden worktree ancestors do not
 break glob matching. Deleted/renamed files, shared package/lock files,
@@ -69,7 +85,7 @@ Incremental feedback does not replace `pnpm test`, typechecking, architecture
 checks or lint before a PR. A faster selection is reduced work, not evidence
 that the complete suite became 10 times faster.
 
-The #785 single-worker baseline on Node 24.15.0, pnpm 10.33.2 and Vitest 2.1.9
+The historical #785 baseline on Node 24.15.0, pnpm 10.33.2 and Vitest 2.1.9
 was initially 69.23s wall time (4,925 passed / 45 skipped), before creating the
 CLI bundle. On base 447910ae, a matched baseline with the bundle present took 63.40s (4,928 passed /
 42 skipped); the candidate took 62.24s (5,010 passed / 42 skipped). This single
