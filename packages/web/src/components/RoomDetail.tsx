@@ -190,7 +190,20 @@ export function RoomDetail({
   const exportHistory = async (): Promise<void> => {
     setExportBusy(true);
     try {
-      const data = await api.listHubJobs({ room: rule.key, limit: 2000 });
+      // 分页拉全量：单次 limit 会在历史很多时静默截断，导出的文件就不算留档。
+      const PAGE = 200;
+      const jobs: HubJobDTO[] = [];
+      let total = Number.POSITIVE_INFINITY;
+      let offset = 0;
+      while (offset < total && jobs.length < 20_000) {
+        const page = await api.listHubJobs({ room: rule.key, limit: PAGE, offset });
+        total = page.total;
+        jobs.push(...page.jobs);
+        if (page.jobs.length === 0) break;
+        offset += page.jobs.length;
+      }
+      const truncated = jobs.length < total;
+      const data = { room: rule.key, total, exported: jobs.length, truncated, jobs };
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -198,7 +211,8 @@ export function RoomDetail({
       a.download = `hub-history-${rule.key}.json`;
       a.click();
       URL.revokeObjectURL(url);
-      toast(t("hub.common.deleteRuleExport"), "info");
+      if (truncated) toast(t("hub.common.deleteRuleExportTruncated", { count: jobs.length }), "error");
+      else toast(t("hub.common.deleteRuleExport"), "info");
     } catch (e) {
       toast(errMessage(e), "error");
     } finally {

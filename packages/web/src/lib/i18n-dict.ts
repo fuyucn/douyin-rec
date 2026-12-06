@@ -381,6 +381,7 @@ export const DICT = {
         deleteRuleHistory: "将同时删除该房间 {{count}} 条处理历史记录。",
         deleteRuleHistoryUnknown: "该房间的处理历史也会一并删除,且不可恢复。",
         deleteRuleExport: "先导出历史",
+        deleteRuleExportTruncated: "历史过多,只导出了 {{count}} 条(上限 20000)。",
 
         // T6:推送驱动状态提示。stale=数据可能已过期(推送断开或最近一次拉取失败)。
 
@@ -1015,6 +1016,7 @@ export const DICT = {
         deleteRuleHistory: "This also deletes {{count}} processing history records for the room.",
         deleteRuleHistoryUnknown: "The room's processing history is deleted too and cannot be recovered.",
         deleteRuleExport: "Export history first",
+        deleteRuleExportTruncated: "Too much history: only {{count}} records were exported (limit 20000).",
 
         staleHint: "Data may be stale: the live push is disconnected; polling with backoff.",
         staleHintFetch: "Data may be stale: the last refresh failed; retrying shortly.",
