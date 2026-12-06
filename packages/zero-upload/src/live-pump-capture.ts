@@ -130,7 +130,9 @@ export class LivePumpCapture {
       ...(sessionRequestedMs !== undefined ? { sessionRequestedMs } : {}),
       onChunk,
       onSessionLate: ({ lossy, bufferLimitBytes }) => {
-        this.events.log(lossy ? `[直播直传] ⚠️ 段${seg + 1} 上传会话未及时就绪(预取 preupload 被限流/超时);零落盘仅能缓冲 ${(bufferLimitBytes / MiB).toFixed(0)}MiB,超出该分 P 将丢失` : `[直播直传] 段${seg + 1} 上传会话未及时就绪,继续写 spool;会话就绪后补传,否则整文件回退`);
+        this.events.log(lossy
+          ? `[直播直传] ⚠️ 段${seg + 1} 预取会话在首块到达时尚未 attach(或 preupload 被限流/超时);零落盘仅能缓冲 ${(bufferLimitBytes / MiB).toFixed(0)}MiB,超出该分 P 将丢失`
+          : `[直播直传] 段${seg + 1} 首块到达时预取会话尚未 attach,先写 spool;attach 后补传,否则整文件回退`);
       },
       onSessionAbandoned: () => {
         ctx.sessionAbort?.abort();
