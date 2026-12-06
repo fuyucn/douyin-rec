@@ -229,6 +229,19 @@ curl -fsS http://127.0.0.1:7860/api/version
 package、systemd 配置和 env，不修改 SSH、Tailscale、Cloudflare、数据库、
 录像目录或用户凭据。
 
+### 上传登录态与直播直传
+
+直播直传（0 落盘）由 service 用户读取 `<root>/config/biliup/cookies.json`。
+安装与升级会把这个文件修正为 `root:<service 组> 0640`（root 与服务组可读，
+不对其他用户开放）。手工部署或换节点后请自行确认：
+
+```bash
+sudo -u <service 用户> test -r <root>/config/biliup/cookies.json && echo readable
+```
+
+读不到时，0 落盘会在该节点被预检拒绝（`credential_unreadable`），且只留在节点日志里；
+master 侧只表现为「任务开了直播直传但没有直传」。
+
 ## 发布
 
 发布 tag `vX.Y.Z` 时，GitHub Actions 会构建：

@@ -544,6 +544,14 @@ chown -R "$SERVICE_USER:$SERVICE_GROUP" "$ROOT/dist" "$ROOT/bin"
 chown "$SERVICE_USER:$SERVICE_GROUP" "$ROOT" "$ROOT/config" "$ROOT/db" "$ROOT/recordings" "$ROOT/stage"
 chmod 0750 "$ROOT"
 chmod 0755 "$ROOT/dist/douyin-rec.mjs" "$ROOT/bin/mesio"
+# 直播直传(0 落盘)的预检要求服务用户能读到上传登录态。cookies 常由部署流程以 root:0600 写入,
+# 装完/升级后服务用户读不到 → 预检 credential_unreadable,任务永远不走 0 落盘且只有节点侧有痕迹。
+# 收到 0640 root:<服务组>:仍然只对 root 与服务组可读,不放宽到 world。
+COOKIES_FILE="$ROOT/config/biliup/cookies.json"
+if [ -f "$COOKIES_FILE" ]; then
+  chown "root:$SERVICE_GROUP" "$COOKIES_FILE"
+  chmod 0640 "$COOKIES_FILE"
+fi
 
 cat >"$ENV_FILE" <<EOF
 DOUYIN_REC_ROOT=${ROOT}
