@@ -9,7 +9,7 @@ import { join } from "node:path";
 import type { EnqueueRequest, EnqueueResponse, NotifyEvent, ProcessReceipt, ProcStatusResult } from "@drec/core";
 import { parseJobId } from "@drec/core";
 import {
-  dispatchSurvivorRemux, ENQUEUE_CHUNK, NO_EXECUTOR_WARN_MS, parseFollowups, planSurvivorRemux, pollFollowups, POLL_FAILURE_GRACE_MS, STAGE_TARGET,
+  _resetFinalizeFormatState, dispatchSurvivorRemux, ENQUEUE_CHUNK, NO_EXECUTOR_WARN_MS, parseFollowups, planSurvivorRemux, pollFollowups, POLL_FAILURE_GRACE_MS, STAGE_TARGET,
   type StageProcChannel,
 } from "./finalize-format.js";
 import { SyncLedger } from "./ledger.js";
@@ -535,7 +535,6 @@ describe("pollFollowups:对账轮询回执", () => {
     expect(fu.items.every((i) => i.state !== "missing")).toBe(true);
     expect(fu.open).toBe(true);
     expect(events).toHaveLength(0);
-    expect(fu.pollFailSince?.["node-1"]).toBe(T0);
     // 宽限期内:不告警
     await poll(T0 + POLL_FAILURE_GRACE_MS - 1);
     expect(events).toHaveLength(0);
@@ -543,8 +542,6 @@ describe("pollFollowups:对账轮询回执", () => {
     await poll(T0 + POLL_FAILURE_GRACE_MS);
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({ kind: "error", stage: "同步" });
-    fu = parseFollowups(s.ledger.getFollowups(KEY))!;
-    expect(fu.pollAlerted).toContain("node-1");
     // 之后持续失败:不再重复告警
     await poll(T0 + 10 * POLL_FAILURE_GRACE_MS);
     expect(events).toHaveLength(1);
@@ -552,8 +549,6 @@ describe("pollFollowups:对账轮询回执", () => {
     qp = true;
     await poll(T0 + 11 * POLL_FAILURE_GRACE_MS);
     fu = parseFollowups(s.ledger.getFollowups(KEY))!;
-    expect(fu.pollFailSince?.["node-1"]).toBeUndefined();
-    expect(fu.pollAlerted?.includes("node-1")).toBe(false);
     // 恢复后队列确实没有该 job → 标 missing(权威空队列)
     expect(fu.items.every((i) => i.state === "missing")).toBe(true);
     expect(fu.open).toBe(false);
@@ -588,10 +583,63 @@ describe("pollFollowups:对账轮询回执", () => {
     fail = false;
     await poll(T0 + 11 * POLL_FAILURE_GRACE_MS);
     fu = parseFollowups(s.ledger.getFollowups(KEY))!;
-    expect(fu.pollFailSince?.["node-1"]).toBeUndefined();
-    expect(fu.pollAlerted?.includes("node-1")).toBe(false);
     expect(fu.open).toBe(false); // 回执 done → 终结
   })();
+}, 10000);
+
+  it("跨场次去重:同一节点关联两个开放场次只告警一次(复审 P2) | 恢复后再故障可再次告警(复审补验)", async () => {
+  await (async () => {
+    // 跨场次去重:同一节点关联两个开放场次,各自独立轮询,只告警一次(复审 P2)
+    _resetFinalizeFormatState();
+    const ledger = freshLedger();
+    const t = node("node-1", fakeEnqueue(), vi.fn(async () => ({ receipts: [], queuePresent: false })));
+    const transports = new Map([["node-1", t]]);
+    await dispatchSurvivorRemux({ streamKey: KEY, plan: plan(), transports, ledger, log: noop });
+    await dispatchSurvivorRemux({ streamKey: "douyin:room2:2026-06-27", plan: plan(), transports, ledger, log: noop });
+    const events: NotifyEvent[] = [];
+    const poll = (now: number) => pollFollowups({ ledger, transports, notify: (e) => events.push(e), now: () => now });
+    await poll(T0);
+    await poll(T0 + POLL_FAILURE_GRACE_MS);
+    expect(events).toHaveLength(1); // 两场同节点只告警一次
+  })();
+  await (async () => {
+    // 恢复 → 再次失败:重新计时并可再次告警(去重只在 incident 内;复审补验)。
+    // 恢复期间回执 pending 且租约存活(场次保持开放);终态化后场次退出轮询,不再有「再故障」。
+    _resetFinalizeFormatState();
+    let qp = false;
+    let ledgerRef!: SyncLedger;
+    const ps = vi.fn(async () => qp
+      ? { receipts: receipts(ledgerRef, "pending", true).receipts, queuePresent: true }
+      : { receipts: [], queuePresent: false });
+    const s = await seed(ps as never);
+    ledgerRef = s.ledger;
+    const events: NotifyEvent[] = [];
+    const poll = (now: number) => pollFollowups({ ledger: s.ledger, transports: s.transports, notify: (e) => events.push(e), now: () => now });
+    await poll(T0);
+    await poll(T0 + POLL_FAILURE_GRACE_MS);
+    expect(events).toHaveLength(1);
+    qp = true; await poll(T0 + 2 * POLL_FAILURE_GRACE_MS);   // genuine recovery(场次仍开放)
+    qp = false; await poll(T0 + 3 * POLL_FAILURE_GRACE_MS);  // 再故障:重新计时,宽限期内不告警
+    expect(events).toHaveLength(1);
+    await poll(T0 + 4 * POLL_FAILURE_GRACE_MS);              // 新 incident 宽限期到 → 再告警
+    expect(events).toHaveLength(2);
+  })();
+}, 10000);
+
+  it("特殊节点 id(constructor 等)不受原型继承影响,去重追踪照常(Map 键安全,复审 P3)", async () => {
+  _resetFinalizeFormatState();
+  await (async () => {
+    const ledger = freshLedger();
+    const t = node("constructor", fakeEnqueue(), vi.fn(async () => ({ receipts: [], queuePresent: false })));
+    const transports = new Map([["constructor", t]]);
+    await dispatchSurvivorRemux({ streamKey: KEY, plan: plan({ members: members(undefined, "constructor") }), transports, ledger, log: noop });
+    const events: NotifyEvent[] = [];
+    const poll = (now: number) => pollFollowups({ ledger, transports, notify: (e) => events.push(e), now: () => now });
+    await poll(T0);
+    await poll(T0 + POLL_FAILURE_GRACE_MS);
+    expect(events).toHaveLength(1); // 旧实现用对象键会读到原型继承属性,永不告警
+  })();
+  _resetFinalizeFormatState();
 }, 10000);
 });
 

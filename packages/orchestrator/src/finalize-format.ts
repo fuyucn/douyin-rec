@@ -92,13 +92,6 @@ export interface Followups {
   notes: string[];
   /** 已就「入队失败」告警过的目标(每节点一次,首次失败时发;耗尽另发一条不受此限)。 */
   enqueueAlerted?: string[];
-  /**
-   * 持续轮询失败追踪(issue #484):target → 本轮失败起始时刻(ms)。
-   * 查询成功 / 任务表存在时清除对应条目;宽限期后告警一次并记入 {@link pollAlerted}。
-   */
-  pollFailSince?: Record<string, number>;
-  /** 本事件(incident)内已就持续轮询失败告警过的目标(去重;恢复后清除)。 */
-  pollAlerted?: string[];
 }
 
 export function parseFollowups(json: string | null | undefined): Followups | null {
@@ -263,8 +256,8 @@ function failedItem(target: string, job: ProcessJob, e: unknown, now: number): F
 
 /** 本进程正在派发的场(done 场收尾补跑重入 runPipeline 时,避免与上一次尚未写完 followups 的派发重叠)。 */
 const dispatching = new Set<string>();
-/** 仅测试:清空进程内在途集合(入队永不返回的用例会让该 key 一直占位)。 */
-export function _resetFinalizeFormatState(): void { dispatching.clear(); }
+/** 仅测试:清空进程内在途集合(入队永不返回的用例会让该 key 一直占位)与轮询失败追踪。 */
+export function _resetFinalizeFormatState(): void { dispatching.clear(); pollFailures.clear(); }
 
 /**
  * 派发并记账。每场只做一次:`ledger.claimFollowups` 失败(已认领)即返回。**永不抛**:任何异常只标注 + 写日志。
@@ -360,42 +353,38 @@ export function launchFinalizeFormat(o: {
 // ───────────────────────── 对账轮询 ─────────────────────────
 
 /**
- * 追踪某目标的持续轮询失败(issue #484):首次记录起点,宽限期后告警一次(去重)。
- * 返回是否改动了 `fu`(需要持久化)。
+ * 持续轮询失败追踪(issue #484):**每节点一条,进程内共享**(跨场次去重 —— 同一故障节点
+ * 无论关联多少开放场次,宽限期后只告警一次)。与同模块的 `dispatching`、node-commands 的
+ * `warnedMismatch` 同一约定:进程重启即重置(重启后宽限期重新计时,可接受)。
+ * 用 Map 而非普通对象:节点 id 允许 `constructor` 等字面量(worker-store),对象键会吃到原型继承。
+ */
+const pollFailures = new Map<string, { since: number; alerted: boolean }>();
+
+/**
+ * 追踪某节点的持续轮询失败(issue #484):首次记录起点,宽限期后告警一次(按节点去重,跨场次)。
  */
 function trackPollFailure(
-  fu: Followups, target: string, at: number,
+  target: string, at: number,
   o: { notify?: (e: NotifyEvent) => void; log?: (msg: string) => void },
   streamKey: string,
-): boolean {
-  const since = fu.pollFailSince?.[target];
-  if (since === undefined) {
-    fu.pollFailSince = { ...fu.pollFailSince, [target]: at };
-    return true;
+): void {
+  const st = pollFailures.get(target);
+  if (!st) {
+    pollFailures.set(target, { since: at, alerted: false });
+    return;
   }
-  if (!fu.pollAlerted?.includes(target) && at - since >= POLL_FAILURE_GRACE_MS) {
-    fu.pollAlerted = [...(fu.pollAlerted ?? []), target];
+  if (!st.alerted && at - st.since >= POLL_FAILURE_GRACE_MS) {
+    st.alerted = true;
     const label = labelOf(target);
-    const msg = `${streamKey} ${label} 回执查询持续失败超过 ${POLL_FAILURE_GRACE_MS / 1000}s,留存转格式状态无法确认(原文件已保留)`;
+    const msg = `${label} 回执查询持续失败超过 ${POLL_FAILURE_GRACE_MS / 1000}s(关联场次如 ${streamKey}),留存转格式状态无法确认(原文件已保留)`;
     o.log?.(`[finalize-format] ${msg}`);
     o.notify?.({ kind: "error", stage: "同步", message: msg });
-    return true;
   }
-  return false;
 }
 
-/** 查询成功且任务表存在时清除该目标的失败追踪( genuine recovery )。返回是否改动。 */
-function resetPollFailure(fu: Followups, target: string): boolean {
-  let changed = false;
-  if (fu.pollFailSince && target in fu.pollFailSince) {
-    delete fu.pollFailSince[target];
-    changed = true;
-  }
-  if (fu.pollAlerted?.includes(target)) {
-    fu.pollAlerted = fu.pollAlerted.filter((x) => x !== target);
-    changed = true;
-  }
-  return changed;
+/** 查询成功且任务表存在 = genuine recovery:清除该节点的失败追踪,下次故障重新计时/可再告警。 */
+function resetPollFailure(target: string): void {
+  pollFailures.delete(target);
 }
 
 /**
@@ -443,21 +432,21 @@ export async function pollFollowups(o: {
             o.log?.(`[finalize-format] ${row.streamKey} ${n}`);
             changed = true;
           } else {
-            // 普通查询失败(不可达等):每轮记日志;宽限期后告警一次(去重)(issue #484)。
+            // 普通查询失败(不可达等):每轮记日志;宽限期后按节点告警一次(跨场次去重)(issue #484)。
             o.log?.(`[finalize-format] ${row.streamKey} ${label} 回执查询失败: ${msgOf(e)}`);
-            if (trackPollFailure(fu, target, now(), o, row.streamKey)) changed = true;
+            trackPollFailure(target, now(), o, row.streamKey);
           }
           continue;
         }
         const { receipts, queuePresent } = result;
         if (!queuePresent) {
-          // 节点任务表缺失:回执不构成权威空队列。不标 missing、不终态化;每轮记日志,宽限期后告警一次(issue #484)。
+          // 节点任务表缺失:回执不构成权威空队列。不标 missing、不终态化;每轮记日志,宽限期后按节点告警一次(issue #484)。
           o.log?.(`[finalize-format] ${row.streamKey} ${label} 节点任务表缺失,回执不构成权威空队列`);
-          if (trackPollFailure(fu, target, now(), o, row.streamKey)) changed = true;
+          trackPollFailure(target, now(), o, row.streamKey);
           continue;
         }
-        // 查询成功且任务表存在:清除该目标的失败追踪( genuine recovery )。
-        if (resetPollFailure(fu, target)) changed = true;
+        // 查询成功且任务表存在:genuine recovery,清除该节点的失败追踪。
+        resetPollFailure(target);
         const byId = new Map(receipts.map((r) => [r.jobId, r]));
         const due: FollowupItem[] = [];
         const failedNow: FollowupItem[] = [];
