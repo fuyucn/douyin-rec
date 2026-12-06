@@ -4,6 +4,7 @@ import {
   DEFAULT_MEDIA_WALL_ALERT_RATIO, runLivePump, type RunLivePumpOptions,
 } from "@drec/zero-upload";
 import { buildLivePumpSubmitter } from "./live-pump-submitter.js";
+import { envPrefetchRatio } from "./live-pump-prefetch.js";
 import { streamPartMaxMs } from "./stream-part-duration.js";
 import { livePumpDailyTargets } from "./live-pump-daily.js";
 import { createStreamUploadMedia } from "./stream-upload-media.js";
@@ -66,6 +67,8 @@ function pumpOptions(
     maxSegments: 0, submit: true, spoolMode: "full", waitForBroadcast: true,
     // 手动停止/收播后末段还要封口并整文件上传：7 秒预算会在上传途中放弃，留下 spool 残留。
     finalizeBudgetMs: 120_000,
+    // 会话就绪实测要几十秒；提前预取的比例可用环境变量调（issue #808）。
+    prefetchRatio: envPrefetchRatio(),
     signal: life.signal, drainSignal: life.drainSignal, onHandoff: life.onHandoff,
     onPhase: setRecorderPhase, log: console.log, reporter: life.reporter,
     onAlert: (message) => {
