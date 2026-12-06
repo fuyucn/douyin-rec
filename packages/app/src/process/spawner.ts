@@ -114,11 +114,14 @@ export const ROLLING_STOP_GRACE_MS = 10 * 60_000;
  * 其余返回 undefined(进程默认 10s)。
  */
 export function resolveKillTimeoutMs(
-  task: Pick<Task, "rollingEffective">,
+  task: Pick<Task, "rollingEffective" | "streamUpload">,
   explicitMs: number | undefined,
   rollingMs: number,
 ): number | undefined {
-  return explicitMs ?? (task.rollingEffective ? rollingMs : undefined);
+  // 直播直传硬停也要「封口 + 上传末段」：普通 10 秒宽限会在上传途中 SIGKILL，留下未确认 spool。
+  // 与边录边传共用同一长宽限；超时仍 SIGKILL，源与意图保留。
+  const needsFinalPart = task.rollingEffective || task.streamUpload;
+  return explicitMs ?? (needsFinalPart ? rollingMs : undefined);
 }
 
 /** Spawns `node <cliEntry> [--discord-webhook ...] record ...` per task. */

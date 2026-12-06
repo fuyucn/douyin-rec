@@ -69,6 +69,9 @@ describe("边录边传任务硬停", () => {
     expect(resolveKillTimeoutMs({ rollingEffective: false }, undefined, 777)).toBeUndefined();
     expect(resolveKillTimeoutMs({}, undefined, 777)).toBeUndefined();
     expect(resolveKillTimeoutMs({ rollingEffective: true }, 50, 777)).toBe(50);
+    // 直播直传硬停也要封口+上传末段，必须与 rolling 共用长宽限（否则 10s SIGKILL 留下未确认 spool）。
+    expect(resolveKillTimeoutMs({ rollingEffective: false, streamUpload: true }, undefined, 777)).toBe(777);
+    expect(resolveKillTimeoutMs({ streamUpload: true }, 50, 777)).toBe(50);
   })();
 }, 10000);
 
