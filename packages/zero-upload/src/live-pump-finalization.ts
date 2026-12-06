@@ -21,6 +21,8 @@ interface FinalizationOptions {
   stop: Pick<RunLivePumpOptions, "signal" | "finalizeBudgetMs">;
   finalize: (part: SealedPart, exit?: SegmentExit) => Promise<PartDisposition>;
   preserve: (ctx: LivePumpPartContext, part: SealedPart, why: string, probe: boolean) => Promise<void>;
+  /** 有本地回退(spool)时，优雅停止不应中止末段的写入与上传。 */
+  gracefulUpload?: boolean;
   log: (message: string) => void;
 }
 
@@ -59,12 +61,24 @@ export class LivePumpFinalization {
 
   register(sink: PartSink, ctx: LivePumpPartContext, signal: AbortSignal): void {
     this.parts.set(sink, ctx);
-    if (signal.aborted) ctx.ac.abort();
+    if (signal.aborted) this.abortForStop(ctx, signal.aborted);
     else {
-      const onAbort = (): void => { if (!ctx.sealed) ctx.ac.abort(); };
+      const onAbort = (): void => this.abortForStop(ctx, true);
       signal.addEventListener("abort", onAbort, { once: true });
       void sink.finished.then(() => signal.removeEventListener("abort", onAbort));
     }
+  }
+
+  /**
+   * 用户/窗口的优雅停止只该停「录制」，不该顺手砍掉正在写入与上传的末段：
+   * 停止后本段按正常收尾走封口+提交，spool 确认后删除；只有连接失效等致命中断才立即 abort。
+   * 注册时 signal 已经 aborted 与之后触发必须同一口径，否则停止恰好落在「开段与注册之间」时会失效。
+   */
+  private abortForStop(ctx: LivePumpPartContext, aborted: boolean): void {
+    if (!aborted || ctx.sealed) return;
+    const gracefulStop = !!this.o.stop.signal?.aborted && !this.connection?.signal.aborted;
+    if (gracefulStop && this.o.gracefulUpload !== false) return;
+    ctx.ac.abort();
   }
 
   seal(part: SealedPart): LivePumpPartContext {

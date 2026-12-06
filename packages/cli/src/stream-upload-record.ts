@@ -64,6 +64,8 @@ function pumpOptions(
     titleForLive: media.titleForLive, partTitle: media.partTitle, danmu: media.danmu,
     ...uploadPolicy(ctx),
     maxSegments: 0, submit: true, spoolMode: "full", waitForBroadcast: true,
+    // 手动停止/收播后末段还要封口并整文件上传：7 秒预算会在上传途中放弃，留下 spool 残留。
+    finalizeBudgetMs: 120_000,
     signal: life.signal, drainSignal: life.drainSignal, onHandoff: life.onHandoff,
     onPhase: setRecorderPhase, log: console.log, reporter: life.reporter,
     onAlert: (message) => {

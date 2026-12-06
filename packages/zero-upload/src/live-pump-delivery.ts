@@ -22,7 +22,7 @@ export class LivePumpDelivery {
   closed = false;
   constructor(readonly o: RunLivePumpOptions, readonly session: LivePumpSession, readonly events: LivePumpObserver, public spoolOnlyRun: boolean) {
     this.recoverWindowMs = Math.max(1000, o.recoverWindowMs ?? DEFAULT_RECOVERY_WINDOW_MS);
-    this.finalization = new LivePumpFinalization({ stop: o, log: events.log, finalize: (part, exit) => this.finalizeOne(part, exit), preserve: (ctx, part, why, probe) => this.keepOrLose(ctx, part, why, probe), });
+    this.finalization = new LivePumpFinalization({ stop: o, log: events.log, finalize: (part, exit) => this.finalizeOne(part, exit), preserve: (ctx, part, why, probe) => this.keepOrLose(ctx, part, why, probe), gracefulUpload: (o.spoolMode ?? "full") === "full", });
   }
   get spoolMode(): "full" | "none" {
     return this.o.spoolMode ?? "full";
