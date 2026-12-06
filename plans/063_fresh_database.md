@@ -27,7 +27,13 @@ The next release starts from a fresh local database. Runtime code creates the cu
 3. Export the rows that must survive (tasks/settings/selected ledger/queue/room-session/upload-limit rows) to SQL or JSON with the old binary.
 4. Start the new version against an empty `drec.db`; it creates version 1.
 5. Insert exported rows with an explicit mapping; verify counts, foreign keys, and `PRAGMA integrity_check`.
-6. Do not delete the backup until a recording and an upload have succeeded.
+6. **必跑任务表逐列比对**（issue [#804](https://github.com/fuyucn/douyin-rec/issues/804)）：
+   `node scripts/compare-db-tasks.mjs --old <备份库> --new <新库>`，退出码 1 即视为迁移失败并回滚。
+   默认比对的列是上传模式与行为开关——`streamUpload`、`streamUploadSpool`、`rollingUpload`、
+   `zeroDiskDelivery`、`outputFormat`、`danmu`、`useCookie`、`enabled`、`segmentSec`、`scheduleStart`、
+   `scheduleEnd`。这些列漏导入不会报错，只会让行为静默改变（`streamUpload` 清零 = 直播直传全关）。
+   需要更多列用 `--columns a,b`，核对具体值用 `--show-values`；脚本只读，输出只有任务 id 与列名。
+7. Do not delete the backup until a recording and an upload have succeeded.
 
 ## Checklist
 
