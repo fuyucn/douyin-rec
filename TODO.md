@@ -15,8 +15,6 @@
 
 ## 进行中
 
-- [~] **T-270 手动停止时封口并上传末段（issue [#811](https://github.com/fuyucn/douyin-rec/issues/811)，2026-12-06）** — **做什么**: 优雅停止只停录制（`spoolMode=full` 时不再中止在途末段），直播直传收尾预算 7s→120s，`resolveKillTimeoutMs` 把 `streamUpload` 纳入 10 分钟长宽限；`none` 模式保持立即中止。**为什么**: 20 分钟实测手动停止后末段 229MiB 未上传、spool+state 残留，根因是停止信号同时 abort 上传、7 秒预算不足以整文件上传、10 秒 SIGKILL 宽限。**验收**: 4 条新用例 + 既有用例通过；typecheck 0 错；全量 5133 passed；bump 0.0.464 + bundle；真实「录几分钟→手动停止」验证末段入稿后关闭。
-
 - [~] **T-261 Single-day manuscripts for every upload mode (issue [#774](https://github.com/fuyucn/douyin-rec/issues/774), reopened 2026-12-04)** — **What/why**: user (2026-12-04) extended the default-off daily manuscript feature to **every** upload mode (post-broadcast, rolling, live-direct): resolve the same-day target by account/platform/room/start-date in the configured time zone before any create, append when it exists, freeze one broadcast's date at its start (midnight included). **Acceptance**: frozen broadcast date/account, durable cross-session accepted prefix, restart without duplicate creation, nonblocking observation with source retention, fail-closed owner/capability gates. Development and isolated tests only; no deployment, automatic activation or real publication. [Plan](plans/065_single_day_drafts.md#live-direct-extension-2026-12-04).
   - Foundation: 77b427e8 adds the unwired daily ledger and opt-in accepted-prefix transport; 5,076 tests passed and independent foundation review passed.
   - 2026-12-04: node `DailyTargetStore` (P0 bind/adopt/rebind), live-direct wiring (`broadcastStartMs`, append/adopt/rebind, fail-closed), delivery flag, API/UI gates (post-broadcast + live-direct; plain rolling stays rejected → #788). 5,088 tests / typecheck / web build / bundle green on the branch; independent review raised four blockers (cross-session prefix, pre-create intent claim, cross-executor ownership, old-node capability), so the PR stays draft and nothing is deployed or enabled.
@@ -1040,6 +1038,8 @@
   属模型取舍，不是可顺手加的功能。**为什么**：冗余模型把轮询量乘了 N，是 VPS 被限流的根因之一。
 
 ## 已完成
+
+- [x] **T-270 手动停止时封口并上传末段（issue [#811](https://github.com/fuyucn/douyin-rec/issues/811)，2026-12-06）** — **做什么**: 优雅停止只停录制（`spoolMode=full` 时不再中止在途末段），直播直传收尾预算 7s→120s，`resolveKillTimeoutMs` 把 `streamUpload` 纳入 10 分钟长宽限；`none` 模式保持立即中止。**为什么**: 20 分钟实测手动停止后末段 229MiB 未上传、spool+state 残留，根因是停止信号同时 abort 上传、7 秒预算不足以整文件上传、10 秒 SIGKILL 宽限。**验收**: 4 条新用例 + 既有用例通过；typecheck 0 错；全量 5133 passed；bump 0.0.464 + bundle；真实「录几分钟→手动停止」验证末段入稿后关闭。 → 已合并 PR [#812](https://github.com/fuyucn/douyin-rec/pull/812)：0.0.464、5 条新用例、全量 5135 passed | 42 skipped、复审 APPROVE；真实「手动停止→末段入稿」待部署后复验（2026-12-06）。
 
 - [x] **T-269 worker 升级修正上传登录态权限，直播直传不再被静默拒绝（issue [#806](https://github.com/fuyucn/douyin-rec/issues/806)，2026-12-06）** — **做什么**: `scripts/install-worker.sh` 收尾把 `config/biliup/cookies.json` 收成 `root:<服务组> 0640`（文件存在才改），`docs/worker-install.md` 补手工部署自检命令，新增 4 条守护用例。**为什么**: 两个 worker 的登录态都是 `root:root 0600`，服务用户读不到，0 落盘预检直接 `credential_unreadable` 拒绝，只有节点日志有痕迹；每次升级都会重新埋回这个坑。**验收**: 用例通过；typecheck 0 错；全量测试通过；bump 0.0.463 + bundle。 → 已合并 PR [#807](https://github.com/fuyucn/douyin-rec/pull/807)：0.0.463、用例 4/4、typecheck 0 错、全量 5130 passed | 42 skipped、risk PASS、复审 APPROVE（2026-12-06）。
 
