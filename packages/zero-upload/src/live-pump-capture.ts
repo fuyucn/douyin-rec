@@ -252,6 +252,7 @@ export class LivePumpCapture {
         firstSink,
         openNext: () => this.openNext(),
         onPrefetch: () => this.onPrefetch(),
+        ...(this.o.prefetchRatio !== undefined ? { prefetchRatio: this.o.prefetchRatio } : {}),
         stopAtCut: () => this.stopAtCut(),
         onPartSealed: part => {
           const c = this.delivery.finalization.seal(part);

@@ -91,6 +91,8 @@ export interface RunLivePumpOptions {
   onSpoolWriteFailed?: (reason: string) => void;
   autoRetryUpload?: boolean;
   finalizeBudgetMs?: number;
+  /** 预取 preupload 的触发点（分段已写比例，默认 0.8）；提前可抵消会话就绪耗时（issue #808）。 */
+  prefetchRatio?: number;
   signal?: AbortSignal;
   observationPolicy?: LivePumpObservationPolicy;
   observationNow?: () => number;
