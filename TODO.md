@@ -15,10 +15,6 @@
 
 ## 进行中
 
-- [~] **T-277 preupload 与分 P 配对追踪（issue [#808](https://github.com/fuyucn/douyin-rec/issues/808)，2026-12-06）** — **做什么**: 三条路径（首段 / 复用预取 / 现场发起）各打 `part N + file` 日志，preupload 兑现/失败也打同一 file 的自发起耗时，用于核对 `sessionRequestedMs` 与真实请求的配对。**为什么**: 阶段日志显示请求 0.25–0.6s，但「会话就绪」报 38s/128s，两者对不上；没有配对信息就无法判断是预取未被使用还是上报时刻错配。**验收**: 部署后复跑一场，日志能逐段对上「发起 → 就绪 → 使用」；据此定修法（Part of #808）。
-
-- [~] **T-275 preupload 阶段耗时观测（issue [#808](https://github.com/fuyucn/douyin-rec/issues/808)，2026-12-06）** — **做什么**: `preupload()` 输出「登录态 / 请求 / 解析 / 总」毫秒（可选 log，不改变请求与判定），backoff 路径透传。**为什么**: 预取比例实验显示会话就绪总在封口后，但现有日志没有分阶段耗时，无法判断是请求发不出去还是响应慢。**验收**: 用例覆盖日志格式；部署后跑一场看阶段耗时（Part of #808）。
-
 - [~] **T-261 Single-day manuscripts for every upload mode (issue [#774](https://github.com/fuyucn/douyin-rec/issues/774), reopened 2026-12-04)** — **What/why**: user (2026-12-04) extended the default-off daily manuscript feature to **every** upload mode (post-broadcast, rolling, live-direct): resolve the same-day target by account/platform/room/start-date in the configured time zone before any create, append when it exists, freeze one broadcast's date at its start (midnight included). **Acceptance**: frozen broadcast date/account, durable cross-session accepted prefix, restart without duplicate creation, nonblocking observation with source retention, fail-closed owner/capability gates. Development and isolated tests only; no deployment, automatic activation or real publication. [Plan](plans/065_single_day_drafts.md#live-direct-extension-2026-12-04).
   - Foundation: 77b427e8 adds the unwired daily ledger and opt-in accepted-prefix transport; 5,076 tests passed and independent foundation review passed.
   - 2026-12-04: node `DailyTargetStore` (P0 bind/adopt/rebind), live-direct wiring (`broadcastStartMs`, append/adopt/rebind, fail-closed), delivery flag, API/UI gates (post-broadcast + live-direct; plain rolling stays rejected → #788). 5,088 tests / typecheck / web build / bundle green on the branch; independent review raised four blockers (cross-session prefix, pre-create intent claim, cross-executor ownership, old-node capability), so the PR stays draft and nothing is deployed or enabled.
@@ -1042,6 +1038,10 @@
   属模型取舍，不是可顺手加的功能。**为什么**：冗余模型把轮询量乘了 N，是 VPS 被限流的根因之一。
 
 ## 已完成
+
+- [x] **T-277 preupload 与分 P 配对追踪（issue [#808](https://github.com/fuyucn/douyin-rec/issues/808)，2026-12-06）** — **做什么**: 三条路径（首段 / 复用预取 / 现场发起）各打 `part N + file` 日志，preupload 兑现/失败也打同一 file 的自发起耗时，用于核对 `sessionRequestedMs` 与真实请求的配对。**为什么**: 阶段日志显示请求 0.25–0.6s，但「会话就绪」报 38s/128s，两者对不上；没有配对信息就无法判断是预取未被使用还是上报时刻错配。**验收**: 部署后复跑一场，日志能逐段对上「发起 → 就绪 → 使用」；据此定修法（Part of #808）。 → 已合并 PR [#819](https://github.com/fuyucn/douyin-rec/pull/819)：0.0.470、配对日志证明「就绪 37.9s」是预取提前量而非会话延迟；#808 据此关闭（2026-12-06）。
+
+- [x] **T-275 preupload 阶段耗时观测（issue [#808](https://github.com/fuyucn/douyin-rec/issues/808)，2026-12-06）** — **做什么**: `preupload()` 输出「登录态 / 请求 / 解析 / 总」毫秒（可选 log，不改变请求与判定），backoff 路径透传。**为什么**: 预取比例实验显示会话就绪总在封口后，但现有日志没有分阶段耗时，无法判断是请求发不出去还是响应慢。**验收**: 用例覆盖日志格式；部署后跑一场看阶段耗时（Part of #808）。 → 已合并 PR [#817](https://github.com/fuyucn/douyin-rec/pull/817)：0.0.469、阶段耗时日志上线；实测 preupload 仅 0.29–0.49s（2026-12-06）。
 
 - [x] **T-274 直播直传预取比例可调（issue [#808](https://github.com/fuyucn/douyin-rec/issues/808)，2026-12-06）** — **做什么**: 把分段预取触发比例从固定 0.8 改为可配（`DREC_LIVE_PREFETCH_RATIO`，0.1–0.95，默认 0.8），plumb 到 runStream；4 条解析用例。**为什么**: 实测会话就绪耗时 38s，0.8 的预取点落在切段后 2 秒，导致每段都「未及时就绪」；提前预取可验证是否能让会话在切段前就绪。**验收**: 部署到空闲节点后用 0.3 跑真实场次，若段内出现流式上传即证明修法有效（Part of #808）。 → 已合并 PR [#816](https://github.com/fuyucn/douyin-rec/pull/816)：0.0.468、4 条用例、全量 5148 passed | 42 skipped、复审 APPROVE；真实实验显示提前预取只把等待拉长、就绪点仍在封口后（结论已回帖 #808，2026-12-06）。
 
