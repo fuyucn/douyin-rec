@@ -113,6 +113,19 @@ describe("preupload", () => {
   })();
 }, 10000);
 
+  it("阶段耗时只做观测：有 log 时输出各阶段毫秒，不影响返回", async () => {
+    fakeCookies();
+    const { impl } = makeFetch();
+    const logs: string[] = [];
+    const r = await preupload({
+      cookiesPath: COOKIES, fileName: "timing.mkv", totalSize: 4096, fetchImpl: impl,
+      log: (m) => logs.push(m),
+    });
+    expect(r.bucket.chunkSize).toBe(CHUNK);
+    expect(logs.join("\n")).toContain("preupload 阶段(timing.mkv)");
+    expect(logs.join("\n")).toMatch(/登录态 \d+ms, 请求 \d+ms, 解析 \d+ms/);
+  });
+
   it("case 限流(实测过:多 P 连传/短时 preupload)-> 抛 UposRateLimited,不是普通 Error (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of ([601, 406]).entries()) {
       try {

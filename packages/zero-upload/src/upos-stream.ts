@@ -47,6 +47,8 @@ export interface PreuploadOptions {
   fetchImpl?: typeof fetch;
   /** Hard-stop signal; the caller also owns bounded rate-limit backoff. */
   signal?: AbortSignal;
+  /** 观测：输出 preupload 各阶段耗时（issue #808）。 */
+  log?: (message: string) => void;
 }
 
 /** A retryable preupload refusal, distinct from a failed chunk transfer. */
@@ -64,7 +66,9 @@ function isRateLimitedBody(j: { code?: unknown }): boolean {
 }
 
 export async function preupload(o: PreuploadOptions): Promise<PreuploadResult> {
+  const t0 = Date.now();
   const cookie = readBiliupCookieHeader(o.cookiesPath);
+  const tCookie = Date.now();
   if (!cookie) throw new Error(`无法从 cookies 解析登录态: ${o.cookiesPath}`);
   const doFetch = o.fetchImpl ?? fetch;
   const base = o.preuploadBase ?? "https://member.bilibili.com";
@@ -82,12 +86,15 @@ export async function preupload(o: PreuploadOptions): Promise<PreuploadResult> {
     headers: { "User-Agent": UA, Referer: "https://member.bilibili.com/", Cookie: cookie },
     signal: controlSignal(o.signal),
   });
+  const tResponse = Date.now();
   const j = (await res.json()) as RawUposBucket;
+  const tParsed = Date.now();
   if (isRateLimitedBody(j)) throw new UposRateLimited(j as Record<string, unknown>);
   if (!j.chunk_size || !j.auth || !j.endpoint || !j.upos_uri) {
     throw new Error(`preupload 返回缺少字段: ${JSON.stringify(j).slice(-500)}`);
   }
   if (Number(j.OK) !== 1) throw new Error(`preupload 被拒绝: ${JSON.stringify(j).slice(-500)}`);
+  logPreuploadTiming(o, t0, tCookie, tResponse, tParsed);
   return {
     bucket: {
       chunkSize: Number(j.chunk_size),
@@ -100,6 +107,12 @@ export async function preupload(o: PreuploadOptions): Promise<PreuploadResult> {
     url: `https://${String(j.endpoint).replace(/^\/+/, "").replace(/\/+$/, "")}/${String(j.upos_uri).replace(/^upos:\/\//, "").replace(/^\/+/, "")}`,
     fileName: o.fileName,
   };
+}
+
+/** 阶段耗时只用于观测；不改变任何请求与判定（issue #808）。 */
+function logPreuploadTiming(o: PreuploadOptions, t0: number, tCookie: number, tResponse: number, tParsed: number): void {
+  if (!o.log) return;
+  o.log(`[直播直传] preupload 阶段(${o.fileName}): 登录态 ${tCookie - t0}ms, 请求 ${tResponse - tCookie}ms, 解析 ${tParsed - tResponse}ms, 总 ${tParsed - t0}ms`);
 }
 
 export interface UploadChunkProgress {

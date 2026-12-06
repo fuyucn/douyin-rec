@@ -134,6 +134,7 @@ export async function preuploadWithBackoff(o: {
       return await preupload({
         cookiesPath: o.cookiesPath, fileName: o.fileName, totalSize: o.sizeCap,
         line: o.line, fetchImpl: o.fetchImpl, ...(o.signal ? { signal: o.signal } : {}),
+        ...(o.log ? { log: o.log } : {}),
       });
     } catch (e) {
       if (!(e instanceof UposRateLimited) || attempt >= 8) throw e;
