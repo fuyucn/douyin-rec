@@ -65,6 +65,9 @@ export function RoomDetail({
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
   const [editOpen, setEditOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  /** 删除规则会连带删台账历史：先查条数再让用户确认（issue #810）。 */
+  const [deleteHistoryCount, setDeleteHistoryCount] = useState<number | null>(null);
+  const [exportBusy, setExportBusy] = useState(false);
   const [runOpen, setRunOpen] = useState(false);
   // 默认日期 = 后端设置时区的今天(不是浏览器本地日期,issue #155)。
   const serverTz = useAtomValue(serverTimezoneAtom);
@@ -175,6 +178,33 @@ export function RoomDetail({
       toast(errMessage(e), "error");
     }
   };
+  const loadDeleteHistoryCount = async (): Promise<void> => {
+    try {
+      const { total } = await api.listHubJobs({ room: rule.key, limit: 1 });
+      setDeleteHistoryCount(total);
+    } catch {
+      setDeleteHistoryCount(null);
+    }
+  };
+  /** 导出该房间的处理历史（删除前留档；只读接口，导出后仍会删）。 */
+  const exportHistory = async (): Promise<void> => {
+    setExportBusy(true);
+    try {
+      const data = await api.listHubJobs({ room: rule.key, limit: 2000 });
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `hub-history-${rule.key}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast(t("hub.common.deleteRuleExport"), "info");
+    } catch (e) {
+      toast(errMessage(e), "error");
+    } finally {
+      setExportBusy(false);
+    }
+  };
   const doDelete = async (): Promise<void> => {
     setConfirmDelete(false);
     try {
@@ -252,7 +282,7 @@ export function RoomDetail({
           <IconButton title={t("hub.common.edit")} onClick={() => setEditOpen(true)}>
             <Pencil className="w-4 h-4" />
           </IconButton>
-          <IconButton title={t("hub.common.delete")} style={{ color: "var(--error-fg)" }} onClick={() => setConfirmDelete(true)}>
+          <IconButton title={t("hub.common.delete")} style={{ color: "var(--error-fg)" }} onClick={() => { setDeleteHistoryCount(null); setConfirmDelete(true); void loadDeleteHistoryCount(); }}>
             <Trash2 className="w-4 h-4" />
           </IconButton>
         </div>
@@ -411,11 +441,18 @@ export function RoomDetail({
       <ConfirmDialog
         open={confirmDelete}
         title={t("hub.common.deleteRuleConfirmTitle")}
+        message={deleteHistoryCount !== null
+          ? t("hub.common.deleteRuleHistory", { count: deleteHistoryCount })
+          : t("hub.common.deleteRuleHistoryUnknown")}
         confirmLabel={t("hub.common.delete")}
         destructive
         onConfirm={() => void doDelete()}
         onCancel={() => setConfirmDelete(false)}
-      />
+      >
+        <Button variant="secondary" disabled={exportBusy} onClick={() => void exportHistory()}>
+          {t("hub.common.deleteRuleExport")}
+        </Button>
+      </ConfirmDialog>
     </>
   );
 }

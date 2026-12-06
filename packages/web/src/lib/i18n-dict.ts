@@ -378,6 +378,9 @@ export const DICT = {
         edit: "编辑", delete: "删除", cancel: "取消", save: "保存", create: "创建",
         loading: "加载中…",
         deleteRuleConfirmTitle: "删除该 Hub 规则?", ruleDeleted: "Hub 规则已删除", dragTip: "拖拽调整顺序",
+        deleteRuleHistory: "将同时删除该房间 {{count}} 条处理历史记录。",
+        deleteRuleHistoryUnknown: "该房间的处理历史也会一并删除,且不可恢复。",
+        deleteRuleExport: "先导出历史",
 
         // T6:推送驱动状态提示。stale=数据可能已过期(推送断开或最近一次拉取失败)。
 
@@ -1009,6 +1012,9 @@ export const DICT = {
         edit: "Edit", delete: "Delete", cancel: "Cancel", save: "Save", create: "Create",
         loading: "Loading…",
         deleteRuleConfirmTitle: "Delete this Hub rule?", ruleDeleted: "Hub rule deleted", dragTip: "Drag to reorder",
+        deleteRuleHistory: "This also deletes {{count}} processing history records for the room.",
+        deleteRuleHistoryUnknown: "The room's processing history is deleted too and cannot be recovered.",
+        deleteRuleExport: "Export history first",
 
         staleHint: "Data may be stale: the live push is disconnected; polling with backoff.",
         staleHintFetch: "Data may be stale: the last refresh failed; retrying shortly.",
