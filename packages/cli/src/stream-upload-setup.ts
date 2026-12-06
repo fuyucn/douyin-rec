@@ -1,5 +1,8 @@
-import { mkdirSync, readFileSync } from "node:fs";
-import { ZERO_DISK_DELIVERY_ENV, type Notifier, type Platform, type RecordNameFacts, type RecordOpts } from "@drec/core";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import {
+  DEFAULT_DISK_MIN_GB, ZERO_DISK_DELIVERY_ENV, type Notifier, type Platform, type RecordNameFacts,
+  type RecordOpts,
+} from "@drec/core";
 import {
   readOutputLayout, resolveZeroDiskPumpDirs, zeroDiskNodePreflight, writeZeroDiskStatus,
   resolveStreamUploadMeta, zeroDiskStreamMeta, rootBiliupCookies, effectiveHubConfig,
@@ -69,15 +72,33 @@ export async function prepareStreamUpload(input: StreamUploadInput) {
 
 export type PreparedStreamUpload = Awaited<ReturnType<typeof prepareStreamUpload>>;
 
-/** Preserve the daemon's disk threshold, including explicit zero and file-sourced configuration. */
+/**
+ * Preserve the daemon's disk threshold, including explicit zero and file-sourced configuration.
+ *
+ * worker 节点按设计没有 master 的全局 hub 配置，所以「文件不存在」是正常状态：走默认水位、
+ * 不打告警（否则每个节点每次起 pump 都会留一条误导性的「读取失败」）。只有文件存在但读不出、
+ * 或内容/字段非法时才告警。两者都会把实际生效的水位写进日志，避免「看起来有闸门其实是默认值」。
+ */
 export function streamUploadDiskMinGB(): number | undefined {
-  try {
-    const effective = effectiveHubConfig();
-    const json = effective.json ?? readFileSync(effective.path, "utf-8");
-    return resolveDiskWatermark(json, (message) => console.warn(message)).bytes / 1e9;
-  } catch (error) {
-    console.warn("[直播直传] 磁盘水位读取失败,pump 使用默认闸门: " +
-      String((error as Error)?.message ?? error));
-    return undefined;
+  const effective = effectiveHubConfig();
+  let json = effective.json;
+  if (json === undefined) {
+    if (!existsSync(effective.path)) {
+      console.log(`[直播直传] 磁盘水位未配置,使用默认 ${DEFAULT_DISK_MIN_GB}GB`);
+      return undefined;
+    }
+    try {
+      json = readFileSync(effective.path, "utf-8");
+    } catch (error) {
+      console.warn("[直播直传] 磁盘水位配置读取失败,使用默认 " + DEFAULT_DISK_MIN_GB + "GB: " +
+        effective.path + " (" + String((error as Error)?.message ?? error) + ")");
+      return undefined;
+    }
   }
+  const watermark = resolveDiskWatermark(json, (message) => console.warn(message));
+  if (watermark.source === "配置")
+    console.log(`[直播直传] 磁盘水位 = ${watermark.bytes / 1e9}GB(来源: 全局 hub 配置)`);
+  else
+    console.log(`[直播直传] 磁盘水位 = ${watermark.bytes / 1e9}GB(来源: 默认)`);
+  return watermark.bytes / 1e9;
 }
