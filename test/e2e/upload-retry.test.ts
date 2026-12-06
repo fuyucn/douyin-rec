@@ -18,7 +18,9 @@ const rec = (sc: Scenario): void => {
 const create = (): Promise<Scenario> => Scenario.create({ cfg: { cleanup: FULL_CLEANUP } });
 const tsLeft = (sc: Scenario): number => sc.recordingFiles().filter((f) => f.endsWith(".ts")).length;
 
-async function expectHeldAfterRestart(scenario: Scenario, key: string): Promise<void> {
+async function expectHeldAfterRestart(
+  scenario: Scenario, key: string, observed = { danmu: [] as number[], livechat: [] as number[] },
+): Promise<void> {
   const snapshot = () => [...scenario.sessions.flatMap((session) => [...session.tsFiles, session.xmlPath, session.sessionJson]),
     ...scenario.stageResidue().map((file) => join(scenario.stageDir, file))].map((file) => {
     const stats = statSync(file);
@@ -30,8 +32,8 @@ async function expectHeldAfterRestart(scenario: Scenario, key: string): Promise<
   const journal = scenario.ledger.get(key)!.uploadJournal;
   expect(scenario.jobState(key)).toBe("needs_manual");
   expect(scenario.ledger.get(key)?.bv).toBe(scenario.fake.onlyArchive.bv);
-  expect(scenario.ledger.doneParts(key, "append_danmu")).toEqual(new Set());
-  expect(scenario.ledger.doneParts(key, "append_livechat")).toEqual(new Set());
+  expect(scenario.ledger.doneParts(key, "append_danmu")).toEqual(new Set(observed.danmu));
+  expect(scenario.ledger.doneParts(key, "append_livechat")).toEqual(new Set(observed.livechat));
   expect(scenario.fake.draftCount).toBe(1);
   expect(scenario.fake.onlyArchive).toMatchObject({ watermarkOff: true, onlySelf: true });
   for (const call of scenario.fake.calls.filter((entry) => entry.op === "append")) {
@@ -45,8 +47,8 @@ async function expectHeldAfterRestart(scenario: Scenario, key: string): Promise<
   expect(scenario.jobState(key)).toBe("needs_manual");
   expect(scenario.fake.calls).toHaveLength(calls);
   expect(scenario.ledger.get(key)!.uploadJournal).toBe(journal);
-  expect(scenario.ledger.doneParts(key, "append_danmu")).toEqual(new Set());
-  expect(scenario.ledger.doneParts(key, "append_livechat")).toEqual(new Set());
+  expect(scenario.ledger.doneParts(key, "append_danmu")).toEqual(new Set(observed.danmu));
+  expect(scenario.ledger.doneParts(key, "append_livechat")).toEqual(new Set(observed.livechat));
   expect(snapshot()).toEqual(retained);
   expect(tsLeft(scenario)).toBe(3);
   expectLegalTrail(scenario, key);
@@ -547,7 +549,7 @@ describe("e2e: 上传超时/故障后的重试与降级", () => {
     expect(await s.fake.countVideoParts(bv)).toBe(4);
   });
 
-  it("holds accepted missing parts before later uploads and retains sources (merge=case) (table cases)", async () => {
+  it("submits later parts once after an accepted missing part and retains sources (merge=case) (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of ([true, false]).entries()) {
       try {
         const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
@@ -557,13 +559,18 @@ describe("e2e: 上传超时/故障后的重试与降级", () => {
     await s.reconcile();
     const key = s.onlyKey();
     const appended = s.fake.calls.filter((c) => c.op === "append");
-    expect(appended.some((call) => call.files.some((file) => file.endsWith("_livechat.mp4")))).toBe(false);
-    expect(s.fake.onlyArchive.parts).toHaveLength(mergeSegments ? 1 : 3);
+    expect(appended.some((call) => call.files.some((file) => file.endsWith("_livechat.mp4")))).toBe(true);
+    expect(appended).toHaveLength(mergeSegments ? 2 : 8);
+    const files = appended.flatMap((call) => call.files);
+    expect(new Set(files).size).toBe(files.length);
+    expect(s.fake.onlyArchive.parts).toHaveLength(mergeSegments ? 2 : 8);
     expect(s.jobState(key)).toBe("needs_manual");
-    expect(s.ledger.get(key)?.error).toContain("[append-ambiguous]");
+    expect(s.ledger.get(key)?.error).toContain("native member identity qualification");
     expect(tsLeft(s)).toBe(3);
     expectSourceSidecarsKept(s);
-    await expectHeldAfterRestart(s, key);
+    await expectHeldAfterRestart(s, key, {
+      danmu: mergeSegments ? [] : [1, 2], livechat: mergeSegments ? [0] : [0, 1, 2],
+    });
     const calls = s.fake.calls.length;
     await s.restart();
     await s.reconcile();
@@ -614,13 +621,15 @@ describe("e2e: 上传超时/故障后的重试与降级", () => {
     }
   }, 60000);
 
-  it("keeps immediate append verification without a final reader", async () => {
+  it("continues accepted submissions without a final reader but never authorizes cleanup", async () => {
     s = await Scenario.create({ cfg: { cleanup: FULL_CLEANUP }, deps: { countParts: undefined } });
     rec(s);
     s.fake.inject({ op: "append", mode: "drop", match: (files) => files.some((file) => file.endsWith("_danmu.mp4")) });
     await s.reconcile();
     expect(s.jobState(s.onlyKey())).toBe("needs_manual");
-    expect(s.fake.calls.some((call) => call.files.some((file) => file.endsWith("_livechat.mp4")))).toBe(false);
+    expect(s.fake.calls.some((call) => call.files.some((file) => file.endsWith("_livechat.mp4")))).toBe(true);
+    expect(s.fake.calls.filter((call) => call.op === "append")).toHaveLength(2);
+    await expectHeldAfterRestart(s, s.onlyKey(), { danmu: [], livechat: [0] });
     expect(tsLeft(s)).toBe(3);
   });
 

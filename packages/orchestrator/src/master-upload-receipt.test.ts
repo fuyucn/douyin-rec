@@ -7,10 +7,10 @@ import { DatabaseSync } from "node:sqlite";
 import { createBiliupFileTarget, BILIUP_TARGET_ID } from "@drec/bilibili-upload";
 import type { AppendPartsResult, CreateArchiveResult } from "@drec/core";
 import { SyncLedger } from "./ledger.js";
-import type { PipelineDeps } from "./pipeline.js";
+import { cleanupSourcesShared, finalizeAfterUpload, type PipelineDeps } from "./pipeline.js";
 import {
   appendMasterParts, createMasterArchive, hasVerifiedMasterHistory,
-  markMasterFailure, masterUploadFailurePlan, masterUploadHasUnresolvedSubmission, validateMasterParts,
+  hasMasterUploadFailure, hasResumableMasterHistory, markMasterFailure, masterUploadFailurePlan, masterUploadHasUnresolvedSubmission, submittedMasterPartCount, validateMasterParts,
 } from "./master-upload.js";
 
 const KEY = "douyin:receipt-fixture:2026-06-22";
@@ -84,7 +84,125 @@ function held(fixtureState: ReturnType<typeof fixture>, expectedFiles = fixtureS
 }
 
 describe("actual biliup receipt through master SQLite submission fencing", () => {
-  it("persists accepted facts but no done parts, including after restart: deferred=case (table cases)", async () => {
+  it("submits each accepted plain part once and resumes the next index after reopening SQLite", async () => {
+    const fixtureState = fixture();
+    await createMasterArchive(fixtureState.deps, KEY, fixtureState.opts);
+    await appendMasterParts(fixtureState.deps, KEY, ARCHIVE, "plain", [1], [fixtureState.files[1]!], true);
+    fixtureState.reopen();
+    for (const index of [1, 2]) {
+      await appendMasterParts(fixtureState.deps, KEY, ARCHIVE, "plain", [index], [fixtureState.files[index]!], true);
+    }
+    expect(fixtureState.run).toHaveBeenCalledTimes(3);
+    for (const file of fixtureState.files) {
+      expect(fixtureState.run.mock.calls.filter(([argv]) => argv.includes(file))).toHaveLength(1);
+    }
+    expect(fixtureState.journal().entries.map(({ indices, state, proof }) => ({ indices, state, proof }))).toEqual([
+      { indices: [0], state: "submitted", proof: "created" },
+      { indices: [1], state: "submitted", proof: "accepted" },
+      { indices: [2], state: "submitted", proof: "accepted" },
+    ]);
+    await validateMasterParts(fixtureState.deps.ledger, KEY, "plain", fixtureState.files, true);
+    expect(fixtureState.deps.ledger.doneParts(KEY, "plain")).toEqual(new Set([0]));
+    expect(submittedMasterPartCount(fixtureState.deps.ledger, KEY, "plain")).toBe(3);
+    expect(hasMasterUploadFailure(fixtureState.deps.ledger, KEY)).toBe(false);
+    expect(fixtureState.snapshot()).toEqual(fixtureState.original);
+  });
+
+  it("a real ambiguous failure after accepted stops later parts and is never retried after restart", async () => {
+    const fixtureState = fixture();
+    await createMasterArchive(fixtureState.deps, KEY, fixtureState.opts);
+    await fixtureState.append();
+    fixtureState.setDispatch(async () => { throw new Error("connection lost after append request"); });
+    await expect(fixtureState.successor()).rejects.toThrow("[append-ambiguous]");
+    expect(hasMasterUploadFailure(fixtureState.deps.ledger, KEY)).toBe(true);
+    markMasterFailure(fixtureState.deps, KEY, "ambiguous append");
+    expect(fixtureState.deps.ledger.get(KEY)?.state).toBe("needs_manual");
+    fixtureState.reopen();
+    await expect(fixtureState.successor()).rejects.toThrow("[append-ambiguous]");
+    expect(fixtureState.run).toHaveBeenCalledTimes(3);
+    expect(fixtureState.journal().entries.map(({ state, proof }) => ({ state, proof }))).toEqual([
+      { state: "submitted", proof: "created" },
+      { state: "submitted", proof: "accepted" },
+      { state: "intent", proof: undefined },
+    ]);
+    held(fixtureState);
+  });
+
+  it.each([
+    { label: "too few parts", actual: 2 },
+    { label: "too many parts", actual: 4 },
+    { label: "unreadable parts", actual: null },
+    { label: "readback exception", actual: "throws" },
+    { label: "matching counts without observation", actual: 3 },
+  ] as const)("final readback retains all sources for $label and never promotes accepted proof", async ({ actual }) => {
+    const fixtureState = fixture();
+    await createMasterArchive(fixtureState.deps, KEY, fixtureState.opts);
+    await fixtureState.append();
+    await fixtureState.successor();
+    const journal = fixtureState.deps.ledger.get(KEY)!.uploadJournal;
+    const countParts = vi.fn(async () => {
+      expect(fixtureState.run).toHaveBeenCalledTimes(3);
+      if (actual === "throws") throw new Error("reader unavailable");
+      return actual;
+    });
+    fixtureState.deps.countParts = countParts;
+    fixtureState.deps.sideCheckDelayMs = 0;
+    fixtureState.deps.sleep = vi.fn(async () => {});
+    const cleanupSources = vi.fn(async () => ({ ok: true, failed: [] }));
+    const commitDone = vi.fn();
+    const log = vi.fn();
+    const result = await finalizeAfterUpload({
+      streamKey: KEY, bv: ARCHIVE, deps: fixtureState.deps, log, notify: fixtureState.deps.notify,
+      cleanupSources, commitDone, on: { plain: true, danmu: true, livechat: true },
+    });
+    expect(result.ok).toBe(false);
+    expect(countParts).toHaveBeenCalledTimes(actual === 3 ? 1 : 4);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("expected 3"));
+    expect(log).toHaveBeenCalledWith(expect.stringContaining(actual === 3 ? '"kind":"ok"' : actual === null || actual === "throws" ? '"kind":"unknown"' : '"kind":"mismatch"'));
+    expect(fixtureState.deps.ledger.get(KEY)).toMatchObject({ state: "needs_manual", uploadJournal: journal });
+    expect(cleanupSources).not.toHaveBeenCalled();
+    expect(commitDone).not.toHaveBeenCalled();
+    held(fixtureState);
+  });
+
+  it("accepted submission cannot reach source or stage deletion through the direct cleanup entry", async () => {
+    const fixtureState = fixture();
+    await createMasterArchive(fixtureState.deps, KEY, fixtureState.opts);
+    await fixtureState.append();
+    const cleanup = vi.fn(async () => {});
+    const rmStage = vi.fn(async () => {});
+    const result = await cleanupSourcesShared({
+      streamKey: KEY, ledger: fixtureState.deps.ledger,
+      transports: new Map([["source-node", { id: "source-node", cleanup } as never]]),
+      members: [{ workerId: "source-node", rec: { tsFiles: fixtureState.files } }],
+      cleanup: { sourceAfterDone: true, stageAfterDone: true },
+      stagePulledSources: fixtureState.aliases, rmStage, log: vi.fn(), notify: fixtureState.deps.notify,
+    });
+    expect(result.ok).toBe(false);
+    expect(fixtureState.deps.ledger.get(KEY)?.state).toBe("needs_manual");
+    expect(cleanup).not.toHaveBeenCalled();
+    expect(rmStage).not.toHaveBeenCalled();
+    held(fixtureState);
+  });
+
+  it("readback wait failure still durably holds accepted evidence without cleanup", async () => {
+    const fixtureState = fixture();
+    await createMasterArchive(fixtureState.deps, KEY, fixtureState.opts);
+    await fixtureState.append();
+    fixtureState.deps.countParts = vi.fn(async () => 2);
+    fixtureState.deps.sleep = async () => { throw new Error("readback wait interrupted"); };
+    const cleanupSources = vi.fn(async () => ({ ok: true, failed: [] }));
+    await expect(finalizeAfterUpload({
+      streamKey: KEY, bv: ARCHIVE, deps: fixtureState.deps, log: vi.fn(), notify: fixtureState.deps.notify,
+      cleanupSources, on: { plain: true, danmu: true, livechat: false },
+    })).rejects.toThrow("readback wait interrupted");
+    expect(fixtureState.deps.ledger.get(KEY)?.state).toBe("needs_manual");
+    expect(cleanupSources).not.toHaveBeenCalled();
+    expect(fixtureState.deps.countParts).not.toHaveBeenCalled();
+    held(fixtureState);
+  });
+
+  it("continues accepted submissions after restart without resending or recording observed parts: deferred=case (table cases)", async () => {
     for (const [__caseIndex, __caseRow] of ([false, true]).entries()) {
       try {
         const __caseArgs = Array.isArray(__caseRow) ? __caseRow : [__caseRow];
@@ -93,17 +211,21 @@ describe("actual biliup receipt through master SQLite submission fencing", () =>
     await createMasterArchive(fixtureState.deps, KEY, fixtureState.opts);
     const fingerprint = JSON.stringify([{ size: statSync(fixtureState.files[1]!).size,
       sha256: createHash("sha256").update(readFileSync(fixtureState.files[1]!)).digest("hex") }]);
-    await expect(fixtureState.append(deferred)).rejects.toThrow("[append-ambiguous]");
-    expect(fixtureState.journal().entries.at(-1)).toMatchObject({ state: "intent", proof: "accepted", bv: ARCHIVE, ref: REF, fingerprint });
+    await expect(fixtureState.append(deferred)).resolves.toBeUndefined();
+    expect(fixtureState.journal().entries.at(-1)).toMatchObject({ state: "submitted", proof: "accepted", bv: ARCHIVE, ref: REF, fingerprint });
     expect(fixtureState.journal().entries[0]).toMatchObject({ state: "submitted", proof: "created", ref: REF });
     expect(fixtureState.journal().identity).toMatchObject({ targetId: BILIUP_TARGET_ID, generation: fixtureState.journal().generation });
     expect(fixtureState.deps.ledger.doneParts(KEY, "plain")).toEqual(new Set([0]));
     const raw = fixtureState.deps.ledger.get(KEY)!.uploadJournal;
     fixtureState.reopen();
-    await expect(fixtureState.append(deferred)).rejects.toThrow("[append-ambiguous]");
-    await expect(fixtureState.successor()).rejects.toThrow("[append-ambiguous]");
+    await expect(fixtureState.append(deferred)).resolves.toBeUndefined();
     expect(fixtureState.deps.ledger.get(KEY)!.uploadJournal).toBe(raw);
     expect(fixtureState.run).toHaveBeenCalledTimes(2);
+    expect(hasResumableMasterHistory(fixtureState.deps.ledger, KEY)).toBe(true);
+    await validateMasterParts(fixtureState.deps.ledger, KEY, "append_danmu", [fixtureState.files[1]!], true);
+    await expect(fixtureState.successor()).resolves.toBeUndefined();
+    expect(fixtureState.run).toHaveBeenCalledTimes(3);
+    expect(submittedMasterPartCount(fixtureState.deps.ledger, KEY, "append_livechat")).toBe(1);
     held(fixtureState);
   }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
       } catch (__caseError) {
@@ -123,13 +245,13 @@ describe("actual biliup receipt through master SQLite submission fencing", () =>
     const started = new Promise<void>((resolve) => { entered = resolve; });
     fixtureState.setDispatch(() => new Promise<string>((resolve) => { resolveRun = resolve; entered(); }));
     const pending = fixtureState.append();
-    const rejected = expect(pending).rejects.toThrow("[append-ambiguous]");
+    const completed = expect(pending).resolves.toBeUndefined();
     await started;
     expect(fixtureState.journal().entries.at(-1)).toMatchObject({ state: "intent" });
     expect(fixtureState.journal().entries.at(-1)?.proof).toBeUndefined();
     await expect(fixtureState.successor()).rejects.toThrow("[append-ambiguous]");
     expect(fixtureState.run).toHaveBeenCalledTimes(2);
-    resolveRun("submitted"); await rejected;
+    resolveRun("submitted"); await completed;
     expect(fixtureState.journal().entries.at(-1)).toMatchObject({ proof: "accepted", ref: REF });
     held(fixtureState);
   });
@@ -181,12 +303,12 @@ describe("actual biliup receipt through master SQLite submission fencing", () =>
         throw new Error("write acknowledgement lost after commit");
       }
     });
-    await expect(fixtureState.append()).rejects.toThrow("[append-ambiguous]");
+    await expect(fixtureState.append()).resolves.toBeUndefined();
     expect(checkpoint).toHaveBeenCalled();
-    expect(acceptedWrites).toEqual([{ bv: ARCHIVE, group: "append_danmu", indices: [] }]);
-    expect(fixtureState.journal().entries.at(-1)).toMatchObject({ proof: "accepted", ref: REF, state: "intent" });
+    expect(acceptedWrites).toEqual([{ bv: ARCHIVE, group: "append_danmu", indices: [], seasonPending: false }]);
+    expect(fixtureState.journal().entries.at(-1)).toMatchObject({ proof: "accepted", ref: REF, state: "submitted" });
     fixtureState.reopen();
-    await expect(fixtureState.successor()).rejects.toThrow("[append-ambiguous]");
+    await expect(fixtureState.append()).resolves.toBeUndefined();
     expect(fixtureState.run).toHaveBeenCalledTimes(2);
     held(fixtureState);
   });
@@ -324,7 +446,7 @@ describe("actual biliup receipt through master SQLite submission fencing", () =>
   it("treats a legacy submitted/accepted checkpoint as unresolved without erasing its history", async () => {
     const fixtureState = fixture();
     await createMasterArchive(fixtureState.deps, KEY, fixtureState.opts);
-    await expect(fixtureState.append()).rejects.toThrow("[append-ambiguous]");
+    await expect(fixtureState.append()).resolves.toBeUndefined();
     const previous = fixtureState.deps.ledger.get(KEY)!.uploadJournal!;
     const legacy = fixtureState.journal(); legacy.entries.at(-1)!.state = "submitted";
     fixtureState.deps.ledger.saveUploadJournal(KEY, previous, JSON.stringify(legacy), { bv: ARCHIVE, group: "append_danmu", indices: [0] });
@@ -438,8 +560,9 @@ describe("actual biliup receipt through master SQLite submission fencing", () =>
     expect(fixtureState.journal().entries.at(-1)).toMatchObject({ state: "not-submitted" });
     expect(masterUploadFailurePlan(fixtureState.deps.ledger, KEY)).toMatchObject({ retryable: true });
     fixtureState.setDispatch(async () => "submitted");
-    await expect(fixtureState.append()).rejects.toThrow("[append-ambiguous]");
-    await expect(fixtureState.append()).rejects.toThrow("[append-ambiguous]");
+    await expect(fixtureState.append()).resolves.toBeUndefined();
+    expect(fixtureState.journal().entries.at(-1)).toMatchObject({ state: "submitted", proof: "accepted" });
+    await expect(fixtureState.append()).resolves.toBeUndefined();
     expect(fixtureState.run).toHaveBeenCalledTimes(3);
     held(fixtureState);
   }) as (...__eachArgs: any[]) => any).apply(undefined, __caseArgs as any[]);
