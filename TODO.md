@@ -1039,6 +1039,8 @@
 
 ## 已完成
 
+- [x] **T-279 节点任务表缺失不再被当成权威空队列，轮询故障可见（issue [#484](https://github.com/fuyucn/douyin-rec/issues/484)，2026-12-07）** — **做什么**: `_proc-status` 回执信封带 `queuePresent`（表缺失 → false，回执不构成权威空队列；表存在且查询成功 → true，回执权威；旧节点缺字段按 false fail-closed）；`pollFollowups` 在任务表缺失时不再把条目终态化为 missing，保持开放；查询失败 / 表缺失每轮记日志，超过 5 分钟宽限期（`POLL_FAILURE_GRACE_MS`，注入时钟）后每节点告警一次（去重），恢复后重置；真实隐藏命令 + ssh 传输回归覆盖缺失/损坏任务表的退出码与错误分类。**为什么**: 节点任务表被清空/回滚时，旧实现返回空回执被当成「确实没有任务」，收尾转格式条目被静默终结；持续轮询故障零日志零告警。**验收**: 定向 7 文件 275 passed；全量 5153 passed | 42 skipped（maxWorkers=1）；typecheck、oxlint 0 诊断、arch:check、diff --check、risk scan PASS；bump 0.0.472 + bundle。 → 待合并（PR 见 issue #484）（2026-12-07）。
+
 - [x] **T-278 会话时序文案与指标修正（issue [#808](https://github.com/fuyucn/douyin-rec/issues/808)，2026-12-07）** — **做什么**: 区分「会话建好（promise 兑现）」与「预取提前（attach 使用）」；日志改「会话建好 Xs(预取提前 Ys)」，把「上传会话未及时就绪」改成事实描述「首块到达时尚未 attach」。**为什么**: 配对日志证明 37.9s 是预取提前量，不是会话延迟；旧文案把正常时序说成故障。**验收**: 5 条描述用例 + 全量通过；部署后日志不再出现误导性「会话就绪 37.9s」。 → 已合并 PR [#820](https://github.com/fuyucn/douyin-rec/pull/820)：0.0.471、5 条用例、全量 5149 passed | 42 skipped、复审 APPROVE（2026-12-07）。
 
 - [x] **T-277 preupload 与分 P 配对追踪（issue [#808](https://github.com/fuyucn/douyin-rec/issues/808)，2026-12-06）** — **做什么**: 三条路径（首段 / 复用预取 / 现场发起）各打 `part N + file` 日志，preupload 兑现/失败也打同一 file 的自发起耗时，用于核对 `sessionRequestedMs` 与真实请求的配对。**为什么**: 阶段日志显示请求 0.25–0.6s，但「会话就绪」报 38s/128s，两者对不上；没有配对信息就无法判断是预取未被使用还是上报时刻错配。**验收**: 部署后复跑一场，日志能逐段对上「发起 → 就绪 → 使用」；据此定修法（Part of #808）。 → 已合并 PR [#819](https://github.com/fuyucn/douyin-rec/pull/819)：0.0.470、配对日志证明「就绪 37.9s」是预取提前量而非会话延迟；#808 据此关闭（2026-12-06）。
