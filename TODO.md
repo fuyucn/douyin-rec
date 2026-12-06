@@ -15,8 +15,6 @@
 
 ## 进行中
 
-- [~] **T-272 删除 hub 规则前提示历史条数并可先导出（issue [#810](https://github.com/fuyucn/douyin-rec/issues/810)，2026-12-06）** — **做什么**: 删除规则确认框先查该房间历史条数（`/api/hub/jobs?room=<key>` 的 `total`），文案写明「将同时删除 N 条历史记录、不可恢复」，并提供「先导出历史」按钮下载 JSON（前端实现，无后端改动）。**为什么**: 删规则会连带清台账历史，原来确认框没有提示，用户只能靠停用保留规则，导致列表堆积。**验收**: web build/tsc 通过；全量 5139 passed；bump 0.0.466 + bundle；手机端确认框能显示条数并导出。
-
 - [~] **T-261 Single-day manuscripts for every upload mode (issue [#774](https://github.com/fuyucn/douyin-rec/issues/774), reopened 2026-12-04)** — **What/why**: user (2026-12-04) extended the default-off daily manuscript feature to **every** upload mode (post-broadcast, rolling, live-direct): resolve the same-day target by account/platform/room/start-date in the configured time zone before any create, append when it exists, freeze one broadcast's date at its start (midnight included). **Acceptance**: frozen broadcast date/account, durable cross-session accepted prefix, restart without duplicate creation, nonblocking observation with source retention, fail-closed owner/capability gates. Development and isolated tests only; no deployment, automatic activation or real publication. [Plan](plans/065_single_day_drafts.md#live-direct-extension-2026-12-04).
   - Foundation: 77b427e8 adds the unwired daily ledger and opt-in accepted-prefix transport; 5,076 tests passed and independent foundation review passed.
   - 2026-12-04: node `DailyTargetStore` (P0 bind/adopt/rebind), live-direct wiring (`broadcastStartMs`, append/adopt/rebind, fail-closed), delivery flag, API/UI gates (post-broadcast + live-direct; plain rolling stays rejected → #788). 5,088 tests / typecheck / web build / bundle green on the branch; independent review raised four blockers (cross-session prefix, pre-create intent claim, cross-executor ownership, old-node capability), so the PR stays draft and nothing is deployed or enabled.
@@ -1040,6 +1038,8 @@
   属模型取舍，不是可顺手加的功能。**为什么**：冗余模型把轮询量乘了 N，是 VPS 被限流的根因之一。
 
 ## 已完成
+
+- [x] **T-272 删除 hub 规则前提示历史条数并可先导出（issue [#810](https://github.com/fuyucn/douyin-rec/issues/810)，2026-12-06）** — **做什么**: 删除规则确认框先查该房间历史条数（`/api/hub/jobs?room=<key>` 的 `total`），文案写明「将同时删除 N 条历史记录、不可恢复」，并提供「先导出历史」按钮下载 JSON（前端实现，无后端改动）。**为什么**: 删规则会连带清台账历史，原来确认框没有提示，用户只能靠停用保留规则，导致列表堆积。**验收**: web build/tsc 通过；全量 5139 passed；bump 0.0.466 + bundle；手机端确认框能显示条数并导出。 → 已合并 PR [#814](https://github.com/fuyucn/douyin-rec/pull/814)：0.0.466、web build + typecheck + 全量 5139 passed | 42 skipped、复审 APPROVE；确认框真实点击待部署后补验（2026-12-06）。
 
 - [x] **T-271 直播直传水位配置缺失不再告警（issue [#809](https://github.com/fuyucn/douyin-rec/issues/809)，2026-12-06）** — **做什么**: `streamUploadDiskMinGB` 区分「无全局配置（默认水位、不打告警）」与「配置存在但读不出/解析失败（保留告警并回落默认）」，两者都写出实际生效水位与来源；4 条用例覆盖。**为什么**: worker 按设计没有 master 的全局 hub 配置，旧实现把 ENOENT 当异常，每个节点每次起 pump 都打一条误导性的「读取失败」。**验收**: 用例通过；typecheck 0 错；全量 5139 passed；bump 0.0.465 + bundle。 → 已合并 PR [#813](https://github.com/fuyucn/douyin-rec/pull/813)：0.0.465、用例 4/4、全量 5139 passed | 42 skipped、复审 APPROVE（2026-12-06）。
 
