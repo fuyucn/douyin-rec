@@ -32,7 +32,11 @@ The next release starts from a fresh local database. Runtime code creates the cu
    默认比对的列是上传模式与行为开关——`streamUpload`、`streamUploadSpool`、`rollingUpload`、
    `zeroDiskDelivery`、`outputFormat`、`danmu`、`useCookie`、`enabled`、`segmentSec`、`scheduleStart`、
    `scheduleEnd`。这些列漏导入不会报错，只会让行为静默改变（`streamUpload` 清零 = 直播直传全关）。
-   需要更多列用 `--columns a,b`，核对具体值用 `--show-values`；脚本只读，输出只有任务 id 与列名。
+   **任何非零退出码都阻断迁移**：1=有差异，2=检查没做成（列缺失、库打不开、表结构不对），只有 0 放行。
+   `--columns a,b` 是**替换**默认列而不是追加：正式验收必须先跑一次默认全列，附加列另跑并各自判负。
+   `--show-values` 只对布尔/枚举/整数/时间列打印值，`zeroDiskDelivery` 等含投递元数据的列显示「值已隐藏」。
+   脚本只读打开，但 WAL 库的只读连接仍可能创建 `-shm` 边车：在**同一节点**或离线快照上跑，跨机不要直接打开在线库。
+   输出只有任务 id 与列名。
 7. Do not delete the backup until a recording and an upload have succeeded.
 
 ## Checklist

@@ -15,7 +15,9 @@
  * 输出只带任务 id 与列名，不带房间号、主播名或凭证；`--show-values` 才会打印列值
  * （上传模式类列是布尔/小整数，仍不含可识别信息）。
  */
+import { realpathSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
 
 /** 迁移必须保留的任务列：少一列就是行为漂移（上传模式、弹幕、Cookie、调度、分段、输出）。 */
 export const DEFAULT_COLUMNS = [
@@ -31,6 +33,24 @@ export const DEFAULT_COLUMNS = [
   "scheduleStart",
   "scheduleEnd",
 ];
+
+/**
+ * `--show-values` 只对这些列打印值：布尔/枚举/小整数/时间戳，不含房间、主播、凭证或投递元数据。
+ * 其它列（尤其 `zeroDiskDelivery` 内嵌 accountKey/credentialPath/tag/desc）一律显示「值已隐藏」，
+ * 避免把凭据或主播专属文案写进日志。
+ */
+const SHOWABLE_COLUMNS = new Set([
+  "streamUpload",
+  "streamUploadSpool",
+  "rollingUpload",
+  "danmu",
+  "useCookie",
+  "enabled",
+  "segmentSec",
+  "outputFormat",
+  "scheduleStart",
+  "scheduleEnd",
+]);
 
 const usage = `用法: node scripts/compare-db-tasks.mjs --old <旧库> --new <新库> [--columns a,b] [--show-values]`;
 
@@ -109,6 +129,10 @@ function main(argv) {
   }
 
   try {
+    if (!oldDb.present.has("id") || !newDb.present.has("id")) {
+      console.error("tasks 表缺少 id 列，无法按任务比对");
+      return 2;
+    }
     const missingColumns = opts.columns.filter(
       (c) => !oldDb.present.has(c) || !newDb.present.has(c),
     );
@@ -147,9 +171,11 @@ function main(argv) {
     if (diffs.length > 0) {
       console.log(`列差异 ${diffs.length} 处:`);
       for (const d of diffs) {
-        const values = opts.showValues
-          ? ` ${formatValue(d.oldValue)} -> ${formatValue(d.newValue)}`
-          : "";
+        const values = !opts.showValues
+          ? ""
+          : SHOWABLE_COLUMNS.has(d.column)
+            ? ` ${formatValue(d.oldValue)} -> ${formatValue(d.newValue)}`
+            : " (值已隐藏)";
         console.log(`  task ${d.id} ${d.column}${values}`);
       }
     }
@@ -160,12 +186,28 @@ function main(argv) {
     }
     console.log("结论: 任务表一致");
     return 0;
+  } catch (err) {
+    // 结构缺失、行扫描失败或库损坏都归“检查未完成”，不能混入“有差异”的 1。
+    console.error(`扫描任务表失败: ${err instanceof Error ? err.message : String(err)}`);
+    return 2;
   } finally {
     oldDb.db.close();
     newDb.db.close();
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+/**
+ * 仅在被直接调用时执行。`import.meta.url === file://${argv[1]}` 会在含空格/中文的路径、
+ * 或经符号链接启动时判定失败 → 脚本静默不比对、退出 0，正是门禁最怕的假通过。
+ */
+function invokedDirectly() {
+  try {
+    return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1]);
+  } catch {
+    return false;
+  }
+}
+
+if (invokedDirectly()) {
   process.exitCode = main(process.argv.slice(2));
 }

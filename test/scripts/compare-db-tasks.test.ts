@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -24,18 +24,28 @@ const COLUMNS = [
 type Row = Record<string, unknown>;
 
 /** 只建 tasks 表（含比对列），不依赖生产 schema。 */
-function makeDb(path: string, rows: Row[], columns: string[] = COLUMNS): void {
+function makeDb(
+  path: string,
+  rows: Row[],
+  columns: string[] = COLUMNS,
+  { includeId = true }: { includeId?: boolean } = {},
+): void {
   rmSync(path, { force: true });
   const db = new DatabaseSync(path);
+  const idColumn = includeId ? "id INTEGER PRIMARY KEY, " : "";
   db.exec(
-    `CREATE TABLE tasks (id INTEGER PRIMARY KEY, ${columns
+    `CREATE TABLE tasks (${idColumn}${columns
       .map((c) => `${c} ${c === "streamUpload" || c === "danmu" ? "INTEGER" : "TEXT"}`)
       .join(", ")})`,
   );
   for (const row of rows) {
+    const idPart = includeId ? "id, " : "";
+    const idPlaceholder = includeId ? "?, " : "";
     db.prepare(
-      `INSERT INTO tasks (id, ${columns.join(", ")}) VALUES (?, ${columns.map(() => "?").join(", ")})`,
-    ).run(row.id as number, ...columns.map((c) => row[c] ?? null));
+      `INSERT INTO tasks (${idPart}${columns.join(", ")}) VALUES (${idPlaceholder}${columns
+        .map(() => "?")
+        .join(", ")})`,
+    ).run(...(includeId ? [row.id as number] : []), ...columns.map((c) => row[c] ?? null));
   }
   db.close();
 }
@@ -136,6 +146,41 @@ describe("scripts/compare-db-tasks.mjs", () => {
     expect(out.status).toBe(1);
     expect(out.stdout).toContain("task 61 danmu");
     expect(out.stdout).not.toContain("streamUpload");
+  });
+
+  it("tasks 表缺 id 列时退出 2，而不是按差异报 1", () => {
+    makeDb(oldPath, [{ ...baseRow(61) }], COLUMNS, { includeId: false });
+    makeDb(newPath, [baseRow(61)]);
+    const out = run(oldPath, newPath);
+    expect(out.status).toBe(2);
+    expect(out.stderr).toContain("id");
+  });
+
+  it("--show-values 不打印 zeroDiskDelivery 里的投递元数据", () => {
+    const secret = "must-not-appear-account-key";
+    const delivery = JSON.stringify({ accountKey: secret, credentialPath: "/secret/path" });
+    makeDb(oldPath, [{ ...baseRow(61), zeroDiskDelivery: null }]);
+    makeDb(newPath, [{ ...baseRow(61), zeroDiskDelivery: delivery }]);
+    const out = run(oldPath, newPath, ["--show-values"]);
+    expect(out.status).toBe(1);
+    expect(out.stdout).toContain("task 61 zeroDiskDelivery");
+    expect(out.stdout).toContain("值已隐藏");
+    expect(out.stdout).not.toContain(secret);
+    expect(out.stdout).not.toContain("/secret/path");
+  });
+
+  it("脚本位于含空格的路径时仍会真正执行", () => {
+    const spaced = join(dir, "spa ce");
+    mkdirSync(spaced, { recursive: true });
+    const copy = join(spaced, "compare db tasks.mjs");
+    copyFileSync(script, copy);
+    makeDb(oldPath, [baseRow(61)]);
+    makeDb(newPath, [{ ...baseRow(61), streamUpload: 0 }]);
+    const out = spawnSync(process.execPath, [copy, "--old", oldPath, "--new", newPath], {
+      encoding: "utf8",
+    });
+    expect(out.status).toBe(1);
+    expect(out.stdout).toContain("task 61 streamUpload");
   });
 
   it("参数缺失或文件不存在时退出 2", () => {
