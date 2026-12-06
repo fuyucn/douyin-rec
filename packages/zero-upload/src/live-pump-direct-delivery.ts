@@ -69,6 +69,7 @@ export class DirectPartDelivery {
       ...(this.r.degradedReason ? { degradedReason: this.r.degradedReason } : {}),
       ...(this.r.sessionRequestedMs !== undefined ? { sessionRequestedMs: this.r.sessionRequestedMs } : {}),
       ...(this.r.sessionReadyMs !== undefined ? { sessionReadyMs: this.r.sessionReadyMs } : {}),
+      ...(this.r.sessionAttachedMs !== undefined ? { sessionAttachedMs: this.r.sessionAttachedMs } : {}),
       ...(this.r.sessionLateMs !== undefined ? { sessionLateMs: this.r.sessionLateMs } : {}),
       sessionLeaked: this.r.sessionLeaked,
       usedFileFallback: this.r.usedFileFallback,

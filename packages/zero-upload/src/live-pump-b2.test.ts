@@ -296,6 +296,24 @@ describe("降级可见性(#461):当场上报 + 原因保留", () => {
     expect(res.sessionReadyMs).toBeGreaterThanOrEqual(requestedAt);
   });
 
+  it("会话先就绪、首块后到：ready 不被 attach 覆盖", async () => {
+    const { fake } = makeFetch();
+    let resolveSession!: (s: PreuploadResult) => void;
+    const pending = new Promise<PreuploadResult>((resolve) => { resolveSession = resolve; });
+    const requestedAt = Date.now();
+    const sink = new PartSink({
+      sizeCap: CHUNK_UNIT, spoolPath: join(dir, "ready-first.mkv"), session: pending, fetchImpl: fake,
+      sessionRequestedMs: requestedAt,
+    });
+    resolveSession(session());
+    await new Promise((r) => setTimeout(r, 10));
+    sink.write(Buffer.alloc(CHUNK_UNIT, 1)); // 会话早已兑现，块后才 attach
+    sink.seal();
+    const res = await sink.finished;
+    expect(res.sessionReadyMs).toBeGreaterThanOrEqual(requestedAt);
+    expect(res.sessionAttachedMs).toBeGreaterThanOrEqual(res.sessionReadyMs!);
+  });
+
   it("停止 abort 不算降级:onDegrade 不触发(停止路径自有上报),uploadError 照记", async () => {
     const controller = new AbortController();
     controller.abort(); // 预先中止:等价于停止信号打断在传的分 P
