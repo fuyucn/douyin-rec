@@ -28,6 +28,8 @@ export class LivePumpCapture {
   private prefetch: {
     promise: Promise<PreuploadResult>;
     abort: AbortController;
+    /** 时钟时间：preupload 实际发起时刻，用于算会话就绪耗时。 */
+    requestedAt: number;
   } | undefined;
   constructor(private readonly o: RunLivePumpOptions, private readonly delivery: LivePumpDelivery, private readonly events: LivePumpObserver) {
     this.nextIndex = delivery.session.nextPartIndex;
@@ -91,7 +93,7 @@ export class LivePumpCapture {
       }
     }
   }
-  openPart(preupload: PreuploadResult | Promise<PreuploadResult> | undefined, fileName: string, sessionAbort?: AbortController): PartSink {
+  openPart(preupload: PreuploadResult | Promise<PreuploadResult> | undefined, fileName: string, sessionAbort?: AbortController, sessionRequestedMs?: number): PartSink {
     this.assertCaptureSource(fileName, this.partSeq);
     const seg = this.partSeq++;
     const index = this.nextIndex++;
@@ -113,6 +115,7 @@ export class LivePumpCapture {
       ...(this.o.fetchImpl ? { fetchImpl: this.o.fetchImpl } : {}),
       ...(this.o.queueCapacity !== undefined ? { queueCapacity: this.o.queueCapacity } : {}),
       signal: ac.signal,
+      ...(sessionRequestedMs !== undefined ? { sessionRequestedMs } : {}),
       onChunk,
       onSessionLate: ({ lossy, bufferLimitBytes }) => {
         this.events.log(lossy ? `[直播直传] ⚠️ 段${seg + 1} 上传会话未及时就绪(预取 preupload 被限流/超时);零落盘仅能缓冲 ${(bufferLimitBytes / MiB).toFixed(0)}MiB,超出该分 P 将丢失` : `[直播直传] 段${seg + 1} 上传会话未及时就绪,继续写 spool;会话就绪后补传,否则整文件回退`);
@@ -150,9 +153,10 @@ export class LivePumpCapture {
     const pre = this.prefetch;
     this.prefetch = undefined;
     if (pre)
-      return this.openPart(pre.promise, fileName, pre.abort);
+      return this.openPart(pre.promise, fileName, pre.abort, pre.requestedAt);
+    const requestedAt = Date.now();
     const own = new AbortController();
-    return this.openPart(this.startPreupload(fileName, AbortSignal.any([this.connSignal, own.signal])), fileName, own);
+    return this.openPart(this.startPreupload(fileName, AbortSignal.any([this.connSignal, own.signal])), fileName, own, requestedAt);
   }
   onPrefetch(): void {
     if (this.prefetch || this.delivery.finalization.failed || this.delivery.spoolOnlyRun)
@@ -163,6 +167,7 @@ export class LivePumpCapture {
     this.prefetch = {
       promise: this.startPreupload(this.fileNameFor(this.partSeq), AbortSignal.any([this.connSignal, ac.signal])),
       abort: ac,
+      requestedAt: Date.now(),
     };
   }
   spoolDiskGate(): boolean {
@@ -222,6 +227,7 @@ export class LivePumpCapture {
         statePath: livePumpStatePath(this.o.spoolDir, this.o.room),
       };
     }
+    const requestedAt = Date.now();
     const firstSession = this.delivery.spoolOnlyRun ? undefined : await preuploadWithBackoff({
       cookiesPath: this.o.cookiesPath,
       fileName: firstName,
@@ -232,7 +238,7 @@ export class LivePumpCapture {
       log: this.events.log,
       sleep: this.o.sleep,
     });
-    return this.openPart(firstSession, firstName);
+    return this.openPart(firstSession, firstName, undefined, requestedAt);
   }
   private async record(s: StreamAcquirer, firstSink: PartSink): Promise<StreamRunResult> {
     let stream: StreamRunResult;

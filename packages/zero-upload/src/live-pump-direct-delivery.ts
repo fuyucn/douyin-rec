@@ -66,6 +66,9 @@ export class DirectPartDelivery {
       exit: this.r.exit.code,
       backpressured: this.r.backpressured,
       ...(this.r.degradedReason ? { degradedReason: this.r.degradedReason } : {}),
+      ...(this.r.sessionRequestedMs !== undefined ? { sessionRequestedMs: this.r.sessionRequestedMs } : {}),
+      ...(this.r.sessionReadyMs !== undefined ? { sessionReadyMs: this.r.sessionReadyMs } : {}),
+      ...(this.r.sessionLateMs !== undefined ? { sessionLateMs: this.r.sessionLateMs } : {}),
       sessionLeaked: this.r.sessionLeaked,
       usedFileFallback: this.r.usedFileFallback,
       ...(this.r.spoolIncomplete ? { spoolIncomplete: true } : {}),
@@ -83,6 +86,14 @@ export class DirectPartDelivery {
         return { kind: "ended" };
       }
     }
+  }
+  /** 会话就绪耗时：preupload 发起 → 会话可用；迟到则给出等待缓冲超时的时刻（issue #808）。 */
+  private sessionReadiness(): string | undefined {
+    const { sessionRequestedMs: req, sessionReadyMs: ready, sessionLateMs: late } = this.r;
+    if (req === undefined) return undefined;
+    if (ready !== undefined) return `会话就绪 ${((ready - req) / 1000).toFixed(1)}s`;
+    if (late !== undefined) return `会话迟到 ${((late - req) / 1000).toFixed(1)}s`;
+    return `会话未就绪(${(Date.now() - req) / 1000}s)`;
   }
   fail(error: string, extra: Partial<LivePumpSegmentReport> = {}, uploadPending = false): Disposition {
     return this.owner.finalization.fail({
@@ -348,7 +359,8 @@ export class DirectPartDelivery {
     this.owner.pushSegment(report);
     this.owner.recoveryDeadline = this.part.final ? recoveryDeadlineAfterPart(this.r.sealedBy, Date.now(), this.owner.recoverWindowMs) : undefined;
     const disk = this.owner.spoolMode === "none" ? "无本地回退文件(真直播直传)" : `spool ${(this.r.spooledBytes / MiB).toFixed(1)}MiB`;
-    this.owner.events.log(`[直播直传] 段${this.ctx.seg + 1} 结束: ${this.r.chunksUploaded} 块 / ${(this.r.streamedBytes / MiB).toFixed(1)}MiB,` + `${disk},ffmpeg exit=${this.r.exit.code}` + `${this.r.degradedReason ? `,降级: ${this.r.degradedReason}` : ""}` + `${this.r.usedFileFallback ? ",整文件回退成功" : ""}`);
+    const readiness = this.sessionReadiness();
+    this.owner.events.log(`[直播直传] 段${this.ctx.seg + 1} 结束: ${this.r.chunksUploaded} 块 / ${(this.r.streamedBytes / MiB).toFixed(1)}MiB,` + `${disk},ffmpeg exit=${this.r.exit.code}` + `${readiness ? `,${readiness}` : ""}` + `${this.r.degradedReason ? `,降级: ${this.r.degradedReason}` : ""}` + `${this.r.usedFileFallback ? ",整文件回退成功" : ""}`);
     this.owner.events.reportMedia(this.part, this.r, this.ctx.seg);
     if (this.r.sessionLeaked)
       this.owner.events.log("[直播直传] ⚠️ UPOS 会话半截泄漏:协议无 abort,须按原文件重传覆盖");

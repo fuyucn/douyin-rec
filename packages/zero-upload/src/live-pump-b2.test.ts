@@ -276,9 +276,10 @@ describe("降级可见性(#461):当场上报 + 原因保留", () => {
     const degraded: string[] = [];
     let resolveSession!: (s: PreuploadResult) => void;
     const late = new Promise<PreuploadResult>((resolve) => { resolveSession = resolve; });
+    const requestedAt = Date.now() - 5;
     const sink = new PartSink({
       sizeCap: CHUNK_UNIT * 2, spoolPath: join(dir, "late.mkv"), session: late, fetchImpl: fake,
-      queueCapacity: 1, onDegrade: (reason) => degraded.push(reason),
+      queueCapacity: 1, onDegrade: (reason) => degraded.push(reason), sessionRequestedMs: requestedAt,
     });
     sink.write(Buffer.alloc(CHUNK_UNIT + 1, 1)); // 等待缓冲(1×10MiB)装不下 → 当场降级
     expect(degraded).toEqual([expect.stringMatching(/上传会话未及时就绪.*缓冲已满/)]);
@@ -288,6 +289,10 @@ describe("降级可见性(#461):当场上报 + 原因保留", () => {
     expect(res.uploadError).toContain("上传会话未及时就绪");
     expect(res.degradedReason).toBe(degraded[0]);
     expect(res.backpressured).toBe(false); // 整文件回退路径,不是队列背压
+    // issue #808:每个分 P 都要能给出「会话就绪/迟到」的耗时观测。
+    expect(res.sessionRequestedMs).toBe(requestedAt);
+    expect(res.sessionLateMs).toBeGreaterThanOrEqual(requestedAt);
+    expect(res.sessionReadyMs).toBeGreaterThanOrEqual(res.sessionLateMs!);
   });
 
   it("停止 abort 不算降级:onDegrade 不触发(停止路径自有上报),uploadError 照记", async () => {
