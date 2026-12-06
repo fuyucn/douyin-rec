@@ -15,8 +15,6 @@
 
 ## 进行中
 
-- [~] **T-278 会话时序文案与指标修正（issue [#808](https://github.com/fuyucn/douyin-rec/issues/808)，2026-12-07）** — **做什么**: 区分「会话建好（promise 兑现）」与「预取提前（attach 使用）」；日志改「会话建好 Xs(预取提前 Ys)」，把「上传会话未及时就绪」改成事实描述「首块到达时尚未 attach」。**为什么**: 配对日志证明 37.9s 是预取提前量，不是会话延迟；旧文案把正常时序说成故障。**验收**: 5 条描述用例 + 全量通过；部署后日志不再出现误导性「会话就绪 37.9s」。
-
 - [~] **T-261 Single-day manuscripts for every upload mode (issue [#774](https://github.com/fuyucn/douyin-rec/issues/774), reopened 2026-12-04)** — **What/why**: user (2026-12-04) extended the default-off daily manuscript feature to **every** upload mode (post-broadcast, rolling, live-direct): resolve the same-day target by account/platform/room/start-date in the configured time zone before any create, append when it exists, freeze one broadcast's date at its start (midnight included). **Acceptance**: frozen broadcast date/account, durable cross-session accepted prefix, restart without duplicate creation, nonblocking observation with source retention, fail-closed owner/capability gates. Development and isolated tests only; no deployment, automatic activation or real publication. [Plan](plans/065_single_day_drafts.md#live-direct-extension-2026-12-04).
   - Foundation: 77b427e8 adds the unwired daily ledger and opt-in accepted-prefix transport; 5,076 tests passed and independent foundation review passed.
   - 2026-12-04: node `DailyTargetStore` (P0 bind/adopt/rebind), live-direct wiring (`broadcastStartMs`, append/adopt/rebind, fail-closed), delivery flag, API/UI gates (post-broadcast + live-direct; plain rolling stays rejected → #788). 5,088 tests / typecheck / web build / bundle green on the branch; independent review raised four blockers (cross-session prefix, pre-create intent claim, cross-executor ownership, old-node capability), so the PR stays draft and nothing is deployed or enabled.
@@ -1040,6 +1038,8 @@
   属模型取舍，不是可顺手加的功能。**为什么**：冗余模型把轮询量乘了 N，是 VPS 被限流的根因之一。
 
 ## 已完成
+
+- [x] **T-278 会话时序文案与指标修正（issue [#808](https://github.com/fuyucn/douyin-rec/issues/808)，2026-12-07）** — **做什么**: 区分「会话建好（promise 兑现）」与「预取提前（attach 使用）」；日志改「会话建好 Xs(预取提前 Ys)」，把「上传会话未及时就绪」改成事实描述「首块到达时尚未 attach」。**为什么**: 配对日志证明 37.9s 是预取提前量，不是会话延迟；旧文案把正常时序说成故障。**验收**: 5 条描述用例 + 全量通过；部署后日志不再出现误导性「会话就绪 37.9s」。 → 已合并 PR [#820](https://github.com/fuyucn/douyin-rec/pull/820)：0.0.471、5 条用例、全量 5149 passed | 42 skipped、复审 APPROVE（2026-12-07）。
 
 - [x] **T-277 preupload 与分 P 配对追踪（issue [#808](https://github.com/fuyucn/douyin-rec/issues/808)，2026-12-06）** — **做什么**: 三条路径（首段 / 复用预取 / 现场发起）各打 `part N + file` 日志，preupload 兑现/失败也打同一 file 的自发起耗时，用于核对 `sessionRequestedMs` 与真实请求的配对。**为什么**: 阶段日志显示请求 0.25–0.6s，但「会话就绪」报 38s/128s，两者对不上；没有配对信息就无法判断是预取未被使用还是上报时刻错配。**验收**: 部署后复跑一场，日志能逐段对上「发起 → 就绪 → 使用」；据此定修法（Part of #808）。 → 已合并 PR [#819](https://github.com/fuyucn/douyin-rec/pull/819)：0.0.470、配对日志证明「就绪 37.9s」是预取提前量而非会话延迟；#808 据此关闭（2026-12-06）。
 
