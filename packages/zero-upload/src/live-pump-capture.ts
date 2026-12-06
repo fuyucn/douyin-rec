@@ -164,10 +164,12 @@ export class LivePumpCapture {
     if (this.o.drainSignal?.aborted || (this.maxSegments > 0 && this.partsOpened >= this.maxSegments))
       return;
     const ac = new AbortController();
+    // 先取发起时刻再启动请求：反过来的话测得的就绪耗时会短于真实值（issue #808 复盘）。
+    const requestedAt = Date.now();
     this.prefetch = {
       promise: this.startPreupload(this.fileNameFor(this.partSeq), AbortSignal.any([this.connSignal, ac.signal])),
       abort: ac,
-      requestedAt: Date.now(),
+      requestedAt,
     };
   }
   spoolDiskGate(): boolean {
