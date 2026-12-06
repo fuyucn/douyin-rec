@@ -12,6 +12,8 @@ export interface PartSinkOpts {
   spoolPath: string;
   /** Absent means spool only; an in-flight session uses a bounded waiting buffer. */
   session?: PreuploadResult | Promise<PreuploadResult>;
+  /** 时钟时间：预取 preupload 启动时刻（由调用方填写，用于算就绪耗时）。 */
+  sessionRequestedMs?: number;
   chunkSize?: number;
   fetchImpl?: typeof fetch;
   onChunk?: (streamedBytes: number, chunksDone: number) => void;
@@ -44,6 +46,10 @@ export interface PartSinkResult {
   degradedReason?: string;
   sessionLeaked: boolean;
   backpressured: boolean;
+  /** 时钟时间：会话就绪耗时观测（issue #808）。 */
+  sessionRequestedMs?: number;
+  sessionReadyMs?: number;
+  sessionLateMs?: number;
 }
 
 /**
@@ -59,6 +65,9 @@ export class PartSink {
   private readonly sessionPlanned: boolean;
   private readonly waitingLimit: number;
   private session: PreuploadResult | undefined;
+  private sessionRequestedAt: number | undefined;
+  private sessionReadyAt: number | undefined;
+  private sessionLateAt: number | undefined;
   private ready = false;
   private waiting: Buffer[] = [];
   private waitingBytes = 0;
@@ -91,6 +100,8 @@ export class PartSink {
     this.sealedP = new Promise<void>((r) => { this.markSealed = r; });
     this.sessionPlanned = o.session !== undefined;
     const s = o.session;
+    if (o.sessionRequestedMs !== undefined) this.sessionRequestedAt = o.sessionRequestedMs;
+    else if (s !== undefined) this.sessionRequestedAt = Date.now();
     if (s === undefined) {
       this.markSettled();
     } else if (typeof (s as Promise<PreuploadResult>).then === "function") {
@@ -152,6 +163,7 @@ export class PartSink {
   private holdForSession(buf: Buffer): void {
     if (!this.lateNotified) {
       this.lateNotified = true;
+      this.sessionLateAt = Date.now();
       this.o.onSessionLate?.({ lossy: (this.o.spoolMode ?? "full") === "none",
         bufferLimitBytes: this.waitingLimit });
     }
@@ -189,6 +201,7 @@ export class PartSink {
 
   private attach(session: PreuploadResult): void {
     this.session = session;
+    this.sessionReadyAt = Date.now();
     this.buffer.configure(this.o.chunkSize ?? session.bucket.chunkSize);
     this.ready = true;
     if (this.lateDegraded) {
@@ -294,6 +307,9 @@ export class PartSink {
       ...(this.degradedReason ? { degradedReason: this.degradedReason } : {}),
       sessionLeaked: this.uploadError != null && this.chunksUploaded > 0,
       backpressured: this.overflow && !this.lateDegraded,
+      ...(this.sessionRequestedAt !== undefined ? { sessionRequestedMs: this.sessionRequestedAt } : {}),
+      ...(this.sessionReadyAt !== undefined ? { sessionReadyMs: this.sessionReadyAt } : {}),
+      ...(this.sessionLateAt !== undefined ? { sessionLateMs: this.sessionLateAt } : {}),
     };
   }
 }

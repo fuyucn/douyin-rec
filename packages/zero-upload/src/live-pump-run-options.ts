@@ -19,6 +19,12 @@ export interface LivePumpSegmentReport {
   uploadError?: string;
   usedFileFallback?: boolean;
   spoolIncomplete?: boolean;
+  /** 时钟时间：预取 preupload 启动时刻。 */
+  sessionRequestedMs?: number;
+  /** 时钟时间：会话就绪时刻。 */
+  sessionReadyMs?: number;
+  /** 时钟时间：会话迟到（开始等待缓冲）时刻。 */
+  sessionLateMs?: number;
 }
 export type LivePumpHandoffReceipt = {
   status: "owned";

@@ -40,6 +40,10 @@ export interface SegmentRunResult {
   spoolIncomplete?: boolean;
   sizeOverflow?: boolean;
   localValidationFailed?: boolean;
+  /** 时钟时间：会话就绪耗时观测（issue #808）。 */
+  sessionRequestedMs?: number;
+  sessionReadyMs?: number;
+  sessionLateMs?: number;
   sealedMs?: number;
   ptsDurationSec?: number;
   ptsStartSec?: number;
@@ -100,6 +104,8 @@ export interface RunSegmentOpts {
   fetchImpl?: typeof fetch;
   onChunk?: (streamedBytes: number, chunksDone: number) => void;
   queueCapacity?: number;
+  /** 时钟时间：预取 preupload 启动时刻（用于算会话就绪耗时）。 */
+  sessionRequestedMs?: number;
   spoolMode?: "full" | "none";
   writeSpool?: (fd: number, buf: Buffer) => number;
   seal?: SealPolicy;
