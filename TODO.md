@@ -15,6 +15,8 @@
 
 ## 进行中
 
+- [~] **T-276 会话就绪时刻改记 promise 兑现（issue [#808](https://github.com/fuyucn/douyin-rec/issues/808)，2026-12-06）** — **做什么**: `sessionReadyMs` 改在预上传 promise 兑现时记录，新增 `sessionAttachedMs`（首次有块可用），修正此前「就绪=首次上传」的口径错误。**为什么**: 阶段日志显示 preupload 请求只要 250–600ms，而旧指标报 38s/128s，实际是 attach 时才记「就绪」。**验收**: 用例通过；部署后复跑确认就绪≈0.3s、不再出现误导性迟到（Part of #808）。
+
 - [~] **T-275 preupload 阶段耗时观测（issue [#808](https://github.com/fuyucn/douyin-rec/issues/808)，2026-12-06）** — **做什么**: `preupload()` 输出「登录态 / 请求 / 解析 / 总」毫秒（可选 log，不改变请求与判定），backoff 路径透传。**为什么**: 预取比例实验显示会话就绪总在封口后，但现有日志没有分阶段耗时，无法判断是请求发不出去还是响应慢。**验收**: 用例覆盖日志格式；部署后跑一场看阶段耗时（Part of #808）。
 
 - [~] **T-261 Single-day manuscripts for every upload mode (issue [#774](https://github.com/fuyucn/douyin-rec/issues/774), reopened 2026-12-04)** — **What/why**: user (2026-12-04) extended the default-off daily manuscript feature to **every** upload mode (post-broadcast, rolling, live-direct): resolve the same-day target by account/platform/room/start-date in the configured time zone before any create, append when it exists, freeze one broadcast's date at its start (midnight included). **Acceptance**: frozen broadcast date/account, durable cross-session accepted prefix, restart without duplicate creation, nonblocking observation with source retention, fail-closed owner/capability gates. Development and isolated tests only; no deployment, automatic activation or real publication. [Plan](plans/065_single_day_drafts.md#live-direct-extension-2026-12-04).
