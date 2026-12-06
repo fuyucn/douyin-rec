@@ -292,7 +292,8 @@ describe("降级可见性(#461):当场上报 + 原因保留", () => {
     // issue #808:每个分 P 都要能给出「会话就绪/迟到」的耗时观测。
     expect(res.sessionRequestedMs).toBe(requestedAt);
     expect(res.sessionLateMs).toBeGreaterThanOrEqual(requestedAt);
-    expect(res.sessionReadyMs).toBeGreaterThanOrEqual(res.sessionLateMs!);
+    // 旧断言假设「ready 一定晚于 late」；ready 现在表示 promise 兑现，可能早于首次 attach/迟到。
+    expect(res.sessionReadyMs).toBeGreaterThanOrEqual(requestedAt);
   });
 
   it("停止 abort 不算降级:onDegrade 不触发(停止路径自有上报),uploadError 照记", async () => {

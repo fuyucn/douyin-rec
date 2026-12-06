@@ -46,9 +46,10 @@ export interface PartSinkResult {
   degradedReason?: string;
   sessionLeaked: boolean;
   backpressured: boolean;
-  /** 时钟时间：会话就绪耗时观测（issue #808）。 */
+  /** 时钟时间：会话就绪耗时观测（issue #808）；ready=promise 兑现，attached=首次有块可用。 */
   sessionRequestedMs?: number;
   sessionReadyMs?: number;
+  sessionAttachedMs?: number;
   sessionLateMs?: number;
 }
 
@@ -67,6 +68,7 @@ export class PartSink {
   private session: PreuploadResult | undefined;
   private sessionRequestedAt: number | undefined;
   private sessionReadyAt: number | undefined;
+  private sessionAttachedAt: number | undefined;
   private sessionLateAt: number | undefined;
   private ready = false;
   private waiting: Buffer[] = [];
@@ -105,7 +107,11 @@ export class PartSink {
     if (s === undefined) {
       this.markSettled();
     } else if (typeof (s as Promise<PreuploadResult>).then === "function") {
-      (s as Promise<PreuploadResult>).then((v) => this.attach(v), (e: unknown) => this.sessionFailed(e));
+      // 会话「可用」时刻 = promise 兑现；不能记在 attach（首次有块才 attach，会被误读成 38s）。
+      (s as Promise<PreuploadResult>).then((v) => {
+        this.sessionReadyAt ??= Date.now();
+        this.attach(v);
+      }, (e: unknown) => this.sessionFailed(e));
     } else {
       this.attach(s as PreuploadResult);
     }
@@ -201,7 +207,7 @@ export class PartSink {
 
   private attach(session: PreuploadResult): void {
     this.session = session;
-    this.sessionReadyAt = Date.now();
+    this.sessionAttachedAt = Date.now();
     this.buffer.configure(this.o.chunkSize ?? session.bucket.chunkSize);
     this.ready = true;
     if (this.lateDegraded) {
@@ -309,6 +315,7 @@ export class PartSink {
       backpressured: this.overflow && !this.lateDegraded,
       ...(this.sessionRequestedAt !== undefined ? { sessionRequestedMs: this.sessionRequestedAt } : {}),
       ...(this.sessionReadyAt !== undefined ? { sessionReadyMs: this.sessionReadyAt } : {}),
+      ...(this.sessionAttachedAt !== undefined ? { sessionAttachedMs: this.sessionAttachedAt } : {}),
       ...(this.sessionLateAt !== undefined ? { sessionLateMs: this.sessionLateAt } : {}),
     };
   }

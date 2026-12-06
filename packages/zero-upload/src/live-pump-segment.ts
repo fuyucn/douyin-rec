@@ -38,6 +38,7 @@ export function segmentResultOf(part: SealedPart, sink: PartSinkResult, exit: Se
     spooledBytes: sink.spooledBytes,
     ...(sink.sessionRequestedMs !== undefined ? { sessionRequestedMs: sink.sessionRequestedMs } : {}),
     ...(sink.sessionReadyMs !== undefined ? { sessionReadyMs: sink.sessionReadyMs } : {}),
+    ...(sink.sessionAttachedMs !== undefined ? { sessionAttachedMs: sink.sessionAttachedMs } : {}),
     ...(sink.sessionLateMs !== undefined ? { sessionLateMs: sink.sessionLateMs } : {}),
     uploadError: sink.uploadError,
     ...(sink.degradedReason ? { degradedReason: sink.degradedReason } : {}),
