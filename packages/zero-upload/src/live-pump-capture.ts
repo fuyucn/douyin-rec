@@ -61,7 +61,8 @@ export class LivePumpCapture {
     }
     return n;
   }
-  startPreupload(fileName: string, signal: AbortSignal): Promise<PreuploadResult> {
+  startPreupload(fileName: string, signal: AbortSignal, requestedAt = Date.now()): Promise<PreuploadResult> {
+    const startedAt = requestedAt;
     const p = preuploadWithBackoff({
       cookiesPath: this.o.cookiesPath,
       fileName,
@@ -72,9 +73,20 @@ export class LivePumpCapture {
       log: this.events.log,
       sleep: this.o.sleep,
     });
-    p.catch(() => {
+    // 配对追踪（issue #808）：日志必须能回答「哪一次 preupload 服务了哪个分 P」。
+    const logged = p.then(
+      (v) => {
+        this.events.log(`[直播直传] preupload 就绪(file=${fileName}, 自发起 ${Date.now() - startedAt}ms)`);
+        return v;
+      },
+      (e: unknown) => {
+        this.events.log(`[直播直传] preupload 失败(file=${fileName}, 自发起 ${Date.now() - startedAt}ms): ${String((e as Error)?.message ?? e)}`);
+        throw e;
+      },
+    );
+    logged.catch(() => {
     });
-    return p;
+    return logged;
   }
   private noteOpen(index: number, seg: number, fileName: string, spoolPath: string): void {
     if (this.delivery.spoolMode === "full" && this.o.submit !== false) {
@@ -152,11 +164,15 @@ export class LivePumpCapture {
       return this.openPart(undefined, fileName);
     const pre = this.prefetch;
     this.prefetch = undefined;
-    if (pre)
+    if (pre) {
+      this.events.log(`[直播直传] part ${this.nextIndex} 复用预取会话(file=${fileName}, 预取已 ${
+        (Date.now() - pre.requestedAt) / 1000}s)`);
       return this.openPart(pre.promise, fileName, pre.abort, pre.requestedAt);
+    }
     const requestedAt = Date.now();
+    this.events.log(`[直播直传] part ${this.nextIndex} 现场发起 preupload(file=${fileName})`);
     const own = new AbortController();
-    return this.openPart(this.startPreupload(fileName, AbortSignal.any([this.connSignal, own.signal])), fileName, own, requestedAt);
+    return this.openPart(this.startPreupload(fileName, AbortSignal.any([this.connSignal, own.signal]), requestedAt), fileName, own, requestedAt);
   }
   onPrefetch(): void {
     if (this.prefetch || this.delivery.finalization.failed || this.delivery.spoolOnlyRun)
@@ -167,7 +183,7 @@ export class LivePumpCapture {
     // 先取发起时刻再启动请求：反过来的话测得的就绪耗时会短于真实值（issue #808 复盘）。
     const requestedAt = Date.now();
     this.prefetch = {
-      promise: this.startPreupload(this.fileNameFor(this.partSeq), AbortSignal.any([this.connSignal, ac.signal])),
+      promise: this.startPreupload(this.fileNameFor(this.partSeq), AbortSignal.any([this.connSignal, ac.signal]), requestedAt),
       abort: ac,
       requestedAt,
     };
@@ -240,6 +256,8 @@ export class LivePumpCapture {
       log: this.events.log,
       sleep: this.o.sleep,
     });
+    this.events.log(`[直播直传] part ${this.nextIndex} 首段 preupload(file=${firstName}, 自发起 ${
+      (Date.now() - requestedAt) / 1000}s${firstSession ? "" : "(仅 spool)"})`);
     return this.openPart(firstSession, firstName, undefined, requestedAt);
   }
   private async record(s: StreamAcquirer, firstSink: PartSink): Promise<StreamRunResult> {
