@@ -3,22 +3,23 @@ import { formatSessionReadiness } from "./live-pump-session-readiness.js";
 
 const req = 1_000_000;
 
-describe("会话就绪耗时描述", () => {
-  it("迟到后又就绪：两个事实都保留", () => {
-    expect(formatSessionReadiness({ sessionRequestedMs: req, sessionLateMs: req + 4_000, sessionReadyMs: req + 12_500 }))
-      .toBe("会话迟到 4.0s(就绪 12.5s)");
+describe("会话时序描述", () => {
+  it("建好与用上分开报：建好 0.3s、预取提前 37.9s", () => {
+    expect(formatSessionReadiness({ sessionRequestedMs: req, sessionReadyMs: req + 300, sessionAttachedMs: req + 37_900 }))
+      .toBe("会话建好 0.3s(预取提前 37.9s)");
   });
 
-  it("按时就绪：只报就绪耗时", () => {
-    expect(formatSessionReadiness({ sessionRequestedMs: req, sessionReadyMs: req + 3_250 })).toBe("会话就绪 3.3s");
+  it("只建好未 attach：报建好耗时", () => {
+    expect(formatSessionReadiness({ sessionRequestedMs: req, sessionReadyMs: req + 486 })).toBe("会话建好 0.5s");
   });
 
-  it("只迟到未就绪：报迟到耗时", () => {
-    expect(formatSessionReadiness({ sessionRequestedMs: req, sessionLateMs: req + 6_000 })).toBe("会话迟到 6.0s");
+  it("已 attach 但缺建好时刻：明确写耗时未知", () => {
+    expect(formatSessionReadiness({ sessionRequestedMs: req, sessionAttachedMs: req + 2_000 }))
+      .toBe("预取提前 2.0s(建会话耗时未知)");
   });
 
-  it("都没发生：报当前未就绪时长", () => {
-    expect(formatSessionReadiness({ sessionRequestedMs: req }, req + 2_000)).toBe("会话未就绪(2.0s)");
+  it("都未发生：报预取已等多久", () => {
+    expect(formatSessionReadiness({ sessionRequestedMs: req }, req + 4_000)).toBe("预取已 4.0s,会话未建好");
   });
 
   it("没有发起时刻：不输出", () => {

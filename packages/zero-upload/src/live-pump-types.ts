@@ -43,6 +43,7 @@ export interface SegmentRunResult {
   /** 时钟时间：会话就绪耗时观测（issue #808）。 */
   sessionRequestedMs?: number;
   sessionReadyMs?: number;
+  sessionAttachedMs?: number;
   sessionLateMs?: number;
   sealedMs?: number;
   ptsDurationSec?: number;

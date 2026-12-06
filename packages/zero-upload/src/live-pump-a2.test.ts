@@ -433,7 +433,7 @@ describe("seamless parts: one ffmpeg per connection (plans/043)", () => {
     const all = logs.join("\n");
     expect(all).toContain("命中限流");
     // The late session must be visible the moment it is late.
-    expect(all).toContain("上传会话未及时就绪");
+    expect(all).toContain("尚未 attach");
     if (spoolMode === "none") expect(all).toMatch(/零落盘仅能缓冲/);
   }, 30_000);
 
