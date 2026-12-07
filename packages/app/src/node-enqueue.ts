@@ -13,7 +13,7 @@ import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "nod
 import { basename, dirname, isAbsolute, join, parse, relative, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
-  assertJobInvariants, getProcessor, stageSessionDir, type EnqueueRequest, type EnqueueResponse, type EnqueueResult, type ProcessJob,
+  assertJobInvariants, decodeProcStatus, getProcessor, stageSessionDir, type EnqueueRequest, type EnqueueResponse, type EnqueueResult, type ProcessJob,
   PART_KINDS, type PartCtx, type ProcessReceipt, type ProcStatusResult, type Processor,
   QUALIFIED_PART_RECEIPT_CAPABILITY, validObservationPolicy, type PartOrigin, type RollingOrderStatus,
 } from "@drec/core";
@@ -294,6 +294,7 @@ export function handleProcStatus(dataRoot: string, jobIds: string[], dbPath?: st
     throw new Error(`proc-queue status unavailable: ${shortError(e)}`);
   }
   try {
+    if (jobIds.length === 0) store.list({ limit: 0 });
     const out: ProcessReceipt[] = [];
     for (const id of jobIds) {
       const row = store.get(id);
@@ -308,7 +309,7 @@ export function handleProcStatus(dataRoot: string, jobIds: string[], dbPath?: st
         ...(row.state === "running" && row.progress ? { progress: row.progress } : {}),
       });
     }
-    return { receipts: out, queuePresent: true };
+    return decodeProcStatus({ receipts: out, queuePresent: true });
   } catch (e) {
     // Existing but unreadable (not a db, missing tables, lock): report "unknown", never an empty queue.
     throw new Error(`proc-queue status unavailable: ${shortError(e)}`);

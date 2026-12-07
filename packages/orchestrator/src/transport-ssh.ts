@@ -3,7 +3,7 @@ import type { FleetLink } from "./fleet-hub.js";
 import { cachedRoomDone, runOverFleet } from "./fleet-run.js";
 import { spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
-import { encodeEnqueue, isJobAbort, normalizeZeroDiskReport, type ProcStatusResult, type ZeroDiskReport, registerChild, throwIfAborted, type EnqueueRequest, type EnqueueResponse, type ProcessReceipt, type RemoteTaskSpec } from "@drec/core";
+import { decodeProcStatus, encodeEnqueue, isJobAbort, normalizeZeroDiskReport, type ProcStatusResult, type ZeroDiskReport, registerChild, throwIfAborted, type EnqueueRequest, type EnqueueResponse, type ProcessReceipt, type RemoteTaskSpec } from "@drec/core";
 import type { ActiveRecordingRoom, ApplyTasksResult, NodeInventory, NodeRecording, NodeRecordingStatus, NodeRollingSession, NodeTasks, Transport } from "./transport.js";
 import { CookieSyncUnsupported, ProcUnsupported } from "./transport.js";
 import { parseUnclaimedPayload } from "./unclaimed.js";
@@ -445,7 +445,7 @@ export class SshTransport implements Transport {
     return parsed.status;
   }
 
-  /** 回执查询(`_proc-status`)。unknown command → {@link ProcUnsupported}(节点回滚旧 bundle 的信号,N7)。 */
+  /** Query status; an unknown command signals a rolled-back node bundle (N7). */
   async procStatus(jobIds: string[]): Promise<ProcStatusResult> {
     const b64 = Buffer.from(JSON.stringify(jobIds), "utf8").toString("base64");
     let out: string;
@@ -457,9 +457,7 @@ export class SshTransport implements Transport {
     }
     const parsed = JSON.parse(out) as { receipts?: ProcessReceipt[]; queuePresent?: unknown; error?: string };
     if (parsed.error) throw new Error(`_proc-status 失败: ${parsed.error}`);
-    if (!Array.isArray(parsed.receipts)) throw new Error("_proc-status 返回格式非法");
-    // 旧节点不返回 queuePresent → 按 false(未知,fail-closed)处理(issue #484)。
-    return { receipts: parsed.receipts, queuePresent: parsed.queuePresent === true };
+    return decodeProcStatus(parsed);
   }
 
   /** Cancel queued jobs (`_proc-cancel`). Unknown command → ProcUnsupported. */

@@ -239,9 +239,9 @@ export interface Transport {
    */
   enqueue?(req: EnqueueRequest): Promise<EnqueueResponse>;
   /**
-   * 查询已入队 job 的回执(隐藏 `_proc-status`)。返回信封含 `queuePresent`:
-   * true = 节点任务表存在且查询成功,回执权威;false = 任务表缺失,回执不构成「确实没有任务」。
-   * 旧节点不返回该字段 → 调用方按 false(未知,fail-closed)处理。
+   * Query enqueued jobs through the status envelope and its queuePresent marker.
+   * True requires a successful processing-table query; false is not proof of missing jobs.
+   * Legacy nodes omit the marker, which consumers normalize to false (unknown, fail-closed).
    * 不支持 → 抛 {@link ProcUnsupported}(节点入队后又回滚旧 bundle 的信号,N7)。
    */
   procStatus?(jobIds: string[]): Promise<ProcStatusResult>;

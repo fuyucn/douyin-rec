@@ -520,7 +520,7 @@ describe("pollFollowups:对账轮询回执", () => {
   })();
 }, 10000);
 
-  it("queuePresent:false → 不标 missing、保持开放;宽限期后告警一次(去重);恢复后重置(issue #484)", async () => {
+  it("unknown queue presence retains open items and deduplicates alerts until genuine recovery (#484)", async () => {
   await (async () => {
     let qp = false;
     let ledgerRef!: SyncLedger;
@@ -529,33 +529,33 @@ describe("pollFollowups:对账轮询回执", () => {
     ledgerRef = s.ledger;
     const events: NotifyEvent[] = [];
     const poll = (now: number) => pollFollowups({ ledger: s.ledger, transports: s.transports, notify: (e) => events.push(e), now: () => now });
-    // 首次:记录失败起点,不告警,不标 missing
+    // First failure starts the grace period without marking any item missing.
     await poll(T0);
     let fu = parseFollowups(s.ledger.getFollowups(KEY))!;
     expect(fu.items.every((i) => i.state !== "missing")).toBe(true);
     expect(fu.open).toBe(true);
     expect(events).toHaveLength(0);
-    // 宽限期内:不告警
+    // No alert during the grace period.
     await poll(T0 + POLL_FAILURE_GRACE_MS - 1);
     expect(events).toHaveLength(0);
-    // 宽限期到:告警一次
+    // Alert once at the grace deadline.
     await poll(T0 + POLL_FAILURE_GRACE_MS);
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({ kind: "error", stage: "同步" });
-    // 之后持续失败:不再重复告警
+    // Further failures in the same incident do not repeat the alert.
     await poll(T0 + 10 * POLL_FAILURE_GRACE_MS);
     expect(events).toHaveLength(1);
-    // 恢复:queuePresent=true,不标 missing,清除失败追踪
+    // An authoritative response recovers the affected query.
     qp = true;
     await poll(T0 + 11 * POLL_FAILURE_GRACE_MS);
     fu = parseFollowups(s.ledger.getFollowups(KEY))!;
-    // 恢复后队列确实没有该 job → 标 missing(权威空队列)
+    // A genuinely empty queue confirms the requested jobs are missing.
     expect(fu.items.every((i) => i.state === "missing")).toBe(true);
     expect(fu.open).toBe(false);
   })();
 }, 10000);
 
-  it("回执查询抛错(非 ProcUnsupported)→ 每轮记日志,宽限期后告警一次(去重);恢复后重置(issue #484)", async () => {
+  it("query errors are logged each round and alerted after grace until genuine recovery (#484)", async () => {
   await (async () => {
     let fail = true;
     let ledgerRef!: SyncLedger;
@@ -564,32 +564,32 @@ describe("pollFollowups:对账轮询回执", () => {
     ledgerRef = s.ledger;
     const events: NotifyEvent[] = [];
     const poll = (now: number) => pollFollowups({ ledger: s.ledger, transports: s.transports, notify: (e) => events.push(e), now: () => now });
-    // 首次失败:记录起点,不告警,不标 missing
+    // First failure starts the grace period and preserves open items.
     await poll(T0);
     let fu = parseFollowups(s.ledger.getFollowups(KEY))!;
     expect(fu.items.every((i) => i.state !== "missing")).toBe(true);
     expect(fu.open).toBe(true);
     expect(events).toHaveLength(0);
-    // 宽限期内:不告警
+    // No alert during the grace period.
     await poll(T0 + POLL_FAILURE_GRACE_MS - 1);
     expect(events).toHaveLength(0);
-    // 宽限期到:告警一次
+    // Alert once at the grace deadline.
     await poll(T0 + POLL_FAILURE_GRACE_MS);
     expect(events).toHaveLength(1);
-    // 之后持续失败:不再重复告警
+    // Further failures in the same incident do not repeat the alert.
     await poll(T0 + 10 * POLL_FAILURE_GRACE_MS);
     expect(events).toHaveLength(1);
-    // 恢复:查询成功,清除失败追踪,正常处理回执
+    // Successful validated receipts recover the query and resume normal progress.
     fail = false;
     await poll(T0 + 11 * POLL_FAILURE_GRACE_MS);
     fu = parseFollowups(s.ledger.getFollowups(KEY))!;
-    expect(fu.open).toBe(false); // 回执 done → 终结
+    expect(fu.open).toBe(false); // A done receipt completes the followup.
   })();
 }, 10000);
 
-  it("跨场次去重:同一节点关联两个开放场次只告警一次(复审 P2) | 恢复后再故障可再次告警(复审补验)", async () => {
+  it("deduplicates alerts across broadcasts and re-arms after genuine recovery", async () => {
   await (async () => {
-    // 跨场次去重:同一节点关联两个开放场次,各自独立轮询,只告警一次(复审 P2)
+    // Independent failing broadcasts on one node share one incident alert.
     _resetFinalizeFormatState();
     const ledger = freshLedger();
     const t = node("node-1", fakeEnqueue(), vi.fn(async () => ({ receipts: [], queuePresent: false })));
@@ -600,11 +600,11 @@ describe("pollFollowups:对账轮询回执", () => {
     const poll = (now: number) => pollFollowups({ ledger, transports, notify: (e) => events.push(e), now: () => now });
     await poll(T0);
     await poll(T0 + POLL_FAILURE_GRACE_MS);
-    expect(events).toHaveLength(1); // 两场同节点只告警一次
+    expect(events).toHaveLength(1); // One node, two broadcasts, one alert.
   })();
   await (async () => {
-    // 恢复 → 再次失败:重新计时并可再次告警(去重只在 incident 内;复审补验)。
-    // 恢复期间回执 pending 且租约存活(场次保持开放);终态化后场次退出轮询,不再有「再故障」。
+    // Recovery ends the incident; a later failure starts a new grace period.
+    // Keep receipts pending with a live lease so recovery does not close the broadcast.
     _resetFinalizeFormatState();
     let qp = false;
     let ledgerRef!: SyncLedger;
@@ -618,10 +618,10 @@ describe("pollFollowups:对账轮询回执", () => {
     await poll(T0);
     await poll(T0 + POLL_FAILURE_GRACE_MS);
     expect(events).toHaveLength(1);
-    qp = true; await poll(T0 + 2 * POLL_FAILURE_GRACE_MS);   // genuine recovery(场次仍开放)
-    qp = false; await poll(T0 + 3 * POLL_FAILURE_GRACE_MS);  // 再故障:重新计时,宽限期内不告警
+    qp = true; await poll(T0 + 2 * POLL_FAILURE_GRACE_MS);   // Genuine recovery while the broadcast remains open.
+    qp = false; await poll(T0 + 3 * POLL_FAILURE_GRACE_MS);  // A new failure starts a fresh grace period.
     expect(events).toHaveLength(1);
-    await poll(T0 + 4 * POLL_FAILURE_GRACE_MS);              // 新 incident 宽限期到 → 再告警
+    await poll(T0 + 4 * POLL_FAILURE_GRACE_MS);              // The new incident alerts at its grace deadline.
     expect(events).toHaveLength(2);
   })();
 }, 10000);
@@ -651,10 +651,14 @@ describe("pollFollowups:对账轮询回执", () => {
     expect(seeded.transports.get("node-1")!.enqueue).toHaveBeenCalledTimes(1);
   });
 
-  it("a throwing alert callback cannot starve a healthy target in the same broadcast", async () => {
+  it.each(["query-error", "null-receipt", "invalid-state", "legacy"])("failed status and alert callbacks cannot starve a healthy target: %s", async (kind) => {
     _resetFinalizeFormatState();
     const ledger = freshLedger();
-    const failed = node("node-1", fakeEnqueue(), vi.fn(async () => { throw new Error("offline"); }));
+    const failed = node("node-1", fakeEnqueue(), vi.fn(async () => {
+      if (kind === "query-error") throw new Error("offline");
+      if (kind === "legacy") return { receipts: [] } as unknown as ProcStatusResult;
+      return { receipts: kind === "null-receipt" ? [null] : [{ jobId: "bad", state: "invalid", leaseAlive: true }], queuePresent: true } as unknown as ProcStatusResult;
+    }));
     const healthy = node("node-2", fakeEnqueue(), vi.fn(async (ids: string[]) => ({
       receipts: ids.map((jobId) => ({ jobId, state: "done" as const, leaseAlive: true })), queuePresent: true,
     })));
@@ -664,7 +668,11 @@ describe("pollFollowups:对账轮询回执", () => {
     const followups = parseFollowups(ledger.getFollowups(KEY))!;
     for (const item of followups.items) if (item.target === healthy.id) item.state = "pending";
     ledger.setFollowups(KEY, JSON.stringify({ ...followups, open: true }));
-    const notify = vi.fn(() => { throw new Error("notification failed"); });
+    const delivered: NotifyEvent[] = [];
+    const notify = vi.fn((event: NotifyEvent) => {
+      if (notify.mock.calls.length === 1) throw new Error("notification failed");
+      delivered.push(event);
+    });
     const log = vi.fn();
     await pollFollowups({ ledger, transports, notify, log, now: () => T0 + POLL_FAILURE_GRACE_MS });
     expect(healthy.procStatus).toHaveBeenCalledTimes(2);
@@ -673,8 +681,26 @@ describe("pollFollowups:对账轮询回执", () => {
     expect(final.items.filter((item) => item.target === failed.id).every((item) => item.state === "pending")).toBe(true);
     expect(final.open).toBe(true);
     await pollFollowups({ ledger, transports, notify, log, now: () => T0 + 2 * POLL_FAILURE_GRACE_MS });
-    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledTimes(2);
+    expect(delivered).toHaveLength(1);
+    await pollFollowups({ ledger, transports, notify, log, now: () => T0 + 3 * POLL_FAILURE_GRACE_MS });
+    expect(notify).toHaveBeenCalledTimes(2);
     expect(log.mock.calls.some(([message]) => message.includes("notification failed"))).toBe(true);
+  });
+
+  it("throwing log callbacks cannot block validated results or sustained-failure alerts", async () => {
+    _resetFinalizeFormatState();
+    const seeded = await seed(vi.fn(async () => ({ receipts: [], queuePresent: false })));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const notify = vi.fn();
+    const log = vi.fn(() => { throw new Error("log failed"); });
+    try {
+      await pollFollowups({ ...seeded, log, notify, now: () => T0 });
+      await pollFollowups({ ...seeded, log, notify, now: () => T0 + POLL_FAILURE_GRACE_MS });
+      expect(notify).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalled();
+      expect(parseFollowups(seeded.ledger.getFollowups(KEY))!.open).toBe(true);
+    } finally { warn.mockRestore(); }
   });
 
   it("restarting polling retains durable followups and starts a new grace period without re-enqueue", async () => {
@@ -697,7 +723,7 @@ describe("pollFollowups:对账轮询回执", () => {
     expect(seeded.transports.get("node-1")!.enqueue).toHaveBeenCalledTimes(1);
   });
 
-  it("特殊节点 id(constructor 等)不受原型继承影响,去重追踪照常(Map 键安全,复审 P3)", async () => {
+  it("special node IDs such as constructor are safe Map keys for incident deduplication", async () => {
   _resetFinalizeFormatState();
   await (async () => {
     const ledger = freshLedger();
@@ -708,7 +734,7 @@ describe("pollFollowups:对账轮询回执", () => {
     const poll = (now: number) => pollFollowups({ ledger, transports, notify: (e) => events.push(e), now: () => now });
     await poll(T0);
     await poll(T0 + POLL_FAILURE_GRACE_MS);
-    expect(events).toHaveLength(1); // 旧实现用对象键会读到原型继承属性,永不告警
+    expect(events).toHaveLength(1); // Inherited object keys must not suppress alerts.
   })();
   _resetFinalizeFormatState();
 }, 10000);

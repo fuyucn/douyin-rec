@@ -260,7 +260,7 @@ describe("_enqueue:回执语义", () => {
 });
 
 describe("_proc-status", () => {
-  it("库不存在 → queuePresent:false,回执不构成权威空队列(issue #484)", () => {
+  it("an absent database is unknown, not an authoritative empty queue (#484)", () => {
     expect(handleProcStatus(root, ["remux:x#g1"])).toEqual({ receipts: [], queuePresent: false });
   });
 
@@ -363,13 +363,13 @@ describe("Transport:ssh / local 往返一致", () => {
 });
 
 /**
- * 真实隐藏命令 + ssh 传输的报错分类(issue #484):不再是进程内直接调执行体,而是跑真正的
- * `NODE_COMMANDS["proc-status"]`(带 guarded 错误信封),再按真实 ssh 语义(非零退出 = reject)走一遍
- * SshTransport —— 损坏的任务表必须归类为普通错误,绝不是 ProcUnsupported、更不是空回执。
+ * Registry-level status and SSH error classification (#484).
+ * The command registry supplies the guarded envelope; nonzero exits reject as SSH does.
+ * Corrupt processing data must remain an ordinary error, never unsupported or empty.
  */
-describe("_proc-status 真实隐藏命令 + ssh 报错分类(issue #484)", () => {
+describe("_proc-status registry and SSH error classification (#484)", () => {
   const ssh = (run: (argv: string[]) => Promise<string>) => new SshTransport({ id: "vps", host: "h", dataRoot: root, run });
-  /** 按真实 ssh 语义路由到真实命令体:非零退出 → reject(stdout 丢失,与 defaultRun 一致)。 */
+  /** Match SSH semantics: nonzero command exits reject without treating stdout as receipts. */
   const realNodeRun = (dataRoot: string) => async (argv: string[]): Promise<string> => {
     const [, , cmd, , quoted] = argv[0].split(" ");
     if (cmd !== "_proc-status") throw new Error(`error: unknown command '${cmd}'`);
@@ -379,7 +379,7 @@ describe("_proc-status 真实隐藏命令 + ssh 报错分类(issue #484)", () =>
     return r.stdout;
   };
 
-  it("任务表缺失 → 真实命令 exit 0 且 queuePresent:false;ssh transport 不误映射 ProcUnsupported", async () => {
+  it("an absent database returns exit zero and unknown presence through the registry and SSH transport", async () => {
     const r = await NODE_COMMANDS["proc-status"](root, [encodeJobIds(["remux:x#g1"])]);
     expect(r.exitCode).toBe(0);
     expect(JSON.parse(r.stdout)).toEqual({ receipts: [], queuePresent: false });
@@ -387,7 +387,7 @@ describe("_proc-status 真实隐藏命令 + ssh 报错分类(issue #484)", () =>
     expect(got).toEqual({ receipts: [], queuePresent: false });
   });
 
-  it("库文件损坏 → 真实命令 exit 1({error});ssh transport 抛普通错误,不是 ProcUnsupported", async () => {
+  it("corrupt data returns exit one and a normal SSH error rather than ProcUnsupported", async () => {
     mkdirSync(dirname(procQueueDbPath(root)), { recursive: true });
     writeFileSync(procQueueDbPath(root), "not a sqlite database", "utf-8");
     const r = await NODE_COMMANDS["proc-status"](root, [encodeJobIds(["remux:x#g1"])]);

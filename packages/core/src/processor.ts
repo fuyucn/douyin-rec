@@ -572,15 +572,25 @@ export interface ProcessReceipt {
   targetState?: UploadTargetState | null;
 }
 
-/** `_proc-status` 回执信封:回执列表 + 队列/表是否存在(权威性标记)。 */
+/** Status envelope: receipts plus an explicit processing-table authority marker. */
 export interface ProcStatusResult {
   receipts: ProcessReceipt[];
   /**
-   * true = 节点处理任务表存在且查询成功,回执是权威的(缺席 jobId = 确实未入队)。
-   * false = 任务表文件不存在,回执(可能为空)不构成「确实没有任务」的判定。
-   * 旧节点不返回该字段 → 调用方按 false(未知,fail-closed)处理。
+   * True requires a successful processing-table query, including empty ID requests.
+   * False means the database is absent; missing jobs are not authoritative evidence.
+   * Legacy nodes omit the marker; consumers normalize that to false (unknown, fail-closed).
    */
   queuePresent: boolean;
+}
+
+export function decodeProcStatus(raw: unknown): ProcStatusResult {
+  if (!isRecord(raw) || !Array.isArray(raw.receipts) || raw.receipts.some((receipt: unknown) =>
+    !isRecord(receipt) || typeof receipt.jobId !== "string" || !receipt.jobId ||
+    typeof receipt.state !== "string" || !Object.hasOwn(PROC_TRANSITIONS, receipt.state) ||
+    typeof receipt.leaseAlive !== "boolean" || (receipt.error !== undefined && typeof receipt.error !== "string"))) {
+    throw new Error("Invalid _proc-status receipts");
+  }
+  return { receipts: raw.receipts, queuePresent: raw.queuePresent === true };
 }
 
 const isRecord = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
