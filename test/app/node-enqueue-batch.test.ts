@@ -72,13 +72,13 @@ describe("remote enqueue capabilities and batch", () => {
     const root = env();
     const a = job(root, "remux", "seg.ts");
     handleEnqueue(root, { v: 1, jobs: [a] }, { getProcessor: () => proc("remux") });
-    expect(handleProcStatus(root, [a.jobId])[0]).not.toHaveProperty("outputs");
+    expect(handleProcStatus(root, [a.jobId]).receipts[0]).not.toHaveProperty("outputs");
     const store = new ProcQueueStore(procQueueDbPath(root));
     try {
       store.acquireLease("remux", "A", { pid: process.pid });
       const c = store.claim({ kinds: ["remux"], owner: "A" })!;
       store.finish(c.jobId, "A", { state: "done", outputs: [join(root, "stage", "p0.mp4")] });
     } finally { store.close(); }
-    expect(handleProcStatus(root, [a.jobId])[0]?.outputs).toEqual([join(root, "stage", "p0.mp4")]);
+    expect(handleProcStatus(root, [a.jobId]).receipts[0]?.outputs).toEqual([join(root, "stage", "p0.mp4")]);
   });
 });

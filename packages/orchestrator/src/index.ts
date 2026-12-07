@@ -63,7 +63,7 @@ import { registerTransport } from "./transport.js";
 import type { ActiveRecordingRoom, ApplyTasksResult } from "./transport.js";
 import { LocalTransport } from "./transport-local.js";
 import { SshTransport } from "./transport-ssh.js";
-import type { EnqueueRequest, EnqueueResponse, NodeTaskDTO, ProcessReceipt, RemoteTaskSpec, RollingOrderStatus } from "@drec/core";
+import type { EnqueueRequest, EnqueueResponse, NodeTaskDTO, ProcessReceipt, ProcStatusResult, RemoteTaskSpec, RollingOrderStatus } from "@drec/core";
 import type { FleetLink } from "./fleet-hub.js";
 
 export function registerBuiltinTransports(deps: {
@@ -81,7 +81,7 @@ export function registerBuiltinTransports(deps: {
   /** 处理任务表通道(plans/036 T9a):按 worker 的数据根执行入队 / 回执;不传 = local worker 不支持。 */
   procChannel?: {
     enqueue(dataRoot: string, req: EnqueueRequest): EnqueueResponse;
-    procStatus(dataRoot: string, jobIds: string[]): ProcessReceipt[];
+    procStatus(dataRoot: string, jobIds: string[]): ProcStatusResult;
     rollingStatus?(dataRoot: string, orderKey: string): RollingOrderStatus | null;
     procCancel?(dataRoot: string, jobIds: string[]): ProcessReceipt[];
   };

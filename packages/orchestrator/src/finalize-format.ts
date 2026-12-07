@@ -20,9 +20,9 @@
 import path from "node:path";
 import { existsSync } from "node:fs";
 import {
-  jobIdOf, sessionBaseOf, STAGE_CONTAINERS, survivingArtifacts,
+  decodeProcStatus, jobIdOf, sessionBaseOf, STAGE_CONTAINERS, survivingArtifacts,
   type EnqueueRequest, type EnqueueResponse, type EnqueueResult, type NotifyEvent, type OutputFormat, type ProcessJob,
-  type ProcessReceipt, type StageFormat,
+  type ProcessReceipt, type ProcStatusResult, type StageFormat,
 } from "@drec/core";
 import type { Broadcast } from "./identity.js";
 import type { SyncLedger } from "./ledger.js";
@@ -33,6 +33,11 @@ import { ProcUnsupported, type Transport } from "./transport.js";
 export const STAGE_TARGET = "@stage";
 /** 「节点无执行者」告警的持续时长门槛(F4)。 */
 export const NO_EXECUTOR_WARN_MS = 60_000;
+/**
+ * Grace period for polling errors or unknown processing tables (issue #484).
+ * Log every failed round; alert once per affected node until its failed queries recover.
+ */
+export const POLL_FAILURE_GRACE_MS = 300_000;
 /** 入队失败(瞬时)后由对账轮询重入队的次数上限;耗尽即放弃并告警(原文件未动)。 */
 export const MAX_ENQUEUE_RETRIES = 3;
 /** 重入队退避基数(ms):第 n 次重试前等 `BASE * 2^(n-1)`。 */
@@ -45,7 +50,7 @@ const NATIVE_SOURCE_EXTS = [".ts", ".flv"];
 /** 本机处理任务表通道(组合根注入;与 `_enqueue` / `_proc-status` 同一执行体)。 */
 export interface StageProcChannel {
   enqueue(req: EnqueueRequest): Promise<EnqueueResponse> | EnqueueResponse;
-  procStatus(jobIds: string[]): Promise<ProcessReceipt[]> | ProcessReceipt[];
+  procStatus(jobIds: string[]): Promise<ProcStatusResult> | ProcStatusResult;
 }
 
 /** `PipelineDeps.finalizeFormat`:存在 = 启用收尾后转格式;`stageProc` 缺省 → stage 副本跳过并标注。 */
@@ -251,8 +256,8 @@ function failedItem(target: string, job: ProcessJob, e: unknown, now: number): F
 
 /** 本进程正在派发的场(done 场收尾补跑重入 runPipeline 时,避免与上一次尚未写完 followups 的派发重叠)。 */
 const dispatching = new Set<string>();
-/** 仅测试:清空进程内在途集合(入队永不返回的用例会让该 key 一直占位)。 */
-export function _resetFinalizeFormatState(): void { dispatching.clear(); }
+/** Test-only reset for in-flight dispatches and process-local polling incidents. */
+export function _resetFinalizeFormatState(): void { dispatching.clear(); pollFailures.clear(); }
 
 /**
  * 派发并记账。每场只做一次:`ledger.claimFollowups` 失败(已认领)即返回。**永不抛**:任何异常只标注 + 写日志。
@@ -348,6 +353,33 @@ export function launchFinalizeFormat(o: {
 // ───────────────────────── 对账轮询 ─────────────────────────
 
 /**
+ * One process-local incident per node, tracking each affected broadcast separately.
+ * Unrelated successful queries cannot recover another broadcast's failure.
+ * Restart starts a new grace period, as with the existing process-local dispatch guards.
+ * Maps safely support node IDs such as constructor without prototype inheritance.
+ */
+const pollFailures = new Map<string, { failedQueries: Map<string, number>; alerted: boolean }>();
+
+/**
+ * Keep the first failure time for each node/broadcast query within its incident.
+ */
+function trackPollFailure(
+  target: string, at: number, streamKey: string,
+): void {
+  const incident = pollFailures.get(target) ?? { failedQueries: new Map<string, number>(), alerted: false };
+  if (!incident.failedQueries.has(streamKey)) incident.failedQueries.set(streamKey, at);
+  pollFailures.set(target, incident);
+}
+
+/** Validated recovery or durable retirement clears only the affected query. */
+function resetPollFailure(target: string, streamKey: string): void {
+  const incident = pollFailures.get(target);
+  if (!incident) return;
+  incident.failedQueries.delete(streamKey);
+  if (incident.failedQueries.size === 0) pollFailures.delete(target);
+}
+
+/**
  * 对账期轮询跟随项的回执(reconciler 每轮调一次)。**永不抛**:单目标失败(不可达等)只跳过本轮,下轮再来。
  * 只写 followups 与告警,不碰 job 状态。
  */
@@ -360,40 +392,65 @@ export async function pollFollowups(o: {
   now?: () => number;
 }): Promise<void> {
   const now = o.now ?? Date.now;
+  const failedTargets = new Set<string>();
+  const log = (message: string): void => {
+    try { o.log?.(message); } catch (error) { console.warn("[finalize-format] 日志回调失败:", msgOf(error)); }
+  };
+  const notify = (event: NotifyEvent): boolean => {
+    if (!o.notify) return false;
+    try { o.notify(event); return true; }
+    catch (error) { log("[finalize-format] 告警回调失败: " + msgOf(error)); return false; }
+  };
   for (const row of o.ledger.listOpenFollowups()) {
     try {
       const fu = parseFollowups(row.followups);
       if (!fu) continue;
       let changed = false;
       // 入队失败项:到期则退避重入队(成功 → 转为 pending 项并随后与其它项一起查回执;耗尽 → 终结 + 告警)。
-      if (await retryEnqueueFailed(fu, o, now())) changed = true;
+      if (await retryEnqueueFailed(fu, { ...o, log, notify }, now())) changed = true;
       const open = fu.items.filter((i) => !TERMINAL_STATES.has(i.state) && i.state !== "enqueue-failed");
       const targets = [...new Set(open.map((i) => i.target))];
       for (const target of targets) {
         const items = open.filter((i) => i.target === target);
         const label = labelOf(target);
-        let receipts: ProcessReceipt[];
+        let result: ProcStatusResult;
         try {
           if (target === STAGE_TARGET) {
             if (!o.stageProc) throw new ProcUnsupported("本机未注入处理任务表通道");
-            receipts = await o.stageProc.procStatus(items.map((i) => i.jobId));
+            result = await o.stageProc.procStatus(items.map((i) => i.jobId));
           } else {
             const t = o.transports.get(target);
             if (!t) continue; // 节点暂不在当前 hub 配置里:保持开放,下轮再看
             if (!t.procStatus) throw new ProcUnsupported("transport 不支持回执查询");
-            receipts = await t.procStatus(items.map((i) => i.jobId));
+            result = await t.procStatus(items.map((i) => i.jobId));
           }
+          result = decodeProcStatus(result);
         } catch (e) {
           if (e instanceof ProcUnsupported) {
             // 节点入队后回滚旧 bundle(N7):标注、停止轮询、**不进 needs_manual**(跟随任务,原文件未动)。
             for (const it of items) it.state = "rolled-back";
             const n = `${label} 已回滚,留存转格式未执行`;
             if (!fu.notes.includes(n)) fu.notes.push(n);
-            o.log?.(`[finalize-format] ${row.streamKey} ${n}`);
+            log(`[finalize-format] ${row.streamKey} ${n}`);
             changed = true;
+          } else {
+            // Query failures stay open and contribute to the node's deduplicated incident.
+            log(`[finalize-format] ${row.streamKey} ${label} 回执查询失败: ${msgOf(e)}`);
+            trackPollFailure(target, now(), row.streamKey);
+            failedTargets.add(target);
           }
-          continue; // 其它错误(不可达等):本轮跳过
+          continue;
         }
+        const { receipts, queuePresent } = result;
+        if (!queuePresent) {
+          // Unknown processing data is not an authoritative empty queue; retain open items.
+          log(`[finalize-format] ${row.streamKey} ${label} 节点任务表缺失,回执不构成权威空队列`);
+          trackPollFailure(target, now(), row.streamKey);
+          failedTargets.add(target);
+          continue;
+        }
+        // Validate the full response before recognizing this query's genuine recovery.
+        resetPollFailure(target, row.streamKey);
         const byId = new Map(receipts.map((r) => [r.jobId, r]));
         const due: FollowupItem[] = [];
         const failedNow: FollowupItem[] = [];
@@ -425,20 +482,36 @@ export async function pollFollowups(o: {
         // 节点任务终态失败:节点 runner 的告警按 taskId 路由,hub 派发的 job 没有 taskId,这里补一条(原文件保留,可人工重转)。
         if (failedNow.length > 0) {
           const msg = `${row.streamKey} ${label} 留存转格式失败(${failedNow.length} 段),原文件已保留`;
-          o.log?.(`[finalize-format] ${msg}`);
-          o.notify?.({ kind: "error", stage: "同步", message: msg });
+          log(`[finalize-format] ${msg}`);
+          notify({ kind: "error", stage: "同步", message: msg });
         }
         // 同一目标的多段合并成一条告警(每目标只发一次,不按段刷屏)。
         if (due.length > 0) {
           const msg = `${row.streamKey} ${label} 无存活执行者,留存转格式(${due.length} 段)待节点 serve 恢复后自动执行`;
-          o.log?.(`[finalize-format] ${msg}`);
-          o.notify?.({ kind: "error", stage: "同步", message: msg });
+          log(`[finalize-format] ${msg}`);
+          notify({ kind: "error", stage: "同步", message: msg });
         }
       }
       if (changed) o.ledger.setFollowups(row.streamKey, serialize(fu));
+      // Terminal targets will no longer be queried; retire only after their state is durable.
+      for (const target of new Set(fu.items.map((item) => item.target))) {
+        if (fu.items.every((item) => item.target !== target || TERMINAL_STATES.has(item.state))) {
+          resetPollFailure(target, row.streamKey);
+        }
+      }
     } catch (e) {
-      o.log?.(`[finalize-format] 轮询 ${row.streamKey} 异常(忽略): ${msgOf(e)}`);
+      log(`[finalize-format] 轮询 ${row.streamKey} 异常(忽略): ${msgOf(e)}`);
     }
+  }
+  for (const target of failedTargets) {
+    const incident = pollFailures.get(target);
+    if (!incident || incident.alerted) continue;
+    const since = Math.min(...incident.failedQueries.values());
+    if (now() - since < POLL_FAILURE_GRACE_MS) continue;
+    const streamKey = incident.failedQueries.keys().next().value;
+    const message = `${labelOf(target)} 回执查询持续失败超过 ${POLL_FAILURE_GRACE_MS / 1000}s(关联场次如 ${streamKey}),留存转格式状态无法确认(原文件已保留)`;
+    log(`[finalize-format] ${message}`);
+    incident.alerted = notify({ kind: "error", stage: "同步", message });
   }
 }
 

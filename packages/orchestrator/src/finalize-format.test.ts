@@ -6,10 +6,10 @@ import { describe, it, expect, vi } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { EnqueueRequest, EnqueueResponse, NotifyEvent, ProcessReceipt } from "@drec/core";
+import type { EnqueueRequest, EnqueueResponse, NotifyEvent, ProcessReceipt, ProcStatusResult } from "@drec/core";
 import { parseJobId } from "@drec/core";
 import {
-  dispatchSurvivorRemux, ENQUEUE_CHUNK, NO_EXECUTOR_WARN_MS, parseFollowups, planSurvivorRemux, pollFollowups, STAGE_TARGET,
+  _resetFinalizeFormatState, dispatchSurvivorRemux, ENQUEUE_CHUNK, NO_EXECUTOR_WARN_MS, parseFollowups, planSurvivorRemux, pollFollowups, POLL_FAILURE_GRACE_MS, STAGE_TARGET,
   type StageProcChannel,
 } from "./finalize-format.js";
 import { SyncLedger } from "./ledger.js";
@@ -56,7 +56,7 @@ function fakeEnqueue(handler?: (req: EnqueueRequest, call: number) => EnqueueRes
     return { v: 1, results: req.jobs.map((j) => ({ jobId: j.jobId.replace(/@#g/, "@7-1#g"), state: "pending" as const })) };
   });
 }
-function node(id: string, enqueue = fakeEnqueue(), procStatus: Transport["procStatus"] = vi.fn(async () => [])): Transport {
+function node(id: string, enqueue = fakeEnqueue(), procStatus: Transport["procStatus"] = vi.fn(async () => ({ receipts: [], queuePresent: true }))): Transport {
   return { id, enqueue, procStatus } as unknown as Transport;
 }
 const noop = (): void => {};
@@ -183,7 +183,7 @@ describe("dispatchSurvivorRemux:派发与记账", () => {
     const stageEnq = fakeEnqueue();
     const { ledger, fu } = await run({
       plan: plan({ stageSub }), transports: new Map([["node-1", node("node-1", nodeEnq)]]),
-      stageProc: { enqueue: stageEnq, procStatus: async () => [] },
+      stageProc: { enqueue: stageEnq, procStatus: async () => ({ receipts: [], queuePresent: true }) },
     });
     expect(nodeEnq).toHaveBeenCalledTimes(1);
     expect(stageEnq).toHaveBeenCalledTimes(1);
@@ -363,8 +363,8 @@ describe("pollFollowups:对账轮询回执", () => {
     await dispatchSurvivorRemux({ streamKey: KEY, plan: plan(), transports, ledger, log: noop });
     return { ledger, transports, procStatus: t.procStatus as ReturnType<typeof vi.fn> };
   }
-  const receipts = (ledger: SyncLedger, state: ProcessReceipt["state"], leaseAlive: boolean): ProcessReceipt[] =>
-    parseFollowups(ledger.getFollowups(KEY))!.items.map((i) => ({ jobId: i.jobId, state, leaseAlive }));
+  const receipts = (ledger: SyncLedger, state: ProcessReceipt["state"], leaseAlive: boolean): ProcStatusResult =>
+    ({ receipts: parseFollowups(ledger.getFollowups(KEY))!.items.map((i) => ({ jobId: i.jobId, state, leaseAlive })), queuePresent: true });
 
   it("pending 且无存活执行者:首次只记起点;≥60s 才告警,且只告警一次;不回落、不重派 | 60s 阈值钉死字面量(不随常量变):59.999s 不告警、60s 告警(R14)", async () => {
   await (async () => {
@@ -459,7 +459,7 @@ describe("pollFollowups:对账轮询回执", () => {
     expect(events).toHaveLength(0);
   })();
   await (async () => {
-    const ps = vi.fn(async () => []);
+    const ps = vi.fn(async () => ({ receipts: [], queuePresent: true }));
     const s = await seed(ps as never);
     await pollFollowups({ ledger: s.ledger, transports: s.transports, now: () => T0 });
     const fu = parseFollowups(s.ledger.getFollowups(KEY))!;
@@ -472,7 +472,7 @@ describe("pollFollowups:对账轮询回执", () => {
   it("节点任务 failed / uncertain → 终结并标注(节点 runner 已自行告警),job 状态不变 | 暂时不可达 → 本轮跳过、仍开放,下轮继续", async () => {
   await (async () => {
     let ledgerRef!: SyncLedger;
-    const ps = vi.fn(async () => receipts(ledgerRef, "failed", true).map((r) => ({ ...r, error: "校验失败" })));
+    const ps = vi.fn(async () => ({ receipts: receipts(ledgerRef, "failed", true).receipts.map((r) => ({ ...r, error: "校验失败" })), queuePresent: true }));
     const s = await seed(ps as never);
     ledgerRef = s.ledger;
     const events: NotifyEvent[] = [];
@@ -511,13 +511,232 @@ describe("pollFollowups:对账轮询回执", () => {
   await (async () => {
     const stageSub = stageWith([`${BASE}_000.ts`, `${BASE}.session.json`]);
     const ledger = freshLedger();
-    const stageProcStatus = vi.fn(async (ids: string[]): Promise<ProcessReceipt[]> => ids.map((jobId) => ({ jobId, state: "done" as const, leaseAlive: true })));
+    const stageProcStatus = vi.fn(async (ids: string[]): Promise<ProcStatusResult> => ({ receipts: ids.map((jobId) => ({ jobId, state: "done" as const, leaseAlive: true })), queuePresent: true }));
     const stageProc: StageProcChannel = { enqueue: fakeEnqueue(), procStatus: stageProcStatus };
     await dispatchSurvivorRemux({ streamKey: KEY, plan: plan({ stageSub, cleanup: { sourceAfterDone: true } }), transports: new Map(), stageProc, ledger, log: noop });
     await pollFollowups({ ledger, transports: new Map(), stageProc, now: () => T0 });
     expect(stageProcStatus).toHaveBeenCalledTimes(1);
     expect(parseFollowups(ledger.getFollowups(KEY))!.open).toBe(false);
   })();
+}, 10000);
+
+  it("unknown queue presence retains open items and deduplicates alerts until genuine recovery (#484)", async () => {
+  await (async () => {
+    let qp = false;
+    let ledgerRef!: SyncLedger;
+    const ps = vi.fn(async () => ({ receipts: [], queuePresent: qp }));
+    const s = await seed(ps as never);
+    ledgerRef = s.ledger;
+    const events: NotifyEvent[] = [];
+    const poll = (now: number) => pollFollowups({ ledger: s.ledger, transports: s.transports, notify: (e) => events.push(e), now: () => now });
+    // First failure starts the grace period without marking any item missing.
+    await poll(T0);
+    let fu = parseFollowups(s.ledger.getFollowups(KEY))!;
+    expect(fu.items.every((i) => i.state !== "missing")).toBe(true);
+    expect(fu.open).toBe(true);
+    expect(events).toHaveLength(0);
+    // No alert during the grace period.
+    await poll(T0 + POLL_FAILURE_GRACE_MS - 1);
+    expect(events).toHaveLength(0);
+    // Alert once at the grace deadline.
+    await poll(T0 + POLL_FAILURE_GRACE_MS);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ kind: "error", stage: "同步" });
+    // Further failures in the same incident do not repeat the alert.
+    await poll(T0 + 10 * POLL_FAILURE_GRACE_MS);
+    expect(events).toHaveLength(1);
+    // An authoritative response recovers the affected query.
+    qp = true;
+    await poll(T0 + 11 * POLL_FAILURE_GRACE_MS);
+    fu = parseFollowups(s.ledger.getFollowups(KEY))!;
+    // A genuinely empty queue confirms the requested jobs are missing.
+    expect(fu.items.every((i) => i.state === "missing")).toBe(true);
+    expect(fu.open).toBe(false);
+  })();
+}, 10000);
+
+  it("query errors are logged each round and alerted after grace until genuine recovery (#484)", async () => {
+  await (async () => {
+    let fail = true;
+    let ledgerRef!: SyncLedger;
+    const ps = vi.fn(async () => { if (fail) throw new Error("ssh rc=255: connection refused"); return { receipts: receipts(ledgerRef, "done", true).receipts, queuePresent: true }; });
+    const s = await seed(ps as never);
+    ledgerRef = s.ledger;
+    const events: NotifyEvent[] = [];
+    const poll = (now: number) => pollFollowups({ ledger: s.ledger, transports: s.transports, notify: (e) => events.push(e), now: () => now });
+    // First failure starts the grace period and preserves open items.
+    await poll(T0);
+    let fu = parseFollowups(s.ledger.getFollowups(KEY))!;
+    expect(fu.items.every((i) => i.state !== "missing")).toBe(true);
+    expect(fu.open).toBe(true);
+    expect(events).toHaveLength(0);
+    // No alert during the grace period.
+    await poll(T0 + POLL_FAILURE_GRACE_MS - 1);
+    expect(events).toHaveLength(0);
+    // Alert once at the grace deadline.
+    await poll(T0 + POLL_FAILURE_GRACE_MS);
+    expect(events).toHaveLength(1);
+    // Further failures in the same incident do not repeat the alert.
+    await poll(T0 + 10 * POLL_FAILURE_GRACE_MS);
+    expect(events).toHaveLength(1);
+    // Successful validated receipts recover the query and resume normal progress.
+    fail = false;
+    await poll(T0 + 11 * POLL_FAILURE_GRACE_MS);
+    fu = parseFollowups(s.ledger.getFollowups(KEY))!;
+    expect(fu.open).toBe(false); // A done receipt completes the followup.
+  })();
+}, 10000);
+
+  it("deduplicates alerts across broadcasts and re-arms after genuine recovery", async () => {
+  await (async () => {
+    // Independent failing broadcasts on one node share one incident alert.
+    _resetFinalizeFormatState();
+    const ledger = freshLedger();
+    const t = node("node-1", fakeEnqueue(), vi.fn(async () => ({ receipts: [], queuePresent: false })));
+    const transports = new Map([["node-1", t]]);
+    await dispatchSurvivorRemux({ streamKey: KEY, plan: plan(), transports, ledger, log: noop });
+    await dispatchSurvivorRemux({ streamKey: "douyin:room2:2026-06-27", plan: plan(), transports, ledger, log: noop });
+    const events: NotifyEvent[] = [];
+    const poll = (now: number) => pollFollowups({ ledger, transports, notify: (e) => events.push(e), now: () => now });
+    await poll(T0);
+    await poll(T0 + POLL_FAILURE_GRACE_MS);
+    expect(events).toHaveLength(1); // One node, two broadcasts, one alert.
+  })();
+  await (async () => {
+    // Recovery ends the incident; a later failure starts a new grace period.
+    // Keep receipts pending with a live lease so recovery does not close the broadcast.
+    _resetFinalizeFormatState();
+    let qp = false;
+    let ledgerRef!: SyncLedger;
+    const ps = vi.fn(async () => qp
+      ? { receipts: receipts(ledgerRef, "pending", true).receipts, queuePresent: true }
+      : { receipts: [], queuePresent: false });
+    const s = await seed(ps as never);
+    ledgerRef = s.ledger;
+    const events: NotifyEvent[] = [];
+    const poll = (now: number) => pollFollowups({ ledger: s.ledger, transports: s.transports, notify: (e) => events.push(e), now: () => now });
+    await poll(T0);
+    await poll(T0 + POLL_FAILURE_GRACE_MS);
+    expect(events).toHaveLength(1);
+    qp = true; await poll(T0 + 2 * POLL_FAILURE_GRACE_MS);   // Genuine recovery while the broadcast remains open.
+    qp = false; await poll(T0 + 3 * POLL_FAILURE_GRACE_MS);  // A new failure starts a fresh grace period.
+    expect(events).toHaveLength(1);
+    await poll(T0 + 4 * POLL_FAILURE_GRACE_MS);              // The new incident alerts at its grace deadline.
+    expect(events).toHaveLength(2);
+  })();
+}, 10000);
+
+  it.each([
+    { receipts: [null], queuePresent: true },
+    { receipts: null, queuePresent: true },
+    { receipts: [{ jobId: "bad", state: "invalid", leaseAlive: true }], queuePresent: true },
+    { receipts: [{ jobId: "bad", state: "pending" }], queuePresent: true },
+    { receipts: [{ jobId: "bad", state: "failed", leaseAlive: true, error: {} }], queuePresent: true },
+  ])("malformed receipts cannot reset an active polling failure incident: %j", async (result) => {
+    _resetFinalizeFormatState();
+    let malformed = false;
+    const status = vi.fn(async () => {
+      if (!malformed) throw new Error("offline");
+      return result as unknown as ProcStatusResult;
+    });
+    const seeded = await seed(status);
+    const events: NotifyEvent[] = [];
+    const poll = (at: number) => pollFollowups({ ...seeded, notify: (event) => events.push(event), now: () => at });
+    await poll(T0);
+    malformed = true;
+    await poll(T0 + POLL_FAILURE_GRACE_MS - 1);
+    await poll(T0 + POLL_FAILURE_GRACE_MS);
+    expect(events).toHaveLength(1);
+    expect(parseFollowups(seeded.ledger.getFollowups(KEY))!.open).toBe(true);
+    expect(seeded.transports.get("node-1")!.enqueue).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["query-error", "null-receipt", "invalid-state", "legacy"])("failed status and alert callbacks cannot starve a healthy target: %s", async (kind) => {
+    _resetFinalizeFormatState();
+    const ledger = freshLedger();
+    const failed = node("node-1", fakeEnqueue(), vi.fn(async () => {
+      if (kind === "query-error") throw new Error("offline");
+      if (kind === "legacy") return { receipts: [] } as unknown as ProcStatusResult;
+      return { receipts: kind === "null-receipt" ? [null] : [{ jobId: "bad", state: "invalid", leaseAlive: true }], queuePresent: true } as unknown as ProcStatusResult;
+    }));
+    const healthy = node("node-2", fakeEnqueue(), vi.fn(async (ids: string[]) => ({
+      receipts: ids.map((jobId) => ({ jobId, state: "done" as const, leaseAlive: true })), queuePresent: true,
+    })));
+    const transports = new Map([[failed.id, failed], [healthy.id, healthy]]);
+    await dispatchSurvivorRemux({ streamKey: KEY, plan: plan({ members: [...members(), ...members(rec(), "node-2")] }), transports, ledger, log: noop });
+    await pollFollowups({ ledger, transports, now: () => T0 });
+    const followups = parseFollowups(ledger.getFollowups(KEY))!;
+    for (const item of followups.items) if (item.target === healthy.id) item.state = "pending";
+    ledger.setFollowups(KEY, JSON.stringify({ ...followups, open: true }));
+    const delivered: NotifyEvent[] = [];
+    const notify = vi.fn((event: NotifyEvent) => {
+      if (notify.mock.calls.length === 1) throw new Error("notification failed");
+      delivered.push(event);
+    });
+    const log = vi.fn();
+    await pollFollowups({ ledger, transports, notify, log, now: () => T0 + POLL_FAILURE_GRACE_MS });
+    expect(healthy.procStatus).toHaveBeenCalledTimes(2);
+    const final = parseFollowups(ledger.getFollowups(KEY))!;
+    expect(final.items.filter((item) => item.target === healthy.id).every((item) => item.state === "done")).toBe(true);
+    expect(final.items.filter((item) => item.target === failed.id).every((item) => item.state === "pending")).toBe(true);
+    expect(final.open).toBe(true);
+    await pollFollowups({ ledger, transports, notify, log, now: () => T0 + 2 * POLL_FAILURE_GRACE_MS });
+    expect(notify).toHaveBeenCalledTimes(2);
+    expect(delivered).toHaveLength(1);
+    await pollFollowups({ ledger, transports, notify, log, now: () => T0 + 3 * POLL_FAILURE_GRACE_MS });
+    expect(notify).toHaveBeenCalledTimes(2);
+    expect(log.mock.calls.some(([message]) => message.includes("notification failed"))).toBe(true);
+  });
+
+  it("throwing log callbacks cannot block validated results or sustained-failure alerts", async () => {
+    _resetFinalizeFormatState();
+    const seeded = await seed(vi.fn(async () => ({ receipts: [], queuePresent: false })));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const notify = vi.fn();
+    const log = vi.fn(() => { throw new Error("log failed"); });
+    try {
+      await pollFollowups({ ...seeded, log, notify, now: () => T0 });
+      await pollFollowups({ ...seeded, log, notify, now: () => T0 + POLL_FAILURE_GRACE_MS });
+      expect(notify).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalled();
+      expect(parseFollowups(seeded.ledger.getFollowups(KEY))!.open).toBe(true);
+    } finally { warn.mockRestore(); }
+  });
+
+  it("restarting polling retains durable followups and starts a new grace period without re-enqueue", async () => {
+    _resetFinalizeFormatState();
+    const seeded = await seed(vi.fn(async () => ({ receipts: [], queuePresent: false })));
+    const events: NotifyEvent[] = [];
+    const options = { ...seeded, notify: (event: NotifyEvent) => events.push(event) };
+    await pollFollowups({ ...options, now: () => T0 });
+    await pollFollowups({ ...options, now: () => T0 + POLL_FAILURE_GRACE_MS });
+    expect(events).toHaveLength(1);
+    const persisted = seeded.ledger.getFollowups(KEY);
+    vi.resetModules();
+    const restarted = await import("./finalize-format.js");
+    await restarted.pollFollowups({ ...options, now: () => T0 + 2 * POLL_FAILURE_GRACE_MS });
+    expect(events).toHaveLength(1);
+    await restarted.pollFollowups({ ...options, now: () => T0 + 3 * POLL_FAILURE_GRACE_MS });
+    expect(events).toHaveLength(2);
+    expect(seeded.ledger.getFollowups(KEY)).toBe(persisted);
+    expect(parseFollowups(persisted)!.open).toBe(true);
+    expect(seeded.transports.get("node-1")!.enqueue).toHaveBeenCalledTimes(1);
+  });
+
+  it("special node IDs such as constructor are safe Map keys for incident deduplication", async () => {
+  _resetFinalizeFormatState();
+  await (async () => {
+    const ledger = freshLedger();
+    const t = node("constructor", fakeEnqueue(), vi.fn(async () => ({ receipts: [], queuePresent: false })));
+    const transports = new Map([["constructor", t]]);
+    await dispatchSurvivorRemux({ streamKey: KEY, plan: plan({ members: members(undefined, "constructor") }), transports, ledger, log: noop });
+    const events: NotifyEvent[] = [];
+    const poll = (now: number) => pollFollowups({ ledger, transports, notify: (e) => events.push(e), now: () => now });
+    await poll(T0);
+    await poll(T0 + POLL_FAILURE_GRACE_MS);
+    expect(events).toHaveLength(1); // Inherited object keys must not suppress alerts.
+  })();
+  _resetFinalizeFormatState();
 }, 10000);
 });
 

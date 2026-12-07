@@ -1,5 +1,5 @@
 import { isWorkerTargeted } from "@drec/core";
-import type { ZeroDiskReport, ApplyCookiesPayload, ApplyCookiesResult, ApplyTasksResult, EnqueueRequest, EnqueueResponse, NodeCapabilities, NodeStatus, NodeTaskDTO, ProcessReceipt, ProcessJob, RemoteTaskSpec, RollingOrderStatus, WorkerConfig } from "@drec/core";
+import type { ProcStatusResult, ZeroDiskReport, ApplyCookiesPayload, ApplyCookiesResult, ApplyTasksResult, EnqueueRequest, EnqueueResponse, NodeCapabilities, NodeStatus, NodeTaskDTO, ProcessReceipt, ProcessJob, RemoteTaskSpec, RollingOrderStatus, WorkerConfig } from "@drec/core";
 
 import type { UnclaimedSegment } from "./unclaimed.js";
 
@@ -239,10 +239,12 @@ export interface Transport {
    */
   enqueue?(req: EnqueueRequest): Promise<EnqueueResponse>;
   /**
-   * 查询已入队 job 的回执(隐藏 `_proc-status`)。未知 jobId 不在结果里。
+   * Query enqueued jobs through the status envelope and its queuePresent marker.
+   * True requires a successful processing-table query; false is not proof of missing jobs.
+   * Legacy nodes omit the marker, which consumers normalize to false (unknown, fail-closed).
    * 不支持 → 抛 {@link ProcUnsupported}(节点入队后又回滚旧 bundle 的信号,N7)。
    */
-  procStatus?(jobIds: string[]): Promise<ProcessReceipt[]>;
+  procStatus?(jobIds: string[]): Promise<ProcStatusResult>;
   rollingStatus?(orderKey: string): Promise<RollingOrderStatus | null>;
   /** Request cancellation of queued jobs (`_proc-cancel`). Unsupported → ProcUnsupported. */
   procCancel?(jobIds: string[]): Promise<ProcessReceipt[]>;

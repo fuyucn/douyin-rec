@@ -572,6 +572,27 @@ export interface ProcessReceipt {
   targetState?: UploadTargetState | null;
 }
 
+/** Status envelope: receipts plus an explicit processing-table authority marker. */
+export interface ProcStatusResult {
+  receipts: ProcessReceipt[];
+  /**
+   * True requires a successful processing-table query, including empty ID requests.
+   * False means the database is absent; missing jobs are not authoritative evidence.
+   * Legacy nodes omit the marker; consumers normalize that to false (unknown, fail-closed).
+   */
+  queuePresent: boolean;
+}
+
+export function decodeProcStatus(raw: unknown): ProcStatusResult {
+  if (!isRecord(raw) || !Array.isArray(raw.receipts) || raw.receipts.some((receipt: unknown) =>
+    !isRecord(receipt) || typeof receipt.jobId !== "string" || !receipt.jobId ||
+    typeof receipt.state !== "string" || !Object.hasOwn(PROC_TRANSITIONS, receipt.state) ||
+    typeof receipt.leaseAlive !== "boolean" || (receipt.error !== undefined && typeof receipt.error !== "string"))) {
+    throw new Error("Invalid _proc-status receipts");
+  }
+  return { receipts: raw.receipts, queuePresent: raw.queuePresent === true };
+}
+
 const isRecord = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
 
 function decodeJob(raw: unknown, i: number): ProcessJob {

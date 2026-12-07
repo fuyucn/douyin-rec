@@ -13,8 +13,8 @@ import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "nod
 import { basename, dirname, isAbsolute, join, parse, relative, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
-  assertJobInvariants, getProcessor, stageSessionDir, type EnqueueRequest, type EnqueueResponse, type EnqueueResult, type ProcessJob,
-  PART_KINDS, type PartCtx, type ProcessReceipt, type Processor,
+  assertJobInvariants, decodeProcStatus, getProcessor, stageSessionDir, type EnqueueRequest, type EnqueueResponse, type EnqueueResult, type ProcessJob,
+  PART_KINDS, type PartCtx, type ProcessReceipt, type ProcStatusResult, type Processor,
   QUALIFIED_PART_RECEIPT_CAPABILITY, validObservationPolicy, type PartOrigin, type RollingOrderStatus,
 } from "@drec/core";
 import { BatchRejected, ProcQueueStore, procQueueDbPath, type PartReceiptEnrollment, type ProcJobRecord } from "@drec/proc-queue";
@@ -270,19 +270,22 @@ function shortError(e: unknown): string {
 }
 
 /**
- * `_proc-status` execution body (issue #470).
+ * `_proc-status` execution body (issue #470 / #484).
  *
- * - no db file: this node has genuinely queued nothing -> `[]`;
+ * - no db file: **queue state unknown** → `queuePresent: false`, receipts empty. Callers must NOT read this as
+ *   "that job is not queued": the table may have been deleted, rolled back, or never created. Issue #484.
  * - unreadable db or a failing query: THROW. The hidden command turns that into `{error}` + exit 1,
  *   both transports reject, and the master treats the round as "queue state unknown". A transient db
  *   error must never look like "that job is not queued": that verdict ends format-conversion
  *   followups for good and can bypass the queued-upload guard.
+ * - readable db: `queuePresent: true`, receipts are authoritative (absent jobId = not queued).
  *
- * Unknown job ids stay absent from the receipts (readers take absence as "not queued").
+ * Unknown job ids stay absent from the receipts (readers take absence as "not queued" **only when
+ * `queuePresent` is true**).
  */
-export function handleProcStatus(dataRoot: string, jobIds: string[], dbPath?: string): ProcessReceipt[] {
+export function handleProcStatus(dataRoot: string, jobIds: string[], dbPath?: string): ProcStatusResult {
   const path = nodeQueueDbPath(dataRoot, dbPath);
-  if (!existsSync(path)) return [];
+  if (!existsSync(path)) return { receipts: [], queuePresent: false };
 
   let store: ProcQueueStore;
   try {
@@ -291,6 +294,7 @@ export function handleProcStatus(dataRoot: string, jobIds: string[], dbPath?: st
     throw new Error(`proc-queue status unavailable: ${shortError(e)}`);
   }
   try {
+    if (jobIds.length === 0) store.list({ limit: 0 });
     const out: ProcessReceipt[] = [];
     for (const id of jobIds) {
       const row = store.get(id);
@@ -305,7 +309,7 @@ export function handleProcStatus(dataRoot: string, jobIds: string[], dbPath?: st
         ...(row.state === "running" && row.progress ? { progress: row.progress } : {}),
       });
     }
-    return out;
+    return decodeProcStatus({ receipts: out, queuePresent: true });
   } catch (e) {
     // Existing but unreadable (not a db, missing tables, lock): report "unknown", never an empty queue.
     throw new Error(`proc-queue status unavailable: ${shortError(e)}`);
