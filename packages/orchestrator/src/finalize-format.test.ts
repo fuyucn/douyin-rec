@@ -626,6 +626,77 @@ describe("pollFollowups:对账轮询回执", () => {
   })();
 }, 10000);
 
+  it.each([
+    { receipts: [null], queuePresent: true },
+    { receipts: null, queuePresent: true },
+    { receipts: [{ jobId: "bad", state: "invalid", leaseAlive: true }], queuePresent: true },
+    { receipts: [{ jobId: "bad", state: "pending" }], queuePresent: true },
+    { receipts: [{ jobId: "bad", state: "failed", leaseAlive: true, error: {} }], queuePresent: true },
+  ])("malformed receipts cannot reset an active polling failure incident: %j", async (result) => {
+    _resetFinalizeFormatState();
+    let malformed = false;
+    const status = vi.fn(async () => {
+      if (!malformed) throw new Error("offline");
+      return result as unknown as ProcStatusResult;
+    });
+    const seeded = await seed(status);
+    const events: NotifyEvent[] = [];
+    const poll = (at: number) => pollFollowups({ ...seeded, notify: (event) => events.push(event), now: () => at });
+    await poll(T0);
+    malformed = true;
+    await poll(T0 + POLL_FAILURE_GRACE_MS - 1);
+    await poll(T0 + POLL_FAILURE_GRACE_MS);
+    expect(events).toHaveLength(1);
+    expect(parseFollowups(seeded.ledger.getFollowups(KEY))!.open).toBe(true);
+    expect(seeded.transports.get("node-1")!.enqueue).toHaveBeenCalledTimes(1);
+  });
+
+  it("a throwing alert callback cannot starve a healthy target in the same broadcast", async () => {
+    _resetFinalizeFormatState();
+    const ledger = freshLedger();
+    const failed = node("node-1", fakeEnqueue(), vi.fn(async () => { throw new Error("offline"); }));
+    const healthy = node("node-2", fakeEnqueue(), vi.fn(async (ids: string[]) => ({
+      receipts: ids.map((jobId) => ({ jobId, state: "done" as const, leaseAlive: true })), queuePresent: true,
+    })));
+    const transports = new Map([[failed.id, failed], [healthy.id, healthy]]);
+    await dispatchSurvivorRemux({ streamKey: KEY, plan: plan({ members: [...members(), ...members(rec(), "node-2")] }), transports, ledger, log: noop });
+    await pollFollowups({ ledger, transports, now: () => T0 });
+    const followups = parseFollowups(ledger.getFollowups(KEY))!;
+    for (const item of followups.items) if (item.target === healthy.id) item.state = "pending";
+    ledger.setFollowups(KEY, JSON.stringify({ ...followups, open: true }));
+    const notify = vi.fn(() => { throw new Error("notification failed"); });
+    const log = vi.fn();
+    await pollFollowups({ ledger, transports, notify, log, now: () => T0 + POLL_FAILURE_GRACE_MS });
+    expect(healthy.procStatus).toHaveBeenCalledTimes(2);
+    const final = parseFollowups(ledger.getFollowups(KEY))!;
+    expect(final.items.filter((item) => item.target === healthy.id).every((item) => item.state === "done")).toBe(true);
+    expect(final.items.filter((item) => item.target === failed.id).every((item) => item.state === "pending")).toBe(true);
+    expect(final.open).toBe(true);
+    await pollFollowups({ ledger, transports, notify, log, now: () => T0 + 2 * POLL_FAILURE_GRACE_MS });
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls.some(([message]) => message.includes("notification failed"))).toBe(true);
+  });
+
+  it("restarting polling retains durable followups and starts a new grace period without re-enqueue", async () => {
+    _resetFinalizeFormatState();
+    const seeded = await seed(vi.fn(async () => ({ receipts: [], queuePresent: false })));
+    const events: NotifyEvent[] = [];
+    const options = { ...seeded, notify: (event: NotifyEvent) => events.push(event) };
+    await pollFollowups({ ...options, now: () => T0 });
+    await pollFollowups({ ...options, now: () => T0 + POLL_FAILURE_GRACE_MS });
+    expect(events).toHaveLength(1);
+    const persisted = seeded.ledger.getFollowups(KEY);
+    vi.resetModules();
+    const restarted = await import("./finalize-format.js");
+    await restarted.pollFollowups({ ...options, now: () => T0 + 2 * POLL_FAILURE_GRACE_MS });
+    expect(events).toHaveLength(1);
+    await restarted.pollFollowups({ ...options, now: () => T0 + 3 * POLL_FAILURE_GRACE_MS });
+    expect(events).toHaveLength(2);
+    expect(seeded.ledger.getFollowups(KEY)).toBe(persisted);
+    expect(parseFollowups(persisted)!.open).toBe(true);
+    expect(seeded.transports.get("node-1")!.enqueue).toHaveBeenCalledTimes(1);
+  });
+
   it("特殊节点 id(constructor 等)不受原型继承影响,去重追踪照常(Map 键安全,复审 P3)", async () => {
   _resetFinalizeFormatState();
   await (async () => {
