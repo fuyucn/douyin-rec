@@ -371,7 +371,7 @@ function trackPollFailure(
   pollFailures.set(target, incident);
 }
 
-/** Only the affected query's validated recovery can clear its part of an incident. */
+/** Validated recovery or durable retirement clears only the affected query. */
 function resetPollFailure(target: string, streamKey: string): void {
   const incident = pollFailures.get(target);
   if (!incident) return;
@@ -493,6 +493,12 @@ export async function pollFollowups(o: {
         }
       }
       if (changed) o.ledger.setFollowups(row.streamKey, serialize(fu));
+      // Terminal targets will no longer be queried; retire only after their state is durable.
+      for (const target of new Set(fu.items.map((item) => item.target))) {
+        if (fu.items.every((item) => item.target !== target || TERMINAL_STATES.has(item.state))) {
+          resetPollFailure(target, row.streamKey);
+        }
+      }
     } catch (e) {
       log(`[finalize-format] 轮询 ${row.streamKey} 异常(忽略): ${msgOf(e)}`);
     }

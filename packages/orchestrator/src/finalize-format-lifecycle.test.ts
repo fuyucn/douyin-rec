@@ -126,7 +126,7 @@ describe("polling incident retirement", () => {
     });
     const otherStatus = vi.fn(async () => { throw new Error("offline"); });
     add("shared", [item("shared"), item("shared", "other")]);
-    const { poll, alerts } = setup(status, [{ id: "other", procStatus: otherStatus } as Transport]);
+    const { poll, alerts } = setup(status, [{ id: "other", procStatus: otherStatus } as unknown as Transport]);
     await poll(START);
     retired = true;
     await poll(START + GRACE / 2);
