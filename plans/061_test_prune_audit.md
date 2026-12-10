@@ -95,8 +95,8 @@ cleanup contract differs and indirect deletion also defeats that old source expr
 ### Artifacts, reproduction and validation
 
 The evidence directory contains compressed per-case inventory and contribution records,
-the summary, bounded historical ledger, runner list, normalized baseline/final execution
-records and verification receipts. Compressed JSON can be read with Node's gunzipSync or
+the summary, compressed bounded historical ledger and runner list, normalized baseline/final
+execution records and verification receipts. Compressed JSON can be read with Node's gunzipSync or
 the exported readEvidence helper. Large stale intermediate JSON and private raw logs are
 not repository deliverables. Reproduction must collect at the frozen revision, not at a
 later revision that also contains the eight audit-tool tests.
@@ -109,6 +109,12 @@ its plain output. Invoke the enrichment script in that same checkout with --inpu
 --output, --runner-list and --execution-report pointing to the saved files. The enrichment
 uses Git objects and ASTs, not evaluated source; it checks hashes and multiset reconciliation
 before writing. Collection errors prevent publication and the runner closes in finally.
+When reusing the published runner archive, run this from the audit checkout:
+
+    gzip -dc plans/evidence/t254-case-audit/runner-list.txt.gz
+
+Save the output to a plain-text file outside the audited checkout. Pass that absolute path
+to --runner-list: this option reads plain text, unlike the JSON evidence options that accept gzip.
 
 | Full gate | Passed | Failed | Existing skips | Files | Vitest time |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -119,8 +125,8 @@ Both commands were NODE_OPTIONS=--max-old-space-size=1024 pnpm exec vitest run w
 --maxWorkers=1 --minWorkers=1 --no-file-parallelism and default/JSON reporters. The checked-in
 fork-specific 512 MiB old-space/16 MiB semi-space options stayed unchanged; the 1 GiB setting
 is not a process-RSS cap. No all-core fast path was used. Both runs used the same freshly
-built frozen-revision bundle, not the pre-existing ignored local bundle. Its SHA-256 was
-7ca1bbad25780d8b37fe09ff983a745776577154ba2e5822e8d921b436a7c802.
+built frozen-revision bundle, not the pre-existing ignored local bundle. The compressed
+final-verification receipt records its exact SHA-256 and the four gated code-input hashes.
 The single-pair timing difference is not a measured speedup and has no diagnosed cause.
 
 Root and Vitest-tooling typechecks, architecture consistency and zero-diagnostic lint
@@ -143,9 +149,38 @@ assertion and the restored implementation passes; that proves the guard only, no
 historical bug catch. Independent Standards and Spec reviews both passed. The Spec review
 initially found one documentation-receipt omission; the receipt now lists the post-gate TODO
 change and explicitly scopes its hash comparison. The Phase A result and retained-candidate
-shortlist were [written back to the issue](https://github.com/fuyucn/douyin-rec/issues/758#issuecomment-7507369388);
-the user authorized draft publication on 2026-12-10. Publication and immutable artifact
-receipts are tracked in that issue; integration is still pending.
+shortlist were [written back to the issue](https://github.com/fuyucn/douyin-rec/issues/758).
+The authorized draft [PR #822](https://github.com/fuyucn/douyin-rec/pull/822) is published.
+Publication and immutable artifact receipts are tracked in that issue; integration is still pending.
+
+### Draft CI evidence packaging correction
+
+The first draft checks failed at the cumulative added-line privacy gate, before install,
+lint, types or tests ran. Local reproduction found 138 matches: 113 in frozen runner labels,
+22 in the historical/final receipts and three in this report and the task index. These
+findings were reviewed against their sources rather than treated as proof of leaked data.
+
+Every runner line is a Vitest display name from the public committed frozen suite. The
+5,187-line multiset, including duplicates, matches the discovered inventory, its original
+byte hash matches the reconciliation receipt, and all 415 source hashes match Git objects.
+Receipt matches are public GitHub run/job identifiers or exact hash substrings; the six run
+records and three job lists were read back through GitHub, and local log/archive hashes and
+the four gated code hashes match their receipts. The three documentation matches were a
+public comment anchor and a hash substring; prose now links the issue and references the receipt.
+
+The runner list, historical ledger and final-verification receipt now use the existing gzip
+evidence convention. Fixed compression parameters omit filename and timestamp metadata;
+decompressed bytes and their hashes remain unchanged. Container hashes are distinct and
+can depend on the compressor version. The text-diff privacy gate does not inspect binary
+gzip contents: passing that gate is not a claim that decompressed evidence passes its rules.
+The separate public-source provenance review above is the safeguard for those contents.
+No privacy rule, workflow, allow marker or exclusion was changed.
+
+This is evidence packaging and documentation only. The full test/type/architecture/lint
+gates above are reused, not newly run: all four gated code hashes still match, and the only
+differences among the 1,141 stamped inputs remain this report and the task index. Existing
+tests, production behavior and bundle are unchanged. The PR remains draft; the issue stays
+open pending integration, with no automatic follow-up, merge or deployment enabled.
 
 ## Historical fourth round (2026-12-01)
 
