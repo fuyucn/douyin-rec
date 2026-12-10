@@ -1,0 +1,63 @@
+{
+  "schema": "t254-test-contribution-audit/v1",
+  "auditedRevision": "94d5732c9febc87f9f752bb01f3bf8f35f4217e3",
+  "generatedAt": "2026-12-08T04:24:21.269Z",
+  "inventoryCounts": {
+    "files": 415,
+    "cases": 5229,
+    "discovered": 5187,
+    "selected": 0,
+    "skipped": 42,
+    "pending": 0,
+    "byClassification": {
+      "unit": 4772,
+      "integration": 154,
+      "process": 300,
+      "architecture": 3
+    },
+    "parameterizedRows": 390,
+    "parameterizationUnknown": 4839
+  },
+  "summary": {
+    "cases": 5229,
+    "astMatched": 5229,
+    "measuredExecutionCosts": 5183,
+    "unknownHistory": 5229,
+    "pairedCases": 869,
+    "casesWithInnerTables": 212,
+    "preT255FullyMappedCases": 4472,
+    "preT255UnresolvedCases": 757,
+    "safeDeletionCandidates": 0
+  },
+  "reconciliation": {
+    "expected": 5187,
+    "actual": 5187,
+    "missing": [],
+    "extra": [],
+    "equal": true
+  },
+  "methodology": {
+    "enrichmentDoesNotExecuteSource": true,
+    "collectionImportsTestModules": true,
+    "dynamicRowsAreUnknown": true,
+    "completeHistoricalCatchCountAvailable": false,
+    "exactTokenMatchIsBehaviorEquivalenceProof": false,
+    "executionObservation": {
+      "sourceSha256": "1335cc72b6b8f69325c33711e0c9b9797a25af5958a872af01c62565daaacd11",
+      "meaning": "One present-day same-budget passing run. Wrapper duration includes all executed inner bodies; no row-level cost or historical catch credit. Duplicate display identities stay UNKNOWN.",
+      "measuredCases": 5183
+    },
+    "parameterRowAttribution": "Within a registration, runner order plus static row cardinality; dynamic rows remain UNKNOWN. No values are evaluated.",
+    "fileRenames": {
+      "detection": "git diff --find-renames=50% between reference and frozen revisions; not a complete move/split proof",
+      "detected": [],
+      "unresolvedGaps": "UNKNOWN"
+    },
+    "historyWindow": {
+      "firstRevision": "78e284cb320b854c914f375768bedef1b8ac3da8",
+      "lastRevision": "94d5732c9febc87f9f752bb01f3bf8f35f4217e3",
+      "commitsReachable": 2445,
+      "shallow": false
+    }
+  }
+}

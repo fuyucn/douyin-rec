@@ -1,0 +1,315 @@
+{
+  "schema": "t254-bounded-historical-evidence/v1",
+  "auditedRevision": "94d5732c9febc87f9f752bb01f3bf8f35f4217e3",
+  "queriedAt": "2026-12-08T03:38:30.307863+00:00",
+  "scope": {
+    "reachableCommits": 2445,
+    "shallow": false,
+    "allMainWorkflowRunsReported": 322,
+    "failedMainRunsReported": 35,
+    "failedRunMetadataInspected": 5,
+    "jobListsInspected": 3,
+    "failureLogArchivesInspected": 2,
+    "completeCIArchiveAudited": false,
+    "limit": "Only bounded recent metadata/log samples. Missing logs, PR/local failures, rename/split and behavior-introduction history remain UNKNOWN; no complete causal denominator."
+  },
+  "frozenRevisionCI": {
+    "runId": 47762630137,
+    "headSha": "94d5732c9febc87f9f752bb01f3bf8f35f4217e3",
+    "conclusion": "success",
+    "credit": "Passing CI does not prove historical defect interception."
+  },
+  "recentFailedRunMetadata": [
+    {
+      "runId": 46975471726,
+      "headSha": "fc4e62906e5d1ae857397ed6f140853b2281db77",
+      "createdAt": "2026-12-02T21:32:43Z",
+      "conclusion": "failure",
+      "jobs": [
+        {
+          "id": 143801714204,
+          "name": "check",
+          "conclusion": "failure",
+          "failedSteps": [
+            "Room mode indicators browser regression"
+          ]
+        }
+      ]
+    },
+    {
+      "runId": 44971536874,
+      "headSha": "1f08b0e63523e6c5fdc3592a403b002ae69f7bab",
+      "createdAt": "2026-11-22T01:27:20Z",
+      "conclusion": "failure",
+      "jobs": [
+        {
+          "id": 137052248998,
+          "name": "check",
+          "conclusion": "failure",
+          "failedSteps": [
+            "Unit tests (vitest, 含分层守护)"
+          ]
+        }
+      ]
+    },
+    {
+      "runId": 44971327533,
+      "headSha": "0400b90f3347f6986a1e34104c290e48f29b02be",
+      "createdAt": "2026-11-22T01:24:36Z",
+      "conclusion": "failure",
+      "jobs": [
+        {
+          "id": 137051544565,
+          "name": "check",
+          "conclusion": "failure",
+          "failedSteps": [
+            "Unit tests (vitest, 含分层守护)"
+          ]
+        }
+      ]
+    },
+    {
+      "runId": 42532477290,
+      "headSha": "ebeea2037878a2fb57469fb45a3bf976765c6f6b",
+      "createdAt": "2026-11-08T22:53:39Z",
+      "conclusion": "failure",
+      "jobs": null
+    },
+    {
+      "runId": 42532122671,
+      "headSha": "26db87cafd06aba85b5d73d59f6b3def49bb9367",
+      "createdAt": "2026-11-08T22:49:14Z",
+      "conclusion": "failure",
+      "jobs": null
+    }
+  ],
+  "logObservations": [
+    {
+      "runId": 44971327533,
+      "archiveSha256": "4a0235c07d839c4d9dea9889673c28b15f6fc1e25d5c664dcd272df219e014dd",
+      "archiveEntry": "0_check.txt",
+      "excerpts": [
+        "2026-11-22T01:26:32.5450166Z  FAIL  test/docs/workflow-baseline.test.ts > 门禁基线口径(#585) > 文档要求待验证的票用 Part of #N(因为 base=main 时 Fixes 会自动关票)",
+        "2026-11-22T01:26:32.5463452Z AssertionError: expected '# Agent 开发流程\\n\\nGitHub issue 是任务、记录和验…' to match /这是最后一步.*有实跑项就转 `待验证`/",
+        "2026-11-22T01:26:32.5671126Z  Test Files  1 failed | 377 passed | 3 skipped (381)",
+        "2026-11-22T01:26:32.5683246Z       Tests  1 failed | 5668 passed | 48 skipped (5717)",
+        "2026-11-22T01:26:32.5856969Z ##[error]AssertionError: expected '# Agent 开发流程\\n\\nGitHub issue 是任务、记录和验…' to match /这是最后一步.*有实跑项就转 `待验证`/"
+      ]
+    },
+    {
+      "runId": 44971536874,
+      "archiveSha256": "a774c3bfe8104e515c432cbead5fd331b862f10923238e614070ab3a2ffb6eaf",
+      "archiveEntry": "0_check.txt",
+      "excerpts": [
+        "2026-11-22T01:29:33.7246139Z  FAIL  test/docs/workflow-baseline.test.ts > 门禁基线口径(#585) > 文档要求待验证的票用 Part of #N(因为 base=main 时 Fixes 会自动关票)",
+        "2026-11-22T01:29:33.7263732Z AssertionError: expected '# Agent 开发流程\\n\\nGitHub issue 是任务、记录和验…' to match /这是最后一步.*有实跑项就转 `待验证`/",
+        "2026-11-22T01:29:33.7444232Z  Test Files  1 failed | 377 passed | 3 skipped (381)",
+        "2026-11-22T01:29:33.7466897Z       Tests  1 failed | 5668 passed | 48 skipped (5717)",
+        "2026-11-22T01:29:33.7659066Z ##[error]AssertionError: expected '# Agent 开发流程\\n\\nGitHub issue 是任务、记录和验…' to match /这是最后一步.*有实跑项就转 `待验证`/"
+      ]
+    }
+  ],
+  "deduplicatedEvents": [
+    {
+      "eventId": "workflow-baseline-wording-2026-11-22",
+      "runIds": [
+        44971327533,
+        44971536874
+      ],
+      "file": "test/docs/workflow-baseline.test.ts",
+      "case": "文档要求待验证的票用 Part of #N(因为 base=main 时 Fixes 会自动关票)",
+      "verifiedProductDefect": false,
+      "productCatchCredit": null,
+      "deduplication": "Same case and assertion on consecutive documentation changes; one observed failure signature, not two distinct bugs. Causal product-defect equivalence not established.",
+      "disposition": "Excluded from current per-case historical catches: documentation pin mismatch; current file removed. Not proof of a business regression.",
+      "sourceHistory": {
+        "introduced": "ecbcb7f5c8a3f49ecfe18eadf57f9ebe2f22f8b1",
+        "pinUpdated": "09825a8f0ce0caceeb41a3195e0485e81e1ec462",
+        "removed": "a998cf7c2aab4d16cb7cae8d0ad4a05c4850162f"
+      }
+    }
+  ],
+  "newReproducerExamples": [
+    {
+      "testAdditionCommit": "564e03710a66209f4a2c0792fa9d8a76d78cded4",
+      "followupFixCommit": "0ee9799bc3c3ae7bf645180afa9ac4b15690e757",
+      "files": [
+        "packages/orchestrator/src/finalize-format.test.ts",
+        "test/cli/proc-status.test.ts"
+      ],
+      "evidence": "commit diff and chronology; no historical failing replay performed in this audit",
+      "credit": "excluded-new-reproducer-not-pre-existing-interception"
+    },
+    {
+      "testAdditionCommit": "472f91984a6ac2d1b07dff0266234f4f2683b8fa",
+      "followupFixCommit": "3126dbd40755a4071d0dac9b280b79d4af7f13bb",
+      "files": [
+        "packages/orchestrator/src/finalize-format-lifecycle.test.ts"
+      ],
+      "evidence": "commit diff and chronology; no historical failing replay performed in this audit",
+      "credit": "excluded-new-reproducer-not-pre-existing-interception"
+    }
+  ],
+  "verifiedDistinctProductRegressionsAttributedToCurrentCases": null,
+  "unknownIsNotZero": true,
+  "contributionRate": null,
+  "contributionRateStatus": "N/A-no-observable-exposure-denominator",
+  "rankedShortlist": [
+    {
+      "priority": 1,
+      "group": "unique safety and retained sync-receipt guards",
+      "decision": "retain",
+      "reason": "Unique restart/fencing/durable-receipt/nonduplicate/source-retention/compatibility/retry authority; historical catch count cannot authorize deletion."
+    },
+    {
+      "priority": 2,
+      "group": "T255 paired bodies and inner tables",
+      "decision": "retain; map boundaries before any consolidation",
+      "reason": "Fewer wrappers do not prove fewer behaviors; first failure can mask later body/row. No representative-fault equivalence proof."
+    },
+    {
+      "priority": 3,
+      "group": "same-suite identical callback tokens",
+      "decision": "retain unless fixture/contract/fault equivalence established",
+      "reason": "Source lineage is not redundant behavior; fixtures, hooks, inputs and assertions may differ."
+    },
+    {
+      "priority": 4,
+      "group": "new or historically unobserved cases",
+      "decision": "retain",
+      "reason": "UNKNOWN/N/A is not low contribution. New reproductions receive no pre-existing interception credit."
+    }
+  ],
+  "phaseB": {
+    "started": false,
+    "safeDeletionCandidates": 0,
+    "testRemovals": 0,
+    "presentDayFaultCampaign": "not-run-no-justified-deletion-candidate"
+  },
+  "independentSourceGuardReview": {
+    "method": "Read-only source review of removed guards at parent revision and retained current guards; no execution, mutation, or verified historical catch attribution.",
+    "removedAtRevision": "a998cf7c2aab4d16cb7cae8d0ad4a05c4850162f",
+    "referenceRevision": "c6b683400957c00e83d26e18e9df29c778bc493a",
+    "removedArchitectureGuards": {
+      "files": 12,
+      "staticTestDeclarations": 41,
+      "runnerExpandedCount": null,
+      "runnerExpandedCountStatus": "UNKNOWN-static-declarations-are-not-runner-cases",
+      "entries": [
+        {
+          "file": "test/arch/arch-path-guard.test.ts",
+          "referenceLine": 90,
+          "uniqueProtection": "Path classification, platform/root naming and attribution canaries",
+          "decision": "record lost protection; not a current product-defect claim"
+        },
+        {
+          "file": "test/arch/architecture-docs-check.test.ts",
+          "referenceLine": 41,
+          "uniqueProtection": "Real architecture generator: structural changes vs metadata-only changes",
+          "decision": "record lost protection; not a current product-defect claim"
+        },
+        {
+          "file": "test/arch/burn-versions-guard.test.ts",
+          "referenceLine": 41,
+          "uniqueProtection": "Version controls and current rule-fact wiring",
+          "decision": "record lost protection; not a current product-defect claim"
+        },
+        {
+          "file": "test/arch/docker-ss-guard.test.ts",
+          "referenceLine": 12,
+          "uniqueProtection": "iproute2 and required ss invocation",
+          "decision": "record lost protection; not a current product-defect claim"
+        },
+        {
+          "file": "test/arch/needs-manual-error-guard.test.ts",
+          "referenceLine": 78,
+          "uniqueProtection": "Actionable manual errors and restricted ready callers",
+          "decision": "record lost protection; not a current product-defect claim"
+        },
+        {
+          "file": "test/arch/no-bare-upload-fields.test.ts",
+          "referenceLine": 15,
+          "uniqueProtection": "Raw upload-field bypass prevention",
+          "decision": "record lost protection; not a current product-defect claim"
+        },
+        {
+          "file": "test/arch/output-paths-guard.test.ts",
+          "referenceLine": 45,
+          "uniqueProtection": "Centralized output layout and no whole-stage removal",
+          "decision": "record lost protection; not a current product-defect claim"
+        },
+        {
+          "file": "test/arch/processors-deletion-guard.test.ts",
+          "referenceLine": 42,
+          "uniqueProtection": "Allowlisted processor deletion paths",
+          "decision": "record lost protection; not a current product-defect claim"
+        },
+        {
+          "file": "test/arch/session-name-guard.test.ts",
+          "referenceLine": 66,
+          "uniqueProtection": "Single-owner session names and canaries",
+          "decision": "record lost protection; not a current product-defect claim"
+        },
+        {
+          "file": "test/arch/shared-contract.test.ts",
+          "referenceLine": 29,
+          "uniqueProtection": "No duplicated sanitizer implementation",
+          "decision": "record lost protection; not a current product-defect claim"
+        },
+        {
+          "file": "test/arch/upload-single-path.test.ts",
+          "referenceLine": 68,
+          "uniqueProtection": "Single upload owner and bypass canaries",
+          "decision": "record lost protection; not a current product-defect claim"
+        },
+        {
+          "file": "test/arch/zero-disk-managed-guard.test.ts",
+          "referenceLine": 8,
+          "uniqueProtection": "Per-node zero-disk and capability ordering",
+          "decision": "record lost protection; not a current product-defect claim"
+        }
+      ]
+    },
+    "processorDeletionCaveat": {
+      "doNotRestoreOldAllowlistBlindly": true,
+      "reason": "Current qualified per-part cleanup is a different contract; the old regular expression also misses indirect unlink.",
+      "currentProductionReference": "packages/processors/src/cleanup-part.ts:113",
+      "retainedBehaviorReferences": [
+        "packages/processors/src/cleanup-part-qualified.test.ts:140",
+        "packages/processors/src/cleanup-part-qualified.test.ts:200"
+      ],
+      "behavior": "Reject unqualified proofs and delete exactly the qualified source file"
+    },
+    "receiptWiring": {
+      "file": "test/app/sync-receipt-wiring.test.ts",
+      "referenceLine": 30,
+      "removedGroups": [
+        "Expected-version transmission",
+        "Apply result and error recording",
+        "Attach master receipt to status probes"
+      ],
+      "retainedLogicalChecks": 7,
+      "retainedRunnerWrappers": 5,
+      "retainedGroups": [
+        "Payload forwarding and app version",
+        "Credential fingerprint only after success",
+        "Cookie synchronization round and per-worker path",
+        "Task synchronization assembly, zero-disk bindings, and push-before-apply order",
+        "Operator binding/unbinding and credential write path"
+      ],
+      "helperBehaviorReference": "packages/app/src/sync-receipt.test.ts:31",
+      "limits": "Helper behavior tests are partial counterparts, not complete app assembly/wiring coverage; sync-receipt helper is not itself a source guard."
+    },
+    "layering": {
+      "file": "test/arch/layering.test.ts",
+      "referenceLine": 98,
+      "retainedLogicalChecks": 6,
+      "retainedRunnerWrappers": 3,
+      "protection": "Ranks/dependencies/docs/source imports/core purity",
+      "archCheckIsNotReplacement": true,
+      "reason": "arch:check reads the rank table and generator; it does not execute these assertions or replace removed guards."
+    },
+    "historicalCatches": "UNKNOWN",
+    "aggregateCoverageOrTokenSimilarityIsDeletionProof": false
+  }
+}
