@@ -219,10 +219,13 @@ export function batchAttached(db: DatabaseSync, keys: readonly string[], schema:
 
   if (schema.steps) {
     out.steps = groupAttachedRows(
-      queryIn((ph) => collapsedRecentSql(
-        "sync_job_steps", "streamKey, step, phase, at, detail, rowid",
-        "streamKey, step, phase, at, detail, rowid AS rid", "step || char(0) || phase", ph,
-      ), [MAX_JOB_STEPS_PER_JOB]),
+      // Steps carry fresh detail/retry timestamps on every repeated progress/fail row, so unlike state
+      // events they must not collapse consecutive identical (step, phase) rows: only bound the row count.
+      queryIn((ph) => `SELECT streamKey, step, phase, at, detail, rowid AS rid FROM (
+        SELECT streamKey, step, phase, at, detail, rowid,
+          ROW_NUMBER() OVER (PARTITION BY streamKey ORDER BY at DESC, rowid DESC) AS rn
+        FROM sync_job_steps WHERE streamKey IN (${ph})
+      ) WHERE rn <= ?`, [MAX_JOB_STEPS_PER_JOB]),
       (r) => ({
         step: r.step as string, phase: r.phase as string, at: Number(r.at), rid: Number(r.rid),
         detail: (r.detail as string | undefined) ?? undefined,

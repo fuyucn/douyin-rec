@@ -1044,6 +1044,21 @@ describe("T5 批量读取", () => {
     expect(() => buildQueueView(dbPath, { now: T0 + 132_000, stageDir: stage })).not.toThrow();
   }, 30_000);
 
+  it("keeps repeated step rows with the same (step, phase) and distinct detail", () => {
+    const { dbPath, db } = makeSyncDb();
+    const stage = mkdtempSync(join(tmpdir(), "hubjobs-steps-"));
+    const key = "douyin:2:2026-10-01";
+    seedJob(db, key, [["merging", T0]], 100);
+    const insert = db.prepare("INSERT INTO sync_job_steps(streamKey,step,phase,at,detail) VALUES(?,?,?,?,?)");
+    for (let i = 0; i < 10; i++) insert.run(key, "burn", "running", T0 + i * 1000, `detail-${i}`);
+    db.close();
+
+    const { jobs } = listHubJobs(dbPath, { now: T0 + 20_000, stageDir: stage });
+    const job = jobs[0]!;
+    // Consecutive identical (step, phase) rows are a real retry/progress history: none may be collapsed away.
+    expect(job.steps.map((step) => step.detail)).toEqual(Array.from({ length: 10 }, (_, i) => `detail-${i}`));
+  });
+
   it("附加表查询次数与 job 数**无关**(N+1 已消除)", () => {
     const { dbPath, db } = makeSyncDb();
     for (let i = 0; i < 200; i++) {
