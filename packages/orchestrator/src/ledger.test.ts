@@ -285,7 +285,7 @@ describe("sweepStale 崩溃恢复", () => {
       const updatedAt = l.get("k1")!.updatedAt;
       // The reconciler re-attempts a blocked enrollment on every tick with an identical transition.
       for (let i = 0; i < 20; i++) {
-        l.setState("k1", "needs_manual", { error: "[daily-draft enrollment blocked] boom" });
+        expect(l.setState("k1", "needs_manual", { error: "[daily-draft enrollment blocked] boom" })).toBe(true);
       }
       expect(l.getEvents("k1")).toEqual(events);
       expect(l.get("k1")!.updatedAt).toBe(updatedAt);

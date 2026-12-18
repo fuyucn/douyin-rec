@@ -176,6 +176,9 @@ export class Reconciler {
   private readonly unreachableStreak = new Map<string, number>();
   /** 已发过「失联」通知的节点(恢复后复位 → 再次失联可再报),保证一次失联期只发一条。 */
   private readonly unreachableAlerted = new Set<string>();
+  /** Last failed daily-draft registration input per stream, so a repeated blocked tick with identical input
+   *  skips the `BEGIN IMMEDIATE` write lock instead of replaying a registration that will fail the same way. */
+  private readonly failedDailyRegistration = new Map<string, { startMs: number; endMs: number; timeZone: string; error: string }>();
   /** Last logged orphan-segment signature per worker, so an unchanged state is logged once. */
   private readonly unclaimedLogSig = new Map<string, string>();
   /** Last emitted signature per expected-skip log key; repeats are suppressed until the signature changes or the repeat window passes. */
@@ -400,25 +403,40 @@ export class Reconciler {
         || cfg.singleDayDraftSince < 0 || (!recoverableHold && broadcast.startMs < cfg.singleDayDraftSince)) continue;
       if (broadcast.members.some((member) => member.rec.rolling?.bv || member.rec.rolling?.active)) continue;
       if (existingJob && !this.ledger.dailyDrafts.get(broadcast.streamKey) && !recoverableHold) continue;
+      const startMs = broadcast.startMs;
+      const endMs = Math.max(...broadcast.members.map((member) => member.rec.endMs));
+      const input = {
+        streamKey: broadcast.streamKey, platform: broadcast.platform, roomSlug: broadcast.roomSlug,
+        startMs: Math.floor(startMs), endMs: Math.ceil(endMs),
+        timeZone: cfg.timeZone ?? this.timeZone?.() ?? processTimeZone(),
+      };
       try {
-        const startMs = broadcast.startMs;
-        const endMs = Math.max(...broadcast.members.map((member) => member.rec.endMs));
         if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) {
           throw new Error("daily draft registration has invalid session times");
         }
-        const result = this.ledger.enrollDailyDraft({
-          streamKey: broadcast.streamKey, platform: broadcast.platform, roomSlug: broadcast.roomSlug,
-          startMs: Math.floor(startMs), endMs: Math.ceil(endMs),
-          timeZone: cfg.timeZone ?? this.timeZone?.() ?? processTimeZone(),
-        });
+        // A recovery hold with an identical input to the last failed registration cannot succeed: skip the
+        // write lock instead of replaying a deterministic validation failure every reconcile tick.
+        const lastFailed = this.failedDailyRegistration.get(input.streamKey);
+        if (recoverableHold && lastFailed && lastFailed.startMs === input.startMs
+          && lastFailed.endMs === input.endMs && lastFailed.timeZone === input.timeZone
+          && lastFailed.error === (this.ledger.get(input.streamKey)?.error ?? null)) {
+          continue;
+        }
+        const result = this.ledger.enrollDailyDraft(input);
+        this.failedDailyRegistration.delete(input.streamKey);
         if (result.isNew) created.add(broadcast.streamKey);
         const member = this.ledger.dailyDrafts.get(broadcast.streamKey);
         if (member?.state === "needs_manual") this.ledger.setState(broadcast.streamKey, "needs_manual", { error: member.error ?? undefined });
       } catch (error) {
+        const holdError = DAILY_DRAFT_ENROLLMENT_HOLD + String(error).slice(0, 300);
+        // Only cache deterministic registration failures; transient storage errors still retry next tick.
+        if (String(error).includes("daily draft")) {
+          this.failedDailyRegistration.set(input.streamKey, {
+            startMs: input.startMs, endMs: input.endMs, timeZone: input.timeZone, error: holdError,
+          });
+        }
         this.ledger.upsertPending(broadcast.streamKey, broadcast.startMs);
-        this.ledger.setState(broadcast.streamKey, "needs_manual", {
-          error: DAILY_DRAFT_ENROLLMENT_HOLD + String(error).slice(0, 300),
-        });
+        this.ledger.setState(broadcast.streamKey, "needs_manual", { error: holdError });
       }
     }
     return created;

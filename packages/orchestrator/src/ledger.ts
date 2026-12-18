@@ -384,13 +384,18 @@ export class SyncLedger {
     patch: { winnerWorker?: string; error?: string } = {},
     opts: TransitionOpts = {},
   ): boolean {
-    // Suppress repeated no-op transitions (same state, same error, same winner): the reconciler re-tries
-    // a blocked daily-draft enrollment every tick, and replaying an identical needs_manual transition
-    // would append a redundant sync_job_events row and churn updatedAt on an already-terminal row.
+    // Idempotent no-op: the reconciler re-attempts a blocked daily-draft enrollment every tick with an
+    // identical transition. Replaying it would append a redundant sync_job_events row and churn updatedAt on
+    // a terminal/manual-blocked row, so skip the write and still report success. Do not short-circuit when the
+    // transition would clear a stale failure plan (done/needs_manual re-entry); that is a real state change.
     const current = this.get(streamKey);
+    const clearsPlan = state === "done" || state === "needs_manual";
+    const planAlreadyClean = !clearsPlan
+      || (current?.failureClass == null && current?.nextAttemptAt == null && current?.retryDeferredAt == null);
     if (current && current.state === state
       && (patch.error ?? null) === (current.error ?? null)
-      && (patch.winnerWorker === undefined || patch.winnerWorker === current.winnerWorker)) return false;
+      && (patch.winnerWorker === undefined || patch.winnerWorker === current.winnerWorker)
+      && planAlreadyClean) return true;
     return this.transition(streamKey, state, "winnerWorker=COALESCE(?,winnerWorker), error=?",
       [patch.winnerWorker ?? null, patch.error ?? null], opts.force === true,
       (cur) => cur.state !== state || (state === "needs_manual" && (patch.error ?? null) !== (cur.error ?? null)));

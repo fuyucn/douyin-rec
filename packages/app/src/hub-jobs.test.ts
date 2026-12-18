@@ -928,6 +928,13 @@ describe("buildQueueView", () => {
  *  - **查询条数与 job 数解耦**:200 个 job 的附加表查询次数不随 job 数增长。
  */
 describe("T5 批量读取", () => {
+  /** Consecutive identical states collapse to their first occurrence (the reader's bounded timeline rule). */
+  function collapseConsecutive<T extends { state: string }>(rows: T[]): T[] {
+    const out: T[] = [];
+    for (const row of rows) if (out.length === 0 || out[out.length - 1].state !== row.state) out.push(row);
+    return out;
+  }
+
   /** 逐条参照实现(批量化前的语义),用于等价性对照。 */
   function referencePerJob(dbPath: string, keys: readonly string[]) {
     const db = new DatabaseSync(dbPath, { readOnly: true });
@@ -989,8 +996,8 @@ describe("T5 批量读取", () => {
     const byKey = new Map(jobs.map((j) => [j.streamKey, j]));
     keys.forEach((k, i) => {
       const got = byKey.get(k)!;
-      // events:按 at 升序
-      expect(got.events).toEqual(ref[i].events.map((e: Record<string, unknown>) => ({ state: e.state, at: Number(e.at) })));
+      // events:按 at 升序;连续同态折叠为首条(与批量读取的有界时间线口径一致)
+      expect(got.events).toEqual(collapseConsecutive(ref[i].events.map((e: Record<string, unknown>) => ({ state: e.state as string, at: Number(e.at) }))));
       // steps:按 at 升序
       expect(got.steps).toEqual(ref[i].steps.map((s: Record<string, unknown>) => ({ step: s.step, phase: s.phase, at: Number(s.at), detail: (s.detail as string | undefined) ?? undefined })));
       // candidates:winner 优先、其次 coverage 降序
@@ -1029,8 +1036,10 @@ describe("T5 批量读取", () => {
     const { jobs, total } = listHubJobs(dbPath, { now: T0 + 132_000, stageDir: stage });
     expect(total).toBe(1);
     const job = jobs[0]!;
-    expect(job.events).toHaveLength(MAX_JOB_EVENTS_PER_JOB);
-    expect(job.events.every((event) => event.state === "needs_manual")).toBe(true);
+    // Consecutive duplicate needs_manual rows collapse to one run; the initial pending row is preserved.
+    expect(job.events.length).toBeLessThanOrEqual(MAX_JOB_EVENTS_PER_JOB);
+    expect(job.events.map((event) => event.state)).toEqual(["pending", "needs_manual"]);
+    expect(job.startedAt).toBe(T0);
     // The queue view (/api/tasks) uses the same attached-table loader and must not overflow either.
     expect(() => buildQueueView(dbPath, { now: T0 + 132_000, stageDir: stage })).not.toThrow();
   }, 30_000);

@@ -155,6 +155,41 @@ export function historicalRates(db: DatabaseSync, schema: HubJobLedgerSchema): M
   return rates;
 }
 
+/**
+ * Build a bounded, collapsed event query. For each streamKey the first row of every run of consecutive
+ * identical states is kept, then only the most recent `limit` runs plus the earliest run are returned.
+ * This preserves the real state timeline and the initial event (`startedAt`) for a row whose append-only
+ * history has been inflated by repeated no-op transitions, without loading the full history.
+ */
+function collapsedRecentSql(
+  table: string,
+  columns: string,
+  finalColumns: string,
+  stateExpr: string,
+  ph: string,
+): string {
+  return `WITH marked AS (
+      SELECT ${columns},
+        LAG(${stateExpr}) OVER (PARTITION BY streamKey ORDER BY at, rowid) AS prev_state
+      FROM ${table} WHERE streamKey IN (${ph})
+    ), runs AS (
+      SELECT ${columns},
+        SUM(CASE WHEN ${stateExpr} IS NOT prev_state THEN 1 ELSE 0 END)
+          OVER (PARTITION BY streamKey ORDER BY at, rowid) AS runId
+      FROM marked
+    ), first_of_run AS (
+      SELECT ${columns},
+        ROW_NUMBER() OVER (PARTITION BY streamKey, runId ORDER BY at, rowid) AS rn_in_run
+      FROM runs
+    ), collapsed AS (
+      SELECT ${columns},
+        ROW_NUMBER() OVER (PARTITION BY streamKey ORDER BY at, rowid) AS rn_asc,
+        ROW_NUMBER() OVER (PARTITION BY streamKey ORDER BY at DESC, rowid DESC) AS rn_desc
+      FROM first_of_run WHERE rn_in_run = 1
+    )
+    SELECT ${finalColumns} FROM collapsed WHERE rn_desc <= ? OR rn_asc = 1`;
+}
+
 export function batchAttached(db: DatabaseSync, keys: readonly string[], schema: HubJobLedgerSchema): AttachedTables {
   const out: AttachedTables = { events: new Map(), steps: new Map(), candidates: new Map(), nodeStates: new Map() };
   const uniq = [...new Set(keys)];
@@ -175,22 +210,19 @@ export function batchAttached(db: DatabaseSync, keys: readonly string[], schema:
 
   if (schema.events) {
     out.events = groupAttachedRows(
-      queryIn((ph) => `SELECT streamKey, state, at, rowid AS rid FROM (
-        SELECT streamKey, state, at, rowid,
-          ROW_NUMBER() OVER (PARTITION BY streamKey ORDER BY at DESC, rowid DESC) AS rn
-        FROM sync_job_events WHERE streamKey IN (${ph})
-      ) WHERE rn <= ?`, [MAX_JOB_EVENTS_PER_JOB]),
+      queryIn((ph) => collapsedRecentSql(
+        "sync_job_events", "streamKey, state, at, rowid", "streamKey, state, at, rowid AS rid", "state", ph,
+      ), [MAX_JOB_EVENTS_PER_JOB]),
       (r) => ({ state: r.state as string, at: Number(r.at), rid: Number(r.rid) }),
     );
   }
 
   if (schema.steps) {
     out.steps = groupAttachedRows(
-      queryIn((ph) => `SELECT streamKey, step, phase, at, detail, rowid AS rid FROM (
-        SELECT streamKey, step, phase, at, detail, rowid,
-          ROW_NUMBER() OVER (PARTITION BY streamKey ORDER BY at DESC, rowid DESC) AS rn
-        FROM sync_job_steps WHERE streamKey IN (${ph})
-      ) WHERE rn <= ?`, [MAX_JOB_STEPS_PER_JOB]),
+      queryIn((ph) => collapsedRecentSql(
+        "sync_job_steps", "streamKey, step, phase, at, detail, rowid",
+        "streamKey, step, phase, at, detail, rowid AS rid", "step || char(0) || phase", ph,
+      ), [MAX_JOB_STEPS_PER_JOB]),
       (r) => ({
         step: r.step as string, phase: r.phase as string, at: Number(r.at), rid: Number(r.rid),
         detail: (r.detail as string | undefined) ?? undefined,
