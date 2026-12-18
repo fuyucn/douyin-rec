@@ -384,6 +384,13 @@ export class SyncLedger {
     patch: { winnerWorker?: string; error?: string } = {},
     opts: TransitionOpts = {},
   ): boolean {
+    // Suppress repeated no-op transitions (same state, same error, same winner): the reconciler re-tries
+    // a blocked daily-draft enrollment every tick, and replaying an identical needs_manual transition
+    // would append a redundant sync_job_events row and churn updatedAt on an already-terminal row.
+    const current = this.get(streamKey);
+    if (current && current.state === state
+      && (patch.error ?? null) === (current.error ?? null)
+      && (patch.winnerWorker === undefined || patch.winnerWorker === current.winnerWorker)) return false;
     return this.transition(streamKey, state, "winnerWorker=COALESCE(?,winnerWorker), error=?",
       [patch.winnerWorker ?? null, patch.error ?? null], opts.force === true,
       (cur) => cur.state !== state || (state === "needs_manual" && (patch.error ?? null) !== (cur.error ?? null)));

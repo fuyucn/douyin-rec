@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { STAGE_READY } from "@drec/core";
 import { needsManualPhaseOf } from "./hub-jobs.js";
 import { activeHubJobKeys, buildQueueView, latestRunPerRoom, listHubJobs, readHubJobLog, jobLogPath, jobLogPaths } from "./hub-jobs.js";
+import { MAX_JOB_EVENTS_PER_JOB } from "./hub-job-ledger.js";
 // Deletion moved to the ledger owner (orchestrator); the fixtures below pin its SQL contract.
 import { deleteHubHistory, SyncLedger } from "../../orchestrator/src/index.js";
 
@@ -1010,6 +1011,29 @@ describe("T5 批量读取", () => {
       expect(got.nodeStates.map((n) => n.node)).toEqual(i === 0 ? ["merge", "upload_plain"] : []);
     });
   });
+
+  it("loads a job with 130k+ event rows without a call-stack overflow and bounds the events", () => {
+    const { dbPath, db } = makeSyncDb();
+    const stage = mkdtempSync(join(tmpdir(), "hubjobs-overflow-"));
+    const key = "douyin:1:2026-10-01";
+    seedJob(db, key, [["pending", T0], ["needs_manual", T0 + 1000]], 100);
+    const insert = db.prepare("INSERT INTO sync_job_events(streamKey,state,at) VALUES(?,?,?)");
+    db.exec("BEGIN");
+    try {
+      for (let i = 0; i < 130_000; i++) insert.run(key, "needs_manual", T0 + 2_000 + i);
+    } finally {
+      db.exec("COMMIT");
+    }
+    db.close();
+
+    const { jobs, total } = listHubJobs(dbPath, { now: T0 + 132_000, stageDir: stage });
+    expect(total).toBe(1);
+    const job = jobs[0]!;
+    expect(job.events).toHaveLength(MAX_JOB_EVENTS_PER_JOB);
+    expect(job.events.every((event) => event.state === "needs_manual")).toBe(true);
+    // The queue view (/api/tasks) uses the same attached-table loader and must not overflow either.
+    expect(() => buildQueueView(dbPath, { now: T0 + 132_000, stageDir: stage })).not.toThrow();
+  }, 30_000);
 
   it("附加表查询次数与 job 数**无关**(N+1 已消除)", () => {
     const { dbPath, db } = makeSyncDb();
