@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { STAGE_READY } from "@drec/core";
 import { needsManualPhaseOf } from "./hub-jobs.js";
 import { activeHubJobKeys, buildQueueView, latestRunPerRoom, listHubJobs, readHubJobLog, jobLogPath, jobLogPaths } from "./hub-jobs.js";
+import { MAX_JOB_EVENTS_PER_JOB } from "./hub-job-ledger.js";
 // Deletion moved to the ledger owner (orchestrator); the fixtures below pin its SQL contract.
 import { deleteHubHistory, SyncLedger } from "../../orchestrator/src/index.js";
 
@@ -927,6 +928,13 @@ describe("buildQueueView", () => {
  *  - **查询条数与 job 数解耦**:200 个 job 的附加表查询次数不随 job 数增长。
  */
 describe("T5 批量读取", () => {
+  /** Consecutive identical states collapse to their first occurrence (the reader's bounded timeline rule). */
+  function collapseConsecutive<T extends { state: string }>(rows: T[]): T[] {
+    const out: T[] = [];
+    for (const row of rows) if (out.length === 0 || out[out.length - 1].state !== row.state) out.push(row);
+    return out;
+  }
+
   /** 逐条参照实现(批量化前的语义),用于等价性对照。 */
   function referencePerJob(dbPath: string, keys: readonly string[]) {
     const db = new DatabaseSync(dbPath, { readOnly: true });
@@ -988,8 +996,8 @@ describe("T5 批量读取", () => {
     const byKey = new Map(jobs.map((j) => [j.streamKey, j]));
     keys.forEach((k, i) => {
       const got = byKey.get(k)!;
-      // events:按 at 升序
-      expect(got.events).toEqual(ref[i].events.map((e: Record<string, unknown>) => ({ state: e.state, at: Number(e.at) })));
+      // events:按 at 升序;连续同态折叠为首条(与批量读取的有界时间线口径一致)
+      expect(got.events).toEqual(collapseConsecutive(ref[i].events.map((e: Record<string, unknown>) => ({ state: e.state as string, at: Number(e.at) }))));
       // steps:按 at 升序
       expect(got.steps).toEqual(ref[i].steps.map((s: Record<string, unknown>) => ({ step: s.step, phase: s.phase, at: Number(s.at), detail: (s.detail as string | undefined) ?? undefined })));
       // candidates:winner 优先、其次 coverage 降序
@@ -1009,6 +1017,46 @@ describe("T5 批量读取", () => {
       // 只有第一个 job 播了 node_states;第二个应为空数组(不能串桶)。
       expect(got.nodeStates.map((n) => n.node)).toEqual(i === 0 ? ["merge", "upload_plain"] : []);
     });
+  });
+
+  it("loads a job with 130k+ event rows without a call-stack overflow and bounds the events", () => {
+    const { dbPath, db } = makeSyncDb();
+    const stage = mkdtempSync(join(tmpdir(), "hubjobs-overflow-"));
+    const key = "douyin:1:2026-10-01";
+    seedJob(db, key, [["pending", T0], ["needs_manual", T0 + 1000]], 100);
+    const insert = db.prepare("INSERT INTO sync_job_events(streamKey,state,at) VALUES(?,?,?)");
+    db.exec("BEGIN");
+    try {
+      for (let i = 0; i < 130_000; i++) insert.run(key, "needs_manual", T0 + 2_000 + i);
+    } finally {
+      db.exec("COMMIT");
+    }
+    db.close();
+
+    const { jobs, total } = listHubJobs(dbPath, { now: T0 + 132_000, stageDir: stage });
+    expect(total).toBe(1);
+    const job = jobs[0]!;
+    // Consecutive duplicate needs_manual rows collapse to one run; the initial pending row is preserved.
+    expect(job.events.length).toBeLessThanOrEqual(MAX_JOB_EVENTS_PER_JOB);
+    expect(job.events.map((event) => event.state)).toEqual(["pending", "needs_manual"]);
+    expect(job.startedAt).toBe(T0);
+    // The queue view (/api/tasks) uses the same attached-table loader and must not overflow either.
+    expect(() => buildQueueView(dbPath, { now: T0 + 132_000, stageDir: stage })).not.toThrow();
+  }, 30_000);
+
+  it("keeps repeated step rows with the same (step, phase) and distinct detail", () => {
+    const { dbPath, db } = makeSyncDb();
+    const stage = mkdtempSync(join(tmpdir(), "hubjobs-steps-"));
+    const key = "douyin:2:2026-10-01";
+    seedJob(db, key, [["merging", T0]], 100);
+    const insert = db.prepare("INSERT INTO sync_job_steps(streamKey,step,phase,at,detail) VALUES(?,?,?,?,?)");
+    for (let i = 0; i < 10; i++) insert.run(key, "burn", "running", T0 + i * 1000, `detail-${i}`);
+    db.close();
+
+    const { jobs } = listHubJobs(dbPath, { now: T0 + 20_000, stageDir: stage });
+    const job = jobs[0]!;
+    // Consecutive identical (step, phase) rows are a real retry/progress history: none may be collapsed away.
+    expect(job.steps.map((step) => step.detail)).toEqual(Array.from({ length: 10 }, (_, i) => `detail-${i}`));
   });
 
   it("附加表查询次数与 job 数**无关**(N+1 已消除)", () => {

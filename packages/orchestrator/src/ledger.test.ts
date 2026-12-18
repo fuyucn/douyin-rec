@@ -275,6 +275,26 @@ describe("sweepStale 崩溃恢复", () => {
     l.close();
   })();
 }, 10000);
+
+  it("setState with an identical state and error is a no-op: no event row and no updatedAt churn", async () => {
+    await (() => {
+      const l = fresh();
+      l.upsertPending("k1");
+      l.setState("k1", "needs_manual", { error: "[daily-draft enrollment blocked] boom" });
+      const events = l.getEvents("k1");
+      const updatedAt = l.get("k1")!.updatedAt;
+      // The reconciler re-attempts a blocked enrollment on every tick with an identical transition.
+      for (let i = 0; i < 20; i++) {
+        expect(l.setState("k1", "needs_manual", { error: "[daily-draft enrollment blocked] boom" })).toBe(true);
+      }
+      expect(l.getEvents("k1")).toEqual(events);
+      expect(l.get("k1")!.updatedAt).toBe(updatedAt);
+      // A changed reason is still a distinct case and records a new event.
+      l.setState("k1", "needs_manual", { error: "a different reason" });
+      expect(l.getEvents("k1")).toHaveLength(events.length + 1);
+      l.close();
+    })();
+  }, 10000);
 });
 
 describe("backfillNodeStates", () => {

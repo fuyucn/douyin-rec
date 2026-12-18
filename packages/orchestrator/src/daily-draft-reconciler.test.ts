@@ -152,6 +152,19 @@ describe("daily draft dispatch", () => {
     expect(run).toHaveBeenCalledTimes(1);
   });
 
+  it("repeated reconcile ticks on a blocked enrollment add no duplicate events and do not churn updatedAt", async () => {
+    const { reconciler, ledger, key } = await setupEnrollmentFailure();
+    const events = ledger.getEvents(key);
+    const updatedAt = ledger.get(key)!.updatedAt;
+    await reconciler.reconcileAll();
+    await reconciler.reconcileAll();
+    await reconciler.reconcileAll();
+    expect(ledger.get(key)!.state).toBe("needs_manual");
+    expect(ledger.getEvents(key)).toEqual(events);
+    expect(ledger.get(key)!.updatedAt).toBe(updatedAt);
+    expect(ledger.dailyDrafts.get(key)).toBeUndefined();
+  });
+
   it("retries enrollment after the time zone is restored and reuses the established archive", async () => {
     const { restart, deps, key, run } = await setupEnrollmentFailure();
     deps.cfg.timeZone = "UTC";
