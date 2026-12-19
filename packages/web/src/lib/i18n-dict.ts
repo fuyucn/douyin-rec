@@ -10,22 +10,8 @@
 export const DICT = {
   zh: {
     common: { cancel: "取消", confirm: "确定", save: "保存", delete: "删除", refresh: "刷新", close: "关闭", optional: "可选", yes: "是", no: "否", localTimeTooltip: "当前时区：{serverTz}\n你的本地时间：{local}" },
-    nav: { title: "抖音录制控制台", rooms: "房间", nodes: "节点", stats: "统计", queue: "处理队列", advanced: "高级", login: "扫码登录", paste: "手动粘贴", clear: "清除", },
+    nav: { title: "抖音录制控制台", rooms: "房间", nodes: "节点", queue: "处理队列", advanced: "高级", login: "扫码登录", paste: "手动粘贴", clear: "清除", },
     auth: { title: "需要访问密钥", desc: "此节点开启了远程访问保护。输入数据根 config 目录下的访问密钥；也可以使用环境变量里的共享密钥。", token: "访问密钥", submit: "进入控制台", checking: "检查访问权限…", wrong: "访问密钥不正确", },
-    stats: {
-      title: "统计", subtitle: "最近 {days} 天 · 时区 {tz}",
-      daysOption: "{days} 天", retry: "重试",
-      observedRooms: "已观测直播间", knownRooms: "/ {n} 个已知", broadcastHours: "总在播时长", sessionsCount: "{n} 场",
-      enabledRooms: "已启用", roomsWithSessions: "窗口内有场次 {n}", collectedAt: "采集时间", emptyHint: "暂无数据(等待对账)",
-      emptyTitle: "窗口内还没有可统计的场次", legendLess: "少", legendMore: "多", legendPeak: "峰值 {h}h",
-      uploadMode: "上传模式", outputFormat: "输出格式", platform: "平台",
-      danmuEngines: "弹幕:开 {on} / 关 {off} · 引擎: {engines}",
-      heatmapTitle: "全局在播热力图(跨节点去重,小时)", nodeLoad: "节点负载", roomsTitle: "直播间明细(按每日常规在播时长排序)",
-      dow: { mon: "周一", tue: "周二", wed: "周三", thu: "周四", fri: "周五", sat: "周六", sun: "周日" },
-      mode: { rolling: "节点分P上传", upload: "Hub 合并上传", stage: "存档", local: "本机" },
-      node: { node: "节点", assignedRooms: "分配房间", sessions: "会话数", hours: "小时", peakConcurrent: "峰值并发" },
-      col: { anchor: "主播", mode: "模式", format: "格式", sessions: "场次", totalHours: "总时长h", perDayHours: "每天h", avgMedian: "均/中位", typicalStart: "典型开播", nodes: "节点×场次" },
-    },
     experimental: {
       badge: "实验性", riskPrefix: "风险:", defaultPrefix: "默认:", defaultOff: "关闭,需显式开启", defaultOn: "开启",
       truthNote: "是否开启以 hub 规则配置为准;直接改规则文件开启的,界面照常按规则显示。",
@@ -597,22 +583,8 @@ export const DICT = {
   },
   en: {
     common: { cancel: "Cancel", confirm: "Confirm", save: "Save", delete: "Delete", refresh: "Refresh", close: "Close", optional: "optional", yes: "Yes", no: "No", localTimeTooltip: "Current timezone: {serverTz}\nYour local time: {local}" },
-    nav: { title: "Douyin Recorder", rooms: "Rooms", nodes: "Nodes", stats: "Stats", queue: "Queue", advanced: "Advanced", login: "QR Login", paste: "Paste Cookie", clear: "Clear", },
+    nav: { title: "Douyin Recorder", rooms: "Rooms", nodes: "Nodes", queue: "Queue", advanced: "Advanced", login: "QR Login", paste: "Paste Cookie", clear: "Clear", },
     auth: { title: "Access key required", desc: "This node protects remote access. Enter the key from the data root config directory, or the shared secret from the environment.", token: "Access key", submit: "Enter console", checking: "Checking access…", wrong: "Incorrect access key", },
-    stats: {
-      title: "Stats", subtitle: "Last {days} days · timezone {tz}",
-      daysOption: "{days} days", retry: "Retry",
-      observedRooms: "Observed rooms", knownRooms: "/ {n} known", broadcastHours: "Total live hours", sessionsCount: "{n} sessions",
-      enabledRooms: "Enabled", roomsWithSessions: "{n} with sessions in window", collectedAt: "Collected at", emptyHint: "No data yet (waiting for reconcile)",
-      emptyTitle: "No sessions to report in this window", legendLess: "Less", legendMore: "More", legendPeak: "Peak {h}h",
-      uploadMode: "Upload mode", outputFormat: "Output format", platform: "Platform",
-      danmuEngines: "Danmu: on {on} / off {off} · Engines: {engines}",
-      heatmapTitle: "Global live heatmap (deduped across nodes, hours)", nodeLoad: "Node load", roomsTitle: "Rooms (sorted by typical daily live hours)",
-      dow: { mon: "Mon", tue: "Tue", wed: "Wed", thu: "Thu", fri: "Fri", sat: "Sat", sun: "Sun" },
-      mode: { rolling: "Node part upload", upload: "Hub merge upload", stage: "Archive", local: "Local" },
-      node: { node: "Node", assignedRooms: "Assigned rooms", sessions: "Sessions", hours: "Hours", peakConcurrent: "Peak concurrent" },
-      col: { anchor: "Anchor", mode: "Mode", format: "Format", sessions: "Sessions", totalHours: "Total h", perDayHours: "h/day", avgMedian: "Avg/Median", typicalStart: "Typical start", nodes: "Node×sessions" },
-    },
     experimental: {
       badge: "Experimental", riskPrefix: "Risk: ", defaultPrefix: "Default: ", defaultOff: "off, enable explicitly", defaultOn: "on",
       truthNote: "Whether it is on is decided by the hub rule config; if the rule file was edited directly, the UI shows the rule as-is.",

@@ -17,7 +17,6 @@ import { NodesPage } from "./pages/NodesPage";
 import { RoomPage } from "./pages/RoomPage";
 import { RoomsPage } from "./pages/RoomsPage";
 import { QueuePage } from "./pages/QueuePage";
-import { StatsPage } from "./pages/StatsPage";
 
 /**
  * `/task/:id` — 旧任务链接/站内通知 → 房间路由(plans/047 §3.1)。
@@ -146,7 +145,6 @@ function AppShell(): ReactNode {
           {/* master-only 页面:worker 上给 child-node 说明卡,不解析出任何写操作。 */}
           <Route path="/nodes" element={<MasterOnly descKey="nodes.childDesc"><NodesPage /></MasterOnly>} />
           <Route path="/queue" element={<MasterOnly descKey="queue.childDesc"><QueuePage /></MasterOnly>} />
-          <Route path="/stats" element={<MasterOnly><StatsPage /></MasterOnly>} />
           <Route path="/hub" element={<LegacyHubRedirect />} />
           <Route path="/hub/:key" element={<LegacyHubRedirect />} />
           <Route path="/hub/*" element={<LegacyHubRedirect />} />

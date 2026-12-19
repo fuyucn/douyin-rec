@@ -529,17 +529,6 @@ table.tasks {
   border-collapse: collapse;
 }
 
-/*
- * `.badge` 是**无 layer 的裸规则**(nowrap + height:22px),在层叠层比较里永远压过 @layer utilities
- * —— `whitespace-normal` / `leading-[1.35]` 这类 utility 在它身上是**静默失效**的。统计表里
- * 列宽固定("Rolling upload" 111px > 中文 48px),只能在这里写换行,否则 EN 文本会盖到隔壁列。
- */
-.stats-rooms-table .badge {
-  white-space: normal;
-  height: auto;
-  min-height: 22px;
-  overflow-wrap: anywhere;
-}
 table.tasks thead th {
   position: sticky;
   top: 0;
@@ -1111,11 +1100,6 @@ table.tasks tbody tr:last-child td {
 }
 .telemetry-value-sm {
   font-size: 18px;
-}
-.telemetry-value-mono {
-  font-family: var(--font-mono);
-  font-size: 15px;
-  font-weight: 500;
 }
 .telemetry-icon {
   width: 32px;

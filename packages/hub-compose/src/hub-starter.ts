@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import {
   APP_VERSION, effectiveTimezone, readManagedState, readOutputLayout,
-  resolveHubConfig, rootStatsDbPath,
+  resolveHubConfig,
 } from "@drec/app";
 import type { HubStarter } from "@drec/app";
 import type { PipelineCfg } from "@drec/orchestrator";
@@ -74,7 +74,7 @@ export function createHubStarter(deps: HubStarterDeps): HubStarter {
       const { ffprobeVideo } = await import("@drec/post-process");
       const { handleEnqueue, handleProcStatus, handleProcCancel, handleRollingStatus } = await import("@drec/app");
       const { statSync } = await import("node:fs");
-      const { countVideoParts, hubStore, resolveRuleSyncRoom, desiredSpecsForWorker, workerStore, rootHubDir, rootHubConfig, rootConfigDir, rootStageDir, rootLogsDir, drecRoot, listNodeTasks, applyRemoteTasks, recordRoomSessions } = await import("@drec/app");
+      const { countVideoParts, hubStore, resolveRuleSyncRoom, desiredSpecsForWorker, workerStore, rootHubDir, rootHubConfig, rootConfigDir, rootStageDir, rootLogsDir, drecRoot, listNodeTasks, applyRemoteTasks } = await import("@drec/app");
       const { FileLogger } = await import("@drec/observability");
       // Platform login push (issue #563): one instance per start(), so its dedupe sets live as
       // long as this hub does. It has to run before task sync - see cookie-sync.ts.
@@ -540,14 +540,6 @@ export function createHubStarter(deps: HubStarterDeps): HubStarter {
               },
             }
           : {}),
-        observeInventory: (workerId, sessions) => {
-          try {
-            // 与控制库同一文件(issue #750);显式 `--db` 时也必须跟着走,否则统计落到第二个库。
-            recordRoomSessions(dbPath, workerId, sessions);
-          } catch (e) {
-            console.warn(`[stats] ${workerId} 采集失败:${String((e as Error)?.message ?? e)}`);
-          }
-        },
       });
 
       // hub 受管录制任务同步:对每个 worker 计算「期望任务」并下发。

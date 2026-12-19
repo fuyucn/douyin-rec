@@ -22,7 +22,6 @@ import { randomBytes } from "node:crypto";
 import { parseOutputLayout, type PathLayout } from "@drec/core";
 import { DREC_DB_NAME } from "@drec/core";
 import { procQueueDbPath as procQueueDbPathOf } from "@drec/proc-queue";
-import { roomStatsDbPath } from "./room-stats.js";
 import { homedir, hostname as osHostname } from "node:os";
 
 /**
@@ -84,7 +83,7 @@ export function ensureHubConfigExample(): string | undefined {
   return path;
 }
 
-/** 控制库文件名。tasks/settings/merge_jobs + hub 台账(sync_*)+ 房间统计(room_sessions) 全在这**一个**文件里。 */
+/** Control database filename; tasks, settings, merge jobs, and hub ledger tables share one file. */
 export const CONTROL_DB_NAME = DREC_DB_NAME;
 
 /** <root>/db —— 库目录(容器里挂的是 named volume,不是宿主 bind mount)。 */
@@ -100,11 +99,6 @@ export function rootDbPath(): string {
 /** Processing tables use the same local database as the control tables. */
 export function procQueueDbPath(): string {
   return process.env.DOUYIN_REC_DB ?? procQueueDbPathOf(drecRoot());
-}
-
-/** 直播统计(plans/041)现在与控制库同文件 → 返回同一路径(不再单独 `room-stats.db`)。 */
-export function rootStatsDbPath(): string {
-  return roomStatsDbPath(drecRoot());
 }
 
 /** <root>/recordings。 */

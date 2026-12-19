@@ -22,14 +22,14 @@ export function homeTarget(hubEnabled: boolean | null): "/rooms" | null {
 }
 
 /**
- * master: 房间 / 节点 / 队列 / 统计;worker: 房间 / 队列。
+ * Master: rooms, nodes, and queue; workers: rooms and queue.
  *
- * Queue 对两种角色都是一等入口:它读本机 `/api/proc/active`(每个 `task serve` 都注入
- * ProcRunner),只有 `/api/hub/*` 是 master-only —— 那些区块在 QueuePage 里按 hubEnabled
- * 门住,worker 不会请求它们。
+ * Queue is a primary entry for both roles and reads local `/api/proc/active`; every
+ * `task serve` injects ProcRunner. Only `/api/hub/*` is master-only, and QueuePage gates
+ * those sections on hubEnabled so workers do not request them.
  *
- * Nodes 与 Stats 仍依赖 `/api/hub/*`(含 worker 上 503 的 hub 变更流),因此只在 master
- * 出现;旧的 `/tasks`、`/task/:id` 路由保留为跳转,`/hub` 路由重定向到 Rooms。
+ * Nodes depend on `/api/hub/*` and therefore appear only on the master. Legacy `/tasks`,
+ * `/task/:id`, and `/hub` routes remain redirects.
  */
 export function navSections(hubEnabled: boolean): NavSections {
   if (!hubEnabled) {
@@ -46,7 +46,6 @@ export function navSections(hubEnabled: boolean): NavSections {
       { to: "/rooms", labelKey: "nav.rooms" },
       { to: "/nodes", labelKey: "nav.nodes" },
       { to: "/queue", labelKey: "nav.queue", end: true },
-      { to: "/stats", labelKey: "nav.stats" },
     ],
     advanced: [],
   };

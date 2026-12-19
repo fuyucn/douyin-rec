@@ -141,7 +141,6 @@ The 23 reviewed findings were fixed rather than suppressed. Nothing was added to
 | --- | --- | --- |
 | `packages/web/src/pages/rooms/shared.tsx` | `useCallback` missing `mark` | `mark` is a `useCallback(…, [])`; added to deps (no runtime change) |
 | `packages/web/src/pages/RoomsPage.tsx` | `useMemo` missing `data` | destructured `const taskOf = data.taskOf` and depend on it, so the memo still memoizes |
-| `packages/web/src/pages/StatsPage.tsx` | `useEffect` missing `load` | `load` wrapped in `useCallback([days])`; the effect depends on it, so it re-runs on exactly the same trigger as before |
 | `packages/web/src/pages/QueuePage.tsx` | `useCallback` missing `toast` | `toast` is stable (`useCallback(…, [])`); added to deps |
 | `packages/web/src/pages/QueuePage.tsx` | `useMemo` depends on `rows`, which changes every render | `rows` is now `useMemo(() => data?.rows ?? [], [data])`; downstream still recomputes every second through `now` |
 | `packages/web/src/lib/dragReorder.ts` | `useMemo` missing `keyOf` | the reorder became a pure module-level function driven by precomputed keys; `keyOf` no longer appears in a memo body, and no ref was introduced |
