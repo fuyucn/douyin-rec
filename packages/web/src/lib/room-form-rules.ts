@@ -2,8 +2,8 @@
  * room-form-rules.ts — 房间 / Hub 规则 / 任务表单的**字段依赖唯一推导**(Pure,可直测)。
  *
  * 为什么单独抽:「边录边传和烧录互斥」这类依赖原本在
- * 房间编辑弹窗(RoomEditor)与 HubRuleDialog 里各写一份,改一处漏一处。表单只渲染这里的结果。
- * 边录边传是否可用直接调 core 的 `resolveRollingPolicy`,与 master 下发同一判定。
+ * RoomEditor previously duplicated some dependencies in two components. Forms render this shared result.
+ * Rolling eligibility calls core `resolveRollingPolicy`, matching the master assignment decision.
  */
 import { resolveRollingPolicy, type RollingReason } from "@drec/rolling-policy";
 import type { OutputFormatLock } from "@drec/contracts";

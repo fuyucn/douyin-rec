@@ -4,7 +4,7 @@ import type { HubStreamHandle } from "../lib/hooks";
 import { useT } from "../lib/i18n";
 
 /**
- * 队列页与 Hub 页共用一份判定与文案,避免两处各写一遍导致漂移。
+ * Queue and room pages share one status judgment and message to prevent copy drift.
  * 两种过期态分开说:推送断开(退避轮询中)/ 最近一次拉取失败。
  */
 export function HubStreamBanner({ handle }: { handle: HubStreamHandle }): ReactNode {

@@ -11,7 +11,7 @@ import { LoginScreen } from "./components/LoginScreen";
 import { useRefreshCookie } from "./lib/hooks";
 import { useT } from "./lib/i18n";
 import { useEventNotifications } from "./lib/notifications";
-import { HubPage } from "./pages/HubPage";
+import { legacyHubTarget } from "./lib/legacy-route";
 import { HomePage } from "./pages/HomePage";
 import { NodesPage } from "./pages/NodesPage";
 import { RoomPage } from "./pages/RoomPage";
@@ -33,6 +33,13 @@ function TaskIdRedirect(): ReactNode {
 function TasksRedirect(): ReactNode {
   const { search } = useLocation();
   return <Navigate to={{ pathname: "/rooms", search }} replace />;
+}
+
+function LegacyHubRedirect(): ReactNode {
+  const { key } = useParams();
+  const { search } = useLocation();
+  const pathname = legacyHubTarget(key);
+  return <Navigate to={{ pathname, search }} replace />;
 }
 
 /**
@@ -140,9 +147,9 @@ function AppShell(): ReactNode {
           <Route path="/nodes" element={<MasterOnly descKey="nodes.childDesc"><NodesPage /></MasterOnly>} />
           <Route path="/queue" element={<MasterOnly descKey="queue.childDesc"><QueuePage /></MasterOnly>} />
           <Route path="/stats" element={<MasterOnly><StatsPage /></MasterOnly>} />
-          {/* `/hub` 规则级维护仍在 master(plan §6 F1),worker 上原样给 child-node 卡。 */}
-          <Route path="/hub" element={<HubPage />} />
-          <Route path="/hub/:key" element={<HubPage />} />
+          <Route path="/hub" element={<LegacyHubRedirect />} />
+          <Route path="/hub/:key" element={<LegacyHubRedirect />} />
+          <Route path="/hub/*" element={<LegacyHubRedirect />} />
           <Route path="*" element={<HomePage />} />
         </Routes>
       </main>

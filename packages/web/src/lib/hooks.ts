@@ -97,7 +97,7 @@ export function useTicker(ms: number): number {
 // ---------------------------------------------------------------------------
 // SSE 状态流(/api/hub/stream):模块级单例,全页只建一条 EventSource。
 //
-// 为什么要单例:队列页 / Hub 页 / 房间详情可能同时挂载,各自建连接会让服务端连接数
+// Why singleton: queue and room run panels can mount together, and each connection consumes server resources.
 // 与浏览器并发连接上限都无谓放大;而且 EventSource 在后台标签页里会被节流,
 // 多条连接只会互相拖累。
 // ---------------------------------------------------------------------------
@@ -204,7 +204,7 @@ export interface HubStreamHandle {
 }
 
 /**
- * 订阅 `/api/hub/stream`,收到 `changed` 立即重拉 `refetch`。
+ * Subscribe to `/api/hub/stream` and call `refetch` when a `changed` event arrives.
  *
  * 关键保证(评审点名的那几条):
  * 1. **重入守卫 + 补拉**:重拉进行中又来 `changed`,不并发发请求,但会在结束后**再补一次**,

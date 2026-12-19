@@ -6,6 +6,12 @@
  * not predict them from task flags (that would be a second, drifting copy of the components' own rules).
  */
 
+/** Format the broadcast date suffix from a platform, room and date run key. */
+export function runDate(streamKey: string): string {
+  const parts = streamKey.split(":");
+  return parts.slice(2).join(":") || streamKey;
+}
+
 /** The list is empty only when nothing at all is listed: no hub run and no live row. */
 export function showsRunsEmpty(o: { loaded: boolean; hubRuns: number; liveRows: number }): boolean {
   return o.loaded && o.hubRuns === 0 && o.liveRows === 0;

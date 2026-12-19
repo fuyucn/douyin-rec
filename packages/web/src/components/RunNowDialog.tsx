@@ -7,7 +7,7 @@
  */
 import { useState, type ReactNode } from "react";
 import { ApiError, type HubJobDTO, type WorkerDTO } from "../api/client";
-import { runDate } from "./HubJobs";
+import { runDate } from "../lib/room-runs";
 import { Button } from "./Button";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Dialog } from "./Dialog";

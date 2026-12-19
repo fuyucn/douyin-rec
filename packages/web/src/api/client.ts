@@ -16,8 +16,6 @@ import type {
   BiliupAuthStatus,
   TaskPayload,
   HubPipelineConfig,
-  HubRuleDTO,
-  HubRulePayload,
   HubJobDTO,
   HubJobNodeStateDTO,
   HubJobCandidateDTO,
@@ -49,7 +47,7 @@ import type {
   ProcActiveDTO,
   HubResources,
 } from "@drec/contracts";
-export type { Task, TaskDetail, TaskRuntime, CookieStatus, BiliupAuthStatus, TaskPayload, HubPipelineConfig, HubRuleDTO, HubRulePayload, HubJobDTO, HubJobNodeStateDTO, HubJobCandidateDTO, HubJobEventDTO, HubJobsDTO, HubQueueDTO, RollingDeliveryDTO, QueueItemDTO, NodeUploadStatusDTO, HubPoolSnapshotDTO, HubBlockedBroadcastDTO, QueuePhase, HubJobStepDTO, RecordingsDTO, MergeJobDTO, EventsDTO, AppEventDTO, NotifWebhookToggles, PlatformDTO, PlatformsDTO, WorkerDTO, WorkerTestResult, WorkerStatus, NodeTasksDTO, NodeTaskLogsDTO, RoomDTO, RoomPayload, HubResources, ProcActiveDTO, StatsDTO };
+export type { Task, TaskDetail, TaskRuntime, CookieStatus, BiliupAuthStatus, TaskPayload, HubPipelineConfig, HubJobDTO, HubJobNodeStateDTO, HubJobCandidateDTO, HubJobEventDTO, HubJobsDTO, HubQueueDTO, RollingDeliveryDTO, QueueItemDTO, NodeUploadStatusDTO, HubPoolSnapshotDTO, HubBlockedBroadcastDTO, QueuePhase, HubJobStepDTO, RecordingsDTO, MergeJobDTO, EventsDTO, AppEventDTO, NotifWebhookToggles, PlatformDTO, PlatformsDTO, WorkerDTO, WorkerTestResult, WorkerStatus, NodeTasksDTO, NodeTaskLogsDTO, RoomDTO, RoomPayload, HubResources, ProcActiveDTO, StatsDTO };
 
 /**
  * POST /api/rooms 的入参:与 PUT 同一份 `RoomPayload`,但 `recording.room` 必填
@@ -145,14 +143,8 @@ export const api = {
   // ── 站内事件流(轮询)──────────────────────────────────────────────────────
   getEvents: (since: number): Promise<EventsDTO> => request("GET", `/api/events?since=${since}`),
 
-  // ── 多节点 hub 规则(key = {platform}.{roomSlug})──────────────────────────────
+  // ── 多节点 hub ───────────────────────────────────────────────────────────────
   getHubStatus: (): Promise<{ enabled: boolean }> => request("GET", "/api/hub/status"),
-  listHubRules: (): Promise<HubRuleDTO[]> => request("GET", "/api/hub/rules"),
-  createHubRule: (input: HubRulePayload): Promise<HubRuleDTO> => request("POST", "/api/hub/rules", input),
-  updateHubRule: (key: string, input: HubRulePayload): Promise<HubRuleDTO> =>
-    request("PATCH", `/api/hub/rules/${encodeURIComponent(key)}`, input),
-  deleteHubRule: (key: string): Promise<{ ok: boolean; key: string }> =>
-    request("DELETE", `/api/hub/rules/${encodeURIComponent(key)}`),
   // ── 资源闸门(T15):改完**立即生效**,无需重启 master ──────────────────────────
   getHubResources: (): Promise<{ resources: HubResources; source: string; path: string | null; defaults: HubResources }> =>
     request("GET", "/api/hub/resources"),
@@ -170,9 +162,6 @@ export const api = {
   /** 删除整个房间:录制任务 + hub 规则一起删(守卫:受管/在录/有进行中 job 会被拒)。 */
   deleteRoom: (key: string): Promise<{ ok: boolean; key: string; deletedHistory: number }> =>
     request("DELETE", `/api/rooms/${encodeURIComponent(key)}`),
-
-  /** 拖拽排序持久化:keys = 完整送序。 */
-  reorderHubRules: (keys: string[]): Promise<HubRuleDTO[]> => request("POST", "/api/hub/rules/reorder", { keys }),
 
   // ── hub 任务(运行态:step/进度/ETA/日志)──────────────────────────────────────
   // room 给定=只列该房间的历次 run(独立历史页);省略=全房间最近 N(规则行取最近一条)。

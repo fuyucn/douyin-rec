@@ -125,7 +125,7 @@ export const DICT = {
       useCookieHintOther: "开 = 带账号信息取流(高画质/大会员流)+ 抓礼物/入场;关 = 匿名取基础画质,弹幕只有评论",
       useCookieHintStreamOnly: "开 = 带账号信息取流(降低风控);关 = 匿名取流,画质相同。该平台无弹幕",
 
-      nodesEmpty: "没有可用节点(请先在 Hub 页添加节点)",
+      nodesEmpty: "没有可用节点(请先在节点页添加节点)",
       burnDanmu: "烧飞屏弹幕", burnLivechat: "烧聊天框",
 
       nodes: "参与节点", nodesHint: "不选 = 全部节点。取消勾选某节点 = 它停用该房间但保留任务。",
@@ -187,6 +187,7 @@ export const DICT = {
         title: "编辑房间", roomRequired: "请填写直播间地址", hubOnly: "由主控配置", rollingByMaster: "节点分P上传 / 投稿由主控配置", after: "录完之后", when: "什么时候录", whenPlaceholder: "留空 = 全天,如 20:00-02:00",
         where: "在哪录", whereHint: "都不选 = 全部节点", timing: "上传时机",
         timingAfter: "Hub 合并上传", timingRolling: "节点分P上传",
+        capsFiltered: "这些已勾选的节点会被能力门控排除:{workers}", tagPlaceholder: "直播,录像,…", submissionTitleTemplatePlaceholder: "留空 = 用上面的文件名规则", partTitleTemplatePlaceholder: "留空 = 各分 P 用文件名", descPlaceholder: "(可选,支持多行)",
         archiveHint: "只留存档,不投稿 B站;之后可手动处理", uploadHint: "合成后自动投稿 B站,可设仅自己可见",
         public: "公开投稿", publicHint: "关 = 仅自己可见",
         zeroDisk: "直播直传（临时落盘分 P，上传成功后清理）", zeroDiskHint: "开 = 直播数据直接传 B 站,每个分 P 先写临时文件,上传成功后清理;达到大小(默认 1.5GB)或时长上限即结算,后续续到同一稿件。仅单节点可用(本机或某个远端节点;远端节点需已升级到支持直播直传的版本)。",
@@ -252,18 +253,18 @@ export const DICT = {
         back: "房间", edit: "编辑", drain: "录完这场再停", recorded: "已录", deliver: "交付",
         logs: "录制日志", remoteRecording: "节点录制中", notFound: "找不到这个房间", nodeRecording: "在录", nodeIdle: "未在录", nodeDown: "离线",
         local: "本机",
-        backToList: "房间列表", info: "房间信息", noRule: "未配置处理",
+        backToList: "房间列表", info: "房间信息", noRule: "未配置处理", loadMoreRuns: "加载更多（还有 {count} 次）",
 
       },
       runTree: {
-        viewTree: "运行树", viewFlow: "流程图", step: { stream: "录制+上传", seal: "封口", submit: "提交", confirm: "确认" },
+        step: { stream: "录制+上传", seal: "封口", submit: "提交", confirm: "确认" },
         confirmedFold: "已确认 {n} 个分 P", pending: "待传 {n} 个", noParts: "暂无分 P", hubChain: "hub 处理链",
         cover: "覆盖 {pct}% · {min} 分钟", gap: "有缺口", current: "当前场次", zoomIn: "放大", zoomOut: "缩小", fit: "适应", historyBadge: "历史场次",
       },
       runtime: {
         mode: { "live-direct": "直播直传", rolling: "节点分P上传", },
         role: { winner: "Winner · 胜出", candidate: "Candidate · 候补", standby: "Standby · 待命", controller: "Controller · 台账" },
-        stageState: { done: "完成", running: "进行中", waiting: "等待", failed: "失败", skipped: "跳过", unknown: "未知" },
+        stageState: { done: "完成", running: "进行中", waiting: "等待", failed: "失败", blocked: "上游阻塞", skipped: "跳过", unknown: "未知" },
         note: {
 
           ambiguous: "{n} 个分段结果未知",
@@ -377,11 +378,7 @@ export const DICT = {
       common: {
         edit: "编辑", delete: "删除", cancel: "取消", save: "保存", create: "创建",
         loading: "加载中…",
-        deleteRuleConfirmTitle: "删除该 Hub 规则?", ruleDeleted: "Hub 规则已删除", dragTip: "拖拽调整顺序",
-        deleteRuleHistory: "将同时删除该房间 {{count}} 条处理历史记录。",
-        deleteRuleHistoryUnknown: "该房间的处理历史也会一并删除,且不可恢复。",
-        deleteRuleExport: "先导出历史",
-        deleteRuleExportTruncated: "历史过多,只导出了 {{count}} 条(上限 20000)。",
+        dragTip: "拖拽调整顺序",
 
         // T6:推送驱动状态提示。stale=数据可能已过期(推送断开或最近一次拉取失败)。
 
@@ -391,50 +388,24 @@ export const DICT = {
         refresh: "立即刷新",
       },
       page: {
-        title: "Hub 编排", subtitle: "多节点选优合并 → 烧录 → 上传。按直播间配置,独立于录制任务。",
-        metricAttention: "最新一场需处理", metricWorkers: "节点", metricActive: "进行中",
-        newRule: "新建规则", noRules: "还没有 Hub 规则",
 
         childTitle: "这是 child node(从节点)",
         childDesc1: "本节点未启用 hub(以 ", childDesc2: " 运行,无 ", childDesc3: ")。多节点选优合并 / 上传由 ",
         childMaster: "主控节点", childDesc4: "统一编排;Hub 规则只在主控上配置与生效。本节点只负责录制 + 供主控拉取。",
-        roomsHeading: "直播间", selectRoomHint: "从左侧选择一个直播间查看运行记录。", backToList: "返回直播间列表", logsTitle: "场次日志清理", logsHint: "场次日志永久保留。这里只做手动清理：删除超过指定天数的日志文件，删除前先预览。", logsDays: "天数", logsPreview: "预览", logsCleanup: "清理", logsPreviewResult: "将删除 {count} 个文件，共 {size}", logsConfirmTitle: "删除场次日志？", logsConfirmMessage: "将删除 {count} 个超过 {days} 天的场次日志（{size}）。此操作不可恢复。", logsDone: "已删除 {deleted} 个文件（{size}）", logsFailed: "{count} 个文件删除失败：{names}",
-      },
-      detail: {
-        pipelineConfig: "后处理配置",
-        // T18 房间动作。文案刻意把「排空」与「立即停止」的差别写清楚 ——
-        // 两者对用户的后果完全不同(一个录完再停,一个截断当前录像)。
-        actionsNoTask: "该房间还没绑定主控录制任务,暂无录制动作可用。先在任务页建一个任务并绑定。",
-        drain: "录完这场再停",
-        draining: "排空中…",
-        drained: "已进入排空:不再接新场,当前这场录完自动停止。",
-        stopNow: "立即停止",
-        stopped: "已立即停止录制(当前分段已截断)。",
-        stopConfirmTitle: "立即停止录制?",
-        stopConfirmDesc: "这会**立刻杀掉录制进程**,当前正在录的这一段会被截断,可能丢失部分内容,且不会自动补录。如果只是想不再接新场、让当前这场正常录完,请用「录完这场再停」。",
-        stateRecording: "正在录制",
-        stateWaiting: "等待开播",
-        stateIdle: "未在录制",
-        runsHeading: "运行记录", totalRuns: "共 {count} 次",
-        noRuns: "该直播间还没有 hub 运行记录(录制并收播后自动产生)。", loadMore: "加载更多（还有 {count} 次）",
-        workersLabel: "参与节点", allWorkers: "全部节点",
-        chipUploadPrivate: "上传(私)", chipUploadPublic: "上传(公开)", chipUploadRolling: "节点分P上传", chipStageOnly: "存档",
-
+        logsTitle: "场次日志清理", logsHint: "场次日志永久保留。这里只做手动清理：删除超过指定天数的日志文件，删除前先预览。", logsDays: "天数", logsPreview: "预览", logsCleanup: "清理", logsPreviewResult: "将删除 {count} 个文件，共 {size}", logsConfirmTitle: "删除场次日志？", logsConfirmMessage: "将删除 {count} 个超过 {days} 天的场次日志（{size}）。此操作不可恢复。", logsDone: "已删除 {deleted} 个文件（{size}）", logsFailed: "{count} 个文件删除失败：{names}",
       },
       jobs: {
         step: { pending: "排队中", settling: "等待收播", syncing: "拉取文件", merging: "合并 / 烧录", uploading: "上传 B 站", retrying: "单节点重跑", done: "已完成", failed: "失败", needsManual: "待人工" },
         stepNode: { preparing: "准备中", select: "选优", pull: "拉取", node_upload: "旧节点上传", merge: "合并 plain", merge_segments: "分段产出", burn_danmu: "烧 danmu", burn_livechat: "烧 livechat", upload_plain: "传 plain P1", append_danmu: "追 danmu P2", append_livechat: "追 livechat P3", upload_part: "上传分 P", cleanup_part: "清理分 P", reconcile_part: "对账分 P", clean_verify: "核验分P", clean_stage_src: "清理存档源段", clean_source: "清理节点源", clean_stage: "清理存档产物" },
-        termDone: "完成", skipped: "跳过", noStepRecord: "（无流程记录;旧版本任务）",
-        candComplete: "完整", candCoverage: "覆盖 {pct}%", candWinner: "最优",
+        noStepRecord: "（无流程记录;旧版本任务）",
         candDanmu: "弹幕 {n} 条", candNoDanmu: "无弹幕",
-        tipStatus: { done: "已完成", active: "进行中", skipped: "已跳过", todo: "待运行", failed: "失败", blocked: "上游失败" },
         viewLog: "查看日志", acked: "已核对:{note}", selected: "选优: {worker}", duration: "时长: {time}", retries: "已重试 {count} 次",
         runningFor: "· 已运行 {time}", etaRemaining: "· 预计剩余约 {time}",
         dailyDraft: "日稿 {date} · {timeZone} · {state}", dailyDraftBv: "日稿 BVID: {bv}", dailyDraftError: "日稿错误: {error}",
         dailyPending: "待投稿或追加", dailySubmitted: "已投稿或追加", dailyEmpty: "无可追加内容", dailyNeedsManual: "需人工处理",
-        logTitle: "任务日志 · {key}", logEmpty: "(空)", logReadFailed: "读取日志失败(可能存档已清理)。", noRunYet: "尚无运行",
+        logTitle: "任务日志 · {key}", logEmpty: "(空)", logReadFailed: "读取日志失败(可能存档已清理)。",
         retryNode: "重跑此节点", retryNodeConfirmTitle: "重跑上传节点?", retryNodeConfirmMessage: "该节点已产生远端副作用(建稿/追加分 P)。若上一次实际已成功，重跑会重复投稿。确认要继续吗?",
-        stop: "停止", stopTitle: "停止后处理", stopped: "已停止后处理",
+        stopTitle: "停止后处理", stopped: "已停止后处理",
         runNow: "立即执行", runNowTitle: "立即执行后处理", runNowDesc: "跳过收播等待，立刻用已有录像跑合并 / 烧录 / 上传。",
         runForceTitle: "强制重新执行?", runForceConfirm: "仍然执行",
         runForceHint: "强制执行可能产生第二份稿件。请先确认旧稿件已在创作中心删除，或你确实要续传它。",
@@ -445,10 +416,6 @@ export const DICT = {
         started: "已启动后处理", rerun: "重跑此场",
       },
       ruleDialog: {
-        createTitle: "新建 Hub 规则", editTitle: "编辑 Hub 规则", desc: "按直播间配置多节点选优合并 → 烧录 → 上传的后处理流程",
-        roomSlugSuffix: "(roomSlug: {slug})",
-        roomFromTaskHint: "选择下面的主控任务后自动填充",
-
         toggleBurnDanmuSub: "合成飞屏弹幕版",
         toggleBurnLivechatSub: "合成聊天框版",
         toggleClStageSourceAfterMergeLabel: "合并后删存档里的源 .ts", toggleClStageSourceAfterMergeSub: "留合成产物,删拉来的源片",
@@ -471,37 +438,21 @@ export const DICT = {
         partTitleTemplatePlaceholder: "留空 = 各分 P 用文件名",
         partTitleTemplateHint: "点进去后右侧 P1/P2/P3 各自的名字。可用 {{part}}(序号) {{parts}}(总数);类型后缀自动加(plain 无、弹幕 _danmu、聊天 _livechat)。留空 = 用文件名(现在的行为)。预览:",
 
-        workersHint: "只对勾选的节点的录像做选优合并上传;不勾 = 忽略该节点。至少选 1 个。",
-
-        workersLoadFailed: "加载节点列表失败,请重试。",
-        workersRequired: "请至少选择一个节点",
         capsSection: "能力门控",
         capsHint: "房间需要的节点能力。只有「能力 ⊇ 要求」的节点才参与本房间(与上面勾选取交集)。例:要弹幕的房间勾 danmu:douyin。留空 = 无要求。",
 
         capsFiltered: "这些已勾选的节点会被能力门控排除:{workers}",
+        workersHint: "只对勾选的节点的录像做选优合并上传;不勾 = 忽略该节点。至少选 1 个。",
+        workersLoadFailed: "加载节点列表失败,请重试。",
+        workersRequired: "请至少选择一个节点",
 
         // T10:录制配置内联。刻意把「录制开关」与「处理开关」分开命名 ——
         // 两者是不同的事(录不录 / 录完做什么),混用会导致「我关了处理怎么也不录了」这种误操作。
 
-        recordingNoTask: "先选一个主控任务，才能配置它的录制参数。",
-
-        createdButRecordingFailed: "规则已创建，但录制配置写入失败：{error}。请不要重复提交，直接改录制配置后再次保存。",
-        reboundFailed: "录制配置已保存，但重新绑定源任务失败：{error}。规则目前仍绑在原来的任务上，请在 Hub 房间里检查。",
-        sourceTaskLabel: "绑定主控任务 / source task",
-        sourceTaskChoose: "请选择要绑定的主控任务",
-        sourceTaskRequired: "请先选择要绑定的主控任务",
-        sourceTaskNone: "未绑定（只做后处理）",
-        sourceTasksEmpty: "没有可绑定的录制任务，请先在任务页创建",
-        tasksLoadFailed: "加载任务列表失败，请重试",
-        created: "Hub 规则已创建", updated: "Hub 规则已更新",
       },
       workers: {
-        title: "录制节点", subtitle: "选优合并的数据来源,local = 主控自身。", add: "添加节点",
-        colName: "名称", colHost: "host",
-        empty: "还没有节点", testConn: "测试连接", deleteConfirmTitle: "删除该节点?", deleted: "节点已删除",
-        statusOk: "在线 · dataRoot 可达", diskFree: "磁盘剩余 {gb} GB", diskLow: "低于水位 {min} GB", versionDrift: "节点版本 v{node},主控是 v{master} —— 节点可能没更新到最新版", syncLag: "期望版本 {expected} 未应用(停在 {applied})", statusChecking: "检测中…",
-        pill: "节点 · {count}", close: "关闭节点面板", statusMixed: "部分离线",
-        logs: "查看日志", nodeLogs: { title: "节点日志 · {node}", desc: "由主控经 SSH 代查:不用登节点,也不给节点开公网入口。日志来自节点 serve 的内存缓冲,节点重启即空。", tasks: "任务", log: "#{id} 日志(末尾 200 行)", noTasks: "该节点没有任务" },
+        deleteConfirmTitle: "删除该节点?", deleted: "节点已删除", colHost: "host", statusChecking: "检测中…", testConn: "测试连接",
+        pill: "节点 · {count}", logs: "查看日志", nodeLogs: { title: "节点日志 · {node}", desc: "由主控经 SSH 代查:不用登节点,也不给节点开公网入口。日志来自节点 serve 的内存缓冲,节点重启即空。", tasks: "任务", log: "#{id} 日志(末尾 200 行)", noTasks: "该节点没有任务" },
       },
       workerDialog: {
         createTitle: "新建节点", editTitle: "编辑节点", desc: "录制节点(选优合并的数据来源)",
@@ -761,7 +712,7 @@ export const DICT = {
       useCookieHintOther: "On = fetch streams with the account (high-quality/member streams) + gifts/entries in danmaku; off = anonymous basic quality, comments only",
       useCookieHintStreamOnly: "On = fetch streams with the account (less risk control); off = anonymous, same quality. This platform has no danmaku",
 
-      nodesEmpty: "No nodes available (add a Worker on the Hub page first)",
+      nodesEmpty: "No nodes available (add a worker on the Nodes page first)",
       burnDanmu: "Burn danmu", burnLivechat: "Burn livechat",
 
       nodes: "Participating nodes", nodesHint: "None selected = all nodes. Unchecking a node disables the room there but keeps the task.",
@@ -822,6 +773,7 @@ export const DICT = {
         title: "Edit room", roomRequired: "Enter the live room URL", hubOnly: "Configured by the master", rollingByMaster: "Node part upload and submission are configured on the master", after: "After recording", when: "When", whenPlaceholder: "Empty = all day, e.g. 20:00-02:00",
         where: "Where", whereHint: "None selected = all nodes", timing: "Upload timing",
         timingAfter: "Hub merge", timingRolling: "Node parts",
+        capsFiltered: "These selected nodes will be excluded by the capability gate: {workers}", tagPlaceholder: "live, replay, …", submissionTitleTemplatePlaceholder: "Empty = use the filename rule above", partTitleTemplatePlaceholder: "Empty = each part uses the filename", descPlaceholder: "(optional, multi-line)",
         archiveHint: "Keep the archive only; nothing is uploaded to Bilibili and you can process it later", uploadHint: "Upload to Bilibili automatically after processing; can be private",
         public: "Public", publicHint: "Off = only visible to me",
         zeroDisk: "Live upload (temporary local parts, cleaned after upload)", zeroDiskHint: "On = send live data straight to Bilibili; each part is written to a temporary file first and cleaned after upload, sealed at the byte cap (default 1.5GB) or duration cap, and later parts append to the same archive. Single-node use only (local or one worker).",
@@ -887,18 +839,18 @@ export const DICT = {
         back: "Rooms", edit: "Edit", drain: "Stop after this stream", recorded: "Recorded", deliver: "Delivery",
         logs: "Recording log", remoteRecording: "Recording on node", notFound: "Room not found", nodeRecording: "recording", nodeIdle: "idle", nodeDown: "offline",
         local: "local",
-        backToList: "Room list", info: "Room info", noRule: "No processing rule",
+        backToList: "Room list", info: "Room info", noRule: "No processing rule", loadMoreRuns: "Load more ({count} remaining)",
 
       },
       runTree: {
-        viewTree: "Tree", viewFlow: "Flow", step: { stream: "Record+upload", seal: "Seal", submit: "Submit", confirm: "Confirm" },
+        step: { stream: "Record+upload", seal: "Seal", submit: "Submit", confirm: "Confirm" },
         confirmedFold: "{n} part(s) confirmed", pending: "{n} pending", noParts: "No parts yet", hubChain: "hub pipeline",
         cover: "{pct}% coverage · {min} min", gap: "gaps", current: "Current run", zoomIn: "Zoom in", zoomOut: "Zoom out", fit: "Fit", historyBadge: "Past run",
       },
       runtime: {
         mode: { "live-direct": "Live upload", rolling: "Node part upload", },
         role: { winner: "Winner", candidate: "Candidate · standby", standby: "Standby", controller: "Controller · ledger" },
-        stageState: { done: "Done", running: "Running", waiting: "Waiting", failed: "Failed", skipped: "Skipped", unknown: "Unknown" },
+        stageState: { done: "Done", running: "Running", waiting: "Waiting", failed: "Failed", blocked: "Blocked by upstream", skipped: "Skipped", unknown: "Unknown" },
         note: {
 
           ambiguous: "{n} segment(s) unknown",
@@ -1012,11 +964,7 @@ export const DICT = {
       common: {
         edit: "Edit", delete: "Delete", cancel: "Cancel", save: "Save", create: "Create",
         loading: "Loading…",
-        deleteRuleConfirmTitle: "Delete this Hub rule?", ruleDeleted: "Hub rule deleted", dragTip: "Drag to reorder",
-        deleteRuleHistory: "This also deletes {{count}} processing history records for the room.",
-        deleteRuleHistoryUnknown: "The room's processing history is deleted too and cannot be recovered.",
-        deleteRuleExport: "Export history first",
-        deleteRuleExportTruncated: "Too much history: only {{count}} records were exported (limit 20000).",
+        dragTip: "Drag to reorder",
 
         staleHint: "Data may be stale: the live push is disconnected; polling with backoff.",
         staleHintFetch: "Data may be stale: the last refresh failed; retrying shortly.",
@@ -1024,48 +972,24 @@ export const DICT = {
         refresh: "Refresh now",
       },
       page: {
-        title: "Hub orchestration", subtitle: "Multi-node selection → merge → burn → upload. Configured per room, independent of recording tasks.",
-        metricAttention: "Latest run needs action", metricWorkers: "Nodes", metricActive: "Active",
-        newRule: "New rule", noRules: "No Hub rules yet",
 
         childTitle: "This is a child node",
         childDesc1: "Hub isn't enabled on this node (running ", childDesc2: " without ", childDesc3: "). Multi-node selection/merge/upload is orchestrated entirely by the ",
         childMaster: "master node", childDesc4: "; Hub rules are only configured and take effect on master. This node only records and lets master pull from it.",
-        roomsHeading: "Rooms", selectRoomHint: "Select a room on the left to view its run history.", backToList: "Back to rooms", logsTitle: "Job log cleanup", logsHint: "Job logs are kept forever. Cleanup is manual only: delete logs older than the given days, after a preview.", logsDays: "Days", logsPreview: "Preview", logsCleanup: "Clean up", logsPreviewResult: "Will delete {count} files, {size} in total", logsConfirmTitle: "Delete job logs?", logsConfirmMessage: "Delete {count} job logs older than {days} days ({size}). This cannot be undone.", logsDone: "Deleted {deleted} files ({size})", logsFailed: "{count} files could not be deleted: {names}",
-      },
-      detail: {
-        pipelineConfig: "Post-processing config",
-        actionsNoTask: "This room has no master recording task bound yet, so no recording actions are available. Create one on the Tasks page and bind it here.",
-        drain: "Finish this stream, then stop",
-        draining: "Draining…",
-        drained: "Draining: no new streams will be picked up, and the current one stops by itself when it ends.",
-        stopNow: "Stop now",
-        stopped: "Recording stopped immediately (the current segment was cut).",
-        stopConfirmTitle: "Stop recording now?",
-        stopConfirmDesc: "This kills the recorder immediately, cutting the segment currently being recorded — content may be lost and it will not be re-recorded. If you only want to stop picking up new streams and let this one finish, use \"Finish this stream, then stop\".",
-        stateRecording: "Recording",
-        stateWaiting: "Waiting to go live",
-        stateIdle: "Not recording",
-        runsHeading: "Run history", totalRuns: "{count} runs total",
-        noRuns: "No hub runs yet for this room (created automatically after recording ends).", loadMore: "Load more ({count} remaining)",
-        workersLabel: "Participating workers", allWorkers: "All nodes",
-        chipUploadPrivate: "Upload (private)", chipUploadPublic: "Upload (public)", chipUploadRolling: "Node part upload", chipStageOnly: "Archive",
-
+        logsTitle: "Job log cleanup", logsHint: "Job logs are kept forever. Cleanup is manual only: delete logs older than the given days, after a preview.", logsDays: "Days", logsPreview: "Preview", logsCleanup: "Clean up", logsPreviewResult: "Will delete {count} files, {size} in total", logsConfirmTitle: "Delete job logs?", logsConfirmMessage: "Delete {count} job logs older than {days} days ({size}). This cannot be undone.", logsDone: "Deleted {deleted} files ({size})", logsFailed: "{count} files could not be deleted: {names}",
       },
       jobs: {
         step: { pending: "Queued", settling: "Waiting for stream to end", syncing: "Pulling files", merging: "Merging / burning", uploading: "Uploading to Bilibili", retrying: "Retrying node", done: "Done", failed: "Failed", needsManual: "Needs review" },
         stepNode: { preparing: "Preparing", select: "Select", pull: "Pull", node_upload: "Legacy node upload", merge: "Merge plain", merge_segments: "Segments", burn_danmu: "Burn danmu", burn_livechat: "Burn livechat", upload_plain: "Upload plain P1", append_danmu: "Append danmu P2", append_livechat: "Append livechat P3", upload_part: "Upload part", cleanup_part: "Clean up part", reconcile_part: "Reconcile part", clean_verify: "Verify parts", clean_stage_src: "Clean archived src", clean_source: "Clean node src", clean_stage: "Clean archive" },
-        termDone: "Done", skipped: "Skipped", noStepRecord: "(no step record; legacy job)",
-        candComplete: "complete", candCoverage: "{pct}% cover", candWinner: "winner",
+        noStepRecord: "(no step record; legacy job)",
         candDanmu: "{n} danmu", candNoDanmu: "no danmu",
-        tipStatus: { done: "Done", active: "In progress", skipped: "Skipped", todo: "Pending", failed: "Failed", blocked: "Upstream failed" },
         viewLog: "View log", acked: "Reviewed: {note}", selected: "Winner: {worker}", duration: "Duration: {time}", retries: "Retried {count} times",
         runningFor: "· running {time}", etaRemaining: "· ~{time} remaining",
         dailyDraft: "Daily draft {date} · {timeZone} · {state}", dailyDraftBv: "Daily draft BVID: {bv}", dailyDraftError: "Daily draft error: {error}",
         dailyPending: "Pending submission or append", dailySubmitted: "Submitted or appended", dailyEmpty: "No parts to append", dailyNeedsManual: "Needs manual attention",
-        logTitle: "Job log · {key}", logEmpty: "(empty)", logReadFailed: "Failed to read log (archive may have been cleaned up).", noRunYet: "No runs yet",
+        logTitle: "Job log · {key}", logEmpty: "(empty)", logReadFailed: "Failed to read log (archive may have been cleaned up).",
         retryNode: "Retry node", retryNodeConfirmTitle: "Retry upload node?", retryNodeConfirmMessage: "This node has remote side effects (created submission / appended parts). If the previous attempt actually succeeded, retrying will create a duplicate. Continue?",
-        stop: "Stop", stopTitle: "Stop post-process", stopped: "Post-process stopped",
+        stopTitle: "Stop post-process", stopped: "Post-process stopped",
         runNow: "Run now", runNowTitle: "Run post-process now", runNowDesc: "Skip the settle / reconnect wait and run merge / burn / upload on existing recordings.",
         runForceTitle: "Force this run?", runForceConfirm: "Run anyway",
         runForceHint: "A forced run can post a second draft. Make sure the old draft was deleted in the creator center, or that you really mean to resume it.",
@@ -1076,10 +1000,6 @@ export const DICT = {
         started: "Post-process started", rerun: "Rerun this broadcast",
       },
       ruleDialog: {
-        createTitle: "New Hub rule", editTitle: "Edit Hub rule", desc: "Configure the multi-node select → merge → burn → upload pipeline for this room",
-        roomSlugSuffix: " (roomSlug: {slug})",
-        roomFromTaskHint: "Pick the source task below; the room is filled in automatically.",
-
         toggleBurnDanmuSub: "Produce the scrolling-danmu cut",
         toggleBurnLivechatSub: "Produce the chat-panel cut",
         toggleClStageSourceAfterMergeLabel: "Delete archived source .ts after merge", toggleClStageSourceAfterMergeSub: "Keep the merged output, delete the pulled source",
@@ -1102,37 +1022,24 @@ export const DICT = {
         partTitleTemplatePlaceholder: "Empty = each part uses the filename",
         partTitleTemplateHint: "Names shown for P1/P2/P3 inside the submission. Tokens: {{part}}, {{parts}}; the kind suffix is appended automatically (plain none, danmu _danmu, livechat _livechat). Empty = use filenames (current behaviour). Preview:",
 
-        workersHint: "Only selected workers' recordings are selected / merged / uploaded; unchecked = ignore that worker. Pick at least one.",
-
-        workersLoadFailed: "Failed to load workers, please retry.",
-        workersRequired: "Select at least one worker",
         capsSection: "Capability gate / requires",
         capsHint: "Capabilities the room needs. Only workers whose capabilities ⊇ requirements participate (intersected with the selection above). E.g. pick danmu:douyin for rooms that need danmu. Empty = no requirement.",
 
         capsFiltered: "These selected workers will be excluded by the capability gate: {workers}",
+        workersHint: "Only selected workers' recordings are selected / merged / uploaded; unchecked = ignore that worker. Pick at least one.",
+        workersLoadFailed: "Failed to load workers, please retry.",
+        workersRequired: "Select at least one worker",
 
         // T10: recording config is inlined. The two switches are deliberately named apart:
         // "do we record" vs "what happens after recording" — conflating them causes
         // "I turned off processing, why did recording stop too?".
 
-        recordingNoTask: "Pick a master task first to configure its recording parameters.",
-
-        createdButRecordingFailed: "The rule was created, but the recording config failed to save: {error}. Do not submit again — edit the recording config and save once more.",
-        reboundFailed: "The recording config was saved, but rebinding the source task failed: {error}. The rule still points at the previous task — check it in the Hub room.",
-        sourceTaskLabel: "Source task",
-        sourceTaskChoose: "Select a source task",
-        sourceTaskRequired: "Select a source task first",
-        sourceTaskNone: "Not bound (post-processing only)",
-        sourceTasksEmpty: "No recordable tasks yet. Create one on the Tasks page first.",
-        tasksLoadFailed: "Failed to load tasks, please retry",
-        created: "Hub rule created", updated: "Hub rule updated",
       },
       workers: {
-        title: "Workers / recording nodes", subtitle: "Data sources for selection & merge; local = master itself.", add: "Add worker",
-        colName: "Name", colHost: "Host",
-        empty: "No workers yet", testConn: "Test connection", deleteConfirmTitle: "Delete this worker?", deleted: "Worker deleted",
-        statusOk: "Online · dataRoot reachable", diskFree: "Disk free {gb} GB", diskLow: "below {min} GB watermark", statusChecking: "Checking…", versionDrift: "Node runs v{node}, master is v{master} — node may be stale", syncLag: "Expected version {expected} not applied (stuck at {applied})",
-        pill: "Workers · {count}", close: "Close Workers panel", statusMixed: "Some offline",
+        colHost: "Host",
+        testConn: "Test connection", deleteConfirmTitle: "Delete this worker?", deleted: "Worker deleted",
+        statusChecking: "Checking…",
+        pill: "Workers · {count}",
         logs: "View logs", nodeLogs: { title: "Node logs · {node}", desc: "Fetched by master over SSH: no need to log into the node or expose it publicly. Logs come from the node serve process memory and are lost on restart.", tasks: "Tasks", log: "#{id} logs (last 200 lines)", noTasks: "This node has no tasks" },
       },
       workerDialog: {
