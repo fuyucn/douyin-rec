@@ -52,7 +52,7 @@ flowchart TB
   subgraph L05["L0.5 · 可观测性 / 上传驱动"]
     bup["<b>bilibili-upload</b><br/>B 站上传目标<br/>(包装 biliup;argv 对拍)"]
     observ["<b>observability</b><br/>Notifier / EventCenter / 日志"]
-    uprt["<b>upload-runtime</b><br/>UploadTarget 通用驱动<br/>(阶段 0:契约 + 注入接口)"]
+    uprt["<b>upload-runtime</b><br/>UploadTarget 通用驱动<br/>(状态存储注入 + 重试/证明)"]
   end
   subgraph L04["L0.4 · 处理器实现"]
     procs["<b>processors</b><br/>upload-prep + cleanup / reconcile part processors"]
@@ -71,7 +71,6 @@ flowchart TB
   end
   subgraph L0["L0 · 基础叶子"]
     core["<b>core</b><br/>Platform / DownloadEngine 契约<br/>+ 注册表 + types/config/notify/api-types"]
-    extra["<b>ffmpeg-recorder-extra</b><br/>logStreamMeta + detectDevice"]
   end
 
   cli --> app
@@ -113,10 +112,8 @@ flowchart TB
   manager --> core
   bilibili --> core
   douyin --> core
-  douyin --> extra
   kuaishou --> core
   engine --> core
-  engine --> extra
   bup --> bapi
   bup --> core
   bup --> procs
@@ -125,7 +122,6 @@ flowchart TB
   uprt --> core
   procs --> core
   procs --> post
-  procs --> zeroup
   zeroup --> bapi
   zeroup --> core
   zeroup --> post

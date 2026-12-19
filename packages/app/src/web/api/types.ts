@@ -368,15 +368,11 @@ export interface Api {
   deleteRoom(key: string): ApiResult;
   /** POST /api/hub/apply[?force=1] — 立刻触发一次全节点任务同步;force=跳过节点骤减安全阀(T-2)。 */
   applyHubTasks(opts?: { force?: boolean }): ApiResult;
-  /** GET /api/hub/rules — 所有多节点 hub 后处理规则(按 {platform}.{roomSlug})。 */
+  /** Internal handler used by unified room operations and direct application tests. */
   listHubRules(): ApiResult;
-  /** POST /api/hub/rules { room, enabled?, pipeline? } — 新建/覆盖一条 hub 规则。 */
   createHubRule(input: HubRulePayload): ApiResult;
-  /** PATCH /api/hub/rules/:key { enabled?, pipeline? } — 部分更新一条规则(key={platform}.{roomSlug})。 */
   updateHubRule(key: string, input: HubRulePayload): ApiResult;
-  /** DELETE /api/hub/rules/:key — 删除一条规则。 */
   deleteHubRule(key: string): ApiResult;
-  /** POST /api/hub/rules/reorder { keys } — 按给定顺序整体重排规则列表(拖拽排序持久化)。 */
   reorderHubRules(input: { keys?: string[] }): ApiResult;
   /** GET /api/hub/jobs[?room=&limit=&offset=&states=] — hub run 列表(状态/时间线/ETA/hasLog + total 分页)。 */
   listHubJobs(opts?: { room?: string; limit?: number; offset?: number; states?: string[] }): ApiResult;

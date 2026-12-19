@@ -24,7 +24,6 @@
       "@drec/hub-compose": ["./packages/hub-compose/src/index.ts"],
       "@drec/douyin-live": ["./packages/douyin-live/src/index.ts"],
       "@drec/record-engine": ["./packages/record-engine/src/index.ts"],
-      "@drec/ffmpeg-recorder-extra": ["./packages/ffmpeg-recorder-extra/src/index.ts"],
       "@bililive-tools/manager": ["./node_modules/@bililive-tools/manager/lib/index.d.ts"],
       "@bililive-tools/douyin-recorder": ["./node_modules/@bililive-tools/douyin-recorder/lib/index.d.ts"]
     }

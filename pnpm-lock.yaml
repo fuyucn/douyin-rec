@@ -186,9 +186,6 @@ importers:
       '@drec/core':
         specifier: workspace:*
         version: link:../core
-      '@drec/ffmpeg-recorder-extra':
-        specifier: workspace:*
-        version: link:../ffmpeg-recorder-extra
       axios:
         specifier: ^1.15.0
         version: 1.17.0
@@ -211,8 +208,6 @@ importers:
       '@types/ws':
         specifier: ^8.5.0
         version: 8.18.1
-
-  packages/ffmpeg-recorder-extra: {}
 
   packages/hub-compose:
     dependencies:
@@ -301,18 +296,12 @@ importers:
       '@drec/post-process':
         specifier: workspace:*
         version: link:../post-process
-      '@drec/zero-upload':
-        specifier: workspace:*
-        version: link:../zero-upload
 
   packages/record-engine:
     dependencies:
       '@drec/core':
         specifier: workspace:*
         version: link:../core
-      '@drec/ffmpeg-recorder-extra':
-        specifier: workspace:*
-        version: link:../ffmpeg-recorder-extra
 
   packages/upload-runtime:
     dependencies:

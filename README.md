@@ -10,7 +10,7 @@
 - **引擎策略化录制**(通用 `record-engine` + 引擎 `ffmpeg`[默认,.ts] / `mesio`[rust-srec,.flv],任务字段 `engine` 选):取流靠平台 `getStream`(抖音 vendored a_bogus 签名,匿名不踢手机),引擎平台无关;已对真实直播 live 端到端验证。
 - **Platform 抽象**：平台专属逻辑收口 `Platform` 接口 + 注册表(matchUrl/getStream/getLiving/connectDanmu/…),抖音与 bilibili **均完整实装**(取流 + 弹幕);接第二平台 = 写 `<平台>-live` 包 + 注册一行。
 - **多节点 hub**(`orchestrator`):Docker `task serve --hub` 是控制器，也注册为可选的 `local` 录制 worker；VPS 运行普通 `task serve`。每个房间的 Hub 规则选择录制节点：仅 VPS 时 Docker 不会同时本地录制，选择 local+VPS 才会双录。master 按规则下发受管任务(远端只读)、收集录像并按覆盖度选优；Hub 合并上传规则（含节点分P上传条件不满足时的回落）会拉取后合并/烧录，并按规则的 upload 意图上传或仅存档；条件满足的节点分P上传或直播直传由节点完成;按房间文件化配置（全局 worker 列表 + 每房间规则）。详见 [多节点同步](#多节点同步hub)。
-- `packages/` 共 20 个子包（含独立 Web；Web 不参与 pnpm workspace，workspace 成员 19 个），主线在 `main`。
+- `packages/` 共 19 个子包（含独立 Web；Web 不参与 pnpm workspace，workspace 成员 18 个），主线在 `main`。
 
 ## 上传方式
 
@@ -30,7 +30,7 @@
 
 ## 架构
 
-`packages/` 共 20 个子包（含独立 Web；Web 不参与 pnpm workspace，workspace 成员 19 个），收敛成 **2 个可插拔接缝** + **1 个多节点编排层**:**平台轴**(各 `<平台>-live`,平台专属取流+弹幕)+ **引擎轴**(`record-engine`,平台无关下载)+ **多节点 hub**(`orchestrator`,master 管理任务分配、收集选中节点录像并后处理),其余全通用。依赖只能向下（`test/arch/layering.test.ts` 守护）。esbuild 把 `cli` 打成 `dist/douyin-rec.mjs`。
+`packages/` 共 19 个子包（含独立 Web；Web 不参与 pnpm workspace，workspace 成员 18 个），收敛成 **2 个可插拔接缝** + **1 个多节点编排层**:**平台轴**(各 `<平台>-live`,平台专属取流+弹幕)+ **引擎轴**(`record-engine`,平台无关下载)+ **多节点 hub**(`orchestrator`,master 管理任务分配、收集选中节点录像并后处理),其余全通用。依赖只能向下（`test/arch/layering.test.ts` 守护）。esbuild 把 `cli` 打成 `dist/douyin-rec.mjs`。
 
 > 📐 **架构图(依赖分层 + 运行时数据流,mermaid)：[docs/architecture.md](./docs/architecture.md)**(GitHub 直接渲染);可交互版 [docs/architecture.html](./docs/architecture.html)。
 
@@ -38,10 +38,9 @@
 
 ```
 packages/
-├── core/                  # 契约 + 注册表:Platform 接口 + DownloadEngine 接口 + 注册表 + types/config/notify/api-types + log(scoped logger)
+├── core/                  # 契约 + 注册表:Platform 接口 + DownloadEngine 接口 + 注册表 + types/config/notify/api-types + log(scoped logger) + stream metadata
 ├── observability/         # 日志/通知实现:Notifier/EventCenter/TaskLogStore/FileLogger(接口在 core)
 ├── post-process/          # 后处理纯函数:concat / burn / ass(rolling·livechat·multi·emoji·render) / merge / ffmpeg / fonts
-├── ffmpeg-recorder-extra/ # 附加:流信息 logStreamMeta + 设备检测 detectDevice
 ├── record-engine/         # 【引擎轴·平台无关】通用 PollingRecorder + 下载引擎 ffmpeg(.ts)/mesio(.flv);取流经 platform.getStream(url+headers)
 ├── douyin-live/           # 【平台轴】douyinPlatform:src/{stream(vendored a_bogus 取流)+ danmaku(自有 TS WS 客户端,仅签名/schema vendored)} + probe + index 装配
 ├── bilibili-live/         # 【平台轴】bilibiliPlatform:getStream(getRoomPlayInfo,headers 带 referer)/getLiving;connectDanmu 实装(WBI 签名 + 二进制 WS 协议)

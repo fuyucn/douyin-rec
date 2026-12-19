@@ -10,7 +10,6 @@
   },
   "dependencies": {
     "@drec/core": "workspace:*",
-    "@drec/ffmpeg-recorder-extra": "workspace:*",
     "axios": "^1.15.0",
     "lodash-es": "^4.17.21",
     "protobufjs": "^7.6.3",

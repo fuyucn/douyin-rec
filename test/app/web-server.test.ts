@@ -199,10 +199,10 @@ describe("matchRoute", () => {
     // T-2:force 通道入口(POST + query,无 body)
     expect(matchRoute("POST", "/api/hub/apply")?.name).toBe("applyHubTasks");
     expect(matchRoute("GET", "/api/hub/apply")).toBeNull();
-    expect(matchRoute("GET", "/api/hub/rules")?.name).toBe("listHubRules");
-    expect(matchRoute("POST", "/api/hub/rules")).toMatchObject({ name: "createHubRule", needsBody: true });
-    expect(matchRoute("PATCH", "/api/hub/rules/douyin.123456")).toMatchObject({ name: "updateHubRule", slug: "douyin.123456", needsBody: true });
-    expect(matchRoute("DELETE", "/api/hub/rules/douyin.123456")).toMatchObject({ name: "deleteHubRule", slug: "douyin.123456" });
+    expect(matchRoute("GET", "/api/hub/rules")).toBeNull();
+    expect(matchRoute("POST", "/api/hub/rules")).toBeNull();
+    expect(matchRoute("PATCH", "/api/hub/rules/douyin.123456")).toBeNull();
+    expect(matchRoute("DELETE", "/api/hub/rules/douyin.123456")).toBeNull();
     expect(matchRoute("GET", "/api/timezone")?.name).toBe("getTimezone");
     expect(matchRoute("POST", "/api/timezone")).toMatchObject({ name: "setTimezone", needsBody: true });
     expect(matchRoute("GET", "/api/hub/workers")?.name).toBe("listWorkers");
@@ -351,20 +351,18 @@ describe("createWebServer (live)", () => {
     await new Promise<void>((r) => s3.listen(0, "127.0.0.1", r));
     const b3 = `http://127.0.0.1:${(s3.address() as AddressInfo).port}`;
     try {
-      const created = await fetch(`${b3}/api/tasks`, {
-        method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ room: "123456" }),
+      const created = await fetch(`${b3}/api/rooms`, {
+        method: "POST", headers: JSON_HEADERS,
+        body: JSON.stringify({ recording: { room: "123456" }, processing: {} }),
       });
       expect(created.status).toBe(201);
-      const task = (await created.json()) as { id: number };
-      const rule = await fetch(`${b3}/api/hub/rules`, {
-        method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ recording: { sourceTaskId: task.id } }),
-      });
-      expect(rule.status).toBe(201);
+      const room = (await created.json()) as { key: string };
+      expect(existsSync(join(hubDir, `${room.key}.json`))).toBe(true);
 
-      const del = await fetch(`${b3}/api/rooms/douyin.123456`, { method: "DELETE" });
+      const del = await fetch(`${b3}/api/rooms/${encodeURIComponent(room.key)}`, { method: "DELETE" });
       expect(del.status).toBe(200);
       expect((await del.json()) as { deletedHistory: number }).toMatchObject({ deletedHistory: 2 });
-      expect(deleteHubHistory).toHaveBeenCalledWith(syncDbPath, "douyin.123456");
+      expect(deleteHubHistory).toHaveBeenCalledWith(syncDbPath, room.key);
     } finally {
       await new Promise<void>((r) => s3.close(() => r()));
     }
@@ -499,49 +497,14 @@ describe("createWebServer (live)", () => {
     expect(((await res.json()) as { enabled: boolean }).enabled).toBe(false);
   });
 
-  it("hub rules CRUD via http(文件版,key={platform}.{roomSlug};建/删落到 hubDir 文件)", async () => {
-    // 新规则必须绑定一个 master 源任务:房间/roomSlug 从该任务派生。
-    const task = await fetch(`${base}/api/tasks`, {
-      method: "POST",
-      headers: JSON_HEADERS,
-      body: JSON.stringify({ room: "654321" }),
-    });
-    expect(task.status).toBe(201);
-    const { id: sourceTaskId } = (await task.json()) as { id: number };
-
-    const create = await fetch(`${base}/api/hub/rules`, {
-      method: "POST",
-      headers: JSON_HEADERS,
-      body: JSON.stringify({
-        recording: { sourceTaskId },
-        pipeline: { steps: { burnLivechat: false } },
-      }),
-    });
-    expect(create.status).toBe(201);
-    const rule = (await create.json()) as { key: string; roomSlug: string; platform: string; enabled: boolean; pipeline: { steps?: { burnLivechat?: boolean } } };
-    expect(rule.key).toBe("douyin.654321");
-    expect(rule.roomSlug).toBe("654321");
-    expect(rule.enabled).toBe(true);
-    expect(rule.pipeline.steps?.burnLivechat).toBe(false);
-    // 文件真的落到 hubDir
-    expect(existsSync(join(hubDir, "douyin.654321.json"))).toBe(true);
-
-    const list = (await (await fetch(`${base}/api/hub/rules`)).json()) as Array<{ key: string }>;
-    expect(list.map((r) => r.key)).toEqual(["douyin.654321"]);
-
-    const patch = await fetch(`${base}/api/hub/rules/douyin.654321`, {
-      method: "PATCH",
-      headers: JSON_HEADERS,
-      body: JSON.stringify({ enabled: false }),
-    });
-    expect(patch.status).toBe(200);
-    expect(((await patch.json()) as { enabled: boolean }).enabled).toBe(false);
-
-    const del = await fetch(`${base}/api/hub/rules/douyin.654321`, { method: "DELETE" });
-    expect(del.status).toBe(200);
-    expect(existsSync(join(hubDir, "douyin.654321.json"))).toBe(false); // 删文件
-    const missing = await fetch(`${base}/api/hub/rules/douyin.654321`, { method: "PATCH", headers: JSON_HEADERS, body: JSON.stringify({ enabled: true }) });
-    expect(missing.status).toBe(404);
+  it("legacy hub-rule HTTP routes are removed", async () => {
+    for (const [method, path] of [["GET", "/api/hub/rules"], ["POST", "/api/hub/rules"], ["PATCH", "/api/hub/rules/douyin.654321"], ["DELETE", "/api/hub/rules/douyin.654321"], ["POST", "/api/hub/rules/reorder"]] as const) {
+      const res = await fetch(`${base}${path}`, {
+        method, headers: method === "POST" || method === "PATCH" ? JSON_HEADERS : undefined,
+        body: method === "POST" || method === "PATCH" ? "{}" : undefined,
+      });
+      expect(res.status).toBe(404);
+    }
   });
 
   it("start/stop lifecycle via http", async () => {

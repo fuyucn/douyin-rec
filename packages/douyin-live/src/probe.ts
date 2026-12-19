@@ -6,7 +6,7 @@
  * 经 `douyinPlatform.probe()` 暴露,CLI `probe` 命令走 `Platform.probe?()` 接口(不再硬编码抖音)。
  */
 import { createLogger } from "@drec/core";
-import { detectDevice } from "@drec/ffmpeg-recorder-extra";
+import { detectDevice } from "@drec/core";
 import { getStream, extractRoomSlug, resolveShortURL } from "./index.js";
 import { resolveApiMode } from "./api-mode.js";
 

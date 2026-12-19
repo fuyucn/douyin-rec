@@ -1304,7 +1304,7 @@ describe("streamUpload 作为 rolling 子选项的规则门禁", () => {
     expect(String((res.body as { error: string }).error)).toContain("rolling");
   });
 
-  it("直接 POST /api/hub/rules 绑 streamUpload 任务,但规则不是 rolling → 400", () => {
+  it("内部规则 handler 绑定 streamUpload 任务,但规则不是 rolling → 400", () => {
     const a = makeApi({ store, manager, ...hubDeps("su-hub3-") });
     const t = a.createTask({ room: "99005", streamUpload: true }).body as { id: number };
     const res = a.createHubRule({

@@ -112,12 +112,12 @@ export interface HubRecordingConfig {
 /**
  * **统一房间视图**(T9):一次读写「录制(task)+ 处理(hub 规则)」两半。
  *
- * 为什么要它:同一个房间的配置今天分散在 `GET /api/tasks` 和 `GET /api/hub/rules` 两个域,
+ * 为什么要它:同一个房间的配置今天分散在 `GET /api/tasks` 和处理规则文件两个域,
  * 前端改一个房间要**连写两个接口** —— 中间任何一步失败就留下「画质改了但处理没改」的
  * 半成功状态,且用户看不出是哪半边生效了。本 DTO 让一个房间成为**一个可读写单元**。
  *
  * ⚠️ 物理存储**不变**:两半仍分别落在 tasks 表与 `config/hub/{key}.json`(不迁数据、不动 schema),
- * 本 DTO 只是读写的**聚合视图**。旧的 `/api/tasks` 与 `/api/hub/rules` 端点全部保留可用。
+ * 本 DTO 只是读写的**聚合视图**。`/api/hub/rules` HTTP 路由已移除，规则文件与 `/api/rooms` 保持不变。
  */
 export interface RoomRecordingDTO {
   /** master 本地任务 id;null = 尚未绑定录制任务(只配了处理)。 */
@@ -187,7 +187,7 @@ export interface RoomPayload {
   processing?: Partial<Pick<HubRuleDTO, "enabled" | "pipeline" | "requires">> & { workers?: string[] | null };
 }
 
-/** 一条 hub 规则(GET /api/hub/rules)。按平台限定,持久化为 <root>/config/hub/{platform}.{roomSlug}.json。 */
+/** A hub rule stored at `<root>/config/hub/{platform}.{roomSlug}.json`. */
 export interface HubRuleDTO {
   /** `{platform}.{roomSlug}` —— 全局唯一 id(文件名 stem + API 路由参数;跨平台不撞)。 */
   key: string;
@@ -631,7 +631,7 @@ export interface HubQueueStats {
   successRate: number | null;
 }
 
-/** POST /api/hub/rules + PATCH /api/hub/rules/:roomSlug 的请求体。 */
+/** Internal hub-rule payload used by the unified room API. */
 export interface HubRulePayload {
   /** 遗留兼容:旧创建接口传 room。新创建不再需要,房间由 recording.sourceTaskId 派生。 */
   room?: string;
