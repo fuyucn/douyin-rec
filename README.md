@@ -211,13 +211,13 @@ node dist/douyin-rec.mjs task serve --port 7860         # worker(如 VPS):普通
 - **VPS worker 不需要 `--hub`**:master 经 **SSH** 主动连接——任务同步走 `_tasks`/`_apply-tasks` 对账(见下)，录制清单走 `_inventory`（扫 `recordings/` 输出 JSON 清单）；仅 Hub 合并上传（含 rolling 条件不满足的回落）才走 rsync；回落仍按规则上传或仅合成存档，清理另行判定。worker 只需 SSH 可达 + 有 `dist` 产物。
 - **worker 安装**:Linux/systemd 节点可用 `scripts/install-worker.sh` 安装；脚本只处理 runtime/service/可选 tunnel 客户端，SSH key、Tailscale ACL、Cloudflare Access 等认证全部由用户配置。见 **[docs/worker-install.md](./docs/worker-install.md)**。
 - **受管任务下发(2026-08)**:hub 规则绑定一个 master 本地任务(`recording.sourceTaskId`)并勾选参与节点(`workers`);master 按 `(platform, roomSlug)` 把任务定义下发到各节点(启动 + 周期 1min + 变更即同步),远端任务标 `managedBy='hub'`,Web 只读、禁止改删启停;本机 local worker `adopt=false`,源任务保持可编辑。cookies 只单向下发,节点本地 override(cookies/outDir/webhook)保留;不再期望的任务两阶段删除(先停、收播后删)。
-- **节点分配与任务启停**:Rooms 页将源任务绑定到房间规则并选择 `workers`;任务页的 enabled/启动状态代表该房间的录制意图，Hub 将其同步到选中 worker。只选 `vps2` 时 master 抑制该源任务的本机录制；选 `local` 与 `vps2` 才会双录。操作通过 Web 控制台进行，不需要在 VPS 后台单独创建/启停任务。
+- **节点分配与任务启停**:Rooms 页将源任务绑定到房间规则并选择 `workers`;任务页的 enabled/启动状态代表该房间的录制意图，Hub 将其同步到选中 worker。只选一个远端节点时 master 抑制该源任务的本机录制；同时选 `local` 与远端节点时才会双录。操作通过 Web 控制台进行，不需要在 VPS 后台单独创建/启停任务。
 - **身份/选优**:录制端写会话边车(roomSlug + platform + 缺口);master 按 **(platform, roomSlug)** 聚成一场(douyin/bilibili 同房间号不撞)→ 覆盖度选优(**完整录全优先**;所有节点都断流 → 中断 + 通知 + 不删源)。**只有 Hub 合并上传的规则（含 rolling 条件不满足的回落）**才会拉取 → 合并/烧 danmu+livechat → **按规则上传或仅合成存档**；条件满足的节点分P上传与直播直传不拉回整场。
 - **收播发现**:master 本机录制的 `recordEnd` 可即时触发处理；远端 worker 的收播事件不直接转发到 master，远端独录由周期 reconcile 扫描发现，master 离线时录制的文件也会在恢复后补处理。
 - **主控录制状态**:master 任务列表和详情读取所选 worker 的活动录制房间，每 5 秒刷新；状态徽章显示实际录制节点名，worker 不可达时显示节点离线。
 - **状态字段**:`GET /api/tasks` 的 `running`/`recording` 只代表 master 本机；远端录制看 `recordingWorkers`（`{workerId, workerName, state}`）。hub 未启用时该字段缺省。
 - **旧规则兼容**:房间规则未写 `workers` 时，仍按兼容逻辑同步到全部已配置 worker；在控制台维护规则时应明确选择节点。
-- **配置 = 文件**(对标 DLR,文件=唯一真理源):全局 `<root>/config/hub.config.json`(workers,旧名 tenants 兼容)+ 每房间 `<root>/config/hub/{platform}.{roomSlug}.json`(`{enabled, pipeline:{steps, upload:{mode:stage|upload, private}, cleanup}}`)。Web「Rooms」页维护规则;现读不缓存 → UI 与手改文件天然同步。
+- **配置 = 文件**(对标 DLR,文件=唯一真理源):全局配置定义 workers,每个房间保存对应的处理规则(`{enabled, pipeline:{steps, upload:{mode:stage|upload, private}, cleanup}}`)。Web「Rooms」页维护规则;现读不缓存 → UI 与手改文件天然同步。
 - 设计与实测见 **[docs/multi-node-sync.md](./docs/multi-node-sync.md)** + **[docs/multi-node-sync-followups.md](./docs/multi-node-sync-followups.md)**。
 
 ## 依赖补丁（pnpm patch）
