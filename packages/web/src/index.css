@@ -1083,14 +1083,6 @@ table.tasks tbody tr:last-child td {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
-.telemetry-bar-cols-3 {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-@media (min-width: 1024px) {
-  .telemetry-bar-cols-3 {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
 .telemetry-cell {
   display: flex;
   align-items: center;
@@ -1269,26 +1261,7 @@ table.tasks tbody tr:last-child td {
   color: var(--ink);
 }
 
-/* ── Rail (hub room list) ─────────────────────────────────────────────── */
-.rail-item {
-  width: 100%;
-  text-align: left;
-  border-radius: 6px;
-  padding: 10px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  cursor: pointer;
-  border: 1px solid transparent;
-  transition: background-color 0.14s ease, box-shadow 0.14s ease;
-}
-.rail-item:hover {
-  background: var(--surface);
-}
-.rail-item-active {
-  background: var(--canvas);
-}
-.rail-item-drag-over,
+/* ── Drag reorder affordance ───────────────────────────────────────────── */
 .drag-over {
   box-shadow: inset 0 2px 0 var(--ink);
 }
@@ -1298,9 +1271,7 @@ table.tasks tbody tr:last-child td {
   opacity: 0;
   transition: opacity 0.14s ease;
 }
-.rail-item:hover .rail-grip,
-.drag-over .rail-grip,
-.worker-row:hover > .rail-grip {
+.drag-over .rail-grip {
   opacity: 0.7;
 }
 
@@ -1389,33 +1360,6 @@ table.tasks tbody tr:last-child td {
   width: 16px;
   height: 16px;
   flex-shrink: 0;
-}
-
-/* ── Pipeline flow(hub run 横向流程图)─────────────────────────────────── */
-.react-flow__node .tooltip-trigger {
-  cursor: inherit;
-  text-decoration: none;
-}
-/* 节点不可选/拖/连时 React Flow 会把 pointer-events:none 作为内联样式写在节点上
-   → 内联优先级高于类,必须 !important 才能覆盖(拖拽平移仍在空白画布进行)。 */
-.react-flow__node { pointer-events: all !important; }
-.flow-controls.react-flow__controls {
-  box-shadow: 0 4px 14px -8px rgba(0, 0, 0, 0.35);
-  border-radius: 6px;
-  overflow: hidden;
-}
-.flow-controls .react-flow__controls-button {
-  background: var(--surface);
-  border-bottom: 1px solid var(--hairline);
-  color: var(--ink);
-  width: 22px;
-  height: 22px;
-}
-.flow-controls .react-flow__controls-button:hover {
-  background: var(--surface-soft);
-}
-.flow-controls .react-flow__controls-button svg {
-  fill: var(--ink);
 }
 
 /* ── Tooltip (Base UI Tooltip) ────────────────────────────────────────── */
@@ -1819,15 +1763,7 @@ table.tasks tbody tr:last-child td {
   }
 }
 
-/* ── Room runtime tree (issue #398) ───────────────────────────────────────────
- * Read-only trial page. Same tokens as the rest of the console: hairline borders,
- * 6px radii, mono labels, no shadows. */
-.rt-stages-toggle {
-  display: inline-flex; align-items: center; gap: 4px;
-  font-family: var(--font-sans); font-size: 11.5px; color: var(--muted);
-  margin-bottom: 6px;
-}
-.rt-stages-toggle:hover { color: var(--ink); }
+/* ── Per-run runtime tree ───────────────────────────────────────────────────── */
 /* ── Per-run horizontal tree (issue #401) ─────────────────────────────────────── */
 .tr-wrap { position: relative; overflow: hidden; padding: 4px 2px 8px; }
 .tr-inner { position: relative; min-width: max-content; }
@@ -1870,7 +1806,7 @@ table.tasks tbody tr:last-child td {
 .tr-bar i { display: block; height: 100%; background: var(--accent); }
 .tr-hub { display: flex; flex-direction: column; gap: 8px; }
 .tr-hub-steps { display: flex; flex-direction: row; align-items: stretch; gap: 8px; }
-.tr-hub-steps .tr-step { width: 150px; flex: 0 0 auto; }
+.tr-hub-steps .tr-step { width: 220px; flex: 0 0 auto; }
 .tr-step { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; font-size: 12px; padding: 8px 10px; }
 .tr-pill { display: inline-flex; align-items: center; gap: 5px; min-height: 20px; padding: 2px 7px; border: 1px solid var(--hairline); border-radius: 6px; background: var(--raised); color: var(--body); font-family: var(--font-mono); font-size: 11px; font-weight: 500; white-space: nowrap; }
 .tr-green { background: color-mix(in srgb, var(--success) 12%, transparent); color: var(--success-fg); border-color: color-mix(in srgb, var(--success) 38%, var(--hairline)); }

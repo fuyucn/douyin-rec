@@ -1,18 +1,8 @@
 /**
- * RoomRunsPanel — **某房间的处理运行态**(T31:`/rooms` 要替代 Hub 页,不能只有配置)。
- *
- * **为什么单独有这个组件**:此前 `/rooms` 只搬了 Hub 的**配置**半边(规则字段),
- * 运行态半边(workflow 流程图 / 运行记录 / 日志 / 重跑)全在 `RoomDetail` 里没跟过来 ——
- * 结果「配好了却看不到在跑什么」,而用户要的正是「一处配 + 一处看」。
- *
- * **刻意复用 `RunCard`**(不重写):它是 workflow DAG(PipelineFlow)、步骤时间线、
- * ETA、日志入口、单节点重试、二次确认的唯一实现。在这里另画一套 = 两处必然漂移
- * (改一处文案/交互,另一处不变),这正是本次审计要消灭的那类问题。
- *
- * 数据口径与 Hub 房间详情一致:`GET /api/hub/jobs?room={key}`(该房间的历次 run,新→旧),
- * 推送驱动刷新(与队列页同款:推送不可用自动退化为有界退避轮询)。
+ * RoomRunsPanel displays processing status and run history for one room.
+ * It reuses RunCard for step details, ETA, logs, and retry controls, with updates from the hub jobs API and event stream.
  */
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { ChevronDown, History } from "lucide-react";
 import { api, ApiError, type HubJobDTO, type RoomDTO, type RollingDeliveryDTO, type Task, type WorkerDTO } from "../api/client";
 import { Button } from "./Button";
@@ -21,7 +11,6 @@ import { JobLogDialog, RunCard } from "./HubJobs";
 import { CurrentRunTree } from "./CurrentRunTree";
 import { LiveRunHistory } from "./LiveRunHistory";
 import { RunNowDialog } from "./RunNowDialog";
-import type { FlowCfg } from "./flow-build";
 import { useHubStream, usePolling, useToast, errMessage } from "../lib/hooks";
 import { useT } from "../lib/i18n";
 
@@ -72,8 +61,7 @@ export function RoomRunsPanel({
   // 全部成功的历史不需要逐行展示(hy4 F10):默认只给摘要行,点开才列出全部。任何一行被展开/过滤变化都不折叠。
   const [showAllRuns, setShowAllRuns] = useState(false);
 
-  // 稳定引用:workerName 只在 workers 变化时换,否则每次渲染新引用会击穿 RunCard 内
-  // PipelineFlow 的 memo(既有 RoomDetail 同款注释,不是新问题)。
+  // Keep the worker-name callback stable between worker list updates.
   const workerName = useCallback((id: string): string => workers.find((w) => w.id === id)?.name ?? id, [workers]);
 
   const refresh = useCallback(async (): Promise<void> => {
@@ -187,8 +175,7 @@ export function RoomRunsPanel({
     onRunNow: readOnly ? undefined : rerun,
   };
 
-  // cfg 交给 RunCard 画「计划图」(进行中 run 还没写 steps 时靠它画出待办节点)。
-  const cfg = useMemo(() => (room.processing?.pipeline ?? undefined) as FlowCfg | undefined, [room.processing]);
+  const cfg = room.processing?.pipeline ?? undefined;
 
   return (
     <>
@@ -242,7 +229,7 @@ export function RoomRunsPanel({
           <div className="px-3 py-2 flex justify-center">
             <Button small variant="secondary" disabled={busy} onClick={() => setPages((p) => p + 1)}>
               <ChevronDown className="w-3.5 h-3.5" />
-              {t("hub.detail.loadMore", { count: total - runs.length })}
+              {t("room.detail.loadMoreRuns", { count: total - runs.length })}
             </Button>
           </div>
         )}
@@ -278,7 +265,7 @@ export function RoomRunsPanel({
           onCancel={() => setForceRun(null)}
         />
       )}
-      {/* 推送失效提示(与队列页/Hub 页同款),不静默停在旧值。 */}
+      {/* Show when push updates fail rather than silently keeping stale data. */}
       {stream.stale && (
         <div className="px-3 py-2 text-[11px]" style={{ color: "var(--warning-fg)" }}>
           {stream.live ? t("hub.common.staleHintFetch") : t("hub.common.staleHint")}

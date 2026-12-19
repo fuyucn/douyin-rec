@@ -6,14 +6,16 @@
  *  - `pipeline`: hub post-processing — root -> candidate nodes -> select -> the hub step chain.
  * Nothing here invents progress: a step with no source stays `unknown` / `waiting`.
  */
-import type { HubJobDTO, RollingDeliveryDTO } from "../api/client";
+import type { HubJobDTO, HubPipelineConfig, RollingDeliveryDTO } from "../api/client";
 import type { LivePartView, LiveUploadSnapshot } from "@drec/contracts";
 import { STAGE_READY } from "@drec/hub-ledger-contract";
-import { presentSet, type FlowCfg } from "../components/flow-build";
+import { deriveStepStatuses, stepDetail as detailFromEvents } from "./hub-job-steps";
+import { isRetryableNode } from "./hub-job-retry";
 
-export type StepState = "done" | "running" | "waiting" | "failed" | "skipped" | "unknown";
+export type FlowCfg = HubPipelineConfig;
+export type StepState = "done" | "running" | "waiting" | "failed" | "blocked" | "skipped" | "unknown";
 
-export interface TreeStep { key: string; state: StepState }
+export interface TreeStep { key: string; state: StepState; labelKey?: string; detail?: string; durationSec?: number | null; retryable?: boolean }
 
 export interface PartRow {
   index: number;
@@ -47,7 +49,7 @@ export interface PipelineCandidate {
   coverage: number;
   durationSec: number;
   complete: boolean;
-  /** Source cleanup of the run (`clean_source` deletes every member's source, losers included). Absent when the run has no such step. */
+  danmuCount?: number | null;
   cleanState?: StepState;
 }
 
@@ -55,12 +57,49 @@ export interface PipelineTree {
   kind: "pipeline";
   candidates: PipelineCandidate[];
   selectState: StepState;
+  winnerWorker: string | null;
   steps: TreeStep[];
 }
 
 export type RunTree = PartsTree | PipelineTree;
 
 const PART_STEPS = ["stream", "seal", "submit", "confirm"] as const;
+const TERMINAL_STATES = new Set(["done", "failed", "needs_manual"]);
+const PIPELINE_STEP_ORDER = [
+  "pull", "merge", "burn_danmu", "burn_livechat", "clean_verify", "upload_plain",
+  "append_danmu", "append_livechat", "clean_stage_src", "clean_source", "clean_stage",
+] as const;
+const OPTIONAL_STEPS = [
+  "burn_danmu", "burn_livechat", "clean_verify", "clean_stage_src",
+  "upload_plain", "append_danmu", "append_livechat", "clean_source", "clean_stage",
+] as const;
+
+export function presentSet(job: HubJobDTO, cfg: FlowCfg | undefined): Set<string> {
+  const has = (key: string): boolean => job.steps.some((step) => step.step === key)
+    || job.nodeStates.some((node) => node.node === key);
+  const present = new Set<string>(["select"]);
+  if (has("node_upload")) present.add("node_upload");
+  else present.add("pull");
+  if (!has("node_upload")) present.add("merge");
+  for (const key of OPTIONAL_STEPS) if (has(key)) present.add(key);
+  if (!TERMINAL_STATES.has(job.state) && cfg && !has("node_upload")) {
+    const steps = cfg.steps ?? {};
+    const upload = cfg.upload?.mode === "upload" || cfg.upload?.mode === "rolling";
+    const cleanup = cfg.cleanup ?? {};
+    if (steps.burnDanmu !== false) present.add("burn_danmu");
+    if (steps.burnLivechat !== false) present.add("burn_livechat");
+    if (upload) {
+      present.add("clean_verify");
+      present.add("upload_plain");
+    }
+    if (upload && steps.burnDanmu !== false) present.add("append_danmu");
+    if (upload && steps.burnLivechat !== false) present.add("append_livechat");
+    if (cleanup.stageSourceAfterMerge) present.add("clean_stage_src");
+    if (cleanup.stageAfterDone) present.add("clean_stage");
+    if (cleanup.sourceAfterDone) present.add("clean_source");
+  }
+  return present;
+}
 
 /** Per-step state of one live-upload part, from its phase. */
 export function partSteps(phase: LivePartView["phase"]): TreeStep[] {
@@ -148,40 +187,75 @@ function liveRootState(states: string[]): StepState {
   return "waiting";
 }
 
-const ORDER = [
-  "pull", "merge", "burn_danmu", "burn_livechat", "upload_plain",
-  "append_danmu", "append_livechat", "clean_stage_src", "clean_source", "clean_stage",
-] as const;
-
-const NODE_STATE: Record<string, StepState> = {
-  pending: "waiting", running: "running", done: "done", failed: "failed", blocked: "waiting", skipped: "skipped",
-};
-
-const TERMINAL = new Set(["done", "failed", "needs_manual"]);
-
 function stepState(job: HubJobDTO, key: string): StepState {
-  const ns = job.nodeStates.find((n) => n.node === key);
-  if (ns) return NODE_STATE[ns.state] ?? "unknown";
-  const last = [...job.steps].reverse().find((s) => s.step === key);
-  if (last) return last.phase === "done" ? "done" : last.phase === "skipped" ? "skipped" : "running";
-  return TERMINAL.has(job.state) ? "unknown" : "waiting";
+  const node = job.nodeStates.find((item) => item.node === key);
+  if (node) {
+    switch (node.state) {
+      case "pending": return "waiting";
+      case "running": return "running";
+      case "done": return "done";
+      case "failed": return "failed";
+      case "blocked": return "blocked";
+      case "skipped": return "skipped";
+      default: return "unknown";
+    }
+  }
+  if (!job.steps.some((item) => item.step === key)) return TERMINAL_STATES.has(job.state) ? "unknown" : "waiting";
+  const status = deriveStepStatuses(job, [key])[key]?.status;
+  switch (status) {
+    case "done": return "done";
+    case "active": return "running";
+    case "skipped": return "skipped";
+    case "failed": return "failed";
+    case "blocked": return "blocked";
+    case "todo": return "waiting";
+    default: return "unknown";
+  }
 }
 
-/** Hub job (one past or running broadcast) -> candidates, select, and the hub step chain. */
+function stepDetail(job: HubJobDTO, key: string): string | undefined {
+  return job.nodeStates.find((node) => node.node === key && node.state !== "done")?.error
+    ?? detailFromEvents(job.steps, key);
+}
+
+function retryable(key: string, job: HubJobDTO, cfg: HubPipelineConfig | undefined): boolean {
+  if (!TERMINAL_STATES.has(job.state) || !isRetryableNode(key, { mergeSegments: cfg?.steps?.mergeSegments })) return false;
+  return job.nodeStates.some((node) => node.node === key && (node.state === "failed" || node.state === "blocked"));
+}
+
 export function pipelineTree(job: HubJobDTO, cfg: FlowCfg | undefined, workerName: (id: string) => string): PipelineTree {
   const present = presentSet(job, cfg);
-  const steps = ORDER.filter((k) => present.has(k)).map((key) => ({ key, state: stepState(job, key) }));
-  const selected = job.candidates.length > 0 || job.steps.some((s) => s.step === "select" && s.phase === "done");
-  const selectState: StepState = selected ? "done" : TERMINAL.has(job.state) ? "unknown" : "running";
-  const cleanSource = steps.find((s) => s.key === "clean_source");
+  const derived = deriveStepStatuses(job, PIPELINE_STEP_ORDER);
+  const steps: TreeStep[] = PIPELINE_STEP_ORDER
+    .filter((key) => present.has(key))
+    .map((key) => ({
+      key,
+      state: stepState(job, key),
+      labelKey: key === "merge" && cfg?.steps?.mergeSegments === false ? "merge_segments" : key,
+      durationSec: derived[key]?.sec ?? null,
+      ...(stepDetail(job, key) ? { detail: stepDetail(job, key) } : {}),
+      ...(retryable(key, job, cfg) ? { retryable: true } : {}),
+    }));
+  if (present.has("node_upload")) {
+    steps.unshift({ key: "node_upload", state: stepState(job, "node_upload"), ...(stepDetail(job, "node_upload") ? { detail: stepDetail(job, "node_upload") } : {}) });
+  }
+  const selected = job.candidates.length > 0 || job.steps.some((step) => step.step === "select" && step.phase === "done");
+  const selectState: StepState = selected ? "done" : job.state === "failed" ? "failed" : TERMINAL_STATES.has(job.state) ? "unknown" : "running";
+  const cleanSource = steps.find((step) => step.key === "clean_source");
   return {
     kind: "pipeline",
-    candidates: job.candidates.map((c) => ({
-      id: c.worker, name: workerName(c.worker), winner: c.isWinner,
-      coverage: c.coverage, durationSec: c.durationSec, complete: c.complete,
+    candidates: job.candidates.map((candidate) => ({
+      id: candidate.worker,
+      name: workerName(candidate.worker),
+      winner: candidate.isWinner,
+      coverage: candidate.coverage,
+      durationSec: candidate.durationSec,
+      complete: candidate.complete,
+      danmuCount: candidate.danmuCount ?? null,
       ...(cleanSource ? { cleanState: cleanSource.state } : {}),
     })),
     selectState,
+    winnerWorker: job.winnerWorker ? workerName(job.winnerWorker) : null,
     steps,
   };
 }

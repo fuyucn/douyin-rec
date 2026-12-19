@@ -29,7 +29,7 @@ export function homeTarget(hubEnabled: boolean | null): "/rooms" | null {
  * 门住,worker 不会请求它们。
  *
  * Nodes 与 Stats 仍依赖 `/api/hub/*`(含 worker 上 503 的 hub 变更流),因此只在 master
- * 出现;旧的 `/tasks`、`/task/:id`、`/hub` 路由保持可直接访问,只是不再进主导航。
+ * 出现;旧的 `/tasks`、`/task/:id` 路由保留为跳转,`/hub` 路由重定向到 Rooms。
  */
 export function navSections(hubEnabled: boolean): NavSections {
   if (!hubEnabled) {

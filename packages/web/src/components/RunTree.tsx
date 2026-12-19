@@ -1,11 +1,13 @@
 /**
- * RunTree — horizontal runtime tree of one run (issue #401). Read-only; the flow view next to it keeps retry.
- * Cards are laid out by flex; connectors are one SVG measured from the laid-out cards (`data-tr-id`),
- * so the tree follows resize and collapse. Below 1024px it becomes a plain vertical list without connectors.
+ * RunTree renders a run's steps or live-upload parts, including retry controls for retryable pipeline nodes.
+ * Cards use flex layout; one measured SVG connects them and follows resize and collapse. Below 1024px,
+ * the tree becomes a plain vertical list without connectors.
  */
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Loader2, CircleHelp } from "lucide-react";
+import { Loader2, CircleHelp, RotateCcw } from "lucide-react";
 import { useT } from "../lib/i18n";
+import { ConfirmDialog } from "./ConfirmDialog";
+import { retryRequest } from "../lib/hub-job-retry";
 import { foldedCount, treeEdges, type PartRow, type TreeEdge, type PartsNode, type PipelineTree, type RunTree as RunTreeModel, type StepState } from "../lib/run-tree";
 
 const MiB = 1024 * 1024;
@@ -40,15 +42,31 @@ function useEdges(ref: React.RefObject<HTMLDivElement | null>, edges: TreeEdge[]
   return paths;
 }
 
-export interface RunTreeRoot { title: string; sub: string; state: StepState; bv?: string | null }
+export interface RunTreeRoot { title: string; sub: string; state: StepState; bv?: string | null; streamKey?: string }
 
-export function RunTreeView({ root, tree }: { root: RunTreeRoot; tree: RunTreeModel }): ReactNode {
+export function RunTreeView({ root, tree, onRetry }: {
+  root: RunTreeRoot;
+  tree: RunTreeModel;
+  onRetry?: (node: string, force: boolean) => void;
+}): ReactNode {
   const t = useT();
+  const [pendingRetry, setPendingRetry] = useState<string | null>(null);
+  const requestRetry = (node: string): void => {
+    if (!onRetry || !root.streamKey) return;
+    const outcome = retryRequest(node, root.streamKey, (_key, name, force) => onRetry(name, force));
+    if (outcome === "needs-confirm") setPendingRetry(node);
+  };
+  const confirmRetry = (): void => {
+    const node = pendingRetry;
+    setPendingRetry(null);
+    if (!node || !onRetry || !root.streamKey) return;
+    retryRequest(node, root.streamKey, (_key, name, force) => onRetry(name, force), { confirmed: true });
+  };
   const wrapRef = useRef<HTMLDivElement>(null);
   const outerRef = useRef<HTMLDivElement>(null);
   const [view, setView] = useState({ k: 1, x: 0, y: 0 });
   const [height, setHeight] = useState<number | null>(null);
-  const body = tree.kind === "parts" ? partsBody(tree.nodes) : pipelineBody(tree);
+  const body = tree.kind === "parts" ? partsBody(tree.nodes) : pipelineBody(tree, onRetry ? requestRetry : undefined);
   const paths = useEdges(wrapRef, treeEdges(tree), JSON.stringify(tree) + view.k);
 
   const desktop = (): boolean => window.matchMedia("(min-width: 1024px)").matches;
@@ -125,6 +143,15 @@ export function RunTreeView({ root, tree }: { root: RunTreeRoot; tree: RunTreeMo
           {body}
         </div>
       </div>
+      <ConfirmDialog
+        open={pendingRetry !== null}
+        title={t("hub.jobs.retryNodeConfirmTitle")}
+        message={t("hub.jobs.retryNodeConfirmMessage")}
+        confirmLabel={t("hub.jobs.retryNode")}
+        destructive
+        onConfirm={confirmRetry}
+        onCancel={() => setPendingRetry(null)}
+      />
     </div>
   );
 }
@@ -199,12 +226,12 @@ function PartCard({ part, id }: { part: PartRow; id: string }): ReactNode {
   );
 }
 
-function pipelineBody(tree: PipelineTree): ReactNode {
+function pipelineBody(tree: PipelineTree, onRetry?: (node: string) => void): ReactNode {
   return (
     <>
       {tree.candidates.length > 0 && <div className="tr-col tr-cands">{tree.candidates.map((c) => <CandidateCard key={c.id} c={c} />)}</div>}
-      <div className="tr-col"><SelectCard state={tree.selectState} /></div>
-      <div className="tr-col tr-chain-col"><HubChain tree={tree} /></div>
+      <div className="tr-col"><SelectCard state={tree.selectState} winnerWorker={tree.winnerWorker} /></div>
+      <div className="tr-col tr-chain-col"><HubChain tree={tree} onRetry={onRetry} /></div>
     </>
   );
 }
@@ -216,23 +243,24 @@ function CandidateCard({ c }: { c: PipelineTree["candidates"][number] }): ReactN
       <div className="tr-kicker">{t(c.winner ? "room.runtime.role.winner" : "room.runtime.role.candidate")}</div>
       <div className="tr-title">{c.name}</div>
       <div className="tr-sub">{t("room.runTree.cover", { pct: Math.round(c.coverage * 100), min: Math.round(c.durationSec / 60) })}{c.complete ? "" : ` · ${t("room.runTree.gap")}`}</div>
+      {c.danmuCount != null && <div className="tr-sub">{c.danmuCount > 0 ? t("hub.jobs.candDanmu", { n: c.danmuCount }) : t("hub.jobs.candNoDanmu")}</div>}
       {c.cleanState && <div className="tr-row"><span className="tr-pill">{t("hub.jobs.stepNode.clean_source")}</span><StatePill state={c.cleanState} /></div>}
     </div>
   );
 }
 
-function SelectCard({ state }: { state: StepState }): ReactNode {
+function SelectCard({ state, winnerWorker }: { state: StepState; winnerWorker: string | null }): ReactNode {
   const t = useT();
   return (
     <div className="tr-card tr-select" data-tr-id="sel">
       <div className="tr-kicker">hub</div>
       <div className="tr-title">{t("hub.jobs.stepNode.select")}</div>
-      <div className="tr-row"><StatePill state={state} /></div>
+      <div className="tr-row"><StatePill state={state} />{winnerWorker && <span className="tr-pill">{winnerWorker}</span>}</div>
     </div>
   );
 }
 
-function HubChain({ tree }: { tree: PipelineTree }): ReactNode {
+function HubChain({ tree, onRetry }: { tree: PipelineTree; onRetry?: (node: string) => void }): ReactNode {
   const t = useT();
   return (
     <div className="tr-hub">
@@ -240,8 +268,19 @@ function HubChain({ tree }: { tree: PipelineTree }): ReactNode {
       <div className="tr-hub-steps">
         {tree.steps.map((s, i) => (
           <div key={s.key} className={`tr-card tr-step tr-part-${s.state}`} data-tr-id={`h:${s.key}`}>
-            <b>{i + 1} · {t(`hub.jobs.stepNode.${s.key}`)}</b>
-            <StatePill state={s.state} />
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <b className="min-w-0 flex-1">{i + 1} · {t(`hub.jobs.stepNode.${s.labelKey ?? s.key}`)}</b>
+              <span className="flex items-center gap-1">
+                <StatePill state={s.state} />
+                {s.durationSec != null && <span className="tr-pill">{s.durationSec}s</span>}
+                {s.retryable && onRetry && (
+                  <button type="button" className="tr-tool" title={t("hub.jobs.retryNode")} aria-label={t("hub.jobs.retryNode")} onClick={() => onRetry(s.key)}>
+                    <RotateCcw className="w-3 h-3" />
+                  </button>
+                )}
+              </span>
+            </div>
+            {s.detail && <div className="mt-1 text-[11px] text-muted break-words">{s.detail}</div>}
           </div>
         ))}
       </div>
@@ -251,7 +290,7 @@ function HubChain({ tree }: { tree: PipelineTree }): ReactNode {
 
 export function StatePill({ state, label }: { state: StepState; label?: string }): ReactNode {
   const t = useT();
-  const cls = state === "done" ? "tr-green" : state === "running" ? "tr-blue" : state === "failed" ? "tr-red" : "";
+  const cls = state === "done" ? "tr-green" : state === "running" ? "tr-blue" : state === "failed" || state === "blocked" ? "tr-red" : "";
   const icon = state === "running" ? <Loader2 className="w-3 h-3 animate-spin" /> : state === "unknown" ? <CircleHelp className="w-3 h-3" /> : null;
   return <span className={`tr-pill ${cls} ${state === "waiting" || state === "skipped" ? "tr-dim" : ""}`}>{icon}{label ?? t(`room.runtime.stageState.${state}`)}</span>;
 }

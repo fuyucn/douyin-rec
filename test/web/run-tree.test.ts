@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { liveBroadcast, liveNode, partSteps, pipelineTree, rollingNode, rootStateOf, treeEdges } from "../../packages/web/src/lib/run-tree.js";
+import { liveBroadcast, liveNode, partSteps, pipelineTree, presentSet, rollingNode, rootStateOf, treeEdges } from "../../packages/web/src/lib/run-tree.js";
 import type { HubJobDTO, RollingDeliveryDTO } from "../../packages/web/src/api/client.js";
 import type { LiveUploadSnapshot } from "../../packages/core/src/live-upload.js";
 
@@ -80,6 +80,37 @@ describe("pipelineTree", () => {
     expect(running.steps.every((s) => s.state === "waiting")).toBe(true);
   })();
 }, 10000);
+
+  it("keeps node failure details and single-step retry eligibility in the tree | upload retry nodes remain separately gated", () => {
+    const failed = job({
+      state: "failed",
+      candidates: [{ worker: "a", coverage: 1, durationSec: 60, complete: true, isWinner: true, danmuCount: 12 }],
+      nodeStates: [
+        { node: "merge", state: "done", error: null, attempts: 1, updatedAt: 1 },
+        { node: "upload_plain", state: "blocked", error: "previous upload failed", attempts: 2, updatedAt: 2 },
+        { node: "append_danmu", state: "failed", error: "append rejected", attempts: 1, updatedAt: 3 },
+      ],
+    });
+    const tree = pipelineTree(failed, { upload: { mode: "upload" } }, (id) => `friendly-${id}`);
+    expect(tree.steps.find((step) => step.key === "upload_plain")).toMatchObject({ state: "blocked", detail: "previous upload failed", retryable: true });
+    expect(tree.steps.find((step) => step.key === "append_danmu")).toMatchObject({ state: "failed", detail: "append rejected", retryable: true });
+    expect(tree.candidates[0]).toMatchObject({ danmuCount: 12 });
+    expect(tree.winnerWorker).toBe("friendly-a");
+
+    const segmented = pipelineTree(failed, { steps: { mergeSegments: false }, upload: { mode: "upload" } }, name);
+    expect(segmented.steps.find((step) => step.key === "append_danmu")?.retryable).toBeUndefined();
+    const running = pipelineTree(job({ nodeStates: failed.nodeStates }), { upload: { mode: "upload" } }, name);
+    expect(running.steps.some((step) => step.retryable)).toBe(false);
+  });
+
+  it("shows the configured pipeline nodes before the ledger records their first events | preserves node-upload alternatives and cleanup states", () => {
+    const jobState = job({ state: "merging" });
+    expect([...presentSet(jobState, { steps: { burnDanmu: false }, upload: { mode: "upload" }, cleanup: { sourceAfterDone: true } })])
+      .toEqual(["select", "pull", "merge", "burn_livechat", "clean_verify", "upload_plain", "append_livechat", "clean_source"]);
+    const nodeUpload = job({ steps: [{ step: "select", phase: "done", at: 1 }, { step: "node_upload", phase: "start", at: 2 }] });
+    expect([...presentSet(nodeUpload, { upload: { mode: "upload" } })]).toContain("node_upload");
+    expect([...presentSet(nodeUpload, { upload: { mode: "upload" } })]).not.toContain("pull");
+  });
 
   it("maps candidates with friendly names and marks the winner", async () => {
   await (() => {
