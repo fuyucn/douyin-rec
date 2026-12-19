@@ -27,7 +27,6 @@ export interface RecordCliOpts {
   streamUploadSpool?: string;
   /** Managed workers trust only the metadata delivered by the master. */
   zeroDiskManaged?: string;
-  outputFormat?: string;
   taskId?: string;
   config?: string;
 }

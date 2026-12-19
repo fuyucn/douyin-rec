@@ -18,7 +18,6 @@ import { Dialog as BaseDialog } from "@base-ui/react/dialog";
 import { useAtomValue } from "jotai";
 import { Check, X } from "lucide-react";
 import { useEffect, useMemo, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
-import { OUTPUT_FORMATS, stageExt } from "@drec/output-format";
 import { api, type PlatformDTO, type RoomDTO, type WorkerDTO } from "../api/client";
 import { cookieStatusAtom, hubEnabledAtom } from "../atoms";
 import { Button, IconButton } from "../components/Button";
@@ -37,7 +36,7 @@ import { useT } from "../lib/i18n";
 import { pickPlatform, qualityLabel } from "../lib/labels";
 import { findExistingRoom } from "../lib/room-create";
 import { blankForm, factsOf, formFromRoom, isValidPartSizeInput, isValidSeasonSectionIdInput, PART_SIZE_MIB_MAX, PART_SIZE_MIB_MIN, ruleFactsOf, submitPayload, type PayloadError, type RoomContext, type RoomForm } from "../lib/room-editor-form";
-import { burnVersionsApply, deriveConstraints, flowSummary, settledMethod, shownOutputFormat, taskOutputFormatLock, type UploadMethod } from "../lib/room-form-rules";
+import { burnVersionsApply, deriveConstraints, flowSummary, settledMethod, type UploadMethod } from "../lib/room-form-rules";
 import { accountToggleCopy, cookieReadyFor } from "../lib/room-form-rules";
 
 interface Props {
@@ -215,24 +214,6 @@ export function RoomEditor({ room, managed, onClose, onSaved, onDelete }: Props)
   // A new room needs the URL before anything can be sent; a worker's rule-only room has no half to edit.
   const canSubmit = create ? form.room.trim() !== "" : hasRecording || caps.editPipeline;
 
-  /** Archive format, shared by the master's process tab and the worker's record tab. */
-  // 锁判定「后端锁优先」:后端已明确不按所选格式处理(managedBy/规则/rolling/0 落盘)时,
-  // 即便表单依赖(投稿)未锁也不给改 —— 改了会被后端忽略。后端未锁时回退表单依赖锁(投稿恒 mp4)。
-  const backendFmtLock = taskOutputFormatLock({ outputFormatLock: form.outputFormatLock });
-  const fmtLock = backendFmtLock.locked ? backendFmtLock : c.outputFormat;
-  const outputFormatField = (
-    <label className="rm-ctx">
-      <span className="field-label !mb-0">{t("rooms.outputFormat")}</span>
-      <select className="select" value={shownOutputFormat(facts)} disabled={!hasRecording || fmtLock.locked}
-              onChange={(e) => update({ outputFormat: e.target.value as RoomForm["outputFormat"] })}>
-        {OUTPUT_FORMATS.map((f) => (
-          <option key={f} value={f}>{f === "original" ? t("rooms.outputFormatOriginal") : stageExt(f).slice(1).toUpperCase()}</option>
-        ))}
-      </select>
-      {fmtLock.reasonKey && <span className="text-xs text-muted">{t(fmtLock.reasonKey)}</span>}
-    </label>
-  );
-
   return (
     <BaseDialog.Root open onOpenChange={(o) => !o && onClose()}>
       <BaseDialog.Portal>
@@ -349,7 +330,6 @@ export function RoomEditor({ room, managed, onClose, onSaved, onDelete }: Props)
                                      checked={form.useCookie} onChange={(useCookie) => update({ useCookie })} lock={c.cookie} />
                         </section>
                       ) : null}
-                      {/* Live upload and archive format are task fields, so a worker keeps them. */}
                       {!caps.editPipeline && hasRecording && (
                         <ToggleRow
                           icon={<ModeLogo kind="zero-disk" className="w-[15px] h-[15px]" />}
@@ -362,7 +342,6 @@ export function RoomEditor({ room, managed, onClose, onSaved, onDelete }: Props)
                           badge={<ExperimentalBadge id="stream-upload" />}
                         />
                       )}
-                      {!caps.editPipeline && outputFormatField}
                       {!caps.editPipeline && (
                         <p className="text-xs text-muted">{t("room.editor.rollingByMaster")}</p>
                       )}
@@ -403,7 +382,6 @@ export function RoomEditor({ room, managed, onClose, onSaved, onDelete }: Props)
                           </div>
                         )}
                       </section>
-                      {!form.uploadOn && outputFormatField}
                 {burnVersionsApply(factsOf(form, ctx)) && (
                   <div>
                     <span className="field-label">{t("room.editor.versions")}</span>

@@ -311,7 +311,7 @@ const PKG_BLURB = {
   "@drec/post-process": "concat / burn / ass / merge / ffmpeg / fonts",
   "@drec/proc-queue": "ProcQueueStore 持久任务表(sqlite)<br/>ProcRunner 租约 / 心跳 / fencing / 关停",
   "@drec/zero-upload": "0 落盘流式直传(自研 UPOS)<br/>live-pump: 一段一 ffmpeg 边录边传",
-  "@drec/processors": "remux 处理器(校验 / 原地转换 / recover);加处理器 = 一个模块 + 注册一行",
+  "@drec/processors": "upload-prep + cleanup / reconcile part processors",
   "@drec/ffmpeg-recorder-extra": "logStreamMeta + detectDevice",
   "@drec/record-engine": "通用 PollingRecorder<br/>下载引擎: ffmpeg(.ts) / mesio(.flv)",
   "@drec/douyin-live": "douyinPlatform<br/>stream(a_bogus 取流) + danmaku(自有 TS WS)",

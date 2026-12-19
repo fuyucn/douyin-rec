@@ -14,8 +14,7 @@ export interface NodeRecording {
   xmlPath?: string;
   /**
    * 会话标识边车 `{base}.session.json` 的节点路径(存在才填;旧 bundle / 老录像无此字段)。
-   * 它声明了节点侧原地替换后的容器(`nodeFormat`),pull 时必须一起带进 stage,
-   * stage 上的合并才认得 .mkv/.mp4 分段(issue #143)。**不是视频**:清理/删源只认 `tsFiles`,绝不碰它。
+   * pull 时随视频清单一起带进 stage,供处理流水线读取录制会话元数据。**不是视频**:清理/删源只认 `tsFiles`,绝不碰它。
    */
   sessionJsonPath?: string;
   /**
@@ -234,7 +233,7 @@ export interface Transport {
    */
   nodeCapabilities?(): Promise<NodeCapabilities>;
   /**
-   * 向该节点的处理任务表入队(隐藏 `_enqueue`,plans/036 §2.4;第一期只受理 remux)。
+   * 向该节点的处理任务表入队(隐藏 `_enqueue`,plans/036 §2.4)。
    * 节点不支持(旧 bundle 未知命令 / 本机未注入)→ 抛 {@link ProcUnsupported};其余失败原样抛。
    */
   enqueue?(req: EnqueueRequest): Promise<EnqueueResponse>;

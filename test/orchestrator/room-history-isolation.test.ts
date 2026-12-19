@@ -40,7 +40,7 @@ function seedHistory(keys: string[]): void {
         (streamKey, state, winnerWorker, bv, error, fails, startMs, updatedAt, outputStem,
           followups, uploadPlan, uploadStatus, ackedAt, ackNote, seasonState)
         VALUES (?, 'done', 'worker-a', 'archive-fixture', NULL, 2, 10, 20, ?, ?, ?, ?, 30, ?, ?)`)
-        .run(key, `stem:${key}`, JSON.stringify({ remux: { key, generation: 2 } }),
+        .run(key, `stem:${key}`, JSON.stringify({ legacy: { key, generation: 2 } }),
           JSON.stringify({ jobs: [`part:${key}`], nextPart: 3 }),
           JSON.stringify({ completed: 2, bytes: 4096 }), `review:${key}`,
           JSON.stringify({ state: "done", archive: key }));

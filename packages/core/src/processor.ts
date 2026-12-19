@@ -14,7 +14,7 @@ import type { ObservedPartReceipt, PartReceipt, PartReceiptPort } from "./part-r
 import type { ArchiveWriteFence, DeliverPartResult } from "./part-delivery.js";
 import type { UploadProgressDTO } from "./api-types.js";
 import type { UploadTargetState } from "./upload-target.js";
-import { isVideoFileName } from "./output-format.js";
+import { isVideoFileName } from "./video-files.js";
 import { rollingSidecarPathOf } from "./rolling.js";
 import { isUploadRateLimited } from "./upload-contract.js";
 
@@ -113,7 +113,7 @@ function assertSidecarPath(params: Record<string, unknown>, ctx: unknown, bad: (
 export interface ProcessJob {
   /** = jobIdOf(kind, logicalKey, generation);派发方给定、确定性 → 幂等。 */
   jobId: string;
-  /** 第一期只有 "remux";第二期 "merge" | "burn" | "biliup"。 */
+  /** Processor kind registered by the executor. */
   kind: string;
   /** 逻辑键(同一逻辑工作单元跨重派不变),约定见 plans/036 §2.1。 */
   logicalKey: string;
@@ -121,14 +121,14 @@ export interface ProcessJob {
   generation: number;
   /** 绝对路径,显式列出;处理器不得扫目录。 */
   inputs: string[];
-  /** 期望产物(merge/burn 必填;remux 由 params.format 推出)。 */
+  /** Expected outputs when the processor declares them. */
   outputs?: string[];
   params: Record<string, unknown>;
   /** true = 校验通过后删除 inputs(只允许视频扩展名,拒 xml/ass/会话边车)。 */
   replaceInputs: boolean;
   owner: { taskId?: number; streamKey?: string };
   createdAt: number;
-  /** plan 038: ordering key shared by one session (null/absent when no ordering is needed, e.g. remux). */
+  /** plan 038: ordering key shared by related work. */
   orderKey?: string | null;
   /** plan 038: 1-based position within the session; meaningless without orderKey. */
   seq?: number | null;
@@ -194,11 +194,11 @@ export interface ProcessResult {
 export interface Processor {
   kind: string;
   resource: ResourceClass;
-  /** 同资源类内的独立通道:remux = "copy",不与烧录抢 cpu 槽。 */
+  /** Independent lane within a resource class. */
   lane?: string;
   /** biliup = false。 */
   retryable: boolean;
-  /** 关停时可直接 abort 回 pending(remux/merge/burn = true;biliup = false)。 */
+  /** Whether shutdown can safely abort this processor back to pending. */
   interruptible: boolean;
   /** 返回 null = 合法;否则返回拒绝原因。 */
   validate(job: ProcessJob): string | null;

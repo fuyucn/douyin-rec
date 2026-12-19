@@ -9,7 +9,6 @@ import type { ApiResult } from "./types.js";
 import { readdirSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { groupSessionsInDir, mergeSessions } from "@drec/post-process";
-import { effectiveStageFormat, stageExt } from "@drec/core";
 import type { RecordingSessionDTO } from "@drec/core";
 
 export function buildMerge(ctx: ApiCtx) {
@@ -27,7 +26,6 @@ export function buildMerge(ctx: ApiCtx) {
     for (const dir of recordingsDirs(t)) {
       if (!existsSync(dir)) continue;
       const files = readdirSync(dir).map((f) => join(dir, f));
-      // 任务录制目录:认节点侧原地替换后的 mp4/mkv(issue #137)
       for (const [base, g] of Object.entries(groupSessionsInDir(dir, files))) if (!groups[base]) groups[base] = g;
     }
     return { primary, groups };
@@ -67,9 +65,7 @@ export function buildMerge(ctx: ApiCtx) {
       if (!(primary && existsSync(primary)) && !firstTs) return err(400, `会话无视频: ${bases[0]}`);
       const dir = primary && existsSync(primary) ? primary : dirname(firstTs);
       const outBase = `${bases[0]}_merged`;
-      // 产物容器跟随任务 outputFormat(original → mp4;唯一判定 core effectiveStageFormat,issue #165)。
-      // 手动合成不是投稿,故不传 uploadMode。job 字段名仍叫 mp4(API/前端不变),内容是实际产物路径。
-      const outMp4 = join(dir, `${outBase}${stageExt(effectiveStageFormat(t.outputFormat, undefined))}`);
+      const outMp4 = join(dir, `${outBase}.mp4`);
       const outXml = join(dir, `${outBase}.xml`);
       const allXml = bases.every((b) => groups[b].xml);
 

@@ -62,7 +62,7 @@ const f = (key: string, label: string, value: string, opts: Partial<Omit<CfgFiel
 /** 标签与备注统一走 i18n key(room.cfg.f.*),调用方注入 tr。 */
 const L = (input: DomainInput, key: string): string => input.tr(`room.cfg.f.${key}`);
 
-/** 录制域:任务半边 + 输出格式(含锁定原因)。 */
+/** Recording domain: task settings. */
 function recordFields(room: RoomDTO, opts: DomainInput): CfgField[] {
   const rec = room.recording;
   const w = opts.words;
@@ -83,10 +83,6 @@ function recordFields(room: RoomDTO, opts: DomainInput): CfgField[] {
     f("enabled", L_("enabled"), rec.enabled ? w.yes : w.no, { short: rec.enabled ? w.yes : w.no, note: opts.tr("room.cfg.f.enabledNote") }),
     f("rollingEffective", L_("rollingEffective"), rec.rollingEffective || rec.rollingUpload ? w.yes : w.no, { short: rec.rollingEffective || rec.rollingUpload ? w.yes : w.no }),
     f("outDir", L_("outDir"), rec.outDir ?? w.unsetMark, { mono: true, unset: !rec.outDir, note: rec.outDir ? undefined : opts.tr("room.cfg.f.outDirNote") }),
-    f("outputFormat", L_("outputFormat"), rec.outputFormat === "original" ? opts.fmtOriginal : rec.outputFormat.toUpperCase(), {
-      mono: true,
-      note: opts.lockReason,
-    }),
   ];
 }
 
@@ -163,9 +159,7 @@ export interface DomainInput {
   qualityFull: (q: string) => string;
   segmentUnit: (s: number) => string;
   noSegment: string;
-  fmtOriginal: string;
   schedule: string;
-  lockReason: string | undefined;
   versions: string;
   where: string;
   delivery: string;

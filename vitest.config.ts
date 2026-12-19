@@ -89,7 +89,6 @@ export default defineConfig({
       "@drec/rolling-policy": fileURLToPath(new URL("./packages/core/src/rolling-policy.ts", import.meta.url)),
       "@drec/zero-disk-policy": fileURLToPath(new URL("./packages/core/src/zero-disk-policy.ts", import.meta.url)),
       "@drec/hub-ledger-contract": fileURLToPath(new URL("./packages/core/src/hub-ledger-contract.ts", import.meta.url)),
-      "@drec/output-format": fileURLToPath(new URL("./packages/core/src/output-format.ts", import.meta.url)),
     },
   },
 });

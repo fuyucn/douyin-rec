@@ -17,7 +17,7 @@ import { bilibiliPlatform } from "@drec/bilibili-live";
 import { kuaishouPlatform } from "@drec/kuaishou-live";
 import { ffmpegEngine, mesioEngine } from "@drec/record-engine";
 import { existsSync } from "node:fs";
-import { cleanupPartProcessor, reconcilePartProcessor, remuxProcessor } from "@drec/processors";
+import { cleanupPartProcessor, reconcilePartProcessor } from "@drec/processors";
 import { createUposTarget, makeUploadPartProcessor } from "@drec/bilibili-upload";
 import { addArchiveToSeasonIfConfigured } from "@drec/bilibili-api";
 import { openNodeUploadGate, openNodeUploadSlot, resolveUploadAccountKey, rootBiliupCookies } from "@drec/app";
@@ -35,7 +35,6 @@ registerEngine(mesioEngine);
 
 // ── 后处理处理器 ──────────────────────────────────────────────────────────────
 // 加处理器 = `@drec/processors` 里一个模块 + 此处一行(与上面 registerPlatform / registerEngine 并列)。
-registerProcessor(remuxProcessor);
 // cleanup-part (plan 046 PR2): registered but never enqueued yet — rows only appear once PR5 wires the chain.
 registerProcessor(cleanupPartProcessor);
 registerProcessor(reconcilePartProcessor);

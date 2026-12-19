@@ -16,7 +16,7 @@ const fake = vi.hoisted(() => ({
     roomToUrl: (room: string) => "https://live.douyin.com/" + room,
     extractRoomSlug: () => "test-room" },
   session: { start: vi.fn(), stop: vi.fn(), drain: vi.fn() },
-  gate: vi.fn(), rolling: vi.fn(), remux: vi.fn(),
+  gate: vi.fn(), rolling: vi.fn(),
   notify: vi.fn(), closeQueue: vi.fn(), releaseLease: vi.fn(),
   listTasks: vi.fn(), closeStore: vi.fn(), exitHook: vi.fn(),
 }));
@@ -46,9 +46,6 @@ vi.mock("@drec/app", () => ({
   shouldDecideUploadOwner: vi.fn(), uploadOwnerForTask: vi.fn(),
   enqueueHubOwnedSkip: vi.fn(() => true), masterOwnedWithoutRule: vi.fn(),
   enabledHubRuleForTask: vi.fn(),
-  recoverNodeRemuxInBackground: vi.fn(),
-  makeNodeRemuxHookFactory: vi.fn(() => fake.remux),
-  RemuxQueue: { open: vi.fn() },
 }));
 
 let root: string;
@@ -74,10 +71,6 @@ beforeEach(() => {
   vi.mocked(core.loadConfig).mockReturnValue({ ...core.DEFAULT_CONFIG, outDir: "" });
   vi.mocked(runStreamUploadRecord).mockImplementation(async (input) => input.enabled);
   vi.mocked(app.effectiveHubConfig).mockReturnValue({ path: "/test-data/hub.json", json: '{"diskMinGB":3}' });
-  vi.mocked(app.RemuxQueue.open).mockReturnValue({
-    close: fake.closeQueue, releaseLeaseSync: fake.releaseLease,
-  } as unknown as app.RemuxQueue);
-  vi.mocked(app.recoverNodeRemuxInBackground).mockReturnValue(Promise.resolve(undefined));
   vi.mocked(app.shouldDecideUploadOwner).mockReturnValue(false);
   vi.mocked(app.masterOwnedWithoutRule).mockReturnValue(false);
   vi.mocked(app.shouldSendWebhook).mockReturnValue(true);
@@ -128,11 +121,10 @@ it("starts file recording with sticky layout, CLI precedence and the inline disk
   expect(core.initRecorderState).toHaveBeenCalledWith(expect.objectContaining({ taskId: 7, mode: "file" }));
   expect(fake.exitHook.mock.invocationCallOrder[0]).toBeLessThan(fake.session.start.mock.invocationCallOrder[0]);
   expect(app.makeRollingUploadHookFactory).not.toHaveBeenCalled();
-  expect(app.RemuxQueue.open).not.toHaveBeenCalled();
 });
 
 it("stream mode forwards the parsed switch and state before short-circuiting file recording", async () => {
-  await record(["--stream-upload", " On ", "--task-id", "7", "--output-format", "invalid"]);
+  await record(["--stream-upload", " On ", "--task-id", "7"]);
   expect(runStreamUploadRecord).toHaveBeenCalledWith(expect.objectContaining({
     enabled: true,
     notifyFacts: { taskName: undefined, platform: "douyin", roomSlug: "test-room" },
@@ -141,7 +133,6 @@ it("stream mode forwards the parsed switch and state before short-circuiting fil
   expect(fake.exitHook.mock.invocationCallOrder[0])
     .toBeLessThan(vi.mocked(runStreamUploadRecord).mock.invocationCallOrder[0]);
   expect(RecordingSession).not.toHaveBeenCalled();
-  expect(app.RemuxQueue.open).not.toHaveBeenCalled();
   expect(signals.size).toBe(0);
 });
 
@@ -168,7 +159,7 @@ it("rolling upload starts the node queue and routes alerts without remux", async
   vi.mocked(app.shouldSendWebhook).mockReturnValue(false);
   const task = { id: 7, room: "test-room" };
   fake.listTasks.mockReturnValue([task]);
-  await record(["--rolling-upload", "1", "--task-id", "7", "--output-format", "mkv"]);
+  await record(["--rolling-upload", "1", "--task-id", "7"]);
   const hook = vi.mocked(app.makeRollingUploadHookFactory).mock.calls[0][0];
   expect(hook).toMatchObject({ enabled: true, platform: "douyin", roomSlug: "test-room", taskId: 7 });
   expect(app.startRollingQueueHost).toHaveBeenCalledWith(expect.objectContaining({
@@ -180,40 +171,12 @@ it("rolling upload starts the node queue and routes alerts without remux", async
     '@@DREC_ALERT@@{"stage":"节点分P上传","message":"upload failed"')));
   expect(sessionOptions().makeRolling).toBe(fake.rolling);
   expect(core.initRecorderState).toHaveBeenCalledWith(expect.objectContaining({ mode: "rolling" }));
-  expect(app.RemuxQueue.open).not.toHaveBeenCalled();
 });
 
-it("starts while remux recovery is pending and waits for stop and queue close before exiting", async () => {
-  vi.mocked(app.recoverNodeRemuxInBackground).mockReturnValue(deferred().promise.then(() => undefined));
-  const stopped = deferred(), closed = deferred();
-  fake.session.stop.mockReturnValue(stopped.promise);
-  fake.closeQueue.mockReturnValue(closed.promise);
-  await record(["--output-format", "mp4", "--task-id", "7"]);
-  expect(fake.session.start).toHaveBeenCalledTimes(1);
-  expect(sessionOptions().makeRolling).toBe(fake.remux);
-  expect(app.RemuxQueue.open).toHaveBeenCalledWith(expect.objectContaining({
-    owner: "test-room", taskId: 7, outDir: "/test-data/recordings",
-  }));
-  signals.get("SIGTERM")!();
-  signals.get("SIGINT")!();
-  signals.get("SIGUSR2")!();
-  expect(fake.session.stop).toHaveBeenCalledTimes(1);
-  expect(fake.session.drain).not.toHaveBeenCalled();
-  expect(core.noteRecorderSignal).toHaveBeenCalledWith("SIGTERM");
-  expect(fake.closeQueue).not.toHaveBeenCalled();
-  stopped.resolve();
-  await vi.waitFor(() => expect(fake.closeQueue).toHaveBeenCalledTimes(1));
-  expect(process.exit).not.toHaveBeenCalled();
-  closed.resolve();
-  await vi.waitFor(() => expect(process.exit).toHaveBeenCalledWith(0));
-  signals.get("exit")!();
-  expect(fake.releaseLease).toHaveBeenCalledTimes(1);
-});
-
-it("drains only once but still accepts a hard stop and reports failed queue closure", async () => {
+it("drains once and still accepts a hard stop", async () => {
   fake.session.drain.mockReturnValue(deferred().promise);
   fake.closeQueue.mockRejectedValue(new Error("queue close failed"));
-  await record(["--output-format", "mp4"]);
+  await record(["--rolling-upload", "1"]);
   signals.get("SIGUSR2")!();
   signals.get("SIGUSR2")!();
   expect(fake.session.drain).toHaveBeenCalledTimes(1);
@@ -224,15 +187,4 @@ it("drains only once but still accepts a hard stop and reports failed queue clos
   expect(fake.session.stop).toHaveBeenCalledTimes(1);
   await vi.waitFor(() => expect(process.exit).toHaveBeenCalledWith(1));
   expect(console.error).toHaveBeenCalledWith("[rec] 停止时出错:", expect.objectContaining({ message: "queue close failed" }));
-});
-
-it("keeps the serial remux fallback when the durable queue is unavailable", async () => {
-  vi.mocked(app.RemuxQueue.open).mockReturnValue(null);
-  await record(["--output-format", "mkv"]);
-  expect(app.makeNodeRemuxHookFactory).toHaveBeenCalledWith(expect.objectContaining({ format: "mkv", queue: null }));
-  expect(sessionOptions().makeRolling).toBe(fake.remux);
-  expect(signals.has("exit")).toBe(false);
-  signals.get("SIGUSR2")!();
-  await vi.waitFor(() => expect(process.exit).toHaveBeenCalledWith(0));
-  expect(fake.closeQueue).not.toHaveBeenCalled();
 });

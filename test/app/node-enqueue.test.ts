@@ -6,10 +6,9 @@ import { dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  _resetProcessors, assertJobInvariants, decodeEnqueue, jobIdOf, registerProcessor, type EnqueueRequest, type ProcessJob,
+  _resetProcessors, assertJobInvariants, decodeEnqueue, jobIdOf, type EnqueueRequest, type ProcessJob, type Processor,
 } from "@drec/core";
 import { ProcQueueStore, fileTagOf, procQueueDbPath } from "@drec/proc-queue";
-import { remuxProcessor, remuxTargetPath } from "@drec/processors";
 import {
   assertJobInvariantsReal, decodeJobIds, encodeJobIds, handleEnqueue, handleProcCancel, handleProcStatus, nodeAllowedRoots, remoteEnqueueKinds,
 } from "../../packages/app/src/node-enqueue.js";
@@ -28,7 +27,6 @@ beforeEach(() => {
   rec = join(root, "recordings", "主播"); mkdirSync(rec, { recursive: true });
   outside = mkdtempSync(join(tmpdir(), "node-enqueue-out-"));
   _resetProcessors();
-  registerProcessor(remuxProcessor);
 });
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -38,18 +36,25 @@ afterEach(() => {
   rmSync(outside, { recursive: true, force: true });
 });
 
+const TEST_PROCESSOR: Processor = {
+  kind: "fixture", resource: "cpu", retryable: true, interruptible: true,
+  validate: () => null, estimateDiskBytes: () => 0,
+  run: async () => ({ outputs: [] }),
+};
 const store = (): ProcQueueStore => { const s = new ProcQueueStore(procQueueDbPath(root)); stores.push(s); return s; };
 const file = (dir: string, name: string, body = "x"): string => { const p = join(dir, name); writeFileSync(p, body); return p; };
 const mkJob = (input: string, over: Partial<ProcessJob> = {}, gen = 1): ProcessJob => {
   const key = over.logicalKey ?? "task1:a.ts@";
   return {
-    jobId: jobIdOf("remux", key, gen), kind: "remux", logicalKey: key, generation: gen,
-    inputs: [input], outputs: [remuxTargetPath(input, "mkv")], params: { format: "mkv" }, replaceInputs: true,
+    jobId: jobIdOf("fixture", key, gen), kind: "fixture", logicalKey: key, generation: gen,
+    inputs: [input], params: {}, replaceInputs: false,
     owner: { taskId: 1 }, createdAt: 1, ...over,
   };
 };
 const req = (...jobs: ProcessJob[]): EnqueueRequest => ({ v: 1, jobs });
-const opts = (extra: { stageDir?: string | null } = {}) => ({ taskOutDirs: [], stageDir: null, ...extra });
+const opts = (extra: { stageDir?: string | null; remoteKinds?: readonly string[] } = {}) => ({
+  stageDir: null, remoteKinds: ["fixture"], getProcessor: () => TEST_PROCESSOR, ...extra,
+});
 
 describe("custom node database routing", () => {
   it.each(["env", "explicit"])("enqueues, reads and cancels in the %s database", (mode) => {
@@ -79,7 +84,7 @@ describe("custom node database routing", () => {
     const explicit = mode === "explicit" ? dbPath : undefined;
     expect(nodeAllowedRoots(root, { dbPath: explicit, stageDir: null })).toContain(outside);
     const job = mkJob(file(outside, "outside.ts"));
-    const accepted = handleEnqueue(root, req(job), { dbPath: explicit, stageDir: null }).results[0];
+    const accepted = handleEnqueue(root, req(job), { ...opts(), dbPath: explicit, stageDir: null }).results[0];
     expect(accepted.state).toBe("pending");
     expect(handleProcStatus(root, [accepted.jobId], explicit)).toEqual({
       receipts: [expect.objectContaining({ jobId: accepted.jobId, state: "pending" })], queuePresent: true,
@@ -95,7 +100,7 @@ describe("_enqueue:路径白名单", () => {
   it("数据根内 recordings 下的路径受理", () => {
     const r = handleEnqueue(root, req(mkJob(file(rec, "a.ts"))), opts());
     expect(r.results[0].state).toBe("pending");
-    expect(r.results[0].jobId).toMatch(/^remux:task1:a\.ts@\d+-1#g1$/);
+    expect(r.results[0].jobId).toMatch(/^fixture:task1:a\.ts@\d+-1#g1$/);
   });
 
   it("数据根外且不在 allowedRoots 的路径被拒", () => {
@@ -176,20 +181,15 @@ describe("_enqueue:符号链接逃逸(realpath)", () => {
 });
 
 describe("_enqueue:受理范围", () => {
-  it("非 remux kind 被拒", () => {
+  it("非 fixture kind 被拒", () => {
     const p = file(rec, "a.mp4");
     const key = "final:s:plain:a.mp4@";
     const j: ProcessJob = { ...mkJob(p), kind: "merge", logicalKey: key, jobId: jobIdOf("merge", key, 1), params: {} };
     expect(handleEnqueue(root, req(j), opts()).results[0]).toMatchObject({ state: "rejected", error: expect.stringContaining("remote enqueue does not accept") });
   });
 
-  it("处理器 validate 不过(params.format 非法)被拒", () => {
-    const r = handleEnqueue(root, req(mkJob(file(rec, "a.ts"), { params: { format: "avi" } })), opts());
-    expect(r.results[0].state).toBe("rejected");
-  });
-
   it("xml 进 replaceInputs 被拒(契约层仍生效)", () => {
-    const r = handleEnqueue(root, req(mkJob(file(rec, "a.xml"))), opts());
+    const r = handleEnqueue(root, req(mkJob(file(rec, "a.xml"), { replaceInputs: true })), opts());
     expect(r.results[0].state).toBe("rejected");
   });
 });
@@ -197,8 +197,8 @@ describe("_enqueue:受理范围", () => {
 describe("_enqueue:回执语义", () => {
   const finishDone = (jobId: string, outputs: string[]): void => {
     const s = store();
-    s.acquireLease("remux", "A", { pid: process.pid });
-    const c = s.claim({ kinds: ["remux"], owner: "A" })!;
+    s.acquireLease("fixture", "A", { pid: process.pid });
+    const c = s.claim({ kinds: ["fixture"], owner: "A" })!;
     expect(c.jobId).toBe(jobId);
     expect(s.finish(jobId, "A", { state: "done", outputs })).toBe(true);
   };
@@ -214,7 +214,7 @@ describe("_enqueue:回执语义", () => {
     expect(again.state).toBe("stale");
     expect(again.jobId).toBe(first.jobId);
     expect(again.nextGeneration).toBe(2);
-    expect(again.nextGeneration).toBe(store().nextGeneration("remux", "task1:a.ts@" + fileTagOf(input)));
+    expect(again.nextGeneration).toBe(store().nextGeneration("fixture", "task1:a.ts@" + fileTagOf(input)));
   });
 
   it("以 stale 回执的 nextGeneration 重发 → 受理为新一代 pending", () => {
@@ -228,7 +228,7 @@ describe("_enqueue:回执语义", () => {
     expect(resend.jobId).toMatch(/#g2$/);
   });
 
-  it("remux done 后原输入已被替换删除,同键再入队 → rejected(不是 stale,不重试)", () => {
+  it("fixture done 后原输入已被替换删除,同键再入队 → rejected(不是 stale,不重试)", () => {
     const input = file(rec, "a.ts");
     const j = mkJob(input);
     const first = handleEnqueue(root, req(j), opts()).results[0];
@@ -261,35 +261,35 @@ describe("_enqueue:回执语义", () => {
 
 describe("_proc-status", () => {
   it("an absent database is unknown, not an authoritative empty queue (#484)", () => {
-    expect(handleProcStatus(root, ["remux:x#g1"])).toEqual({ receipts: [], queuePresent: false });
+    expect(handleProcStatus(root, ["fixture:x#g1"])).toEqual({ receipts: [], queuePresent: false });
   });
 
   it("库打不开 → 抛错,不是 [](issue #470)", () => {
     // A directory at the db path makes the open itself fail.
     mkdirSync(procQueueDbPath(root), { recursive: true });
-    expect(() => handleProcStatus(root, ["remux:x#g1"])).toThrow(/proc-queue status unavailable/);
+    expect(() => handleProcStatus(root, ["fixture:x#g1"])).toThrow(/proc-queue status unavailable/);
   });
 
   it("查询抛错(库文件损坏)→ 抛错,不是 [](issue #470)", () => {
     mkdirSync(dirname(procQueueDbPath(root)), { recursive: true });
     writeFileSync(procQueueDbPath(root), "not a sqlite database", "utf-8");
-    expect(() => handleProcStatus(root, ["remux:x#g1"])).toThrow(/proc-queue status unavailable/);
+    expect(() => handleProcStatus(root, ["fixture:x#g1"])).toThrow(/proc-queue status unavailable/);
   });
 
   it("回执含 state / leaseAlive / error;未知 jobId 不出现", () => {
     const input = file(rec, "a.ts");
     const id = handleEnqueue(root, req(mkJob(input)), opts()).results[0].jobId;
-    expect(handleProcStatus(root, [id, "remux:nope@1-1#g1"])).toEqual({ receipts: [{ jobId: id, state: "pending", stateUpdatedAt: expect.any(Number), leaseAlive: false, attempts: 0, notBefore: null, heartbeatAt: null }], queuePresent: true });
+    expect(handleProcStatus(root, [id, "fixture:nope@1-1#g1"])).toEqual({ receipts: [{ jobId: id, state: "pending", stateUpdatedAt: expect.any(Number), leaseAlive: false, attempts: 0, notBefore: null, heartbeatAt: null }], queuePresent: true });
     const s = store();
-    s.acquireLease("remux", "A", { pid: process.pid });
-    const c = s.claim({ kinds: ["remux"], owner: "A" })!;
+    s.acquireLease("fixture", "A", { pid: process.pid });
+    const c = s.claim({ kinds: ["fixture"], owner: "A" })!;
     s.finish(c.jobId, "A", { state: "failed", error: "boom" });
     expect(handleProcStatus(root, [id])).toEqual({ receipts: [{ jobId: id, state: "failed", stateUpdatedAt: expect.any(Number), error: "boom", leaseAlive: true, attempts: 1, notBefore: null, heartbeatAt: expect.any(Number) }], queuePresent: true });
   });
 
   it("回执透传节点目标检查点,但不透传输入路径", () => {
     const input = file(rec, "target.ts");
-    const id = jobIdOf("remux", "target", 1);
+    const id = jobIdOf("fixture", "target", 1);
     const s = store();
     expect(handleEnqueue(root, req(mkJob(input, { jobId: id, logicalKey: "target" })), opts()).results[0]?.state).toBe("pending");
     expect(s.setTargetState(id, { targetId: "bilibili-biliup", archiveId: "BV1target", parts: 1 })).toBe(true);
@@ -300,7 +300,7 @@ describe("_proc-status", () => {
   });
 
   it("jobIds 编解码往返;非法 base64 / 非数组抛错", () => {
-    const ids = ["remux:房间 a@1-2#g1", "remux:b#g2"];
+    const ids = ["fixture:房间 a@1-2#g1", "fixture:b#g2"];
     expect(decodeJobIds(Buffer.from(JSON.stringify(ids)).toString("base64"))).toEqual(ids);
     expect(() => decodeJobIds("!!!")).toThrow();
     expect(() => decodeJobIds(Buffer.from('{"a":1}').toString("base64"))).toThrow(/数组/);
@@ -313,7 +313,7 @@ const fakeNodeRun = (dataRoot: string, o = opts()) => async (argv: string[]): Pr
   const b64 = (quoted ?? "").replace(/^'|'$/g, ""); // SshTransport single-quotes every argument
   if (cmd === "_enqueue") return JSON.stringify(handleEnqueue(dataRoot, decodeEnqueue(b64), o)) + "\n";
   if (cmd === "_proc-status") return JSON.stringify(handleProcStatus(dataRoot, decodeJobIds(b64))) + "\n";
-  if (cmd === "_node-capabilities") return JSON.stringify({ biliup: true, cookies: true, diskFreeGB: 9, cjkFonts: false, processors: ["remux"] }) + "\n";
+  if (cmd === "_node-capabilities") return JSON.stringify({ biliup: true, cookies: true, diskFreeGB: 9, cjkFonts: false, processors: ["fixture"] }) + "\n";
   throw new Error(`error: unknown command '${cmd}'`);
 };
 
@@ -342,7 +342,7 @@ describe("Transport:ssh / local 往返一致", () => {
     const old = ssh(async () => { throw new Error("error: unknown command '_enqueue'"); });
     await expect(old.enqueue!(req(mkJob(file(rec, "a.ts"))))).rejects.toBeInstanceOf(ProcUnsupported);
     const oldStatus = ssh(async () => { throw new Error("error: unknown command '_proc-status'"); });
-    await expect(oldStatus.procStatus!(["remux:x#g1"])).rejects.toBeInstanceOf(ProcUnsupported);
+    await expect(oldStatus.procStatus!(["fixture:x#g1"])).rejects.toBeInstanceOf(ProcUnsupported);
     const down = ssh(async () => { throw new Error("ssh: connect to host h port 22: Connection refused"); });
     const e = await down.enqueue!(req(mkJob(file(rec, "c.ts")))).catch((x: unknown) => x);
     expect(e).toBeInstanceOf(Error);
@@ -380,20 +380,20 @@ describe("_proc-status registry and SSH error classification (#484)", () => {
   };
 
   it("an absent database returns exit zero and unknown presence through the registry and SSH transport", async () => {
-    const r = await NODE_COMMANDS["proc-status"](root, [encodeJobIds(["remux:x#g1"])]);
+    const r = await NODE_COMMANDS["proc-status"](root, [encodeJobIds(["fixture:x#g1"])]);
     expect(r.exitCode).toBe(0);
     expect(JSON.parse(r.stdout)).toEqual({ receipts: [], queuePresent: false });
-    const got = await ssh(realNodeRun(root)).procStatus!(["remux:x#g1"]);
+    const got = await ssh(realNodeRun(root)).procStatus!(["fixture:x#g1"]);
     expect(got).toEqual({ receipts: [], queuePresent: false });
   });
 
   it("corrupt data returns exit one and a normal SSH error rather than ProcUnsupported", async () => {
     mkdirSync(dirname(procQueueDbPath(root)), { recursive: true });
     writeFileSync(procQueueDbPath(root), "not a sqlite database", "utf-8");
-    const r = await NODE_COMMANDS["proc-status"](root, [encodeJobIds(["remux:x#g1"])]);
+    const r = await NODE_COMMANDS["proc-status"](root, [encodeJobIds(["fixture:x#g1"])]);
     expect(r.exitCode).toBe(1);
     expect((JSON.parse(r.stdout) as { error?: string }).error).toMatch(/proc-queue status unavailable/);
-    const e = await ssh(realNodeRun(root)).procStatus!(["remux:x#g1"]).catch((x: unknown) => x);
+    const e = await ssh(realNodeRun(root)).procStatus!(["fixture:x#g1"]).catch((x: unknown) => x);
     expect(e).toBeInstanceOf(Error);
     expect(e).not.toBeInstanceOf(ProcUnsupported);
   });
@@ -402,7 +402,7 @@ describe("_proc-status registry and SSH error classification (#484)", () => {
 describe("_node-capabilities.processors", () => {
   it("ssh nodeCapabilities 透传 processors;旧节点缺字段保持 undefined", async () => {
     const t = new SshTransport({ id: "v", host: "h", dataRoot: root, run: fakeNodeRun(root) });
-    expect((await t.nodeCapabilities!()).processors).toEqual(["remux"]);
+    expect((await t.nodeCapabilities!()).processors).toEqual(["fixture"]);
     const oldT = new SshTransport({ id: "v", host: "h", dataRoot: root, run: async () => JSON.stringify({ biliup: true, cookies: true, diskFreeGB: 1 }) });
     const caps = await oldT.nodeCapabilities!();
     expect(caps.processors).toBeUndefined();

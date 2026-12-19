@@ -14,7 +14,7 @@ describe("desiredSpecsForWorker — spool is pinned for legacy rows", () => {
       id: 1, room: room("222"), name: null, quality: "origin", engine: "ffmpeg", danmu: 1, segmentSec: 1800,
       scheduleStart: null, scheduleEnd: null, enabled: true, useCookie: true, cookies: null, outDir: null,
       webhook: null, anchorName: null, rollingUpload: false, rollingEffective: false,
-      streamUpload: true, streamUploadSpool: false, outputFormat: "original",
+      streamUpload: true, streamUploadSpool: false,
     } as Task;
     const rule: HubRule = {
       key: hubKey("douyin", "222"), platform: "douyin", roomSlug: "222", room: room("222"),
@@ -44,7 +44,7 @@ describe("desiredSpecsForWorker — 登录态只发显式 override（issue #563�
     id: 1, room: room("333"), name: null, quality: "origin", engine: "ffmpeg", danmu: 1, segmentSec: 1800,
     scheduleStart: null, scheduleEnd: null, enabled: true, useCookie: true, cookies: null, outDir: null,
     webhook: null, anchorName: null, rollingUpload: false, rollingEffective: false,
-    streamUpload: false, streamUploadSpool: true, outputFormat: "original",
+    streamUpload: false, streamUploadSpool: true,
     ...over,
   } as Task);
   const ctxWith = (task: Task) => ({
@@ -85,7 +85,7 @@ describe("desiredSpecsForWorker — 排空意图（issue #569）", () => {
     id: 1, room: room("444"), name: null, quality: "origin", engine: "ffmpeg", danmu: 1, segmentSec: 1800,
     scheduleStart: null, scheduleEnd: null, enabled: false, useCookie: true, cookies: null, outDir: null,
     webhook: null, anchorName: null, rollingUpload: false, rollingEffective: false,
-    streamUpload: false, streamUploadSpool: true, outputFormat: "original", drainRequested: true,
+    streamUpload: false, streamUploadSpool: true, drainRequested: true,
     ...over,
   } as Task);
   const ctxWith = (task: Task) => ({
@@ -122,7 +122,7 @@ describe("desiredSpecsForWorker — 单日稿件能力门控（issue #774）", (
     id: 1, room: room("777"), name: null, quality: "origin", engine: "ffmpeg", danmu: 1, segmentSec: 1800,
     scheduleStart: null, scheduleEnd: null, enabled: true, useCookie: true, cookies: null, outDir: null,
     webhook: null, anchorName: null, rollingUpload: false, rollingEffective: false,
-    streamUpload: true, streamUploadSpool: true, outputFormat: "original",
+    streamUpload: true, streamUploadSpool: true,
   } as Task;
   const rule: HubRule = {
     key: hubKey("douyin", "777"), platform: "douyin", roomSlug: "777", room: room("777"),

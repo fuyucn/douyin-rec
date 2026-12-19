@@ -6,7 +6,7 @@
  * 编辑、删除。删除走两阶段：先在录/启用的只置 enabled=false，等 daemon 自然停录后
  * 下一轮再 removeTask。
  */
-import { platformForRoom, readOutputFormat, STREAM_UPLOAD_SPOOL_REQUIRED, type ApplyTasksResult, type NodeTaskDTO, type RemoteTaskSpec } from "@drec/core";
+import { platformForRoom, STREAM_UPLOAD_SPOOL_REQUIRED, type ApplyTasksResult, type NodeTaskDTO, type RemoteTaskSpec } from "@drec/core";
 import { writeManagedState } from "./managed-state.js";
 import { APP_VERSION } from "./version.js";
 import type { TaskStore } from "./store.js";
@@ -92,7 +92,6 @@ export function listNodeTasks(store: TaskStore): NodeTaskDTO[] {
       rollingEffective: t.rollingEffective,
       streamUpload: t.streamUpload,
       streamUploadSpool: t.streamUploadSpool,
-      outputFormat: t.outputFormat,
     }];
   });
 }
@@ -330,8 +329,6 @@ export function applyRemoteTasks(
         // site); not shipped -> null. Overwritten every round, so a rule change (visibility / title template)
         // reaches the node on the next sync.
         zeroDiskDelivery: deliveryJson(spec),
-        // 旧 master 不下发 / 非白名单值 → original(现状);不抛,免得一个坏值拒掉整批同步。
-        outputFormat: readOutputFormat(spec.outputFormat),
         // 账号开关以 master 为准(2026-11-08):此前更新路径刻意“保留节点本地值”,于是 master 后开的
         // useCookie 永远到不了已存在的节点任务(节点继续匿名录制)。
         useCookie: spec.useCookie,
@@ -371,7 +368,6 @@ export function applyRemoteTasks(
         streamUpload: spec.streamUpload ?? false,
         streamUploadSpool: STREAM_UPLOAD_SPOOL_REQUIRED,
         zeroDiskDelivery: deliveryJson(spec),
-        outputFormat: readOutputFormat(spec.outputFormat),
       });
       store.updateTask(created.id, { rollingEffective: spec.rollingEffective ?? spec.rollingUpload });
       log?.(`[task-sync] ${adopt ? "新建受管任务" : "新建本机任务"}: ${key}`);

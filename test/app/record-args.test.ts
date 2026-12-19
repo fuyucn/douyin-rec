@@ -150,24 +150,11 @@ describe("buildRecordArgs", () => {
   })();
 }, 10000);
 
-  it("passes a full URL room through verbatim | always passes --task-id (the child's state file is keyed by it), with or without outputFormat", async () => {
-  await (() => {
-    const args = buildRecordArgs(mkTask({ room: "https://live.douyin.com/999" }));
+  it("passes a full URL room verbatim and always passes the task id", () => {
+    const args = buildRecordArgs(mkTask({ id: 42, room: "https://live.douyin.com/999" }));
     expect(args[args.indexOf("--room") + 1]).toBe("https://live.douyin.com/999");
-  })();
-  await (() => {
-    for (const outputFormat of [undefined, "original", "mkv"] as const) {
-      const args = buildRecordArgs(mkTask({ id: 42, ...(outputFormat ? { outputFormat } : {}) }));
-      const i = args.indexOf("--task-id");
-      expect(i, `outputFormat=${outputFormat}`).toBeGreaterThan(-1);
-      expect(args[i + 1]).toBe("42");
-    }
-  })();
-}, 10000);
-
-  it("keeps --output-format last and only for a non-original format", () => {
-    const mkv = buildRecordArgs(mkTask({ id: 42, outputFormat: "mkv" }));
-    expect(mkv.slice(-2)).toEqual(["--output-format", "mkv"]);
-    expect(buildRecordArgs(mkTask({ id: 42, outputFormat: "original" }))).not.toContain("--output-format");
+    const taskIdIndex = args.indexOf("--task-id");
+    expect(taskIdIndex).toBeGreaterThan(-1);
+    expect(args[taskIdIndex + 1]).toBe("42");
   });
 });

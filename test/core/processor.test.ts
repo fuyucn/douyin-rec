@@ -21,7 +21,7 @@ const ROOT = "/data/recordings";
 const mkJob = (over: Partial<ProcessJob> = {}): ProcessJob => {
   const logicalKey = over.logicalKey ?? "task1:a_000.ts@1-2";
   const generation = over.generation ?? 1;
-  const kind = over.kind ?? "remux";
+  const kind = over.kind ?? "fixture";
   return {
     jobId: jobIdOf(kind, logicalKey, generation), kind, logicalKey, generation,
     inputs: [`${ROOT}/x/a_000.ts`], params: {}, replaceInputs: true, owner: { taskId: 1 }, createdAt: 1,
@@ -34,22 +34,22 @@ describe("处理器注册表", () => {
   beforeEach(() => _resetProcessors());
 
   it("注册后按 kind 取回;list 反映已注册项;未知 kind → undefined", () => {
-    registerProcessor(fake("remux"));
+    registerProcessor(fake("fixture"));
     registerProcessor(fake("merge"));
-    expect(getProcessor("remux")?.kind).toBe("remux");
-    expect(listProcessors().map((p) => p.kind).sort()).toEqual(["merge", "remux"]);
+    expect(getProcessor("fixture")?.kind).toBe("fixture");
+    expect(listProcessors().map((p) => p.kind).sort()).toEqual(["fixture", "merge"]);
     expect(getProcessor("nope")).toBeUndefined();
   });
 
   it("重复注册同 kind 抛错,且不覆盖原实现", () => {
-    const first = fake("remux");
+    const first = fake("fixture");
     registerProcessor(first);
-    expect(() => registerProcessor(fake("remux"))).toThrow(/已注册/);
-    expect(getProcessor("remux")).toBe(first);
+    expect(() => registerProcessor(fake("fixture"))).toThrow(/已注册/);
+    expect(getProcessor("fixture")).toBe(first);
   });
 
   it("_resetProcessors 清空", () => {
-    registerProcessor(fake("remux"));
+    registerProcessor(fake("fixture"));
     _resetProcessors();
     expect(listProcessors()).toEqual([]);
   });
@@ -58,22 +58,22 @@ describe("处理器注册表", () => {
 describe("jobIdOf / parseJobId", () => {
   it("往返:logicalKey 含 ':' / '#' / '#g' 仍可还原", () => {
     for (const key of ["task1:a_000.ts@1-2", "final:douyin:123:2026-01-01:plain:x.mp4@9-9", "k#g7x", "a#b"]) {
-      const id = jobIdOf("remux", key, 3);
-      expect(id).toBe(`remux:${key}#g3`);
-      expect(parseJobId(id)).toEqual({ kind: "remux", logicalKey: key, generation: 3 });
+      const id = jobIdOf("fixture", key, 3);
+      expect(id).toBe(`fixture:${key}#g3`);
+      expect(parseJobId(id)).toEqual({ kind: "fixture", logicalKey: key, generation: 3 });
     }
   });
 
   it("jobIdOf 拒非法入参", () => {
     expect(() => jobIdOf("Re:mux", "k", 1)).toThrow();
     expect(() => jobIdOf("", "k", 1)).toThrow();
-    expect(() => jobIdOf("remux", "", 1)).toThrow();
-    expect(() => jobIdOf("remux", "k", 0)).toThrow();
-    expect(() => jobIdOf("remux", "k", 1.5)).toThrow();
+    expect(() => jobIdOf("fixture", "", 1)).toThrow();
+    expect(() => jobIdOf("fixture", "k", 0)).toThrow();
+    expect(() => jobIdOf("fixture", "k", 1.5)).toThrow();
   });
 
   it("parseJobId 对畸形 id 返回 null", () => {
-    for (const bad of ["", "remux", "remux:k", "remux:#g1", "remux:k#g0", "remux:k#gx", ":k#g1", "remux:k#g01"]) {
+    for (const bad of ["", "fixture", "fixture:k", "fixture:#g1", "fixture:k#g0", "fixture:k#gx", ":k#g1", "fixture:k#g01"]) {
       expect(parseJobId(bad), bad).toBeNull();
     }
   });
@@ -81,9 +81,9 @@ describe("jobIdOf / parseJobId", () => {
   it("parseJobId 对 generation 超 2^53 返回 null(不丢精度)", () => {
     // 用表达式拼出超安全整数,避免在源码里写裸长数字(隐私检查会把长数字当房间号)
     const over = BigInt(Number.MAX_SAFE_INTEGER) + 1n;
-    expect(parseJobId(`remux:k#g${over}`)).toBeNull();
-    expect(parseJobId(`remux:k#g${over + 1n}`)).toBeNull();
-    expect(parseJobId(`remux:k#g${Number.MAX_SAFE_INTEGER}`)?.generation).toBe(Number.MAX_SAFE_INTEGER);
+    expect(parseJobId(`fixture:k#g${over}`)).toBeNull();
+    expect(parseJobId(`fixture:k#g${over + 1n}`)).toBeNull();
+    expect(parseJobId(`fixture:k#g${Number.MAX_SAFE_INTEGER}`)?.generation).toBe(Number.MAX_SAFE_INTEGER);
   });
 });
 
@@ -163,12 +163,12 @@ describe("assertJobInvariants", () => {
   it("jobId 的 kind / logicalKey 单独不一致也被拒", () => {
     const other = jobIdOf("merge", "task1:a_000.ts@1-2", 1);
     expect(() => assertJobInvariants(mkJob({ jobId: other }), allowed)).toThrow(/不一致/);
-    const otherKey = jobIdOf("remux", "other-key", 1);
+    const otherKey = jobIdOf("fixture", "other-key", 1);
     expect(() => assertJobInvariants(mkJob({ jobId: otherKey }), allowed)).toThrow(/不一致/);
   });
 
   it("jobId 与字段不一致 / 格式非法被拒", () => {
-    expect(() => assertJobInvariants(mkJob({ generation: 2, jobId: jobIdOf("remux", "task1:a_000.ts@1-2", 1) }), allowed)).toThrow(/不一致/);
+    expect(() => assertJobInvariants(mkJob({ generation: 2, jobId: jobIdOf("fixture", "task1:a_000.ts@1-2", 1) }), allowed)).toThrow(/不一致/);
     expect(() => assertJobInvariants(mkJob({ jobId: "garbage" }), allowed)).toThrow(/jobId/);
   });
 });
@@ -224,7 +224,7 @@ describe("状态机", () => {
   it("cancelOutcome:biliup 写 intent 后取消 → uncertain,其余 cancelled", () => {
     expect(cancelOutcome("biliup", true)).toBe("uncertain");
     expect(cancelOutcome("biliup", false)).toBe("cancelled");
-    expect(cancelOutcome("remux", true)).toBe("cancelled");
+    expect(cancelOutcome("fixture", true)).toBe("cancelled");
   });
 });
 

@@ -143,7 +143,7 @@ describe("NODE_COMMANDS", () => {
       status: "stopped", useCookie: true, enabled: false, drainRequested: true,
       createdAt: "2026-11-09T00:00:00.000Z", anchorName: "A", webhook: null, managedBy: null,
       rollingUpload: false, rollingEffective: false, streamUpload: false, streamUploadSpool: true,
-      zeroDiskDelivery: null, outputFormat: "original",
+      zeroDiskDelivery: null,
     } as Task;
     const rule: HubRule = {
       key: hubKey("douyin", "999111"), platform: "douyin", roomSlug: "999111", room: "https://live.douyin.com/999111",

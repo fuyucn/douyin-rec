@@ -6,8 +6,8 @@ import type { NodeRecording, Transport } from "./transport.js";
 import { appendMasterParts, prepareMasterUpload, beginMasterUploadRun, markMasterFailure, bindMasterPlan, validateMasterParts, hasVerifiedMasterHistory, hasResumableMasterHistory, submittedMasterPartCount, hasCompletedDailyUploadGroups, hasMasterUploadFailure, MASTER_UPLOAD_STEPS } from "./master-upload.js";
 import { adoptDailyDraftFromPlatform, claimDailyDraft, DailyDraftWaitingError, holdDailyDraft } from "./daily-draft-upload.js";
 import type { FinalizationSnapshot, JobState, StepName, SyncLedger } from "./ledger.js";
-import { resolveSubmissionTitle, isAtomicTempName, formatPartTitle, isJobAbort, burnFlags, pipelineBurns, effectiveStageFormat, resolveOutputStem, runWithJob, resolveJobLogPath, stageSessionDir, anchorNameOfSessionBase, type PathLayout, survivingArtifacts, throwIfAborted, closeStageReady, USER_STOP, VIDEO_EXT_ALT, SIDECAR_SKIP_PREFIX, SIDECAR_UNKNOWN_PREFIX, isSidecarSkipEvent, type BurnSteps, type NotifyEvent, type ScopedLogger } from "@drec/core";
-import type { OutputFormat, UploadOpts, UploadTarget } from "@drec/core";
+import { resolveSubmissionTitle, isAtomicTempName, formatPartTitle, isJobAbort, burnFlags, pipelineBurns, resolveOutputStem, runWithJob, resolveJobLogPath, stageSessionDir, anchorNameOfSessionBase, type PathLayout, survivingArtifacts, throwIfAborted, closeStageReady, USER_STOP, VIDEO_EXT_ALT, SIDECAR_SKIP_PREFIX, SIDECAR_UNKNOWN_PREFIX, isSidecarSkipEvent, type BurnSteps, type NotifyEvent, type ScopedLogger } from "@drec/core";
+import type { UploadOpts, UploadTarget } from "@drec/core";
 import { groupSessionsInDir } from "@drec/post-process";
 import { selectWinner } from "./select.js";
 import { humanBytes, sumBytes } from "./format.js";
@@ -15,7 +15,6 @@ import { associateSeasonForJob, buildWorkflow, deriveStageProducts, runWorkflowN
 import { deriveSegmentPlan, repairStageProductsByAlias, stageProductPaths, UPLOAD_ALIAS_DIR } from "./session-plan.js";
 import { runSegmentPipeline } from "./segment-pipeline.js";
 import { canDeferAppendVerification, DEFAULT_READBACK_WINDOW_MS, PART_GROUP_CANONICAL, readbackWithDelays, type CanonicalPartGroup } from "./verify.js";
-import { launchFinalizeFormat, type FinalizeFormatDeps } from "./finalize-format.js";
 import { reconcileRolling } from "./rolling-reconcile.js";
 
 /** 每任务可配的流水线步骤(默认全开;false 则跳过该产出)。 */
@@ -178,7 +177,7 @@ export interface PipelineCfg {
    * (hub.config 的 `resources.diskMinGB`,缺省 10;`<=0` = 关闭)。
    *
    * 消费点:节点侧上传选路(节点剩余空间低于阈值 → **不选节点侧**,回落 pull 回 master)——
-   * 盘满会让节点本地 remux 写盘 `ENOSPC` → 节点进程非 0 退出 → ssh rc≠0 → 保守转人工。
+   * Disk exhaustion can interrupt node-side segment preparation with `ENOSPC` → a non-zero process exit → SSH failure → manual review.
    * 未注入(undefined)= 闸门关闭(向后兼容,测试与旧调用方不受影响);`<=0` = 关闭;非数字(字符串/NaN)按 core `resolveDiskMinGB` 回落 10GB。
    * 解析口径唯一真理源:core `resolveDiskMinGB`(daemon / reconciler / 本闸门 / cli 共用)。
    */
@@ -187,12 +186,6 @@ export interface PipelineCfg {
   cookies: string;
   /** stage = 只合成不传;upload = 传 B站。 */
   uploadMode: "stage" | "upload";
-  /**
-   * 输出格式(issue #137),**内部**:CLI 从规则绑定的源任务读(同 `segmentGroupSec` 的做法),不在 hub 规则里配。
-   * 缺省 / original = 现状(mp4);实际容器一律经 core `effectiveStageFormat(outputFormat, uploadMode)`
-   * 算出(投稿强制 mp4),**消费点不得自己再判**。
-   */
-  outputFormat?: OutputFormat;
   /** 仅 upload 时有意义:true(默认)= 仅自己可见,false = 公开。 */
   uploadPrivate?: boolean;
   /** Platform archive-list lookup for the cross-executor daily-draft check (issue #774). */
@@ -280,11 +273,6 @@ export interface PipelineDeps {
   stageLayout?: () => PathLayout;
   /** append 就地重试的退避 sleep(可注入测试,免真等 5s)。省略 → retry 内置 setTimeout。 */
   sleep?: (ms: number) => Promise<void>;
-  /**
-   * 收尾后留存源分段转输出格式(plans/036 T9b)。**存在 = 启用**(缺省不注入 = 行为与此前一致,测试/兼容);
-   * done + 清理完成后 fire-and-forget 派发,绝不阻塞 done、不碰上传路径。
-   */
-  finalizeFormat?: FinalizeFormatDeps;
   /**
    * 上传后延后回读分 P 数的**总窗口**(ms,issue #92 / #327;缺省 10 分钟,首读约 2 分钟后、其后重读至窗口末)。
    * 主控上传路径在删最后一份视频源之前先过这道回读;窗口耗尽仍不符 / 读不到 → 保留全部源 + 转人工。
@@ -791,12 +779,6 @@ export async function runPipeline(
         return result;
       });
       jlog(`=== pipeline end: ${r.state}${r.bv ? ` bv=${r.bv}` : ""} ===`);
-      // 收尾后留存转格式(T9b):单一插入点 —— 所有 done 出口(合并 / 分段 / 各续跑 / 节点侧上传)都经此,且已在清理之后。
-      // fire-and-forget:不 await(launch 永不 reject),done 判定与上传路径不受影响。
-      // stage 交付模式的正常终点(stageReady,清理之后)同样派发;其余 needs_manual(失败 / 不确定 / 用户停止)一律不派发。
-      if (!r.nodeRolling && (r.state === "done" || r.stageReady === true)) {
-        void launchFinalizeFormat({ b, deps, stageSub: stageSessionDir(deps.cfg.stageDir, b.streamKey), log: jlog });
-      }
       return r;
     } catch (e) {
       if (e instanceof DailyDraftWaitingError) return { state: "pending" as const };
@@ -834,7 +816,7 @@ async function runPipelineInner(
     bindMasterPlan(ledger, b.streamKey, "sources", {
       members: b.members.map((m) => [m.workerId, m.rec.sessionBase, m.rec.tsFiles, m.rec.xmlPath]).sort(),
       steps: cfg.steps, minSegmentSec: cfg.minSegmentSec ?? 2, segmentGroupSec: cfg.segmentGroupSec ?? 0,
-      uploadBatchSize: cfg.uploadBatchSize ?? 1, outputFormat: cfg.outputFormat,
+      uploadBatchSize: cfg.uploadBatchSize ?? 1,
       visibility: cfg.uploadPrivate === false ? "public" : "private",
     });
   };
@@ -865,8 +847,6 @@ async function runPipelineInner(
     anchorName: earliestBase ? anchorNameOfSessionBase(earliestBase) : null,
     warn: jlog,
   });
-  // 后处理产物容器:唯一出处 core effectiveStageFormat(original→mp4;投稿强制 mp4)。
-  const stageFmt = effectiveStageFormat(cfg.outputFormat, cfg.uploadMode);
 
   // 续跑:job 已有 bv ⇒ P1 已建稿(不可逆),绝不重传。跳过 select/pull/merge/burn/uploadPlain,只补 append。
   // #70:台账已有 bv 时,同场另一成员可能在建稿中被杀(有意图/不确定段、无稿件号)—— 续跑只认台账 bv,
@@ -1036,7 +1016,7 @@ async function runPipelineInner(
   const filesToPull = winnerMembers.flatMap((m) => [
     ...m.rec.tsFiles,
     ...(m.rec.xmlPath ? [m.rec.xmlPath] : []),
-    // 会话边车带进 stage:stage 上的合并靠它认出节点侧已转换的 mkv/mp4 分段(issue #143)。旧 bundle 无此字段 = 不带。
+    // Session sidecars accompany source videos so the pipeline can read broadcast metadata.
     ...(m.rec.sessionJsonPath ? [m.rec.sessionJsonPath] : []),
   ]);
   jlog(`pull 开始: ${filesToPull.length} 个文件 ← ${winner.workerId}`);
@@ -1049,8 +1029,8 @@ async function runPipelineInner(
     `${filesToPull.length} 文件${pullBytes > 0 ? ` · ${humanBytes(pullBytes)}` : ""} ← ${winner.workerId}`);
   jlog(`pull 完成(${Math.round((Date.now() - tPull) / 1000)}s)`);
 
-  // 合并路径的兜底(issue #143):拉进 stage 的视频分段必须**全部**被 stage 上的会话分组认领。
-  // 否则 merge 会静默丢掉整场会话(如边车缺失/不一致时已转换的 mkv)→ 成品缺段却照常往下走。
+  // Every pulled video segment must belong to a session group; otherwise a stale MP4 product
+  // could be omitted from the merge while the pipeline continued with an incomplete archive.
   // 未认领 → 转人工 + 告警,不进 merge/上传,不删任何源。分段模式(mergeSegments=false)逐段用 winnerMembers
   // 的显式路径、不经 groupSessions,不受此问题影响,故不套该检查。
   if (cfg.steps?.mergeSegments !== false) {
@@ -1074,10 +1054,10 @@ async function runPipelineInner(
   // 产物 stem / 标题:首次锁定(改模板不影响重跑)。合并与分段两条路径共用。
   // earliestRec 已在上面节点侧上传判定前算好(同一口径),这里复用,避免两处各减一次(改坏一处不报错)。
   const earliest = earliestRec;
-  const derived = deriveStageProducts(stageSub, stageFmt);
+  const derived = deriveStageProducts(stageSub);
   const existingStem = (ledger.get(streamKey)?.outputStem ?? "").trim()
     || (cfg.steps?.mergeSegments === false
-      ? (deriveSegmentPlan(stageSub, undefined, stageFmt)?.dateName ?? "")
+      ? (deriveSegmentPlan(stageSub)?.dateName ?? "")
       : (derived && existsSync(derived.plain) ? derived.dateName : ""));
   const dateName = resolveOutputStem({
     template: cfg.uploadMeta.titleTemplate,
@@ -1140,7 +1120,7 @@ async function runPipelineInner(
 
   // Merge and burn from the stageSub directory
   ledger.advanceState(streamKey, "merging");
-  const { plain, danmuMp4, livechatMp4 } = stageProductPaths(stageSub, dateName, stageFmt);
+  const { plain, danmuMp4, livechatMp4 } = stageProductPaths(stageSub, dateName);
   const xmlArg = winner.rec.xmlPath ? path.join(stageSub, path.basename(winner.rec.xmlPath)) : "";
   const plainXml = xmlArg ? path.join(stageSub, dateName + ".xml") : "";
   const products: StageProducts = {
@@ -1306,12 +1286,7 @@ async function resumeAppends(
   }
   // 别名残留修复(零拷贝):规范名被手删后数据可能只剩 `.upload/<分P标题>.mp4`。续跑一律以规范名判
   // 产物在不在,不修就会被误判成「产物缺失」转人工(2026-11-21 线上真实发生);认不准(多候选)不动。
-  const aliasRepaired = repairStageProductsByAlias(
-    stageSub,
-    effectiveStageFormat(cfg.outputFormat, cfg.uploadMode),
-    jlog,
-    { stemHint: ledger.get(streamKey)?.outputStem },
-  );
+  const aliasRepaired = repairStageProductsByAlias(stageSub, jlog, { stemHint: ledger.get(streamKey)?.outputStem });
   if (aliasRepaired.length > 0) {
     const names = aliasRepaired.slice(0, 3).map((p) => p.slice(p.lastIndexOf("/") + 1)).join(",");
     jlog(`续跑前已从上传别名恢复 ${aliasRepaired.length} 个规范产物名(零拷贝,内容与占位未变):${names}`);
@@ -1322,7 +1297,7 @@ async function resumeAppends(
       message: `${streamKey} stage 规范产物缺失(可能被手删),已从 ${UPLOAD_ALIAS_DIR} 别名零拷贝恢复 ${aliasRepaired.length} 个(${names});将继续 append 缺失分P,若要放弃请先在主控停止该场`,
     });
   }
-  const prod = deriveStageProducts(stageSub, effectiveStageFormat(cfg.outputFormat, cfg.uploadMode));
+  const prod = deriveStageProducts(stageSub);
   if (!prod) {
     jlog(`续跑失败:stage 产物缺失(可能已清理),转人工。`);
     ledger.setState(streamKey, "needs_manual", { error: `续跑失败:bv=${bv} 但 stage 产物缺失,请人工补 append` });

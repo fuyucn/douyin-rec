@@ -121,6 +121,13 @@ function parseStem(stem: string): { platform: string; roomSlug: string } {
  * `room` 只是展示/数据字段(源任务房间被改过后可能与 stem 不一致,不得再让它决定 key)。
  * 否则 list 会返回一个「没有对应文件」的 key(PATCH 404),再次 create 还会生成第二个文件。
  */
+function pipelineWithoutLegacyTsDirect(pipeline: HubPipelineConfig | undefined): HubPipelineConfig {
+  if (!pipeline?.steps) return pipeline ?? {};
+  const legacySteps = pipeline.steps as HubPipelineConfig["steps"] & { tsDirect?: boolean };
+  const steps = Object.fromEntries(Object.entries(legacySteps).filter(([key]) => key !== "tsDirect"));
+  return { ...pipeline, steps };
+}
+
 function fileToRule(stem: string, raw: HubFile): HubRule {
   const parsed = parseStem(stem);
   const room = (raw.room ?? "").trim();
@@ -143,7 +150,7 @@ function fileToRule(stem: string, raw: HubFile): HubRule {
     room,
     // 文件省略 enabled 视为启用(文件存在=已配置;enabled 仅作开关)。
     enabled: raw.enabled !== false,
-    pipeline: raw.pipeline ?? {},
+    pipeline: pipelineWithoutLegacyTsDirect(raw.pipeline),
     recording: raw.recording,
     // workers 缺省 = undefined(= 全部 worker,向后兼容)。只在文件显式含时透出。
     workers: raw.workers,
@@ -192,7 +199,7 @@ function toHubFile(rule: {
     // upsert today (normalizeRoom trims it), so keep that byte-for-byte.
     ...(rule.room !== undefined ? { room: rule.room } : {}),
     enabled: rule.enabled,
-    pipeline: rule.pipeline,
+    pipeline: pipelineWithoutLegacyTsDirect(rule.pipeline),
     recording: rule.recording,
     workers: rule.workers,
     requires: rule.requires,

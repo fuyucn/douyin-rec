@@ -43,7 +43,6 @@ export interface PrepSpec {
   mergeSegments: boolean;
   segmentGroupSec: number;
   minSegmentSec: number;
-  tsDirect: boolean;
 }
 
 export interface BiliupMeta {

@@ -16,7 +16,6 @@ import { rootHubDir, rootHubConfig, resolveOutputDir, readOutputLayout } from ".
 import { resolveTaskCookies, type Task } from "../../store.js";
 import { readBiliupCookieHeader } from "../../upload/biliup.js";
 import { listHubJobs } from "../../hub-jobs.js";
-import { nodeOutputFormatLock } from "../../node-remux.js";
 import { readManagedState } from "../../managed-state.js";
 import { createLiveFileCache } from "../../zero-disk-node.js";
 import { hasSessionCookie, parseCookieExpiry } from "../../cookie-utils.js";
@@ -190,8 +189,6 @@ export function buildCtx(deps: ApiDeps): ApiCtx {
         })()
       : undefined;
     const rollingStatus = manager.rollingStatus?.(t.id) ?? null;
-    // 与 spawn 前的唯一判定点同源(不看 deps.hubEnabled:后端实际是否替换就是这个口径)。
-    const outputFormatLock = nodeOutputFormatLock(t, hubDir);
     return {
       ...redactTaskSecrets(t),
       ...(assigned !== undefined ? { assigned } : {}),
@@ -206,7 +203,6 @@ export function buildCtx(deps: ApiDeps): ApiCtx {
       ...(workers && workers.length > 0 ? { recordingWorkers: workers } : {}),
       ...(zeroDisk && zeroDisk.length > 0 ? { zeroDisk } : {}),
       ...(hubRule ? { hubRule } : {}),
-      ...(outputFormatLock ? { outputFormatLock } : {}),
     };
   };
   const detailView = (t: Task): TaskDetailView => ({ ...view(t), runtime: manager.getRuntime(t.id) });

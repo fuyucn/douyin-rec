@@ -13,7 +13,7 @@ function task(patch: Partial<Task>): Task {
     useCookie: true, outDir: null, scheduleStart: null, scheduleEnd: null, status: "idle",
     enabled: true, createdAt: "", running: false, anchorName: "Alice", recording: false,
     cookies: null, webhook: null, hasCookies: true, hasWebhook: false, rollingUpload: false,
-    rollingEffective: false, streamUpload: false, streamUploadSpool: true, outputFormat: "original",
+    rollingEffective: false, streamUpload: false, streamUploadSpool: true,
     ...patch,
   } as Task;
 }

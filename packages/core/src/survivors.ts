@@ -5,8 +5,6 @@
  *   - `stageHasXmlCopy=true`(pull 路径,stage 里有 xml 副本):`stageAfterDone=false` → 节点 xml 可删(副本留在 stage);
  *     `stageAfterDone=true` → stage 的 xml/ass 随 stage 删,节点 xml 必留;
  *   - `stageHasXmlCopy=false`(节点侧上传,从不往 stage 放 xml):节点 xml 恒为最后一份,一律留。
- * 本函数是 orchestrator 清理(`cleanupSourcesShared` / `xmlKeepRule`)与后续「收尾后转格式」派发的**同一判定**,
- * 不允许在别处另写第二份。
  */
 
 /** 规则的清理开关(与 `HubPipelineConfig.cleanup` 同形)。 */
@@ -43,7 +41,6 @@ export interface SurvivingArtifacts {
  * @param opts.stagePulled     本场是否把源段拉进了 stage(缺省 true)。节点侧上传从不往 stage 放源段副本 →
  *   传 false 时 `stageSourceSegments` 恒 false。**交付模式约束(T8 遗留)**:合并路径与分 P 路径在 done 后都按
  *   `stageSourceAfterMerge` / `stageAfterDone` 清 stage 源段副本(分 P 路径在上传成功后另行清 scratch),所以两者共用本口径;
- *   派发方另须以磁盘上实际存在为准(本清单只回答「清理开关会不会删」,不回答「文件是否存在」)。
  */
 export function survivingArtifacts(
   rule: SurvivorRule,

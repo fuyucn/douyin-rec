@@ -11,7 +11,7 @@ const SUFFIXES: Array<[label: string, suffix: string, idx: number]> = [
   ["_### (DLR/mesio)", "_007", 7],
   ["_#### (4 位)", "_1000", 1000],
 ];
-const VIDEO_EXTS = [".ts", ".flv", ".mp4"];
+const VIDEO_EXTS = [".ts", ".flv", ".mp4", ".mkv"];
 
 describe("sessionBaseOf(宽松)", () => {
   for (const [label, suffix] of SUFFIXES) {

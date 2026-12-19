@@ -45,7 +45,6 @@ describe("node queue kinds dictionary coverage", () => {
     expect(kinds).toContain("upload-part");
     expect(kinds).toContain("cleanup-part");
     expect(kinds).toContain("reconcile-part");
-    expect(kinds).toContain("remux");
     expect(kinds).not.toContain("cleanup-spool");
     for (const kind of kinds) {
       expect(dict.zh.queue.nodeQueue.kinds[kind]).toBeTruthy();

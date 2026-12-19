@@ -10,7 +10,7 @@ import type { MergeJobStore } from "../../merge-jobs.js";
 import type { Task, TaskStore } from "../../store.js";
 import type { EventCenter, NotifWebhookToggles } from "@drec/observability";
 import type {
-  RecordingWorkerStatusDTO, HubRulePayload, HubPoolSnapshotDTO, WorkerTestResult, RoomPayload, OutputFormatLock,
+  RecordingWorkerStatusDTO, HubRulePayload, HubPoolSnapshotDTO, WorkerTestResult, RoomPayload,
   TaskSecrets, RedactedTaskSecrets, ZeroDiskNodeStatusDTO,
 } from "@drec/core";
 
@@ -176,8 +176,6 @@ export interface TaskView extends Omit<Task, keyof TaskSecrets | "zeroDiskDelive
   recording: boolean;
   /** 硬停收尾中(rolling 任务在传末段,最长约 10 分钟)。UI 用它显示「停止中」并禁用按钮。 */
   stopping?: boolean;
-  /** 输出格式被锁的原因(与 core TaskDTO.outputFormatLock 同义;省略 = 不锁)。 */
-  outputFormatLock?: OutputFormatLock;
   recordingWorkers?: RecordingWorkerStatusDTO[];
   /** Zero-disk side-node state (issue #331): one per selected non-local node; omitted when none. */
   zeroDisk?: ZeroDiskNodeStatusDTO[];
@@ -228,8 +226,8 @@ export interface CreateTaskInput {
   streamUpload?: boolean;
   /** 0 落盘是否保留本地 spool(固定 true);false = 400 拒绝写入。 */
   streamUploadSpool?: boolean;
-  /** 输出格式(issue #137;白名单见 core `OUTPUT_FORMATS`,非法值(含空串)→ 400;缺省 = original / 不改)。 */
-  outputFormat?: string;
+  /** Legacy task field; `original` is accepted and ignored. */
+  outputFormat?: "original";
 }
 
 /**
@@ -261,8 +259,8 @@ export interface UpdateTaskInput {
   streamUpload?: boolean;
   /** 0 落盘是否保留本地 spool(固定 true);false = 400 拒绝写入。 */
   streamUploadSpool?: boolean;
-  /** 输出格式(issue #137;白名单见 core `OUTPUT_FORMATS`,非法值(含空串)→ 400;缺省 = original / 不改)。 */
-  outputFormat?: string;
+  /** Legacy task field; `original` is accepted and ignored. */
+  outputFormat?: "original";
 }
 
 /**

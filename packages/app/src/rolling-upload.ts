@@ -1110,7 +1110,7 @@ export class RollingUploader {
     //   收尾是**一次性**调用(不重试),所以这个宽限没有任何补救机会,只有害处。见 rolling-upload.test.ts
     //   「默认收尾 flush 上传末段」回归用例。
     // "Recording stopped" is authoritative: the last segment cannot grow, so seal it even when its
-    // mtime is equal to (or ahead of) our clock. Same convention as node-remux (`nowMs: Infinity`).
+    // mtime is equal to (or ahead of) our clock.
     const sealOpts = { recordingActive, nowMs: recordingActive ? nowMs : Number.POSITIVE_INFINITY, sealGraceMs: 0 };
     const sealed = sealedSegmentIndices(rolling, sealOpts);
     const submitted = new Set([...confirmed, ...(this.state.accepted ?? []).map((entry) => entry.index)]);

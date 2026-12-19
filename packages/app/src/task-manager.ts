@@ -11,7 +11,7 @@
  * tests run synchronously.
  */
 import { type Task, type TaskStore } from "./store.js";
-import { platformForRoom, sanitizeNotifyContext, STREAM_UPLOAD_SPOOL_REQUIRED, type NotifyContext, type OutputFormat } from "@drec/core";
+import { platformForRoom, sanitizeNotifyContext, STREAM_UPLOAD_SPOOL_REQUIRED, type NotifyContext } from "@drec/core";
 import { resolveTaskStreamCookies } from "./stream-cookies.js";
 import { decorateTaskNotifyEvent } from "./task-notify-context.js";
 import type { Spawner } from "./process/spawner.js";
@@ -56,12 +56,6 @@ export interface TaskManagerOpts {
    * 生效值,即便同步 tick 还没跑到(规则刚删/刚停用)也不会按陈旧的 true 起 `--rolling-upload 1`。
    */
   beforeSpawn?: (taskId: number) => void;
-  /**
-   * 节点侧原地替换(issue #137)的**唯一判定点**:spawn 前按任务现状算出生效的输出格式(见
-   * `resolveNodeOutputFormat`)。不注入 = 恒 `original`(不替换,行为不变)。
-   * 规则之后才绑定的任务:已在跑的进程不受影响,下一次 spawn 起才按新判定。
-   */
-  nodeOutputFormat?: (task: Task) => OutputFormat;
   /**
    * Pre-spawn verification for hub-managed zero-disk tasks (issue #331): delivered metadata present,
    * node login found, node account equals the master-configured one. Defaults to the real check;
@@ -144,7 +138,6 @@ export class TaskManager {
   private readonly onRecordingStateChanged?: (taskId: number) => void;
   private readonly onAlert?: (taskId: number, stage: string, message: string, ctx?: NotifyContext) => void;
   private readonly beforeSpawn?: (taskId: number) => void;
-  private readonly nodeOutputFormat?: (task: Task) => OutputFormat;
   private readonly zeroDiskPreflight: (task: Task) => ZeroDiskPreflight;
   private readonly log: (m: string) => void;
   private readonly schedule: (cb: () => void, ms: number) => void;
@@ -194,7 +187,6 @@ export class TaskManager {
     this.store = store;
     this.spawner = spawner;
     this.beforeSpawn = opts.beforeSpawn;
-    this.nodeOutputFormat = opts.nodeOutputFormat;
     this.zeroDiskPreflight = opts.zeroDiskPreflight ?? preflightManagedZeroDiskTask;
     this.autoRestart = opts.autoRestart ?? false;
     this.restartDelayMs = opts.restartDelayMs ?? 5_000;
@@ -683,8 +675,6 @@ export class TaskManager {
       ...task,
       streamUploadSpool: STREAM_UPLOAD_SPOOL_REQUIRED,
       cookies: resolveTaskStreamCookies(task, this.store),
-      // 交给 buildRecordArgs 的是判定后的生效值,不是库里所选值(有规则 / 受管 / rolling 时被压回 original)。
-      outputFormat: this.nodeOutputFormat?.(task) ?? "original",
     };
     const proc = this.spawner.spawn(effective);
     this.procs.set(taskId, proc);

@@ -14,7 +14,7 @@
  * 仓库内禁止再写第二份同类正则(test/arch/session-name-guard.test.ts 守护)。
  */
 
-import { VIDEO_EXT_ALT } from "./output-format.js";
+import { VIDEO_EXT_ALT } from "./video-files.js";
 
 const SEGMENT_SUFFIX_SRC = String.raw`(?:-PART\d+|_PART\d+|_\d{3,})`;
 const SEGMENT_SUFFIX_END = new RegExp(`${SEGMENT_SUFFIX_SRC}$`, "i");
@@ -40,12 +40,12 @@ export function sessionBaseOf(nameOrPath: string): string {
   return stripSegmentSuffix(leaf(nameOrPath).replace(ANY_EXT, ""));
 }
 
-/** 锚定会话基名:仅 `{x}_{YYYY-MM-DD}_{HH-MM-SS}[段后缀].(ts|flv|mp4|mkv|xml)` 返回基名,其余 undefined。 */
+/** Return a timestamped session base for supported video or XML files. */
 export function stampedSessionBaseOf(fileName: string): string | undefined {
   return STAMPED.exec(fileName)?.[1];
 }
 
-/** 段号(ts/flv/mp4/mkv/xml);无段后缀 = -1,使单文件排在所有分段之前。 */
+/** Unsegmented files return -1 and sort before numbered segments. */
 export function segmentIndexOf(nameOrPath: string): number {
   const m = SEGMENT_INDEX.exec(leaf(nameOrPath));
   return m ? Number(m[1] ?? m[2] ?? m[3]) : -1;

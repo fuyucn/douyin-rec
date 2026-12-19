@@ -3,7 +3,7 @@
  * empty catch. Hub clusters/selects nodes by that file, so the operator needs a signal — one alert
  * per session (RecordingSession.start()), not per sidecar base, while recording keeps going.
  */
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -128,6 +128,18 @@ describe("会话边车写入失败 (issue #477)", () => {
     rec.ev.onSegment(join(dir, "s2_000.ts"));
     expect(alerts()).toHaveLength(2);
     await sess.stop();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("continues recognizing legacy sidecar format metadata", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "sidecar-legacy-format-"));
+    writeFileSync(join(dir, "s1.session.json"), JSON.stringify({ nodeFormat: "mkv" }));
+    const { rec, sess } = setup(dir);
+    await sess.start(ROOM, { quality: "origin", outDir: dir, segmentSec: 0 }, { anchorName: "" });
+    rec.ev.onLive({ anchorName: "A" });
+    rec.ev.onSegment(join(dir, "s1_000.ts"));
+    await sess.stop();
+    expect(JSON.parse(readFileSync(join(dir, "s1.session.json"), "utf8"))).toMatchObject({ nodeFormat: "mkv" });
     rmSync(dir, { recursive: true, force: true });
   });
 

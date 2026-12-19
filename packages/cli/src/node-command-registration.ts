@@ -123,7 +123,7 @@ function registerNodeProcCommands(program: Command): void {
     .action(collectProcJobs);
   program
     .command("_enqueue <dataRoot> <base64>", { hidden: true })
-    .description("(内部) 入队处理任务(仅 remux;供 master ssh 调用)")
+    .description("(内部) 入队处理任务(供 master ssh 调用)")
     .action(async (dataRoot: string, b64: string) => {
       await runNodeCommandCli("enqueue", dataRoot, [b64]);
     });

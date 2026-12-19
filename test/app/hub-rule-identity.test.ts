@@ -108,6 +108,19 @@ describe("bound rule sync identity comes from the source task (issue #481 review
   });
 });
 
+describe("legacy rule compatibility", () => {
+  it("loads pipeline.steps.tsDirect from an existing JSON file and omits it on write", () => {
+    const key = hubKey("douyin", "legacy-ts-direct");
+    writeFileSync(fileOf(key), JSON.stringify({ enabled: true, pipeline: { steps: { mergeSegments: true, tsDirect: false } } }));
+
+    expect(getHubRule(dir, key)?.pipeline.steps).toEqual({ mergeSegments: true });
+    const updated = updateHubRule(dir, key, { enabled: false });
+    expect(updated?.pipeline.steps).toEqual({ mergeSegments: true });
+    expect(jsonOf(key)).toMatchObject({ enabled: false, pipeline: { steps: { mergeSegments: true } } });
+    expect(JSON.stringify(jsonOf(key))).not.toContain("tsDirect");
+  });
+});
+
 describe("legacy / edge input (issue #481 review)", () => {
   it("dotless stem with room: platform/roomSlug fall back to the room (keeps main behaviour), key stays the stem", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -138,7 +151,7 @@ describe("desired spec builder (extracted from cli) — issue #481 review 2", ()
     id: 1, room: room("222"), name: null, quality: "origin", engine: "ffmpeg", danmu: 1, segmentSec: 1800,
     scheduleStart: null, scheduleEnd: null, enabled: true, useCookie: true, cookies: null, outDir: null,
     webhook: null, anchorName: null, rollingUpload: false, rollingEffective: false,
-    streamUpload: false, streamUploadSpool: true, outputFormat: "original",
+    streamUpload: false, streamUploadSpool: true,
     ...over,
   } as Task);
   const ctx = (rule: HubRule, warned: Array<{ key: string; roomSlug: string }>) => ({

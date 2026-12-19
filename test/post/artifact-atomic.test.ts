@@ -87,23 +87,6 @@ describe("产物原子落盘(issue #140)", () => {
     expect(existsSync(out2)).toBe(false);
   });
 
-  it("remuxSegment({atomic:false}):调用方自己两阶段落盘时不被套 `.part`(节点侧原地替换依赖那个临时名)", async () => {
-    const dir = newDir();
-    const src = join(dir, "src2.ts");
-    writeFileSync(src, "SRC");
-    // 调用方给的 out 就是它自己的临时名(`{最终名}.{owner}-{pid}.drec-remux`),必须原样写、原样保留。
-    const tmpName = join(dir, "final.mkv.t1-4242.drec-remux");
-    // 假 ffmpeg 记录 argv:只有断言它收到的输出路径**就是这个临时名**,才能抓住「偷偷套了一层 .part」
-    // (两者最终都会 rename 到同一目标名,只断言最终状态区分不出来)。
-    const argvFile = join(dir, "argv.txt");
-    process.env.FAKE_FFMPEG_ARGV = argvFile;
-    await remuxSegment(src, tmpName, "mkv", { atomic: false });
-    expect(readFileSync(tmpName, "utf-8")).toBe("OK");
-    expect(readFileSync(argvFile, "utf-8").trim().split("\n").pop()).toBe(tmpName); // ffmpeg 直接写调用方给的临时名
-    expect(existsSync(atomicPartPath(tmpName))).toBe(false);                       // 没有嵌套 .part
-    expect(existsSync(join(dir, ".final.mkv.t1-4242.drec-remux.part.mkv"))).toBe(false);
-  });
-
   it("remuxSegment 默认(atomic 未指定)仍然原子:ffmpeg 写的是 `.part`,不是最终名", async () => {
     const dir = newDir();
     const src = join(dir, "src3.ts");

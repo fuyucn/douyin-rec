@@ -28,7 +28,6 @@ const facts = (over: Partial<FormFacts> = {}): FormFacts => ({
   clKeepArchive: true,
   workers: ["local"],
   hasRule: true,
-  outputFormat: "original",
   ...over,
 });
 
@@ -179,12 +178,12 @@ describe("methodFromStored / storedFromForm 往返", () => {
   const noBurn = { burnDanmu: false, burnLivechat: false };
   it("两种方式与上传关写回存储 | 被锁的方式按 after 写回(绝不把失效的 rolling 存进规则)", async () => {
   await (() => {
-    expect(storedFromForm(facts({ method: "after" }))).toEqual({ mode: "upload", stageAfterDone: false, outputFormat: "original", ...noBurn });
-    expect(storedFromForm(facts({ method: "rolling" }))).toEqual({ mode: "rolling", stageAfterDone: false, outputFormat: "original", ...noBurn });
-    expect(storedFromForm(facts({ uploadOn: false, method: "rolling" }))).toEqual({ mode: "stage", stageAfterDone: false, outputFormat: "original", ...noBurn });
+    expect(storedFromForm(facts({ method: "after" }))).toEqual({ mode: "upload", stageAfterDone: false, ...noBurn });
+    expect(storedFromForm(facts({ method: "rolling" }))).toEqual({ mode: "rolling", stageAfterDone: false, ...noBurn });
+    expect(storedFromForm(facts({ uploadOn: false, method: "rolling" }))).toEqual({ mode: "stage", stageAfterDone: false, ...noBurn });
   })();
   await (() => {
-    expect(storedFromForm(facts({ method: "rolling", workers: ["a", "b"] }))).toEqual({ mode: "upload", stageAfterDone: false, outputFormat: "original", ...noBurn });
+    expect(storedFromForm(facts({ method: "rolling", workers: ["a", "b"] }))).toEqual({ mode: "upload", stageAfterDone: false, ...noBurn });
   })();
 }, 10000);
 });
@@ -209,17 +208,17 @@ describe("实际烧录:不录弹幕 = 不烧(锁定显示、判定同口径;存�
 }, 10000);
   it("只合成:存储写回实际值 false | 方式 rolling:存储写回关,避免后端据残留烧录开关判定边录边传「需烧录」", async () => {
   await (() => {
-    expect(storedFromForm({ ...off, uploadOn: false })).toEqual({ mode: "stage", stageAfterDone: false, outputFormat: "original", ...burnOff });
+    expect(storedFromForm({ ...off, uploadOn: false })).toEqual({ mode: "stage", stageAfterDone: false, ...burnOff });
   })();
   await (() => {
-    expect(storedFromForm({ ...off, method: "rolling" })).toEqual({ mode: "rolling", stageAfterDone: false, outputFormat: "original", burnDanmu: false, burnLivechat: false });
+    expect(storedFromForm({ ...off, method: "rolling" })).toEqual({ mode: "rolling", stageAfterDone: false, burnDanmu: false, burnLivechat: false });
   })();
 }, 10000);
   it("录弹幕 + 开烧录:rolling 被锁并回落 after,存储烧录 = 原值 true | 边录边传不因残留烧录开关被锁", async () => {
   await (() => {
     const on = facts({ method: "rolling", burnDanmu: true, burnLivechat: true });
     expect(deriveConstraints(on).rolling.locked).toBe(true);
-    expect(storedFromForm(on)).toEqual({ mode: "upload", stageAfterDone: false, outputFormat: "original", ...burnOn });
+    expect(storedFromForm(on)).toEqual({ mode: "upload", stageAfterDone: false, ...burnOn });
   })();
   await (() => {
     const c = deriveConstraints(off);

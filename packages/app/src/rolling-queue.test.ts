@@ -504,7 +504,7 @@ describe("native node upload provider", () => {
       "@drec/douyin-live": { douyinPlatform: {} }, "@drec/bilibili-live": { bilibiliPlatform: {} },
       "@drec/kuaishou-live": { kuaishouPlatform: {} },
       "@drec/record-engine": { ffmpegEngine: {}, mesioEngine: {} }, "node:fs": { existsSync },
-      "@drec/processors": { cleanupPartProcessor: {}, reconcilePartProcessor: {}, remuxProcessor: {} },
+      "@drec/processors": { cleanupPartProcessor: {}, reconcilePartProcessor: {} },
       "@drec/bilibili-upload": { createUposTarget,
         makeUploadPartProcessor: (deps: UploadPartDeps) => { captures.part = deps; return makeUploadPartProcessor(deps); } },
       "@drec/app": { openNodeUploadGate: openGate, openNodeUploadSlot: openSlot,

@@ -54,7 +54,7 @@ describe("part-chain contract", () => {
       const job = partJob(PART_KINDS.upload, { params: value === undefined ? {} : { ctx: value } });
       expect(() => assertJobInvariants(job, allowed), label).toThrow(/params\.ctx|allowedRoots/);
     }
-    expect(() => assertJobInvariants(partJob("remux", { params: {} }), allowed)).not.toThrow();
+    expect(() => assertJobInvariants(partJob("fixture", { params: {} }), allowed)).not.toThrow();
   })();
 }, 10000);
 

@@ -1,7 +1,7 @@
 // packages/orchestrator/src/unclaimed.ts
-// Detection of converted (mp4/mkv) segments that groupSessions does not claim. Pure helpers only;
+// Detection of MP4 segments that groupSessions does not claim. Pure helpers only;
 // the filesystem pass lives in scan.ts.
-import { isAtomicTempName, segmentIndexOf, STAGE_EXTS, stampedSessionBaseOf } from "@drec/core";
+import { isAtomicTempName, LEGACY_NODE_FORMAT_EXTS, segmentIndexOf, STAGE_EXTS, stampedSessionBaseOf } from "@drec/core";
 import { isSplitPartName } from "@drec/post-process";
 
 export type SidecarShape = "missing" | "unparsable" | "minimal" | "full";
@@ -26,7 +26,7 @@ export interface UnclaimedSegment {
 export const UNCLAIMED_CAP = 200;
 
 /**
- * Stamped + indexed mp4/mkv file names that are not in `claimed`. Native containers, atomic temps,
+ * Stamped + indexed MP4 file names that are not in `claimed`. Native containers, atomic temps,
  * runner/suspect intermediates, split parts and unstamped/unindexed products never match.
  */
 export function classifyUnclaimedFiles(
@@ -36,7 +36,7 @@ export function classifyUnclaimedFiles(
   const out: Array<{ file: string; sessionBase: string; segmentIndex: number }> = [];
   for (const file of files) {
     if (isAtomicTempName(file)) continue;
-    if (!STAGE_EXTS.some((ext) => file.toLowerCase().endsWith(ext))) continue;
+    if (![...STAGE_EXTS, ...LEGACY_NODE_FORMAT_EXTS].some((ext) => file.toLowerCase().endsWith(ext))) continue;
     if (isSplitPartName(file) || claimed.has(file)) continue;
     const sessionBase = stampedSessionBaseOf(file);
     const segmentIndex = segmentIndexOf(file);

@@ -506,7 +506,7 @@ export const NODE_COMMANDS: Readonly<Record<string, NodeCommand>> = Object.freez
     }
   },
 
-  // Enqueue a processing job (remux only).
+  // Enqueue an explicitly advertised processing job.
   enqueue: guarded(async (dataRoot, [b64]) => {
     await applyNodeDataRoot(dataRoot);
     const { decodeEnqueue } = await import("@drec/core");

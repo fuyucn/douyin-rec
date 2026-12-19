@@ -1,5 +1,5 @@
 /** Create-room endpoint and its rollback helpers. */
-import { forbidsStreamUploadSpool, parseOutputFormat, platformForRoom, STREAM_UPLOAD_NO_SPOOL_ERROR, streamUploadConflicts, type HubRulePayload } from "@drec/core";
+import { forbidsStreamUploadSpool, isSupportedLegacyOutputFormat, platformForRoom, STREAM_UPLOAD_NO_SPOOL_ERROR, streamUploadConflicts, type HubRulePayload } from "@drec/core";
 import { refreshLocalRollingEffective } from "../../rolling-effective.js";
 import * as hubStore from "../../hub-store.js";
 import type { Task, TaskStore } from "../../store.js";
@@ -16,7 +16,6 @@ type PreparedCreate = {
   processing: CreateRoomInput["processing"];
   scheduleStart: string | null;
   scheduleEnd: string | null;
-  outputFormat: ReturnType<typeof parseOutputFormat>;
   existingRule: ReturnType<typeof hubStore.getHubRule>;
 };
 type Schedule = Pick<PreparedCreate, "scheduleStart" | "scheduleEnd">;
@@ -64,18 +63,17 @@ function scheduleOf(ctx: ApiCtx, input: CreateRoomInput["recording"]): Result<Sc
   }
 }
 
-function validateRecordingModes(ctx: ApiCtx, recording: CreateRoomInput["recording"]): Result<ReturnType<typeof parseOutputFormat>> {
+function validateRecordingModes(ctx: ApiCtx, recording: CreateRoomInput["recording"]): Result<true> {
+  if (!isSupportedLegacyOutputFormat(recording.outputFormat)) {
+    return { value: null, error: ctx.err(400, "outputFormat 仅支持 original") };
+  }
   if (streamUploadConflicts(recording.streamUpload === true, recording.rollingUpload === true)) {
     return { value: null, error: ctx.err(400, "streamUpload 与 rollingUpload 互斥:直播直传不写盘,滚动上传靠文件") };
   }
   if (recording.streamUpload === true && forbidsStreamUploadSpool(recording.streamUploadSpool)) {
     return { value: null, error: ctx.err(400, STREAM_UPLOAD_NO_SPOOL_ERROR) };
   }
-  try {
-    return { value: parseOutputFormat(recording.outputFormat), error: null };
-  } catch (error) {
-    return { value: null, error: ctx.err(400, reasonOf(error)) };
-  }
+  return { value: true, error: null };
 }
 
 function validateProcessing(ctx: ApiCtx, processing: CreateRoomInput["processing"], existing: PreparedCreate["existingRule"], recording: CreateRoomInput["recording"]): ApiResult | null {
@@ -121,7 +119,7 @@ function prepareCreate(ctx: ApiCtx, model: RoomReadModel, input: CreateRoomInput
       identity, recording: input.recording, processing: input.processing,
       scheduleStart: scheduleResult.value.scheduleStart,
       scheduleEnd: scheduleResult.value.scheduleEnd,
-      outputFormat: modeResult.value, existingRule,
+      existingRule,
     },
     error: null,
   };
@@ -147,7 +145,7 @@ function addRecordingTask(ctx: ApiCtx, prepared: PreparedCreate): Result<Task> {
         rollingUpload: recording.rollingUpload === true,
         streamUpload: recording.streamUpload === true,
         streamUploadSpool: true,
-        outputFormat: prepared.outputFormat,
+        outputFormat: "original",
       }),
       error: null,
     };

@@ -22,7 +22,7 @@ describe("upload-prep (plan 038 T04)", () => {
   await (async () => {
     const { segs, stage } = scene();
     const before = segs.map((f) => [statSync(f).ino, statSync(f).size]);
-    const parts = await produceStageParts({ segments: segs, stageDir: stage, stem: "x", mergeSegments: false, segmentGroupSec: 0, minSegmentSec: 2, tsDirect: false }, () => {});
+    const parts = await produceStageParts({ segments: segs, stageDir: stage, stem: "x", mergeSegments: false, segmentGroupSec: 0, minSegmentSec: 2 }, () => {});
     expect(parts).toHaveLength(2);
     expect(parts.every((p) => existsSync(p.plain))).toBe(true);
     expect(segs.map((f) => [statSync(f).ino, statSync(f).size])).toEqual(before);

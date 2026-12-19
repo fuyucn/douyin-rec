@@ -24,7 +24,6 @@ function identityFor(deps: PipelineDeps, daily: DailyDraftSnapshot): string {
     hardPolicy: upload.hardPolicy(),
     uploadMeta: cfg.uploadMeta,
     steps: cfg.steps ?? null,
-    outputFormat: cfg.outputFormat ?? "original",
     minSegmentSec: cfg.minSegmentSec ?? 2,
     segmentGroupSec: cfg.segmentGroupSec ?? 0,
     uploadBatchSize: Math.max(1, cfg.uploadBatchSize ?? 1),

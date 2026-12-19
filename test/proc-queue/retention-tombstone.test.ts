@@ -96,9 +96,9 @@ describe("legacy upload retention and durable anti-replay identities", () => {
     expect(reopened.countOrderRows("history")).toBe(1);
     expect(reopened.countOpenOrderRows("history")).toBe(1);
     expect(reopened.rowsForOrderSeq("history", 4)).toEqual([]);
-    expect(reopened.nextGeneration("remux", job.logicalKey)).toBe(1);
-    expect(reopened.countOrderRows("history", "remux")).toBe(0);
-    expect(reopened.countOpenOrderRows("history", "remux")).toBe(0);
+    expect(reopened.nextGeneration("fixture", job.logicalKey)).toBe(1);
+    expect(reopened.countOrderRows("history", "fixture")).toBe(0);
+    expect(reopened.countOpenOrderRows("history", "fixture")).toBe(0);
     const nextGeneration = { ...job, generation: 6, jobId: jobIdOf(job.kind, job.logicalKey, 6) };
     const renamed = { ...nextGeneration, logicalKey: "renamed-history", jobId: jobIdOf(job.kind, "renamed-history", 6) };
     expect(store.enqueue(nextGeneration, roots()).state).toBe("rejected");
@@ -146,18 +146,18 @@ describe("legacy upload retention and durable anti-replay identities", () => {
     expect(store.enqueueSkipped(skipped, roots()).state).toBe("skipped");
     expect(store.enqueue(cancelled, roots()).state).toBe("pending");
     expect(store.requestCancel(cancelled.jobId)).toBe("cancelled");
-    const remux = env.job("remux.ts", { kind: "remux" });
-    const remuxId = store.enqueue(remux, roots()).jobId;
-    expect(store.acquireLease("remux", "owner", { pid: process.pid }).acquired).toBe(true);
-    expect(store.claim({ kinds: ["remux"], owner: "owner" })?.jobId).toBe(remuxId);
-    expect(store.finish(remuxId, "owner", { state: "failed", error: "fixture" })).toBe(true);
+    const fixture = env.job("fixture.ts", { kind: "fixture" });
+    const fixtureId = store.enqueue(fixture, roots()).jobId;
+    expect(store.acquireLease("fixture", "owner", { pid: process.pid }).acquired).toBe(true);
+    expect(store.claim({ kinds: ["fixture"], owner: "owner" })?.jobId).toBe(fixtureId);
+    expect(store.finish(fixtureId, "owner", { state: "failed", error: "fixture" })).toBe(true);
     expect(store.gc({ purgeFailed: true })).toBe(1);
     env.clock.t += GC_RETAIN_MS + 1;
     expect(store.gc()).toBe(2);
     expect(tombstones()).toEqual([]);
     expect(store.enqueue(skipped, roots()).state).toBe("pending");
     expect(store.enqueue(cancelled, roots()).state).toBe("pending");
-    expect(store.enqueue(remux, roots()).state).toBe("pending");
+    expect(store.enqueue(fixture, roots()).state).toBe("pending");
   });
 
   it.each(["failed", "cancelled"] as const)("preserves the legacy %s predecessor scheduling fence after compaction", state => {

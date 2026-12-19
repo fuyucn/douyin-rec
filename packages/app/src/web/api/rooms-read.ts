@@ -1,6 +1,5 @@
 /** Shared room identity parsing and view construction. */
 import { platformForRoom, redactTaskSecrets, type RoomDTO, type RoomRecordingDTO } from "@drec/core";
-import { nodeOutputFormatLock } from "../../node-remux.js";
 import * as hubStore from "../../hub-store.js";
 import type { Task } from "../../store.js";
 import type { ApiCtx } from "./context.js";
@@ -27,11 +26,9 @@ function secretsOf(task: Task): Pick<RoomRecordingDTO, "cookies" | "webhook" | "
   return { cookies, webhook, hasCookies, hasWebhook };
 }
 
-function recordingOf(task: Task | null, hubDir: string): RoomRecordingDTO | null {
+function recordingOf(task: Task | null): RoomRecordingDTO | null {
   if (!task) return null;
-  const lock = nodeOutputFormatLock(task, hubDir);
   return {
-    ...(lock ? { outputFormatLock: lock } : {}),
     taskId: task.id,
     room: task.room,
     name: task.name,
@@ -50,7 +47,7 @@ function recordingOf(task: Task | null, hubDir: string): RoomRecordingDTO | null
     rollingEffective: task.rollingEffective,
     streamUpload: task.streamUpload,
     streamUploadSpool: task.streamUploadSpool,
-    outputFormat: task.outputFormat,
+    outputFormat: "original",
   };
 }
 
@@ -82,7 +79,7 @@ function roomView(ctx: ApiCtx, key: string): RoomDTO | null {
     platform: parsed.platform,
     roomSlug: parsed.roomSlug,
     room: rule?.room || task?.room || "",
-    recording: recordingOf(task, ctx.hubDir),
+    recording: recordingOf(task),
     processing: rule ? stripIdentity(ctx.hubRuleView(rule)) : null,
   };
 }

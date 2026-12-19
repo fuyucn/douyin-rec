@@ -6,9 +6,7 @@
  * Rolling eligibility calls core `resolveRollingPolicy`, matching the master assignment decision.
  */
 import { resolveRollingPolicy, type RollingReason } from "@drec/rolling-policy";
-import type { OutputFormatLock } from "@drec/contracts";
 import { zeroDiskRuleError } from "@drec/zero-disk-policy";
-import { DEFAULT_OUTPUT_FORMAT, effectiveStageFormat, isOutputFormat, outputFormatLocked, type OutputFormat } from "@drec/output-format";
 
 /** 上传方式(UI 二选一);存储映射见 {@link methodFromStored} / {@link storedFromForm}。 */
 export type UploadMethod = "after" | "rolling";
@@ -31,8 +29,6 @@ export interface FormFacts {
   burnLivechat: boolean;
   /** 「投稿后保留存档」= 存储 cleanup.stageAfterDone 取反;映射见 {@link keepArchiveFromStored} / {@link storedFromForm}。 */
   clKeepArchive: boolean;
-  /** 输出格式(缺省 original);读入见 {@link outputFormatFromStored},写回见 {@link storedFromForm}。 */
-  outputFormat: OutputFormat;
   /** 规则勾选的节点;空 = 全部节点。 */
   workers: readonly string[];
   /** 该房间是否有 hub 规则(无规则 = 单机任务,边录边传不受节点数约束)。 */
@@ -61,8 +57,6 @@ export interface Constraints {
   clStageSourceAfterMerge: Lock;
   /** 不投稿时存档就是成品,后端在清理前即返回、从不清存档:锁定为保留。 */
   clKeepArchive: Lock;
-  /** 投稿(收播后 / 边录边传)一律 mp4:平台要求,选项锁定。 */
-  outputFormat: Lock;
   /** 0 落盘是 rolling 的子选项:不满足 rolling 安全口径时锁死。 */
   streamUpload: Lock;
 }
@@ -137,29 +131,6 @@ export function cookieLock(f: Pick<FormFacts, "danmu" | "danmuAvailable" | "cook
   return noDanmu && !f.cookieForStream ? lock("roomForm.lock.needDanmu") : OPEN;
 }
 
-/**
- * 任务对话框的输出格式锁:**完全由后端下发的 `outputFormatLock` 决定**(= 后端 `nodeOutputFormatLock`,
- * 与「是否真的替换」同源),前端不再自己判 hub 状态。字段缺失(旧后端)→ 不锁,降级但不崩。
- */
-export function taskOutputFormatLock(f: { outputFormatLock?: OutputFormatLock | null }): Lock {
-  const reason = f.outputFormatLock;
-  switch (reason) {
-    case "hub-managed": return lock("roomForm.lock.outputFormatHub");
-    case "hub-rule": return lock("roomForm.lock.outputFormatHubRule");
-    case "rolling": return lock("roomForm.lock.outputFormatRolling");
-    case "stream-upload": return lock("roomForm.lock.outputFormatStreamUpload");
-    case "no-survivors": return lock("roomForm.lock.outputFormatNoSurvivors");
-    case null:
-    case undefined: return OPEN;
-    default: {
-      // 后端新增锁原因而这里漏分支 → 此处编译报错(reason 不再是 never);运行期遇到未知值按不锁降级。
-      const unhandled: never = reason;
-      void unhandled;
-      return OPEN;
-    }
-  }
-}
-
 export function deriveConstraints(f: FormFacts): Constraints {
   const noDanmu = !f.danmu || !f.danmuAvailable;
   const burn = effectiveBurn(f);
@@ -178,8 +149,6 @@ export function deriveConstraints(f: FormFacts): Constraints {
     rolling,
     clStageSourceAfterMerge: f.mergeSegments ? OPEN : lock("roomForm.lock.needMerge"),
     clKeepArchive: f.uploadOn ? OPEN : lock("roomForm.lock.needUploadForCleanArchive"),
-    // 是否锁、锁成什么,唯一判定 = core outputFormatLocked / effectiveStageFormat,与后端一致。
-    outputFormat: outputFormatLocked(f.uploadOn ? "upload" : "stage") ? lock("roomForm.lock.outputFormatUpload") : OPEN,
     streamUpload: zeroDiskError ? lock("roomForm.lock.zeroDiskNeedsRolling") : OPEN,
   };
 }
@@ -208,20 +177,8 @@ export function methodFromStored(mode: string | undefined): { uploadOn: boolean;
   return { uploadOn, method };
 }
 
-/** 存储 outputFormat → 表单;缺省 / 老数据 / 非白名单值一律按 original。 */
-export function outputFormatFromStored(v: unknown): OutputFormat {
-  return isOutputFormat(v) ? v : DEFAULT_OUTPUT_FORMAT;
-}
-
-/** 下拉里实际显示的格式:被锁(投稿)时恒为生效容器 mp4,否则为所选值。 */
-export function shownOutputFormat(f: Pick<FormFacts, "uploadOn" | "outputFormat">): OutputFormat {
-  return f.uploadOn ? effectiveStageFormat(f.outputFormat, "upload") : f.outputFormat;
-}
-
 export interface StoredFields {
   mode: "stage" | "upload" | "rolling";
-  /** 写回源任务的输出格式。投稿时被锁:original 保持 original(同为 mp4,不制造无谓改动),其余一律写 mp4。 */
-  outputFormat: OutputFormat;
   burnDanmu: boolean;
   burnLivechat: boolean;
   /** 存储 cleanup.stageAfterDone。 */
@@ -241,11 +198,10 @@ export function keepArchiveFromStored(stageAfterDone: boolean | undefined): bool
  */
 export function storedFromForm(f: FormFacts): StoredFields {
   const burn = effectiveBurn(f);
-  if (!f.uploadOn) return { mode: "stage", outputFormat: f.outputFormat, ...burn, stageAfterDone: false };
+  if (!f.uploadOn) return { mode: "stage", ...burn, stageAfterDone: false };
   const method = effectiveMethod(f, deriveConstraints(f));
   return {
     mode: method === "rolling" ? "rolling" : "upload",
-    outputFormat: f.outputFormat === "original" ? "original" : "mp4",
     ...burn,
     stageAfterDone: !f.clKeepArchive,
   };
@@ -273,8 +229,6 @@ export function flowSummary(f: FormFacts, recEnabled: boolean): FlowStep[] {
   if (burn.burnLivechat) steps.push({ key: "roomForm.flow.burnLivechat", on: true });
   if (!f.uploadOn) {
     steps.push({ key: "roomForm.flow.stageOnly", on: false });
-    // 存档形态末尾带所选格式(original = 现状,不带)。
-    if (f.outputFormat !== "original") steps.push({ key: "roomForm.flow.format", on: false, vars: { fmt: f.outputFormat.toUpperCase() } });
   }
   else steps.push({ key: "roomForm.flow.upload", on: true });
   return steps;

@@ -49,8 +49,7 @@ export * from "./live-upload.js";
 export * from "./live-upload-tracker.js";
 // 实验性功能注册表(issue #43):纯数据,仅驱动 Web 徽标/文案,不参与任何行为判定。
 export * from "./experimental.js";
-// 输出格式(issue #137):白名单 + 容器注册表 + effectiveStageFormat(唯一真理源)。
-export * from "./output-format.js";
+export * from "./video-files.js";
 // 后处理处理器契约 + 注册表 + jobId + 任务状态机(plans/036 T1;纯新增、无调用方)。
 export * from "./processor.js";
 export * from "./upload-outcome.js";
