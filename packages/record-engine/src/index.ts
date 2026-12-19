@@ -16,8 +16,7 @@
 import { resolve, join } from "node:path";
 import { mkdirSync } from "node:fs";
 import type { ChildProcess } from "node:child_process";
-import { createLogger, platformForRoom, recordingRoomDir, sanitizePathSegment, sanitizeSessionFileBase, processTimeZone, zonedStamp, type AdmitDecision, type DownloadEngine, type Platform, type PlatformStream, type Recorder, type RecordOpts, type RecorderEvents } from "@drec/core";
-import { logStreamMeta, type StreamMetaSource } from "@drec/ffmpeg-recorder-extra";
+import { createLogger, logStreamMeta, platformForRoom, recordingRoomDir, sanitizePathSegment, sanitizeSessionFileBase, processTimeZone, zonedStamp, type AdmitDecision, type DownloadEngine, type Platform, type PlatformStream, type Recorder, type RecordOpts, type RecorderEvents, type StreamMetaSource } from "@drec/core";
 
 const log = createLogger("stream_recorder");
 
@@ -143,13 +142,13 @@ export class PollingRecorder implements Recorder {
    * 用取到的流 URL 让引擎 spawn 下载进程并接线:
    *   组装输出目录/命名/分段 → engine.spawn({url, headers, dir, nameBase, segSec, on*}) →
    *   beginRecording(proc, owner, title, sessionFirstPath) → 记录 cleanup(进程退出时调)。
-   * probe.raw 携带平台专属原始取流结果(如抖音 logStreamMeta);probe.headers = 拉流来路头。
+   * probe.raw carries platform-specific raw stream results; probe.headers carries stream request headers.
    */
   protected spawnRecording(url: string, probe: PlatformStream, owner: string, title: string): void {
     const ev = this.ev;
     if (!ev) return;
     // 附加插件(抖音):若平台取流给了 raw,打印「流信息」+「直播设备」(异步 ffprobe,不阻塞)。
-    // bilibili 等无 raw 的平台 → streamInfoLine 返 undefined(只 ffprobe 设备,也无伤)。
+    // Platforms without raw metadata simply skip streamInfoLine while still allowing device probing.
     if (probe.raw) logStreamMeta(url, probe.raw as StreamMetaSource, this.quality);
 
     // The session file base must be `%`-free: both engines expand `%…` in their output templates,

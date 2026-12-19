@@ -72,6 +72,7 @@ export * from "./rolling-order.js";
 export * from "./upload-submitter.js";
 export * from "./live-daily-draft.js";
 export * from "./streamed-archive-prefix.js";
+export * from "./stream-meta.js";
 export * from "./upload-call.js";
 /** 仅供测试:把旧式两个函数包成 UploadTarget(生产装配在 cli)。 */
 export * from "./test-target.js";

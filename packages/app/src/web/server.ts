@@ -93,11 +93,6 @@ export interface RouteMatch {
     | "getRoom"
     | "updateRoom"
     | "deleteRoom"
-    | "listHubRules"
-    | "createHubRule"
-    | "updateHubRule"
-    | "deleteHubRule"
-    | "reorderHubRules"
     | "listHubJobs"
     | "hubQueue"
     | "latestRuns"
@@ -214,11 +209,6 @@ const ROUTES: readonly RouteEntry[] = [
   { name: "updateWorker", methods: ["PATCH"], pattern: /^\/api\/hub\/workers\/([A-Za-z0-9_-]+)$/, param: "slug", needsBody: true },
   { name: "reorderWorkers", methods: ["POST"], pattern: /^\/api\/hub\/workers\/reorder$/, needsBody: true },
   { name: "deleteWorker", methods: ["DELETE"], pattern: /^\/api\/hub\/workers\/([A-Za-z0-9_-]+)$/, param: "slug" },
-  { name: "listHubRules", methods: ["GET"], pattern: /^\/api\/hub\/rules$/ },
-  { name: "reorderHubRules", methods: ["POST"], pattern: /^\/api\/hub\/rules\/reorder$/, needsBody: true },
-  { name: "createHubRule", methods: ["POST"], pattern: /^\/api\/hub\/rules$/, needsBody: true },
-  { name: "updateHubRule", methods: ["PATCH"], pattern: /^\/api\/hub\/rules\/([A-Za-z0-9_.-]+)$/, param: "slug", needsBody: true },
-  { name: "deleteHubRule", methods: ["DELETE"], pattern: /^\/api\/hub\/rules\/([A-Za-z0-9_.-]+)$/, param: "slug" },
   { name: "getMerge", methods: ["GET"], pattern: /^\/api\/merges\/([A-Za-z0-9_-]+)$/, param: "sid" },
   { name: "refreshTaskAnchor", methods: ["POST"], pattern: /^\/api\/tasks\/(\d+)\/refresh-anchor$/, param: "id" },
   { name: "startTask", methods: ["POST"], pattern: /^\/api\/tasks\/(\d+)\/start$/, param: "id" },
@@ -743,22 +733,6 @@ async function dispatch(
       const force = q.get("force") === "1" || q.get("force") === "true";
       return api.applyHubTasks({ force });
     }
-    case "listHubRules":
-      return api.listHubRules();
-    case "createHubRule": {
-      const body = (await readJson(req, res)) as Parameters<Api["createHubRule"]>[0];
-      return api.createHubRule(body ?? {});
-    }
-    case "reorderHubRules": {
-      const body = (await readJson(req, res)) as Parameters<Api["reorderHubRules"]>[0];
-      return api.reorderHubRules(body ?? {});
-    }
-    case "updateHubRule": {
-      const body = (await readJson(req, res)) as Parameters<Api["updateHubRule"]>[1];
-      return api.updateHubRule(match.slug!, body ?? {});
-    }
-    case "deleteHubRule":
-      return api.deleteHubRule(match.slug!);
     case "listHubJobs": {
       const q = new URL(req.url ?? "/", "http://localhost").searchParams;
       const room = q.get("room") ?? undefined;

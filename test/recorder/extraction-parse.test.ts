@@ -4,7 +4,7 @@
  * 这些是 a_bogus 取流结果的下游解析;getStream 本身需真网络无法单测,但解析层可用 fixture 锁住。
  */
 import { describe, it, expect } from "vitest";
-import { mapEncoder, streamInfoLine } from "../../packages/ffmpeg-recorder-extra/src/index.js";
+import { mapEncoder, streamInfoLine } from "../../packages/core/src/stream-meta.js";
 import { extractRoomSlug } from "../../packages/douyin-live/src/index.js";
 
 describe("mapEncoder — FLV encoder 标签 → 推流设备", () => {

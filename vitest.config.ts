@@ -73,17 +73,15 @@ export default defineConfig({
       "@drec/manager": fileURLToPath(new URL("./packages/manager/src/index.ts", import.meta.url)),
       "@drec/proc-queue": fileURLToPath(new URL("./packages/proc-queue/src/index.ts", import.meta.url)),
       "@drec/processors": fileURLToPath(new URL("./packages/processors/src/index.ts", import.meta.url)),
-      // 0 落盘直传(独立包,见 packages/zero-upload)。必须早于 processors 解析:
-      // processors 的入口 re-export 它,别名顺序不影响结果但指明了归属。
+      // Zero-disk streaming upload implementations.
       "@drec/zero-upload": fileURLToPath(new URL("./packages/zero-upload/src/index.ts", import.meta.url)),
       "@drec/post-process": fileURLToPath(new URL("./packages/post-process/src/index.ts", import.meta.url)),
-      // 上传目标通用驱动(plans/049):阶段 0 只有接口,没有任何生产路径 import 它。
+      // Upload target driver remains a generic injected runtime.
       "@drec/upload-runtime": fileURLToPath(new URL("./packages/upload-runtime/src/index.ts", import.meta.url)),
       "@drec/bilibili-upload": fileURLToPath(new URL("./packages/bilibili-upload/src/index.ts", import.meta.url)),
       "@drec/bilibili-api": fileURLToPath(new URL("./packages/bilibili-api/src/index.ts", import.meta.url)),
       "@drec/douyin-live": fileURLToPath(new URL("./packages/douyin-live/src/index.ts", import.meta.url)),
       "@drec/record-engine": fileURLToPath(new URL("./packages/record-engine/src/index.ts", import.meta.url)),
-      "@drec/ffmpeg-recorder-extra": fileURLToPath(new URL("./packages/ffmpeg-recorder-extra/src/index.ts", import.meta.url)),
       "@drec/orchestrator": fileURLToPath(new URL("./packages/orchestrator/src/index.ts", import.meta.url)),
       // web 表单规则经此 alias 复用 core 纯判定(与 packages/web/vite.config.ts 同名同目标)。
       "@drec/rolling-policy": fileURLToPath(new URL("./packages/core/src/rolling-policy.ts", import.meta.url)),

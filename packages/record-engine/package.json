@@ -9,7 +9,6 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@drec/core": "workspace:*",
-    "@drec/ffmpeg-recorder-extra": "workspace:*"
+    "@drec/core": "workspace:*"
   }
 }

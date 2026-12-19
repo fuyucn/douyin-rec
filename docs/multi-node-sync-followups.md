@@ -30,8 +30,8 @@
 - `config` JSON = `{steps{burnDanmu,burnLivechat}, cleanup{stageSourceAfterMerge,sourceAfterDone,stageAfterDone,includeXmlAss}, upload{mode,tag,tid,desc}}`。
 - reconciler `resolveCfg(roomSlug)` 查 `store.getHubRule(slug)`:**有 enabled 规则才处理**(opt-in),无规则/禁用 → null 跳过。
 - store CRUD:`listHubRules/getHubRule/upsertHubRule({room,enabled?,config?})/updateHubRule/removeHubRule`(upsert 经 platformForRoom.extractRoomSlug 派生 roomSlug)。
-- API:`GET/POST /api/hub/rules` + `PATCH/DELETE /api/hub/rules/:roomSlug`(DTO 带 anchorName,关联同房间录制任务显示)。
-- Web:**独立「Hub」页**(`/hub`,TopNav 加导航)+ `HubRuleDialog`;录制任务弹窗回归纯录制(无 hub 面板)。
+- API:内部规则存储由 `/api/rooms` 统一读写，旧的 `/api/hub/rules` HTTP 路由已移除(规则文件与 `/api/rooms` 保持不变)。
+- Web:**统一房间页**(`/rooms`)+房间编辑器一次读写录制与处理两半。
 - pipeline 步骤开关(可只到 plain 就停)+ cleanup 开关(删 stage 源/源节点录制/stage 产物;includeXmlAss 守弹幕源)+ Transport.cleanup(local fs / ssh rm)。
 - **2026-06-29 实测(房间 杨甜甜)逐项验证**:唯一 streamKey、2 节点选优、`burnLivechat:false`→无 livechat、`stageSourceAfterMerge:true`→源 .ts 删、`stage-only`→needs_manual、xml 保留、无 fork 风暴。
 

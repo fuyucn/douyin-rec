@@ -137,7 +137,6 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&l
 // ── 语义角色 → 颜色(Archify 风格:深色底 + 语义色) ──────────────────────────────
 const SEMANTIC = {
   "@drec/core": "core", "@drec/observability": "core", "@drec/upload-runtime": "core", "@drec/bilibili-upload": "core", "@drec/bilibili-api": "core", "@drec/post-process": "core", "@drec/proc-queue": "core", "@drec/processors": "core",
-  "@drec/ffmpeg-recorder-extra": "core",
   "@drec/record-engine": "engine",
   "@drec/douyin-live": "platform", "@drec/bilibili-live": "platform", "@drec/kuaishou-live": "platform",
   "@drec/manager": "session",
@@ -303,16 +302,15 @@ const MD_END = "<!-- END GENERATED: deps -->";
 
 /** 每包一句话职责(手写:语义无法从代码算出;包新增时这里必须补,否则生成时抛错提醒)。 */
 const PKG_BLURB = {
+  "@drec/upload-runtime": "UploadTarget 通用驱动<br/>(状态存储注入 + 重试/证明)",
   "@drec/core": "Platform / DownloadEngine 契约<br/>+ 注册表 + types/config/notify/api-types",
   "@drec/observability": "Notifier / EventCenter / 日志",
-  "@drec/upload-runtime": "UploadTarget 通用驱动<br/>(阶段 0:契约 + 注入接口)",
   "@drec/bilibili-upload": "B 站上传目标<br/>(包装 biliup;argv 对拍)",
   "@drec/bilibili-api": "B 站 HTTP 助手<br/>(登录态解析 + 合集关联;无传输)",
   "@drec/post-process": "concat / burn / ass / merge / ffmpeg / fonts",
   "@drec/proc-queue": "ProcQueueStore 持久任务表(sqlite)<br/>ProcRunner 租约 / 心跳 / fencing / 关停",
   "@drec/zero-upload": "0 落盘流式直传(自研 UPOS)<br/>live-pump: 一段一 ffmpeg 边录边传",
   "@drec/processors": "upload-prep + cleanup / reconcile part processors",
-  "@drec/ffmpeg-recorder-extra": "logStreamMeta + detectDevice",
   "@drec/record-engine": "通用 PollingRecorder<br/>下载引擎: ffmpeg(.ts) / mesio(.flv)",
   "@drec/douyin-live": "douyinPlatform<br/>stream(a_bogus 取流) + danmaku(自有 TS WS)",
   "@drec/bilibili-live": "bilibiliPlatform<br/>getStream + connectDanmu(WBI + 二进制 WS)",
@@ -326,7 +324,7 @@ const PKG_BLURB = {
 const NODE_ID = {
   "@drec/core": "core", "@drec/observability": "observ", "@drec/post-process": "post", "@drec/upload-runtime": "uprt", "@drec/bilibili-upload": "bup", "@drec/bilibili-api": "bapi", "@drec/proc-queue": "procq", "@drec/zero-upload": "zeroup",
   "@drec/processors": "procs",
-  "@drec/ffmpeg-recorder-extra": "extra", "@drec/record-engine": "engine",
+  "@drec/record-engine": "engine",
   "@drec/douyin-live": "douyin", "@drec/bilibili-live": "bilibili", "@drec/kuaishou-live": "kuaishou",
   "@drec/manager": "manager", "@drec/app": "app", "@drec/orchestrator": "orch", "@drec/hub-compose": "hubc", "@drec/cli": "cli",
 };

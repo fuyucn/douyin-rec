@@ -218,17 +218,16 @@ docker exec drec-dev ssh drec-dev-node-1 -- 'node /output-data/dist/douyin-rec.m
 {"roomSlug":"<room>","platform":"douyin","sessionBase":"dev-anchor-a_<日期>_<时分秒>","durationSec":20,"danmuCount":1,"startMs":<ms>,"endMs":<ms+20000>,"files":1}
 ```
 
-在 controller 上建源任务与 hub 规则(播种的任务 `enabled:false`,避免 daemon 尝试取流,见 §6.1):
+在 controller 上用统一房间端点创建源任务与 hub 配置(播种的任务 `enabled:false`,避免 daemon 尝试取流,见 §6.1):
 
-> 下面两条 API 的 payload **本 PR 未实跑**(字段取自 `AGENTS.md` 的 hub 规则格式与 `hub-rules.ts`),P2 PR 落地用例时校准。
+> 下面的 API payload 使用统一房间格式，处理配置与录制任务在一次请求中写入。
 
 ```bash
 API=http://localhost:7860
 api() { docker exec drec-dev curl -s -H 'content-type: application/json' "$@"; }
-api -X POST $API/api/tasks -d "{\"room\":\"https://live.douyin.com/$ROOM\",\"name\":\"dev-anchor-a\",\"enabled\":false}"
-# 取返回的 task id → 建规则(workers 勾选决定 S1;pipeline 缺省走默认合并+上传,上传用假 biliup)
-api -X POST $API/api/hub/rules \
-  -d '{"enabled":true,"workers":["node-1","node-2"],"recording":{"sourceTaskId":<id>},"pipeline":{"steps":{"mergeSegments":true,"burnDanmu":false,"burnLivechat":false},"upload":{"mode":"upload","private":true},"cleanup":{"sourceAfterDone":true,"stageAfterDone":true}}}'
+# 一次创建录制任务和处理规则(workers 勾选决定 S1;pipeline 缺省走默认合并+上传,上传用假 biliup)
+api -X POST $API/api/rooms \
+  -d '{"recording":{"room":"https://live.douyin.com/'"$ROOM"'","enabled":false},"processing":{"enabled":true,"workers":["node-1","node-2"],"pipeline":{"steps":{"mergeSegments":true,"burnDanmu":false,"burnLivechat":false},"upload":{"mode":"upload","private":true},"cleanup":{"sourceAfterDone":true,"stageAfterDone":true}}}}'
 api -X POST $API/api/hub/apply            # 立刻同步任务到所选节点
 ```
 

@@ -153,7 +153,7 @@ pnpm serve:local                                           # 本地开发（port
 ## 仓库布局（pnpm workspace monorepo，`packages/*`）
 
 分层由 `test/arch/layering.test.ts` 守护：依赖只能向下，**新增包必须在该测试 `RANKS` 登记**。
-当前 rank：core=0、observability=0.5、upload-runtime=0.5、bilibili-upload=0.5、post-process=0.2、ffmpeg-recorder-extra=0、
+当前 rank：core=0、observability=0.5、upload-runtime=0.5、bilibili-upload=0.5、post-process=0.2、
 proc-queue=0.3、processors=0.4、record-engine=1、douyin-live/bilibili-live/kuaishou-live=1.5、manager=3、app=4、orchestrator=4.5、hub-compose=4.75、cli=5。
 
 ```
@@ -162,12 +162,11 @@ packages/
 │                             #   + config(AppConfig/DEFAULT_CONFIG) + providers(recorder/danmu 注册表)
 │                             #   + platform(Platform 接口 + 注册表) + notify + api-types
 ├── observability/            # L0.5 logs + notification 实现(端口在 core;app/cli 依赖,manager/orchestrator 不依赖)
-├── upload-runtime/            # L0.5 上传目标通用驱动(plans/049):阶段 0 只有契约与注入接口,未被生产路径引用
+├── upload-runtime/            # L0.5 上传目标通用驱动(plans/049):状态存储接口与重试/证明驱动
 ├── bilibili-upload/           # L0.5 B 站上传目标实现:包装既有 biliup 链(argv 对拍),由 cli 注册
 ├── post-process/             # L0 后处理(纯函数):concat 多会话拼接 / burn 烧字幕 / ass / merge / ffmpeg spawn / fonts
 ├── proc-queue/               # L0.3 每节点持久任务表(node:sqlite)+ ProcRunner 租约/心跳/fencing/关停;只经 core 注册表找处理器
 ├── processors/               # L0.4 后处理处理器实现:upload-prep + cleanup/reconcile part processors
-├── ffmpeg-recorder-extra/    # L0 附加插件:logStreamMeta(流信息) + detectDevice(ffprobe encoder)
 ├── record-engine/            # L1 通用 PollingRecorder(平台无关 + 引擎无关)+ 引擎策略 DownloadEngine:
 │                             #   ffmpegEngine(-c copy → .ts)/ mesioEngine(rust-srec --fix -d → .flv)
 ├── douyin-live/              # L1.5 抖音平台核心:vendored a_bogus 签名 + getStream/getInfo/resolveShortURL
