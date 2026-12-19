@@ -243,6 +243,7 @@ describe("matchRoute", () => {
     expect(matchRoute("POST", "/api/mesio-path")).toMatchObject({ name: "setMesioPath", needsBody: true });
     expect(matchRoute("GET", "/api/events")?.name).toBe("getEvents");
     expect(matchRoute("GET", "/api/merges/merge-job-1")).toMatchObject({ name: "getMerge", sid: "merge-job-1" });
+    expect(matchRoute("GET", "/api/stats")).toBeNull();
     expect(matchRoute("GET", "/api/tasks/7/recordings")).toMatchObject({ name: "listRecordings", id: 7 });
     expect(matchRoute("POST", "/api/tasks/7/merge")).toMatchObject({ name: "startMerge", id: 7, needsBody: true });
     // status 不能被 /:id 正则吞掉

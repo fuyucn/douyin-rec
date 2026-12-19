@@ -4,7 +4,7 @@
 // 录制半边(`editRecording` / `createRoom`)两端都有。
 // 直播直传是 task 字段,节点 UI 可开启(非 hub 任务);边录边传读主控派生的 rolling,节点不提供;
 // `editPipeline` 只管处理/投稿半边。
-// 处理半边(`editPipeline` / `hubRule`)与 master 专有页(`nodes` / `queue` / `stats` / `mergePanel` / `runs`)
+// 处理半边(`editPipeline` / `hubRule`)与 master 专有页(`nodes` / `queue` / `mergePanel` / `runs`)
 // 只在 hub master 上成立。
 
 export interface NodeCaps {
@@ -22,8 +22,6 @@ export interface NodeCaps {
   nodes: boolean;
   /** master only。 */
   queue: boolean;
-  /** master only。 */
-  stats: boolean;
   /** master only:任务级手工合并。 */
   mergePanel: boolean;
   /** master only:hub 运行历史。 */
@@ -45,7 +43,6 @@ export function nodeCaps(hubEnabled: boolean | null): NodeCaps {
     hubRule: master,
     nodes: master,
     queue: master,
-    stats: master,
     mergePanel: master,
     runs: master,
   };

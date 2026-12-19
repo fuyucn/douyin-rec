@@ -5,7 +5,7 @@ import { homeTarget, navSections } from "../../packages/web/src/lib/nav.js";
 import { DICT } from "../../packages/web/src/lib/i18n-dict.js";
 
 describe("navSections", () => {
-  it("worker (no hub): rooms and the local queue are primary; advanced is empty | master: rooms, nodes, queue, and stats are primary; advanced is empty", async () => {
+  it("shows rooms and queue for workers, with nodes added for the master", async () => {
   await (() => {
     const nav = navSections(false);
     expect(nav.primary.map((i) => i.to)).toEqual(["/rooms", "/queue"]);
@@ -14,7 +14,7 @@ describe("navSections", () => {
   })();
   await (() => {
     const nav = navSections(true);
-    expect(nav.primary.map((i) => i.to)).toEqual(["/rooms", "/nodes", "/queue", "/stats"]);
+    expect(nav.primary.map((i) => i.to)).toEqual(["/rooms", "/nodes", "/queue"]);
     expect(nav.primary.find((i) => i.to === "/queue")?.end).toBe(true);
     expect(nav.advanced).toEqual([]);
   })();
