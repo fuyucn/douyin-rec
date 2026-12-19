@@ -13,9 +13,9 @@ function rec(patch: Partial<NonNullable<RoomDTO["recording"]>>): RoomDTO["record
   return {
     taskId: 1, quality: "origin", engine: "ffmpeg", danmu: 1, segmentSec: 1800,
     scheduleStart: null, scheduleEnd: null, useCookie: true, outDir: null,
-    outputFormat: "original", enabled: true, name: null, anchorName: "Alice",
+    enabled: true, name: null, anchorName: "Alice",
     hasWebhook: false, streamUpload: false, rollingUpload: false, rollingEffective: false,
-    outputFormatLock: null, ...patch,
+    ...patch,
   } as RoomDTO["recording"];
 }
 
@@ -35,9 +35,7 @@ const INPUT = {
   qualityFull: (q: string) => (q === "origin" ? "原画" : q),
   segmentUnit: (s: number) => `${s} s`,
   noSegment: "不分段",
-  fmtOriginal: "原始容器",
   schedule: "全天",
-  lockReason: undefined,
   versions: "原画",
   where: "vps-1 · vps-2",
   delivery: "投稿 B站",
@@ -55,10 +53,10 @@ function fields(domainId: string, r: RoomDTO): Map<string, string> {
 }
 
 describe("room detail v2 config domains (#557)", () => {
-  it("keeps the 38-field full set: no domain loses a field the editor has | renders unset explicitly instead of dropping the field", async () => {
+  it("keeps the 37-field full set: no domain loses a field the editor has | renders unset explicitly instead of dropping the field", async () => {
   await (() => {
     const r = room({
-      recording: rec({ outDir: "/x", outputFormat: "mp4", hasWebhook: true }),
+      recording: rec({ outDir: "/x", hasWebhook: true }),
       processing: {
         enabled: true,
         workers: ["vps-1"], requires: ["danmu:douyin"],
@@ -71,9 +69,9 @@ describe("room detail v2 config domains (#557)", () => {
     });
     const domains = configDomains({ room: r, ...INPUT });
     const all = domains.flatMap((d) => d.fields.map((x) => x.key));
-    // 38 项字段全集(与房间编辑器可见字段对齐;核心锚点逐个断言)
+    // 37 项字段全集(与房间编辑器可见字段对齐;核心锚点逐个断言)
     for (const key of [
-      "quality", "engine", "segmentSec", "danmu", "schedule", "outDir", "outputFormat",
+      "quality", "engine", "segmentSec", "danmu", "schedule", "outDir",
       "procEnabled", "mergeSegments", "burnDanmu", "burnLivechat", "versions", "requires",
       "uploadMode", "uploadPrivate", "tid", "tag", "desc", "titleTemplate",
       "submissionTitleTemplate", "partTitleTemplate", "seasonSectionId", "partSizeMiB",
@@ -82,7 +80,7 @@ describe("room detail v2 config domains (#557)", () => {
       expect(all, `missing field: ${key}`).toContain(key);
     }
     // 字段全集精确断言(#553 原型 52 项中去除编辑器派生伪字段后的用户可见集)
-    expect(all.length).toBe(38);
+    expect(all.length).toBe(37);
     expect(new Set(all).size).toBe(all.length); // 无重复 key(domainSummary 按 key 建 Map,重复会静默吞字段)
   })();
   await (() => {
@@ -106,7 +104,7 @@ describe("room detail v2 config domains (#557)", () => {
   })();
   await (() => {
     const r = room({
-      recording: rec({ outDir: "/x", outputFormat: "mp4", hasWebhook: true }),
+      recording: rec({ outDir: "/x", hasWebhook: true }),
       processing: {
         enabled: true, workers: ["vps-1"], requires: [],
         pipeline: { steps: {}, upload: { mode: "upload", tid: 21, tag: "t", desc: "", titleTemplate: "{name}", submissionTitleTemplate: "{name}_{date}", partTitleTemplate: "P{part}" }, cleanup: {} },

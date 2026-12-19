@@ -256,13 +256,13 @@ describe("scanRecordings", () => {
     const root = mkdtempSync(join(tmpdir(), "scan-"));
     const dir = join(root, "主播A"); mkdirSync(dir);
     const withSc = "主播A_2026-06-27_08-00-00", noSc = "主播A_2026-06-27_09-00-00";
-    writeFileSync(join(dir, `${withSc}.mkv`), "x");
-    writeFileSync(join(dir, `${withSc}.session.json`), JSON.stringify({ roomSlug: "888", platform: "douyin", nodeFormat: "mkv" }));
+    writeFileSync(join(dir, `${withSc}.ts`), "x");
+    writeFileSync(join(dir, `${withSc}.session.json`), JSON.stringify({ roomSlug: "888", platform: "douyin" }));
     writeFileSync(join(dir, `${noSc}.ts`), "x");
     const recs = await scanRecordings(root, {}, async () => ({ durationSec: 1, startMs: 0, endMs: 1 }));
     const a = recs.find((r) => r.sessionBase === withSc)!;
     const b = recs.find((r) => r.sessionBase === noSc)!;
-    expect(a.tsFiles).toEqual([join(dir, `${withSc}.mkv`)]);
+    expect(a.tsFiles).toEqual([join(dir, `${withSc}.ts`)]);
     expect(a.sessionJsonPath).toBe(join(dir, `${withSc}.session.json`));
     expect("sessionJsonPath" in b).toBe(false);
   });
@@ -434,15 +434,15 @@ describe("scanInventory (unclaimed converted segments, detection only)", () => {
     const room = { roomSlug: "888", platform: "douyin" };
     writeFileSync(join(a, "A_2026-06-27_08-00-00_000.ts"), "x");
     sidecar(a, "A_2026-06-27_08-00-00", room);
-    // Converted and declared: claimed by groupSessions, must not be reported.
-    writeFileSync(join(a, "A_2026-06-27_09-00-00_000.mp4"), "x");
-    sidecar(a, "A_2026-06-27_09-00-00", { ...room, nodeFormat: "mp4" });
-    // Orphan with a full sidecar lacking nodeFormat; its startMs (S) deliberately differs from the stamp.
+    // MP4 archive products are not recording sources.
+    writeFileSync(join(a, "A_2026-06-27_09-00-00_000.ts"), "x");
+    sidecar(a, "A_2026-06-27_09-00-00", room);
+    // Orphan with a full sidecar; its startMs (S) deliberately differs from the stamp.
     writeFileSync(join(a, "A_2026-06-27_10-00-00_000.mp4"), "xx");
     writeFileSync(join(a, "A_2026-06-27_10-00-00_001.mp4"), "xxx");
     sidecar(a, "A_2026-06-27_10-00-00", { roomSlug: "777", platform: "bilibili", startMs: S });
     // Orphan with an unparsable sidecar: room comes from the agreeing siblings (08 + 09).
-    writeFileSync(join(a, "A_2026-06-27_11-00-00_000.mkv"), "x");
+    writeFileSync(join(a, "A_2026-06-27_11-00-00_000.mp4"), "x");
     sidecar(a, "A_2026-06-27_11-00-00", "{bad");
     const b = join(root, "B"); mkdirSync(b);
     writeFileSync(join(b, "B_2026-06-27_12-00-00_000.mp4"), "x");
@@ -466,12 +466,12 @@ describe("scanInventory (unclaimed converted segments, detection only)", () => {
     const inv = await scanInventory(root, {}, probe(calls));
     expect(inv.unclaimedSegments!.length).toBeGreaterThan(0);
     for (const u of inv.unclaimedSegments!) expect(calls).not.toContain(u.path);
-    // The claimed mp4 is still probed by scanRecordings: the fake really records calls.
-    expect(calls.some((f) => f.endsWith("A_2026-06-27_09-00-00_000.mp4"))).toBe(true);
+    // The sidecar-backed TS source is probed by scanRecordings.
+    expect(calls.some((f) => f.endsWith("A_2026-06-27_09-00-00_000.ts"))).toBe(true);
   })();
 }, 10000);
 
-  it("reports orphans with sidecar shape, stamp source, room and segmentSec; claimed mp4 is not reported | sidecar startMs wins regardless of process time zone", async () => {
+  it("reports MP4 orphans with sidecar shape, stamp source, room and segmentSec | sidecar startMs wins regardless of process time zone", async () => {
   await (async () => {
     const root = fixture();
     const inv = await withTz("Asia/Shanghai", () =>
@@ -480,7 +480,7 @@ describe("scanInventory (unclaimed converted segments, detection only)", () => {
     expect([...byName.keys()]).toEqual([
       "A/A_2026-06-27_10-00-00_000.mp4",
       "A/A_2026-06-27_10-00-00_001.mp4",
-      "A/A_2026-06-27_11-00-00_000.mkv",
+      "A/A_2026-06-27_11-00-00_000.mp4",
       "B/B_2026-06-27_12-00-00_000.mp4",
       "C/C_1960-01-01_00-00-00_000.mp4",
     ]);
@@ -491,7 +491,7 @@ describe("scanInventory (unclaimed converted segments, detection only)", () => {
       stampMs: S, stampSource: "sidecar", sidecar: "full",
       platform: "bilibili", roomSlug: "777", segmentSec: null,
     });
-    expect(byName.get("A/A_2026-06-27_11-00-00_000.mkv")).toMatchObject({
+    expect(byName.get("A/A_2026-06-27_11-00-00_000.mp4")).toMatchObject({
       sidecar: "unparsable", stampSource: "filename", stampMs: Date.UTC(2026, 5, 27, 3, 0, 0),
       platform: "douyin", roomSlug: "888",
     });

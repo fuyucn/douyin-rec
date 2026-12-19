@@ -1,5 +1,5 @@
 /** Update-room endpoint and rollback-key selection. */
-import { forbidsStreamUploadSpool, parseOutputFormat, platformForRoom, STREAM_UPLOAD_NO_SPOOL_ERROR, streamUploadConflicts, type HubRulePayload, type RoomPayload } from "@drec/core";
+import { forbidsStreamUploadSpool, isSupportedLegacyOutputFormat, platformForRoom, STREAM_UPLOAD_NO_SPOOL_ERROR, streamUploadConflicts, type HubRulePayload, type RoomPayload } from "@drec/core";
 import { refreshLocalRollingEffective } from "../../rolling-effective.js";
 import * as hubStore from "../../hub-store.js";
 import type { Task, TaskStore } from "../../store.js";
@@ -146,6 +146,9 @@ function schedulePatch(ctx: ApiCtx, recording: NonNullable<RoomPayload["recordin
 function buildRecordingPatch(ctx: ApiCtx, target: UpdateTarget): Result<RecordingPatch> {
   const recording = target.recording;
   if (!recording) return { value: {}, error: null };
+  if (!isSupportedLegacyOutputFormat(recording.outputFormat)) {
+    return { value: null, error: ctx.err(400, "outputFormat 仅支持 original") };
+  }
   const patch: RecordingPatch = {};
   if ("room" in recording) {
     const room = (recording.room ?? "").trim();
@@ -168,10 +171,6 @@ function buildRecordingPatch(ctx: ApiCtx, target: UpdateTarget): Result<Recordin
   if ("streamUploadSpool" in recording) patch.streamUploadSpool = true;
   const conflicts = streamUploadConflicts(patch.streamUpload ?? target.before.recording?.streamUpload, patch.rollingUpload ?? target.before.recording?.rollingUpload);
   if (conflicts) return { value: null, error: ctx.err(400, "streamUpload 与 rollingUpload 互斥:直播直传不写盘,滚动上传靠文件") };
-  if ("outputFormat" in recording) {
-    try { patch.outputFormat = parseOutputFormat(recording.outputFormat); }
-    catch (error) { return { value: null, error: ctx.err(400, error instanceof Error ? error.message : String(error)) }; }
-  }
   return { value: patch, error: null };
 }
 

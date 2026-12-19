@@ -17,7 +17,7 @@ import { createBiliupFileTarget, readVideoParts } from "@drec/bilibili-upload";
 import { advertisedCapabilities, isUploadingMode, platformForRoom, registerChild, resolveDiskMinGB, resolveJobLogPath, throwIfAborted, ttlMemoAsync } from "@drec/core";
 import { findArchiveByTitle } from "@drec/zero-upload";
 import { normalizeSeasonSectionId, resolveSeasonSectionId } from "@drec/bilibili-api";
-import type { EnqueueRequest, HubResources, RecordingWorkerStatusDTO, RemoteTaskSpec, RollingDeliveryDTO, WorkerStatus } from "@drec/core";
+import type { HubResources, RecordingWorkerStatusDTO, RemoteTaskSpec, RollingDeliveryDTO, WorkerStatus } from "@drec/core";
 import {
   fleetLink, fleetUpgrade, getReceiptSettings, hubSyncGate, PROBE_CACHE_MS, readBlockedBroadcasts,
   readPoolSnapshot, readRecordingWorkers, readRollingDelivery, readZeroDiskLive, readZeroDiskStatus,
@@ -423,13 +423,6 @@ export function createHubStarter(deps: HubStarterDeps): HubStarter {
         // 延后回读总窗口(issues #92 / #327):首读约 2 分钟后,其后重读,至多 10 分钟;缺省 10 分钟。
         sideCheckDelayMs: hubCfg.sideCheckDelayMs,
         notify: opts.onEvent,
-        // 收尾后留存转格式(plans/036 T9b):stage 源段副本派到本机处理任务表(master 数据根,与 `_enqueue` 同一执行体)。
-        finalizeFormat: {
-          stageProc: {
-            enqueue: (req: EnqueueRequest) => handleEnqueue(drecRoot(), req, { dbPath: opts.dbPath }),
-            procStatus: (ids: string[]) => handleProcStatus(drecRoot(), ids, opts.dbPath),
-          },
-        },
         // Run logs are written by the composition root: observability FileLogger, path from core resolveJobLogPath
         // (same source of truth as hub-jobs). New sessions log under <root>/logs/hub, outside stage, so stage
         // cleanup can never swallow later log lines; a session whose legacy stage log exists keeps it (sticky).
@@ -499,11 +492,6 @@ export function createHubStarter(deps: HubStarterDeps): HubStarter {
             ?? (rule.recording?.sourceTaskId
               ? opts.store.getTask(rule.recording.sourceTaskId)?.segmentSec
               : undefined),
-          // 输出格式同理读源任务(issue #137);无源任务 → undefined = original(现状)。
-          // 实际容器由 pipeline 经 core effectiveStageFormat 与 uploadMode 一并算出(投稿强制 mp4)。
-          outputFormat: rule.recording?.sourceTaskId
-            ? opts.store.getTask(rule.recording.sourceTaskId)?.outputFormat
-            : undefined,
           // worker 硬过滤:reconciler 据此把 broadcast members 收窄到选中的 worker。
           // 缺省/空(老规则)→ reconciler 不过滤 = 全部 worker(向后兼容)。
           workers: rule.workers,

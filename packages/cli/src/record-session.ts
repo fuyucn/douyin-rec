@@ -1,6 +1,5 @@
 import { noteRecorderDraining, noteRecorderSignal } from "@drec/core";
 import { RecordingSession, type RollingUploadHook } from "@drec/manager";
-import { prepareRecordRemux } from "./record-remux.js";
 import type { PreparedRecord } from "./record-setup.js";
 
 function installRecordSignals(session: RecordingSession, close: () => Promise<void>): void {
@@ -39,7 +38,7 @@ function installRecordSignals(session: RecordingSession, close: () => Promise<vo
 
 /** Ordinary recording retains its admission gate, hook ownership and graceful shutdown. */
 export async function runFileRecord(ctx: PreparedRecord, rolling?: () => RollingUploadHook): Promise<void> {
-  const { makeRolling, close: closeRemux } = await prepareRecordRemux(ctx, rolling);
+  const makeRolling = rolling;
   const { makeNewBroadcastGate, effectiveHubConfig, startRollingQueueHost } = await import("@drec/app");
   let queue: ReturnType<typeof startRollingQueueHost> | undefined;
   if (rolling) {
@@ -56,7 +55,7 @@ export async function runFileRecord(ctx: PreparedRecord, rolling?: () => Rolling
       void ctx.notifier.notify({ kind: "error", stage: "节点分P上传", message }).catch(() => {});
     }
   }
-  const close = async (): Promise<void> => { await closeRemux(); await queue?.close(); };
+  const close = async (): Promise<void> => { await queue?.close(); };
   const effHub = effectiveHubConfig();
   const admitNewBroadcast = makeNewBroadcastGate({
     outDir: ctx.recording.outDir, hubConfigPath: effHub.path, hubConfigJson: effHub.json,

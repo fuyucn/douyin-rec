@@ -17,7 +17,7 @@
  * 但 app 不能 import orchestrator(test/arch/layering.test.ts 守护)。判定下沉到 core 即两侧可共用。
  */
 
-import { isVideoFileName, stripVideoExt } from "./output-format.js";
+import { isVideoFileName, stripVideoExt } from "./video-files.js";
 import { stampedSessionBaseOf } from "./session-name.js";
 
 /** 一个录制分段(节点本地文件)在「边录边传」里的最小投影。 */

@@ -40,10 +40,10 @@ afterEach(() => {
 it("merge preserves same-day session names and scans the final input and output in order", async () => {
   const bases = ["owner_2026-01-01_10-00-00", "owner_2026-01-01_11-00-00"];
   h.groups.mockReturnValue(Object.fromEntries(bases.map(b => [b, { ts: [b + "-1.ts", b + "-2.ts"] }])));
-  await parse(["merge", "--in", root, "--format", "mkv"]);
+  await parse(["merge", "--in", root]);
   expect(h.merge).toHaveBeenCalledTimes(2);
   for (const [i, b] of bases.entries()) {
-    const out = join(root, b + ".mkv");
+    const out = join(root, b + ".mp4");
     expect(h.merge).toHaveBeenNthCalledWith(i + 1, [join(root, b + "-1.ts"), join(root, b + "-2.ts")], out);
     expect(h.scan).toHaveBeenNthCalledWith(i * 2 + 1, join(root, b + "-2.ts"));
     expect(h.scan).toHaveBeenNthCalledWith(i * 2 + 2, out, { lastSeconds: 60 });
@@ -65,13 +65,13 @@ it("merge-sessions sorts inputs, retains XML pairing and honors the output stem"
 });
 
 it("burn falls back from failed dimension probing and preserves container and encoding options", async () => {
-  const video = join(root, "plain.mkv"), xml = join(root, "comments.xml");
+  const video = join(root, "plain.mp4"), xml = join(root, "comments.xml");
   writeFileSync(xml, "<i/>");
   h.probe.mockRejectedValue(new Error("unavailable"));
   h.ass.mockReturnValue({ ass: "rendered", danmaku: 3 });
   await parse(["burn", "--video", video, "--xml", xml, "--crf", "25", "--video-codec", "libx265", "--video-bitrate", "8M"]);
   expect(h.ass).toHaveBeenCalledWith("<i/>", { giftValueFilter: 0.9 });
-  const out = join(root, "plain_danmu.mkv");
+  const out = join(root, "plain_danmu.mp4");
   expect(h.burn).toHaveBeenCalledWith(expect.objectContaining({
     inputMp4: video, assText: "rendered", outMp4: out, fontsDir: "fonts", hwaccel: "auto", crf: 25, videoCodec: "libx265", videoBitrate: "8M",
   }));

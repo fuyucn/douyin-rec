@@ -33,7 +33,7 @@ export const HUB_TERMINAL_STATES = ["done", "failed", "needs_manual"] as const s
 /**
  * 细粒度子步骤规范名(流程图节点;upload/append 仅 upload 模式打点)。
  *
- * `node_upload` = **节点侧上传**(experimental)的步骤名:节点本地 remux + 上传,不回传录像。
+ * `node_upload` = **节点侧上传**(experimental)的步骤名:节点本地准备分段并上传,不回传录像。
  * 它是 `pull` 的**替代路径**,必须与常规 pull 回 master 分开,否则队列/台账把「节点本地处理」
  * 误记成 pull,值班会以为「还在 rsync 回传」。
  */

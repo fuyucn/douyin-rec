@@ -1,7 +1,6 @@
 // ts/src/core/post/burn.ts
 import { writeFileSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
-import { stageContainerOfPath } from "@drec/core";
 import { ffprobeVideo, type Progress } from "./ffmpeg.js";
 import { runFfmpegAtomic } from "./artifact.js";
 
@@ -61,7 +60,7 @@ export function buildBurnArgs(o: BurnArgsOpts): string[] {
     "-vf", vf,
     ...videoEncodeArgs(o),
     "-c:a", "aac", "-b:a", "192k",
-    ...stageContainerOfPath(o.outMp4).finalizeArgs, // mp4: faststart;mkv: 无(movflags 是 mov muxer 私有)
+    "-movflags", "+faststart",
     resolve(o.outMp4),
   ];
 }

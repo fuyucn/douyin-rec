@@ -100,24 +100,23 @@ describe("会话分组 / 分段排序", () => {
 describe("groupSessionsInDir(issue #143:目录上分组读边车声明)", () => {
   const A = "主播_2026-06-27_08-00-00";
   const B = "主播_2026-06-27_09-00-00";
-  const mk = (sidecarA: object | null): string => {
+  const mk = (sidecarA: object | null, extension = ".mp4"): string => {
     const dir = mkdtempSync(join(tmpdir(), "gsd-"));
-    writeFileSync(join(dir, `${A}.mkv`), "x");
+    writeFileSync(join(dir, `${A}${extension}`), "x");
     writeFileSync(join(dir, `${B}.ts`), "x");
     if (sidecarA) writeFileSync(join(dir, `${A}.session.json`), JSON.stringify(sidecarA));
     return dir;
   };
 
-  it("混合容器:边车声明 mkv → 已转换会话与原生 .ts 会话都被认领 | 无边车 → 与裸 groupSessions 一致:mkv 不被认领(旧行为,不静默变宽)", async () => {
-  await (() => {
-    const g = groupSessionsInDir(mk({ nodeFormat: "mkv" }));
-    expect(g[A]?.ts).toEqual([`${A}.mkv`]);
-    expect(g[B]?.ts).toEqual([`${B}.ts`]);
-  })();
-  await (() => {
+  it("does not treat an unmarked archive MP4 as a recording source", () => {
     const g = groupSessionsInDir(mk(null));
     expect(g[A]).toBeUndefined();
     expect(g[B]?.ts).toEqual([`${B}.ts`]);
-  })();
-}, 10000);
+  });
+
+  it("continues reading legacy sidecar-marked MKV recordings", () => {
+    const g = groupSessionsInDir(mk({ nodeFormat: "mkv" }, ".mkv"));
+    expect(g[A]?.ts).toEqual([`${A}.mkv`]);
+    expect(g[B]?.ts).toEqual([`${B}.ts`]);
+  });
 });

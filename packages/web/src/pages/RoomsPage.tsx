@@ -232,20 +232,18 @@ export function RoomsPage(): ReactNode {
 
 /**
  * worker 上的「录制方式」(节点能力矩阵):只看**任务字段** —— 直播直传 > 边录边传 >
- * 普通录制 + 存档格式。master 的 `MethodChip` 读规则(处理半边),节点上没有规则,故两者分开判。
+ * 普通录制。master 的 `MethodChip` 读规则(处理半边),节点上没有规则,故两者分开判。
  */
 function recordingMethod(t: ReturnType<typeof useT>, r: RoomDTO): Method | null {
   const rec = r.recording;
   if (!rec) return null;
-  const fmt = rec.outputFormat !== "original" ? rec.outputFormat.toUpperCase() : null;
-  const format = `${t("rooms.outputFormat")}: ${fmt ?? t("rooms.outputFormatOriginal")}`;
   if (rec.streamUpload === true) {
     return { label: t("room.methodLiveStream"), title: `${t("room.methodLiveStream")} · ${rec.streamUploadSpool ? "spool" : "0-disk"}`, tone: "var(--status-fg)", kind: "zero-disk" };
   }
   if (rec.rollingEffective || rec.rollingUpload) {
     return { label: t("room.methodRolling"), title: t("room.methodRolling"), tone: "var(--status-fg)", kind: "segment" };
   }
-  return { label: fmt ? `${t("room.methodPlain")} · ${fmt}` : t("room.methodPlain"), title: `${t("room.methodPlain")} · ${format}`, kind: "archive" };
+  return { label: t("room.methodPlain"), title: t("room.methodPlain"), kind: "archive" };
 }
 
 function RecordingMethodChip({ room }: { room: RoomDTO }): ReactNode {

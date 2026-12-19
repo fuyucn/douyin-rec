@@ -1,6 +1,5 @@
 // API 契约 DTO —— 纯类型,前后端单一来源(无运行时依赖,前端 build 时擦除,不拉后端代码)。
 // 后端 @drec/app 的 web/api 用它定请求/响应;前端 packages/web 经 alias import 同一份。
-import type { OutputFormat } from "./output-format.js";
 import type { NotifyEvent, NotifKey, NotifWebhookToggles } from "./notify.js";
 import type { ZeroDiskDelivery, ZeroDiskNodeStatusDTO } from "./zero-disk-delivery.js";
 export type { ZeroDiskNodeStatusDTO, ZeroDiskRunState, ZeroDiskRefusalCode } from "./zero-disk-delivery.js";
@@ -157,10 +156,8 @@ export interface RoomRecordingDTO {
    * 历史 false 行启动时按 true 运行并告警一次。仅 `streamUpload=true` 时有意义。
    */
   streamUploadSpool: boolean;
-  /** 输出格式(issue #137,缺省 original);投稿形态下后处理产物恒 mp4(见 core `effectiveStageFormat`)。 */
-  outputFormat: OutputFormat;
-  /** 输出格式锁(后端 `nodeOutputFormatLock` 唯一判定;未锁省略)。房间编辑器据此锁定下拉并省略写入。 */
-  outputFormatLock?: OutputFormatLock;
+  /** Legacy compatibility field; only `original` is supported. */
+  outputFormat?: "original";
 }
 
 export interface RoomDTO {
@@ -241,7 +238,7 @@ export interface HubJobStepDTO {
   /**
    * select / pull / node_upload / merge / burn_danmu / burn_livechat / upload_plain /
    * append_danmu / append_livechat / clean_*。
-   * `node_upload` = 节点侧上传(节点本地 remux + 上传,无回传),与常规 pull 区分开。
+   * `node_upload` = 节点侧上传(节点本地准备分段并上传,无回传),与常规 pull 区分开。
    */
   step: string;
   /** start | done | skipped. `skipped` means the step deliberately did not run this round. */
@@ -677,8 +674,6 @@ export interface NodeTaskDTO {
    * 该字段会忽略(继续原样录制,行为同改前)。本机(local):原样透传源任务的值。
    */
   streamUpload?: boolean;
-  /** 输出格式(issue #137);旧节点包不返回 → 视为 original。 */
-  outputFormat?: OutputFormat;
 }
 
 /**
@@ -754,11 +749,6 @@ export interface RemoteTaskSpec {
    */
   zeroDiskDelivery?: ZeroDiskDelivery;
   /**
-   * 输出格式(issue #137)。可选:旧 master 不下发 → 节点按 `original`;旧节点包不认识该字段则忽略
-   * (继续原样输出)。非白名单值节点一律按 `original`(不抛、不拒绝整批)。
-   */
-  outputFormat?: OutputFormat;
-  /**
    * master 要求**优雅排空**(issue #569):停用这个房间,但让当前这场录到自然收播,不硬停。
    *
    * 只在 `enabled=false` 时有意义:节点 apply-tasks 遇到 `enabled=false + drain=true` 时**不得**
@@ -832,8 +822,8 @@ export interface TaskPayload {
   streamUpload?: boolean;
   /** 0 落盘是否保留本地 spool(固定 true);false = 已禁止写入。 */
   streamUploadSpool?: boolean;
-  /** 输出格式(issue #137);服务端本就接受该字段,此前只是没写进 DTO 类型。 */
-  outputFormat?: OutputFormat;
+  /** Legacy compatibility field; only `original` is supported. */
+  outputFormat?: "original";
 }
 
 /** GET /api/platforms 的单个平台配置投影(前端按 urlPattern 判平台 + 动态填表单选项)。 */
@@ -877,20 +867,16 @@ export const DOUYIN_API_MODES = ["balance", "web", "webHTML", "mobile", "random"
 export type DouyinApiMode = (typeof DOUYIN_API_MODES)[number];
 /** 默认 API 模式(未设置时)。 */
 export const DEFAULT_DOUYIN_API_MODE: DouyinApiMode = "balance";
+
+/** Accept persisted/client values left by older releases; output-format selection has been removed. */
+export function isSupportedLegacyOutputFormat(value: unknown): boolean {
+  return value == null || value === "original";
+}
 /** 校验:任意输入 → 合法 DouyinApiMode(非法/空 → 默认值)。 */
 export function normalizeDouyinApiMode(v: unknown): DouyinApiMode {
   const s = String(v ?? "").trim();
   return (DOUYIN_API_MODES as readonly string[]).includes(s) ? (s as DouyinApiMode) : DEFAULT_DOUYIN_API_MODE;
 }
-
-/**
- * 任务「输出格式」被锁的原因(唯一定义;后端 `nodeOutputFormatLock` 产出,TaskDTO / app web DTO / 前端共用)。
- * `no-survivors` = 规则使收尾后节点与 stage 都不留任何源视频(格式无处可用;plans/036 T9b 起由后端产出)。
- * `hub-rule` = enabled 规则仅按房间键命中、但本任务不是规则的源任务(收尾转格式只认源任务的格式,本任务所选格式不生效)。
- * T9b 起:本任务就是规则源任务时封口仍不转换、但改由收尾后转换,不再锁。
- * `stream-upload` = 0 落盘流式直传(plans/039):**根本不产生文件**,输出格式无对象可作用。
- */
-export type OutputFormatLock = "hub-managed" | "hub-rule" | "rolling" | "no-survivors" | "stream-upload";
 
 /** GET /api/tasks[] 的任务响应(含 live 运行态;不含敏感 cookies)。 */
 export interface TaskDTO {
@@ -969,13 +955,8 @@ export interface TaskDTO {
   streamUpload: boolean;
   /** 0 落盘是否保留本地 spool(固定 true);false = 已禁止写入。 */
   streamUploadSpool: boolean;
-  /** 输出格式(issue #137,缺省 original)。 */
-  outputFormat: OutputFormat;
-  /**
-   * 输出格式被锁的原因(后端 `nodeOutputFormatLock` 判定,与实际是否替换同源);省略 = 不锁。
-   * 前端只据此锁定下拉并显示原因,不再自己判 hub 状态;旧后端无此字段 → 按「不锁」降级。
-   */
-  outputFormatLock?: OutputFormatLock;
+  /** Legacy compatibility field; only `original` is supported. */
+  outputFormat?: "original";
   /** 在跑录制进程 spawn 时实际带的边录边传值(issue #89);进程没在跑则省略。 */
   rollingApplied?: boolean;
   /** 在跑进程的启动参数与 `rollingEffective` 不一致 → 待(空闲后)重启生效(issue #89);无漂移/没在跑则省略。 */

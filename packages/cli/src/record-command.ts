@@ -37,8 +37,7 @@ export function registerRecordCommand(program: Command): void {
     .option("--stream-upload-spool <full|none>", "(兼容旧参数,已固定为 full) 直播直传保留本地回退文件; none 不再生效", "full")
     .option("--zero-disk-managed <0|1>", "(内部) hub 受管侧节点的 0 落盘:元数据/账号校验只取 master 下发对象,缺失即拒绝启动")
     .option("--stream-upload-private <0|1>", "流式直传仅自己可见(省略=hub 规则/hub.config 默认,保守为 1)")
-    .option("--output-format <fmt>", "节点侧输出格式 original|mp4|mkv: 分段封口后原地 remux 成所选容器、校验通过后删原文件 (默认 original=不转)")
-    .option("--task-id <n>", "所属任务 id(serve 拉起时传入;封口转换入队行据此归属任务,失败告警按任务显示)")
+    .option("--task-id <n>", "所属任务 id(serve 拉起时传入)")
     .option("--config <path>", "YAML 配置文件 (命令行选项优先覆盖)")
     .action((options: RecordCliOpts) => runRecord(options, program.opts()));
 }

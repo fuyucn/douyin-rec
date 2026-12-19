@@ -1,11 +1,11 @@
 import type { Command } from "commander";
 import { basename, join } from "node:path";
-import { effectiveStageFormat, parseOutputFormat, stageExt, type Notifier } from "@drec/core";
+import { MP4_EXT, type Notifier } from "@drec/core";
 import { groupSessionsInDir, mergeSession, mergeSessions } from "@drec/post-process";
 import { commandWebhook, toggledNotifier } from "./cli-notifier.js";
 
 interface MergeOptions {
-  in: string; base?: string; keepTime?: boolean; mergeSessions?: boolean; outBase?: string; format?: string;
+  in: string; base?: string; keepTime?: boolean; mergeSessions?: boolean; outBase?: string;
 }
 interface MergeContext {
   groups: ReturnType<typeof groupSessionsInDir>; ext: string; notifier: Notifier;
@@ -53,7 +53,7 @@ async function mergeSeparateSessions(o: MergeOptions, { groups, ext, notifier }:
 async function runMerge(program: Command, o: MergeOptions): Promise<void> {
   const notifier = toggledNotifier(commandWebhook(program));
   try {
-    const ext = stageExt(effectiveStageFormat(parseOutputFormat(o.format), "stage"));
+    const ext = MP4_EXT;
     const groups = groupSessionsInDir(o.in);
     const context = { groups, ext, notifier };
     if (o.mergeSessions) await mergeAllSessions(o, context);
@@ -96,6 +96,5 @@ export function registerMergeCommand(program: Command): void {
     .option("--merge-sessions", "把目录内全部会话按时间序拼成一片(断流重连合并用)")
     .option("--keep-time", "输出保留会话时间戳 {base}.mp4（默认剥成 {主播}_{日期}.mp4）")
     .option("--out-base <name>", "输出 stem(覆盖默认剥日期 / --keep-time;hub 标题模板用)")
-    .option("--format <fmt>", "输出容器 mp4|mkv(缺省 mp4;original 按 mp4)")
     .action((o: MergeOptions) => runMerge(program, o));
 }

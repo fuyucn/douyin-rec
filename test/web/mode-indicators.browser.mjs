@@ -125,7 +125,7 @@ async function assertMobileRoomRow(page) {
   });
   const room = {
     key: "douyin.fixture", platform: "douyin", roomSlug: "fixture", room: "https://example.test/fixture",
-    recording: { taskId: null, name: "Fixture room", danmu: 1, enabled: true, streamUpload: false, outputFormat: "original", scheduleStart: "20:00", scheduleEnd: "02:00" },
+    recording: { taskId: null, name: "Fixture room", danmu: 1, enabled: true, streamUpload: false, scheduleStart: "20:00", scheduleEnd: "02:00" },
     processing: { enabled: true, workers: ["fixture-node"], pipeline: { upload: { mode: "upload" }, steps: { mergeSegments: false } } },
   };
   await page.addInitScript(() => {

@@ -278,7 +278,6 @@ describe("runSegment", () => {
     expect(existsSync(spool)).toBe(false);      // 没有 spool,连 0 字节占位都没有
     // 目录里不应出现任何以该 spool 命名的文件(不存在 = 从未创建,而非先写后删)。
     expect(existsSync(join(dir, "zero.mkv"))).toBe(false);
-    expect(existsSync(join(dir, "zero.mkv.drec-remux"))).toBe(false);
     expect(r.spooledBytes).toBe(total);          // 记账仍按实际流出字节
     expect(r.streamedBytes).toBe(total);
     expect(r.chunksUploaded).toBe(3);

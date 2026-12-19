@@ -234,7 +234,6 @@ async function seedVerifiedMasterArchive(
     minSegmentSec: deps.cfg.minSegmentSec ?? 2,
     segmentGroupSec: deps.cfg.segmentGroupSec ?? 0,
     uploadBatchSize: deps.cfg.uploadBatchSize ?? 1,
-    outputFormat: deps.cfg.outputFormat,
     visibility: deps.cfg.uploadPrivate === false ? "public" : "private",
   });
   const upload = deps.upload as unknown as { uploadPlain: Mock; appendGroup: Mock };
@@ -2694,18 +2693,18 @@ describe("runPipeline — 旧 rolling 证据不构成完成证明", () => {
         mkdirSync(dir, { recursive: true });
         for (const p of paths) {
           const name = p.split("/").pop()!;
-          writeFileSync(join(dir, name), name.endsWith(".session.json") ? JSON.stringify({ nodeFormat: "mkv" }) : "x");
+          writeFileSync(join(dir, name), name.endsWith(".session.json") ? JSON.stringify({ roomSlug: "888", platform: "douyin" }) : "x");
         }
       });
     };
     const recs = (withSidecar: boolean) => makeRec({
       sessionBase: A,
-      tsFiles: [`/remote/${A}.mkv`, `/remote/${B}.ts`],
+      tsFiles: [`/remote/${A}.ts`, `/remote/${B}.ts`],
       xmlPath: undefined,
       ...(withSidecar ? { sessionJsonPath: `/remote/${A}.session.json` } : {}),
     });
 
-    it("pulls declared sidecars and merges mixed containers before holding finalization | 边车缺失(旧 bundle):mkv 无人认领 → needs_manual + 告警,不 merge、不上传、不删源", async () => {
+    it("pulls declared sidecars with native TS files before holding unqualified finalization | missing sidecars preserve sources", async () => {
   await (async () => {
       const broadcast = makeBroadcast([{ workerId: "node-1", rec: recs(true) }]);
       const deps = makeDeps({ cfg: { ...makeDeps().cfg, cleanup: { sourceAfterDone: true } } });
@@ -2723,7 +2722,7 @@ describe("runPipeline — 旧 rolling 证据不构成完成证明", () => {
       deps.ledger.close();
     })();
   await (async () => {
-      const broadcast = makeBroadcast([{ workerId: "node-1", rec: recs(false) }]);
+      const broadcast = makeBroadcast([{ workerId: "node-1", rec: makeRec({ sessionBase: A, tsFiles: [`/remote/${A}.mp4`, `/remote/${B}.ts`], xmlPath: undefined }) }]);
       const deps = makeDeps({ cfg: { ...makeDeps().cfg, cleanup: { sourceAfterDone: true, stageSourceAfterMerge: true } } });
       pullWrites(deps);
       deps.ledger.upsertPending(broadcast.streamKey);
@@ -2824,7 +2823,7 @@ describe("runPipeline — 旧 rolling 证据不构成完成证明", () => {
     })();
 }, 10000);
 
-    it("issue #146:winner 有 2 个会话、仅第 2 个会话的边车消失 → 本轮跳过(逐会话复核) | an unclaimed MKV stays outside the rescan while visible TS finalization is held", async () => {
+    it("issue #146:winner 有 2 个会话、仅第 2 个会话的边车消失 → 本轮跳过(逐会话复核) | an unclaimed MP4 stays outside the rescan while visible TS finalization is held", async () => {
   await (async () => {
       const t0 = Date.now() - 3_600_000;
       const mk = (base: string, start: number, ts: string) => makeRec({
@@ -2850,7 +2849,7 @@ describe("runPipeline — 旧 rolling 证据不构成完成证明", () => {
       const first = makeBroadcast([{ workerId: "node-1", rec: recs(true) }]);
       deps.ledger.upsertPending(first.streamKey);
       expect((await runPipeline(first, deps)).state).toBe("pending");
-      // 真实重扫:无边车 → mkv 不进清单,只剩原生 .ts。
+      // A rescan without sidecar metadata keeps the native TS input only.
       const second = makeBroadcast([{ workerId: "node-1", rec: makeRec({ sessionBase: B, tsFiles: [`/remote/${B}.ts`], xmlPath: undefined }) }]);
       expect((await runPipeline(second, deps)).state).toBe("needs_manual");
       expectFinalizationHeld(deps);

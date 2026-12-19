@@ -10,7 +10,7 @@
 import path from "node:path";
 import { blockUploadFinalization, hasUploadFinalizationHistory } from "./upload-finalization.js";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { effectiveStageFormat, linkOrCopy, burnFlags, resolvePartAliasStem, stageExt, throwIfAborted, closeStageReady } from "@drec/core";
+import { linkOrCopy, burnFlags, resolvePartAliasStem, throwIfAborted, closeStageReady } from "@drec/core";
 import { isCompleteMedia, planSegmentGroups, renderXmlWindowToXml, unreadableParts } from "@drec/post-process";
 import type { Broadcast } from "./identity.js";
 import type { JobState, SyncLedger } from "./ledger.js";
@@ -382,8 +382,7 @@ export async function runSegmentPipeline(o: {
   // 各会话内累计时长 → 该会话后续段的弹幕窗口(按会话分开,见 sessionWindowOffsets 注释)。
   const windowOffset = sessionWindowOffsets();
   // 产物容器(core 唯一出处);remux/合并/烧录的封装参数都由输出路径扩展名经注册表决定。
-  const stageFmt = effectiveStageFormat(cfg.outputFormat, cfg.uploadMode);
-  const ext = stageExt(stageFmt);
+  const ext = ".mp4";
   const remux = deps.remuxSegment ?? defaultRemuxSegment;
   const probeDuration = deps.segmentDuration ?? defaultSegmentDuration;
   const minSegSec = cfg.minSegmentSec ?? 2;
@@ -409,7 +408,7 @@ export async function runSegmentPipeline(o: {
       continue;
     }
     // 逐段 remux 是**中间产物**,落在 stageSub/.work/ 下的纯段号文件(不与上传产物撞名)。
-    const plain = segWorkPath(stageSub, i, stageFmt);
+    const plain = segWorkPath(stageSub, i);
     mkdirSync(path.dirname(plain), { recursive: true });
     // 续跑判定:**存在** ≠ **完整** —— 被强杀留下的半成品大小正常却读不出时长,当成品复用它会被
     // 静默投稿坏分 P(B站建稿仍 `code: 0`,只在转码阶段报 `state=-16`;2026-10-15 incident)。

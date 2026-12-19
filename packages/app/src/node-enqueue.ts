@@ -1,9 +1,9 @@
 /**
  * app/node-enqueue.ts — 节点侧「远端入队通道」(plans/036 §2.4 / T9a):`_enqueue` / `_proc-status` 隐藏命令与
- * 本机 LocalTransport 共用的执行体。**本步无派发方**(T9b 才接),线上行为不变。
+ * 本机 LocalTransport 共用的执行体; dispatching remains owned by callers.
  *
  * 安全口径(节点侧,master 传来的路径一律不可信):
- * - 第一期只受理 `kind=remux`;
+ * - Only processors advertised through the remote channel are accepted;
  * - `assertJobInvariants` 用本节点 `allowedRoots` = 数据根下 `recordings/`、`stage/` + 本节点各任务的输出目录
  *   + 本机 `effectiveHubConfig().stageDir`(可在数据根外,N3);
  * - **realpath 校验**:core 的路径判定是纯字符串、不跟符号链接,`<root>/link -> /etc` 下的路径会放行。
@@ -24,12 +24,9 @@ import { effectiveHubConfig } from "./disk-gate.js";
 import { readOutputLayout, rootStageDir } from "./paths.js";
 import { TaskStore } from "./store.js";
 
-/** Kinds accepted over the remote channel: remux plus rolling's upload-part only. */
+/** Rolling upload-part is the only processor accepted over the remote channel. */
 export function remoteEnqueueKinds(capabilities: readonly string[] = []): readonly string[] {
-  return [
-    "remux",
-    ...(capabilities.includes(PART_KINDS.upload) ? [PART_KINDS.upload] : []),
-  ];
+  return capabilities.includes(PART_KINDS.upload) ? [PART_KINDS.upload] : [];
 }
 
 /** 解析路径到真实路径:存在 → realpath;不存在 → 最深的存在祖先 realpath + 余下段(产物路径可能尚未创建)。 */
@@ -276,8 +273,7 @@ function shortError(e: unknown): string {
  *   "that job is not queued": the table may have been deleted, rolled back, or never created. Issue #484.
  * - unreadable db or a failing query: THROW. The hidden command turns that into `{error}` + exit 1,
  *   both transports reject, and the master treats the round as "queue state unknown". A transient db
- *   error must never look like "that job is not queued": that verdict ends format-conversion
- *   followups for good and can bypass the queued-upload guard.
+ *   error must never look like "that job is not queued" and bypass the queued-upload guard.
  * - readable db: `queuePresent: true`, receipts are authoritative (absent jobId = not queued).
  *
  * Unknown job ids stay absent from the receipts (readers take absence as "not queued" **only when

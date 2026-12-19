@@ -28,7 +28,6 @@ import { usePolling } from "../lib/hooks";
 import { useT } from "../lib/i18n";
 import { fmtClock, fmtStartedAt, qualityLabel, scheduleText } from "../lib/labels";
 import { localTimeTooltip } from "../lib/tz";
-import { taskOutputFormatLock } from "../lib/room-form-rules";
 import { configDomains, domainGroups, domainSummary, type DomainDef } from "../lib/room-detail-v2";
 import { roomActionsFor, roomVisibilityFor, versionKeys } from "../lib/room-detail";
 import { startStopVisual } from "../lib/room-status";
@@ -113,15 +112,12 @@ export function RoomPage(): ReactNode {
   const uploading = up?.mode === "upload" || up?.mode === "rolling";
   const delivery = deliverText(t, room) + (uploading
     ? ` · ${up?.private === false ? t("room.publicShort") : t("room.privateShort")}`
-    : rec?.outputFormat && rec.outputFormat !== "original" ? ` · ${rec.outputFormat.toUpperCase()}` : "");
+    : "");
   const sched = rec ? scheduleText(rec) : null;
   // Only a local recorder process reports elapsed time; a remote recording has none to show.
   const elapsed = live ? detail?.runtime?.elapsedMs ?? null : null;
   const startedAt = live ? detail?.runtime?.startedAt ?? null : null;
   const versions = versionKeys(room).map((k) => t(k)).join(" + ");
-  const lockReason = rec?.outputFormatLock
-    ? (() => { const k = taskOutputFormatLock({ outputFormatLock: rec.outputFormatLock }).reasonKey; return k ? t(k) : undefined; })()
-    : undefined;
   const createdAt = task ? fmtStartedAt(Date.parse(task.createdAt) || null, serverTz) : null;
   const cleanupSummary = proc
     ? [
@@ -148,9 +144,7 @@ export function RoomPage(): ReactNode {
     qualityFull: qualityLabel,
     segmentUnit: (sec) => t("tasks.segmentUnit", { s: String(sec) }),
     noSegment: t("tasks.noSegment"),
-    fmtOriginal: t("rooms.outputFormatOriginal"),
     schedule: sched ?? t("room.allDay"),
-    lockReason,
     versions: versions || t("room.detail.noRule"),
     where: nodesText(room, data.workers, t("room.allNodes")),
     delivery,

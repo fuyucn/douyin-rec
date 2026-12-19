@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync, statSync, writeFileSync, renameSync } from "node:fs";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
-import { linkOrCopy, partTitleToFilename, stageExt, stampedSessionBaseOf, STAGE_EXT_ALT, type StageFormat } from "@drec/core";
+import { linkOrCopy, partTitleToFilename, stampedSessionBaseOf } from "@drec/core";
 
 /** 该场 stage 合成产物的确定性路径(merge 后 / 续跑反推)。 */
 export interface StageProducts {
@@ -49,9 +49,8 @@ function joinPath(dir: string, name: string): string {
 export function stageProductPaths(
   dir: string,
   dateName: string,
-  fmt: StageFormat = "mp4",
 ): Pick<StageProducts, "plain" | "danmuMp4" | "livechatMp4"> {
-  const ext = stageExt(fmt);
+  const ext = ".mp4";
   return {
     plain: joinPath(dir, `${dateName}${ext}`),
     danmuMp4: joinPath(dir, `${dateName}_danmu${ext}`),
@@ -60,14 +59,12 @@ export function stageProductPaths(
 }
 
 /**
- * 从 stageSub 目录按确定命名反推产物路径;连一个源文件都找不到 → null。
- * `fmt` = 该场后处理产物容器(core `effectiveStageFormat` 算出);缺省 mp4(现状)。
- * 字段名 `danmuMp4`/`livechatMp4` 是历史命名,实际扩展名随 `fmt`。
+ * Infer fixed-MP4 stage product paths from their deterministic names.
  */
-export function deriveStageProducts(stageSub: string, fmt: StageFormat = "mp4"): StageProducts | null {
+export function deriveStageProducts(stageSub: string): StageProducts | null {
   let files: string[];
   try { files = readdirSync(stageSub); } catch { return null; }
-  const ext = stageExt(fmt);
+  const ext = ".mp4";
   const danmu = files.find((f) => f.endsWith(`_danmu${ext}`));
   const livechat = files.find((f) => f.endsWith(`_livechat${ext}`));
   const plainF = files.find((f) => f.endsWith(ext) && !f.endsWith(`_danmu${ext}`) && !f.endsWith(`_livechat${ext}`));
@@ -92,7 +89,7 @@ export function deriveStageProducts(stageSub: string, fmt: StageFormat = "mp4"):
     dateName,
     sessionBase,
     sessionBases,
-    ...stageProductPaths(stageSub, dateName, fmt),
+    ...stageProductPaths(stageSub, dateName),
     plainXml: joinPath(stageSub, dateName + ".xml"),
     xmlArg: xmlFile ? joinPath(stageSub, xmlFile) : "",
   };
@@ -179,18 +176,17 @@ function writeAliasMap(dir: string, map: Record<string, AliasEntry>): void {
  */
 export function repairStageProductsByAlias(
   stageSub: string,
-  fmt: StageFormat = "mp4",
   log?: (msg: string) => void,
   opts?: { stemHint?: string | null },
 ): string[] {
-  const prod = deriveStageProducts(stageSub, fmt);
+  const prod = deriveStageProducts(stageSub);
   const hint = (opts?.stemHint ?? "").trim();
   const trio = (p: Pick<StageProducts, "plain" | "danmuMp4" | "livechatMp4">) => ({
     plain: p.plain,
     danmu: p.danmuMp4,
     livechat: p.livechatMp4,
   });
-  const paths = prod ? trio(prod) : hint ? trio(stageProductPaths(stageSub, hint, fmt)) : null;
+  const paths = prod ? trio(prod) : hint ? trio(stageProductPaths(stageSub, hint)) : null;
   if (!paths) return [];
   const targets = [paths.plain, paths.danmu, paths.livechat];
   const repaired: string[] = [];
@@ -343,12 +339,11 @@ export function prepareUploadAlias(
 export const SEG_WORK_DIR = ".work";
 
 /** 内部段文件路径:`<stageSub>/.work/<origIdx>.<ext>`(origIdx = 源段在整场中的原始序号)。 */
-export function segWorkPath(stageSub: string, origIdx: number, fmt: StageFormat = "mp4"): string {
-  return `${stageSub}/${SEG_WORK_DIR}/${String(origIdx).padStart(3, "0")}${stageExt(fmt)}`;
+export function segWorkPath(stageSub: string, origIdx: number): string {
+  return `${stageSub}/${SEG_WORK_DIR}/${String(origIdx).padStart(3, "0")}.mp4`;
 }
 
-/** 规范上传产物名:`{dateName}_{NNN}[_danmu|_livechat].{mp4|mkv}`(扩展名全集来自注册表)。 */
-const UPLOAD_FILE_RE = new RegExp(`^(.*)_(\\d{3})(?:_(danmu|livechat))?\\.(${STAGE_EXT_ALT})$`);
+const UPLOAD_FILE_RE = /^(.*)_(\d{3})(?:_(danmu|livechat))?\.mp4$/;
 
 /**
  * 从 stageSub 反推**已产出的分 P 产物**(续跑幂等用)。
@@ -356,13 +351,13 @@ const UPLOAD_FILE_RE = new RegExp(`^(.*)_(\\d{3})(?:_(danmu|livechat))?\\.(${STA
  * 旧版内部名 `_segNNN` / `_gNNN` 一律忽略(不再产、也绝不当作上传产物)。
  * `allowedIndices` = 本次有效段号白名单(调用方按碎片阈值算好),防止把历史残留当分 P。
  */
-export function deriveSegmentPlan(stageSub: string, allowedIndices?: ReadonlySet<number>, fmt: StageFormat = "mp4"): SegmentPlan | null {
+export function deriveSegmentPlan(stageSub: string, allowedIndices?: ReadonlySet<number>): SegmentPlan | null {
   let files: string[];
   try { files = readdirSync(stageSub); } catch { return null; }
   const byIdx = new Map<number, { dateName: string; plain?: string; danmu?: string; livechat?: string }>();
   for (const f of files) {
     const m = UPLOAD_FILE_RE.exec(f);
-    if (!m || `.${m[4]}` !== stageExt(fmt)) continue; // 只认本场生效容器(换格式后旧容器残留不当分 P)
+    if (!m) continue;
     const [, dateName, num, kind] = m;
     const idx = Number(num);
     if (allowedIndices && !allowedIndices.has(idx)) continue;

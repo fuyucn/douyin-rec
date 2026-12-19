@@ -6,7 +6,7 @@
  */
 import type { ApiCtx } from "./context.js";
 import type { ApiResult } from "./types.js";
-import { forbidsStreamUploadSpool, parseOutputFormat, platformForRoom, listPlatforms, STREAM_UPLOAD_NO_SPOOL_ERROR, streamUploadConflicts, zeroDiskRuleError, type OutputFormat } from "@drec/core";
+import { forbidsStreamUploadSpool, isSupportedLegacyOutputFormat, platformForRoom, listPlatforms, STREAM_UPLOAD_NO_SPOOL_ERROR, streamUploadConflicts, zeroDiskRuleError } from "@drec/core";
 import { inWindow, nowMinutesLocal } from "../../scheduler.js";
 import type { CreateTaskInput, UpdateTaskInput, TaskView } from "./types.js";
 import type { TaskStore } from "../../store.js";
@@ -29,6 +29,7 @@ export function buildTasks(ctx: ApiCtx) {
     createTask(input: CreateTaskInput): ApiResult {
       const room = (input.room ?? "").trim();
       if (!room) return err(400, "room 必填");
+      if (!isSupportedLegacyOutputFormat(input.outputFormat)) return err(400, "outputFormat 仅支持 original");
       if (input.streamUpload === true && forbidsStreamUploadSpool(input.streamUploadSpool)) {
         return err(400, STREAM_UPLOAD_NO_SPOOL_ERROR);
       }
@@ -43,8 +44,6 @@ export function buildTasks(ctx: ApiCtx) {
         }
       }
 
-      let outputFormat: OutputFormat;
-      try { outputFormat = parseOutputFormat(input.outputFormat); } catch (e) { return err(400, (e as Error).message); }
       // 0 落盘边录边传与滚动边录边传互斥(单一判定 = core.streamUploadConflicts)。
       // 手动建任务的 rollingEffective 由 store 从旧开关派生,故这里用同口径比较。
       if (streamUploadConflicts(input.streamUpload, input.rollingUpload === true)) {
@@ -79,7 +78,7 @@ export function buildTasks(ctx: ApiCtx) {
         rollingUpload: input.rollingUpload === true,
         streamUpload: input.streamUpload === true,
         streamUploadSpool: true,
-        outputFormat,
+        outputFormat: "original",
       });
       // 创建即抓主播名（不等开始录制）；后台写回，UI 轮询即显示。
       resolveAnchorBg(task.id, task.room);
@@ -89,6 +88,7 @@ export function buildTasks(ctx: ApiCtx) {
     updateTask(id: number, input: UpdateTaskInput): ApiResult {
       const existing = store.getTask(id);
       if (!existing) return err(404, `未找到任务 id=${id}`);
+      if (!isSupportedLegacyOutputFormat(input.outputFormat)) return err(400, "outputFormat 仅支持 original");
       if (existing.managedBy === "hub") {
         return err(403, `任务 id=${id} 由 hub 管理，请在 master 上修改`);
       }
@@ -147,9 +147,6 @@ export function buildTasks(ctx: ApiCtx) {
       // A task that is already the source of a rolling rule may switch to zero-disk:
       // zero-disk is that rule's sub-mode and reports its own ledger result. The zero-disk
       // rule check above rejects any non-rolling / burning / multi-node rule.
-      if ("outputFormat" in input) {
-        try { patch.outputFormat = parseOutputFormat(input.outputFormat); } catch (e) { return err(400, (e as Error).message); }
-      }
 
       // schedule "HH:MM-HH:MM" wins over explicit scheduleStart/End if present.
       if (input.schedule !== undefined) {

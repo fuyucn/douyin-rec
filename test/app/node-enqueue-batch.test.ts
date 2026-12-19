@@ -26,10 +26,10 @@ const job = (root: string, kind: string, name: string, gen = 1) => {
 };
 
 describe("remote enqueue capabilities and batch", () => {
-  it("only remux and rolling upload-part are accepted; legacy upload-prep/biliup are rejected", async () => {
+  it("only rolling upload-part is accepted remotely; legacy upload-prep/biliup are rejected", async () => {
   await (() => {
-    expect(remoteEnqueueKinds([])).toEqual(["remux"]);
-    expect(remoteEnqueueKinds(["upload-prep", "biliup"])).toEqual(["remux"]);
+    expect(remoteEnqueueKinds([])).toEqual([]);
+    expect(remoteEnqueueKinds(["upload-prep", "biliup"])).toEqual([]);
     expect(remoteEnqueueKinds(["upload-part"])).toContain("upload-part");
   })();
   await (() => {
@@ -50,33 +50,33 @@ describe("remote enqueue capabilities and batch", () => {
   it("batch: all valid upload-part rows → pending | one invalid → all rejected", async () => {
   await (() => {
     _resetProcessors();
-    registerProcessor(proc("remux"));
+    registerProcessor(proc("fixture"));
     const root = env();
-    const a = job(root, "remux", "a.mp4");
-    const b = job(root, "remux", "b.mp4", 1);
-    const res = handleEnqueue(root, { v: 1, jobs: [a, b] }, { batch: true, getProcessor: () => proc("remux") });
+    const a = job(root, "fixture", "a.mp4");
+    const b = job(root, "fixture", "b.mp4", 1);
+    const res = handleEnqueue(root, { v: 1, jobs: [a, b] }, { batch: true, remoteKinds: ["fixture"], getProcessor: () => proc("fixture") });
     expect(res.results.map((r) => r.state)).toEqual(["pending", "pending"]);
   })();
   await (() => {
     _resetProcessors();
-    registerProcessor(proc("remux"));
+    registerProcessor(proc("fixture"));
     const root = env();
-    const good = job(root, "remux", "a.mp4");
-    const bad = { ...job(root, "remux", "b.mp4"), inputs: [join(root, "recordings", "missing.mp4")] };
-    const r = handleEnqueue(root, { v: 1, jobs: [good, bad] }, { batch: true, getProcessor: () => proc("remux") });
+    const good = job(root, "fixture", "a.mp4");
+    const bad = { ...job(root, "fixture", "b.mp4"), inputs: [join(root, "recordings", "missing.mp4")] };
+    const r = handleEnqueue(root, { v: 1, jobs: [good, bad] }, { batch: true, remoteKinds: ["fixture"], getProcessor: () => proc("fixture") });
     expect(r.results.map((x) => x.state)).toEqual(["rejected", "rejected"]);
   })();
 }, 10000);
 
   it("status exposes outputs only for done rows", () => {
     const root = env();
-    const a = job(root, "remux", "seg.ts");
-    handleEnqueue(root, { v: 1, jobs: [a] }, { getProcessor: () => proc("remux") });
+    const a = job(root, "fixture", "seg.ts");
+    handleEnqueue(root, { v: 1, jobs: [a] }, { remoteKinds: ["fixture"], getProcessor: () => proc("fixture") });
     expect(handleProcStatus(root, [a.jobId]).receipts[0]).not.toHaveProperty("outputs");
     const store = new ProcQueueStore(procQueueDbPath(root));
     try {
-      store.acquireLease("remux", "A", { pid: process.pid });
-      const c = store.claim({ kinds: ["remux"], owner: "A" })!;
+      store.acquireLease("fixture", "A", { pid: process.pid });
+      const c = store.claim({ kinds: ["fixture"], owner: "A" })!;
       store.finish(c.jobId, "A", { state: "done", outputs: [join(root, "stage", "p0.mp4")] });
     } finally { store.close(); }
     expect(handleProcStatus(root, [a.jobId]).receipts[0]?.outputs).toEqual([join(root, "stage", "p0.mp4")]);

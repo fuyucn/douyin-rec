@@ -2,7 +2,7 @@
  * upload-prep: turn explicit recording segments into stage parts without touching recordings.
  * The helpers here are also used by the blocking node pipeline so the grouping rules stay single-source.
  */
-import { existsSync, linkSync, mkdirSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, statSync } from "node:fs";
 import { basename, dirname, extname, join } from "node:path";
 import { ffprobeDuration, mergeSession, planSegmentGroups, remuxSegment } from "@drec/post-process";
 import { linkOrCopy, sessionBaseOf, type ProcessContext, type ProcessJob, type ProcessResult, type Processor } from "@drec/core";
@@ -14,7 +14,6 @@ export interface PrepSpec {
   mergeSegments: boolean;
   segmentGroupSec: number;
   minSegmentSec: number;
-  tsDirect: boolean;
 }
 
 export interface PrepPart { plain: string; sources: string[]; durSec: number }
@@ -46,14 +45,6 @@ function xmlOf(segments: string[], i: number): string {
   return existsSync(xml) ? xml : "";
 }
 
-export function tryDirectTsLink(src: string, dst: string): boolean {
-  try {
-    if (existsSync(dst)) return true;
-    linkSync(src, dst);
-    return true;
-  } catch { return false; }
-}
-
 /**
  * Produce stage parts. Sources are only read; nothing under recordings is removed.
  * `ctx` is optional so the blocking path can call it without a proc-queue context.
@@ -73,13 +64,6 @@ export async function produceStageParts(spec: PrepSpec, log: (m: string) => void
     const out = join(spec.stageDir, `${spec.stem}_${String(parts.length).padStart(3, "0")}.mp4`);
     const work = join(workDir, `${String(parts.length).padStart(3, "0")}.mp4`);
     const files = group.map((idx) => spec.segments[idx]!);
-    if (spec.tsDirect && group.length === 1 && /\.ts$/i.test(files[0]!) && (durations[group[0]!] ?? 0) > 0) {
-      const outTs = out.replace(/\.mp4$/i, ".ts");
-      if (tryDirectTsLink(files[0]!, outTs)) {
-        parts.push({ plain: outTs, sources: files, durSec: groupDur });
-        continue;
-      }
-    }
     const reusable = existsSync(work) && (await durationOf(work)) > 0;
     if (!reusable) {
       if (group.length === 1) await remuxSegment(files[0]!, work);
@@ -125,7 +109,6 @@ export const uploadPrepProcessor: Processor = {
       mergeSegments: specs.mergeSegments !== false,
       segmentGroupSec: Number(specs.segmentGroupSec ?? 0),
       minSegmentSec: Number(specs.minSegmentSec ?? 2),
-      tsDirect: specs.tsDirect === true,
     };
     if (!spec.stageDir) throw new Error("upload-prep is missing stageDir");
     ctx.setState?.({ step: "remux" });

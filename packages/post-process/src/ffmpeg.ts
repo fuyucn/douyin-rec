@@ -282,7 +282,7 @@ async function ffprobeLastVideoPts(path: string): Promise<number> {
   return last ?? 0;
 }
 
-/** 全包扫描统计(节点侧原地替换的校验用,新旧文件同口径)。 */
+/** Packet metadata used to compare an input file with its processed output. */
 export interface PacketStats {
   /** 视频包 pts_time 的 max−min(秒)。 */
   spanSec: number;
@@ -425,7 +425,7 @@ export async function ffprobeVideo(
   const kbps = Math.floor(Number(v.bit_rate ?? 0) / 1000);
   const durationMs = Math.floor(Number(d.format?.duration ?? 0) * 1000);
   const base = {
-    // 有无视频流(节点侧原地替换的校验用):没有 video 流的「成功 remux」不算数。
+    // A successful remux without a video stream is invalid.
     hasVideo: (d.streams ?? []).some((s: { codec_type?: string }) => s.codec_type === "video"),
     fps: Number.isFinite(fps) ? fps : 0,
     kbps,

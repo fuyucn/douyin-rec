@@ -55,7 +55,7 @@ flowchart TB
     uprt["<b>upload-runtime</b><br/>UploadTarget 通用驱动<br/>(阶段 0:契约 + 注入接口)"]
   end
   subgraph L04["L0.4 · 处理器实现"]
-    procs["<b>processors</b><br/>remux 处理器(校验 / 原地转换 / recover);加处理器 = 一个模块 + 注册一行"]
+    procs["<b>processors</b><br/>upload-prep + cleanup / reconcile part processors"]
   end
   subgraph L035["rank 0.35"]
     zeroup["<b>zero-upload</b><br/>0 落盘流式直传(自研 UPOS)<br/>live-pump: 一段一 ffmpeg 边录边传"]

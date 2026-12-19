@@ -7,12 +7,10 @@
  * Create and edit share the same mapping ({@link submitPayload}): the only differences are the
  * required `recording.room` (create) and the node role (`withProcessing`).
  */
-import type { OutputFormat } from "@drec/output-format";
-import type { OutputFormatLock } from "@drec/contracts";
 import type { CreateRoomInput, PlatformDTO, RoomDTO, RoomPayload } from "../api/client";
 import { splitSchedule } from "./labels";
 import {
-  keepArchiveFromStored, methodFromStored, outputFormatFromStored, storedFromForm, supportsSingleDayDraft, taskOutputFormatLock, type FormFacts, type UploadMethod,
+  keepArchiveFromStored, methodFromStored, storedFromForm, supportsSingleDayDraft, type FormFacts, type UploadMethod,
 } from "./room-form-rules";
 
 export interface RoomForm {
@@ -44,9 +42,6 @@ export interface RoomForm {
   mergeSegments: boolean;
   burnDanmu: boolean;
   burnLivechat: boolean;
-  outputFormat: OutputFormat;
-  /** 后端下发的输出格式锁(TaskDTO/RoomDTO 同一判定 `nodeOutputFormatLock`;未锁/旧后端 = null,降级不锁)。 */
-  outputFormatLock: OutputFormatLock | null;
   uploadPrivate: boolean;
   tid: string;
   tag: string;
@@ -143,8 +138,6 @@ export function formFromRoom(r: RoomDTO): RoomForm {
     mergeSegments: p.steps?.mergeSegments !== false,
     burnDanmu: p.steps?.burnDanmu !== false,
     burnLivechat: p.steps?.burnLivechat !== false,
-    outputFormat: outputFormatFromStored(rec?.outputFormat),
-    outputFormatLock: rec?.outputFormatLock ?? null,
     uploadPrivate: p.upload?.private !== false,
     tid: String(p.upload?.tid ?? 21),
     tag: p.upload?.tag ?? "",
@@ -217,9 +210,6 @@ export function payloadFromForm(f: RoomForm, ctx: RoomContext): PayloadResult {
   if (f.uploadOn && !isValidSeasonSectionIdInput(f.seasonSectionId)) return { ok: false, error: "seasonSectionId" };
   if (f.uploadOn && !isValidPartSizeInput(f.partSizeMiB)) return { ok: false, error: "partSizeMiB" };
   const stored = storedFromForm(ruleFactsOf(f, ctx));
-  // 后端锁(managedBy/规则/边录边传/0 落盘)下的 outputFormat 不生效 → 省略(PATCH = 保持原值),
-  // 避免「改了但后端忽略」的静默无效。与表单依赖锁(投稿恒 mp4,`stored.outputFormat`)是两把锁,都要遵守。
-  const backendFormatLocked = taskOutputFormatLock({ outputFormatLock: f.outputFormatLock }).locked;
   const trimOrUndef = (s: string): string | undefined => s.trim() || undefined;
   // On the master, zero-disk is a rolling sub-mode owned by the rule: write it only when the rule
   // is being saved (existing rule, newly selected rolling, or an explicit delivery edit); otherwise
@@ -238,7 +228,6 @@ export function payloadFromForm(f: RoomForm, ctx: RoomContext): PayloadResult {
         quality: f.quality,
         engine: f.engine,
         segmentSec: Number(f.segmentSec) || 1800,
-        ...(backendFormatLocked ? {} : { outputFormat: stored.outputFormat }),
         danmu: f.danmu ? 1 : 0,
         useCookie: f.useCookie,
         ...zeroDisk,

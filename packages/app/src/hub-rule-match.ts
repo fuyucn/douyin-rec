@@ -1,8 +1,7 @@
 /**
  * plan 046 PR7: the single rule-match + upload-owner facade for the node side.
  *
- * Rule lookup was previously private to node-remux (outputFormat). Both that decision and the new
- * uploadOwner decision must see exactly the same enabled-rule binding, so the lookup lives here once.
+ * Rule lookup and upload-owner decisions share the same enabled-rule binding, so the lookup lives here once.
  */
 import { hubKey, listHubRules, type HubRule } from "./hub-store.js";
 import { platformForRoom, resolveUploadOwner, type UploadOwner } from "@drec/core";

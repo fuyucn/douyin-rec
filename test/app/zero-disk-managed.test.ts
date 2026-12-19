@@ -42,7 +42,7 @@ const mkTask = (over: Partial<Task> = {}): Task => ({
   id: 1, room: "12345", name: "a", quality: "origin", engine: "ffmpeg", danmu: 1, segmentSec: 1800, cookies: null, outDir: null,
   scheduleStart: null, scheduleEnd: null, status: "stopped", useCookie: true, enabled: true, createdAt: "2026-01-01T00:00:00.000Z",
   webhook: null, managedBy: null, anchorName: null, rollingUpload: false, rollingEffective: false, streamUpload: false,
-  streamUploadSpool: true, zeroDiskDelivery: null, outputFormat: "original", ...over,
+  streamUploadSpool: true, zeroDiskDelivery: null, ...over,
 } as Task);
 
 describe("record argv / env for a managed zero-disk task", () => {

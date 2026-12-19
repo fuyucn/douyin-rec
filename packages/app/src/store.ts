@@ -6,7 +6,7 @@
  * All operations are synchronous (node:sqlite is sync).
  */
 import type { DatabaseSync } from "node:sqlite";
-import { getPlatform, parseOutputFormat, platformForRoom, readOutputFormat, resolveRollingPolicy, type OutputFormat } from "@drec/core";
+import { getPlatform, isSupportedLegacyOutputFormat, platformForRoom, resolveRollingPolicy } from "@drec/core";
 import { openDb } from "./db.js";
 
 export type TaskStatus = "stopped" | "running" | "error" | "pending" | "draining";
@@ -94,11 +94,8 @@ export interface Task {
    * null = not shipped (master-local task / legacy behavior unchanged).
    */
   zeroDiskDelivery: string | null;
-  /**
-   * 输出格式(issue #137,白名单见 core `OUTPUT_FORMATS`):`original`(缺省,现状)| `mp4` | `mkv`。
-   * 本期只作用于**后处理产物容器**(存档形态);投稿形态恒 mp4(见 core `effectiveStageFormat`)。
-   */
-  outputFormat: OutputFormat;
+  /** Legacy persisted field retained for database compatibility; it no longer selects a format. */
+  outputFormat: "original";
 }
 
 /** Fields accepted when adding a task. Defaults applied for omitted values. */
@@ -137,8 +134,8 @@ export interface TaskInput {
   streamUploadSpool?: boolean;
   /** Raw zero-disk delivery JSON from the master (issue #331); written only by the internal sync path. */
   zeroDiskDelivery?: string | null;
-  /** 输出格式(缺省 original);白名单外的值 → addTask 抛错(API 层先校验并回 400)。 */
-  outputFormat?: OutputFormat;
+  /** Legacy client field; only `original` is accepted and persisted. */
+  outputFormat?: "original";
 }
 
 /** Raw row shape as returned by node:sqlite (danmu/segmentSec are bigint-or-number). */
@@ -237,7 +234,7 @@ function rowToTask(r: TaskRow): Task {
     rollingEffective: r.rollingEffective == null
       ? resolveRollingPolicy(null, Number(r.rollingUpload) !== 0).effective
       : Number(r.rollingEffective) !== 0,
-    outputFormat: readOutputFormat(r.outputFormat),
+    outputFormat: "original",
   };
 }
 
@@ -270,6 +267,7 @@ export class TaskStore {
   }
 
   addTask(input: TaskInput): Task {
+    if (!isSupportedLegacyOutputFormat(input.outputFormat)) throw new Error("outputFormat 仅支持 original");
     const createdAt = input.createdAt ?? new Date().toISOString();
     // 平台:显式 input.platform(校验存在) > 按 room 判别。默认 provider/画质从平台取(去抖音硬编码)。
     const platform =
@@ -312,7 +310,7 @@ export class TaskStore {
       (input.rollingUpload ?? false) ? 1 : 0,
       (input.streamUpload ?? false) ? 1 : 0,
       (input.streamUploadSpool ?? true) ? 1 : 0,
-      parseOutputFormat(input.outputFormat),
+      "original",
       input.zeroDiskDelivery ?? null,
     );
     const id = Number(info.lastInsertRowid);
@@ -365,6 +363,9 @@ export class TaskStore {
   ): Task | null {
     const existing = this.getTask(id);
     if (!existing) return null;
+    if ("outputFormat" in patch && !isSupportedLegacyOutputFormat(patch.outputFormat)) {
+      throw new Error("outputFormat 仅支持 original");
+    }
     let platform = getPlatform(existing.platform) ?? platformForRoom(existing.room);
     let platformChanged = false;
 
@@ -409,8 +410,7 @@ export class TaskStore {
     if ("drainRequested" in patch) set("drainRequested", patch.drainRequested ? 1 : 0);
     if ("webhook" in patch) set("webhook", patch.webhook ?? null);
     if ("anchorName" in patch) set("anchorName", patch.anchorName ?? null);
-    // undefined = 未给(沿用);非法值抛错(API 层先校验回 400)。
-    if (patch.outputFormat !== undefined) set("outputFormat", parseOutputFormat(patch.outputFormat));
+    if (patch.outputFormat === "original") set("outputFormat", "original");
     if ("rollingUpload" in patch) set("rollingUpload", patch.rollingUpload ? 1 : 0);
     if ("streamUpload" in patch) set("streamUpload", patch.streamUpload ? 1 : 0);
     if ("streamUploadSpool" in patch) set("streamUploadSpool", patch.streamUploadSpool ? 1 : 0);

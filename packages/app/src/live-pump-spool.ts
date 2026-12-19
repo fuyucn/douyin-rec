@@ -4,8 +4,7 @@
  * A pump killed mid-part never records that part in the state file, so nothing else will ever
  * remove its spool — a real leak observed after restart-resume (1 MB orphan beside a healthy
  * archive). This sweep lives in the app layer on purpose: processors are forbidden from listing
- * directories (`test/processors/remux-processor.test.ts` guards that invariant), because their
- * inputs must be explicit, not inferred from a directory.
+ * directories because their inputs must be explicit, not inferred from a directory.
  *
  * Deletion is deliberately narrow: only files this module creates, absent from the state, and
  * older than a grace period. A concurrently running pump writes a fresh file and is never touched.

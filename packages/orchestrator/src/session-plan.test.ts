@@ -336,7 +336,7 @@ describe("repairStageProductsByAlias(整场找回)", () => {
     const plainIno = statSync(plain).ino;
     rmSync(danmu); rmSync(livechat);
     const logs: string[] = [];
-    expect(repairStageProductsByAlias(dir, "mp4", (m) => logs.push(m))).toEqual([danmu, livechat]);
+    expect(repairStageProductsByAlias(dir, (m) => logs.push(m))).toEqual([danmu, livechat]);
     expect(readFileSync(danmu, "utf8")).toBe("d-bytes");
     expect(readFileSync(livechat, "utf8")).toBe("l-bytes");
     expect(statSync(plain).ino).toBe(plainIno); // plain 未被碰过
@@ -349,7 +349,7 @@ describe("repairStageProductsByAlias(整场找回)", () => {
     writeFileSync(join(dir, `${dateName}_danmu.mp4`), "d");
     prepareUploadAlias(dir, "danmu", join(dir, `${dateName}_danmu.mp4`), "P2_danmu");
     const logs: string[] = [];
-    expect(repairStageProductsByAlias(dir, "mp4", (m) => logs.push(m))).toEqual([]);
+    expect(repairStageProductsByAlias(dir, (m) => logs.push(m))).toEqual([]);
     expect(logs).toEqual([]);
   })();
 }, 10000);
@@ -367,7 +367,7 @@ describe("repairStageProductsByAlias:规范名全丢时的 stemHint 兜底", () 
     rmSync(join(dir, `${dateName}.mp4`));        // 两个规范名都被手删
     rmSync(join(dir, `${dateName}_danmu.mp4`));
     const logs: string[] = [];
-    const repaired = repairStageProductsByAlias(dir, "mp4", (m) => logs.push(m), { stemHint: dateName });
+    const repaired = repairStageProductsByAlias(dir, (m) => logs.push(m), { stemHint: dateName });
     expect(repaired.sort()).toEqual([join(dir, `${dateName}.mp4`), join(dir, `${dateName}_danmu.mp4`)].sort());
     expect(readFileSync(join(dir, `${dateName}_danmu.mp4`), "utf8")).toBe("d-bytes");
   })();
@@ -377,7 +377,7 @@ describe("repairStageProductsByAlias:规范名全丢时的 stemHint 兜底", () 
     writeFileSync(join(dir, `${dateName}.mp4`), "p");
     prepareUploadAlias(dir, "plain", join(dir, `${dateName}.mp4`), "P1");
     rmSync(join(dir, `${dateName}.mp4`));
-    expect(repairStageProductsByAlias(dir, "mp4")).toEqual([]);
+    expect(repairStageProductsByAlias(dir)).toEqual([]);
   })();
 }, 10000);
 });

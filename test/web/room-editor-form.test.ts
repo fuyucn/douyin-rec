@@ -63,7 +63,7 @@ function mkRoom(over: { recording?: Partial<NonNullable<RoomDTO["recording"]>> |
   const recording = over.recording === null ? null : {
     taskId: 7, room: "https://live.douyin.com/1", name: "n", anchorName: null, quality: "origin", engine: "ffmpeg",
     danmu: 1, segmentSec: 1800, scheduleStart: "20:00", scheduleEnd: "02:00", enabled: true, useCookie: true,
-    cookies: null, hasCookies: false, outDir: null, webhook: null, hasWebhook: false, rollingUpload: false, rollingEffective: false, outputFormat: "original",
+    cookies: null, hasCookies: false, outDir: null, webhook: null, hasWebhook: false, rollingUpload: false, rollingEffective: false,
     streamUpload: false, streamUploadSpool: true,
     ...over.recording,
   } as NonNullable<RoomDTO["recording"]>;
@@ -189,7 +189,8 @@ describe("room editor form ↔ payload", () => {
   it("round-trips stored fields without silently changing them | never sends recording.enabled (the switch owns it; a stale editor must not overwrite it)", async () => {
   await (() => {
     const p = ok(payloadFromForm(formFromRoom(mkRoom()), ctx));
-    expect(p.recording).toMatchObject({ name: "n", quality: "origin", engine: "ffmpeg", segmentSec: 1800, danmu: 1, useCookie: true, scheduleStart: "20:00", scheduleEnd: "02:00", outputFormat: "original" });
+    expect(p.recording).toMatchObject({ name: "n", quality: "origin", engine: "ffmpeg", segmentSec: 1800, danmu: 1, useCookie: true, scheduleStart: "20:00", scheduleEnd: "02:00" });
+    expect(p.recording).not.toHaveProperty("outputFormat");
     // Untouched webhook field is omitted (= keep stored secret), not sent as null.
     expect(p.recording).not.toHaveProperty("webhook");
     expect(p.processing?.workers).toEqual(["vps1"]);
@@ -217,26 +218,13 @@ describe("room editor form ↔ payload", () => {
   })();
 }, 10000);
 
-  it("archive mode keeps the chosen format; upload mode locks to mp4 (original stays original) | backend lock is read back and its outputFormat is omitted from the payload (#542)", async () => {
+  it("legacy original format loads and is omitted on save | rolling with burn on falls back to after-broadcast upload", async () => {
   await (() => {
-    const f = { ...formFromRoom(mkRoom()), uploadOn: false, outputFormat: "mkv" as const };
-    expect(ok(payloadFromForm(f, ctx)).recording?.outputFormat).toBe("mkv");
-    expect(ok(payloadFromForm({ ...f, uploadOn: true }, ctx)).recording?.outputFormat).toBe("mp4");
-  })();
-  await (() => {
-    const locked = formFromRoom(mkRoom({ recording: { outputFormatLock: "hub-rule" } }));
-    expect(locked.outputFormatLock).toBe("hub-rule");
-    const p = ok(payloadFromForm(locked, ctx));
-    expect(p.recording).toBeDefined();
-    expect(p.recording).not.toHaveProperty("outputFormat");
-  })();
-}, 10000);
-
-  it("no backend lock (or legacy backend) → outputFormat is still written | rolling with burn on falls back to after-broadcast upload (rules decide, not the editor)", async () => {
-  await (() => {
-    const f = formFromRoom(mkRoom());
-    expect(f.outputFormatLock).toBeNull();
-    expect(ok(payloadFromForm(f, ctx)).recording?.outputFormat).toBe("original");
+    const legacy = mkRoom({ recording: { outputFormat: "original" } });
+    const form = formFromRoom(legacy);
+    const payload = ok(payloadFromForm(form, ctx));
+    expect(payload.recording).toBeDefined();
+    expect(payload.recording).not.toHaveProperty("outputFormat");
   })();
   await (() => {
     const f = { ...formFromRoom(mkRoom()), method: "rolling" as const };
@@ -345,7 +333,8 @@ describe("新增 = 编辑同一弹窗:create 与 edit 共用一条提交路径",
     if (!r.ok) throw new Error("expected ok");
     expect(r.mode).toBe("create");
     expect(r.payload.recording.room).toBe("https://live.douyin.com/100001");
-    expect(r.payload.recording).toMatchObject({ segmentSec: 1800, danmu: 1, useCookie: true, outputFormat: "original" });
+    expect(r.payload.recording).toMatchObject({ segmentSec: 1800, danmu: 1, useCookie: true });
+    expect(r.payload.recording).not.toHaveProperty("outputFormat");
     expect(r.payload.processing).toBeDefined();
   })();
   await (() => {

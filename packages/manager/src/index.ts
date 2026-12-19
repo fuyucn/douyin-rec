@@ -5,7 +5,7 @@ import type {
 } from "@drec/core";
 import { XmlDanmuWriter } from "./danmu-xml/index.js";
 import { writeSessionSidecar } from "./session-sidecar.js";
-export { writeSessionSidecar, type SidecarWriteHooks } from "./session-sidecar.js";
+export { writeSessionSidecar } from "./session-sidecar.js";
 import {
   announceRecorderStatus, createLogger, decorateRecordEvent, platformForRoom, processTimeZone, sessionBaseOf, setRecorderPhase, setRecorderSession,
   SAME_BROADCAST_GAP_MS, stripVideoExt,
@@ -72,8 +72,7 @@ export interface SessionOpts {
 }
 
 /**
- * 边录边传钩子(manager ↔ app 的接缝)。接口本身是通用的「分段封口」钩子:无后处理任务的节点侧
- * 原地替换容器(issue #137)也从 `makeRolling` 注入,与边录边传互斥(装配方二选一,rolling 优先)。
+ * 边录边传钩子(manager ↔ app 的接缝)。接口本身是通用的分段封口钩子,由节点分段上传路径注入。
  * manager 只做「通知」:
  *   - {@link onSegment}:一个新分段产生(尚未封口;实现自己按封口规则决定何时上传);
  *   - {@link onSessionEnd}:本会话即将收尾(停录 / 断流重连前)—— 实现应处理最后一段并完成上传。
@@ -88,7 +87,7 @@ export interface RollingUploadHook {
    * Optional issue #322 seam: implementations that register a segment and start an upload in the same call can
    * separate the two. The manager sets the gate before any segment arrives; onSegment must still register and
    * persist the segment immediately, but must not start uploading until the returned gate settles. Implementations
-   * without this method keep the manager-side buffering fallback (node remux hooks).
+   * without this method keep the manager-side buffering fallback.
    */
   setUploadGate?(gate: Promise<void>): void;
 }
@@ -488,7 +487,7 @@ export class RecordingSession {
     if (this.draining) { await this._finishDrain(); return; }
     if (this.reconnecting) return;       // already reconnecting — ignore duplicate event
     this.reconnecting = true;
-    // No longer pulling; the previous session's tail (seal / rolling upload / remux) may still be in flight.
+    // No longer pulling; the previous session's tail (seal / rolling upload) may still be in flight.
     setRecorderPhase("finalizing");
 
     // 标记断流缺口起点(重连成功 onLive 时用于算中断时长 + 区分「重连」vs「首次开播」)。
@@ -713,7 +712,6 @@ export class RecordingSession {
       data.gaps = this.gaps;
       data.totalGapSec = Math.round(this.gaps.reduce((s, g) => s + (g.endMs - g.startMs), 0) / 1000);
     }
-    // Atomic write; carries the node-side `nodeFormat` marker over from the existing file.
     writeSessionSidecar(base, data);
   }
 

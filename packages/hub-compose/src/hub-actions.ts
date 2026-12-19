@@ -13,7 +13,7 @@ import {
 import type { PipelineCfg, PipelineDeps, Reconciler, ResourcePool, SyncLedger, Transport, WorkflowNodeKey } from "@drec/orchestrator";
 import type { NotifyEvent } from "@drec/core";
 import {
-  burnFlags, closeStageReady, effectiveStageFormat, isJobAbort, isJobLive, runWithJob,
+  burnFlags, closeStageReady, isJobAbort, isJobLive, runWithJob,
   stageSessionDir, throwIfAborted, USER_STOP,
 } from "@drec/core";
 import {
@@ -139,7 +139,7 @@ export function createHubActions(deps: HubActionsDeps): HubActions {
               return { ok: false, error: "同场任务冲突，不能重跑上传节点: " + conflict, code: 409 };
             }
           }
-          const derived = deriveStageProducts(stageSub, effectiveStageFormat(cfg.outputFormat, cfg.uploadMode));
+          const derived = deriveStageProducts(stageSub);
           if (!derived) {
             return { ok: false, error: `stage 产物缺失,无法重跑: ${stageSub}`, code: 409 };
           }

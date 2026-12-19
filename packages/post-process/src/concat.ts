@@ -1,8 +1,8 @@
 // ts/src/core/post/concat.ts
-import { mkdtempSync, writeFileSync, rmSync, readFileSync, readdirSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, basename } from "node:path";
-import { isAtomicTempName, isLivePumpPartName, isOutputFormat, isVideoFileName, segmentIndexOf, sessionBaseOf, stageContainerOfPath, stampedSessionBaseOf, STAGE_CONTAINERS, type StageFormat } from "@drec/core";
+import { isAtomicTempName, isLivePumpPartName, segmentIndexOf, sessionBaseOf, stampedSessionBaseOf } from "@drec/core";
 import { runFfmpeg } from "./ffmpeg.js";
 import { runFfmpegAtomic } from "./artifact.js";
 
@@ -33,42 +33,21 @@ export interface SessionGroup {
   segmentXmls: string[];
 }
 
-export interface GroupSessionsOpts {
-  /**
-   * 会话基名 → 节点侧原地替换后的容器(读自该会话的 `{base}.session.json`,见 {@link readNodeFormats})。
-   * 只有**录制目录**的调用方才传;不传 = 一个 mp4/mkv 都不收(stage / 合并模式 / 默认 original 与 base 一致)。
-   */
-  nodeFormats?: ReadonlyMap<string, StageFormat>;
-}
-
-/**
- * 读目录里各会话 `{base}.session.json` 的 `nodeFormat`(节点侧原地替换留的标记)。
- * 老文件缺字段 = 未转换(不入表);损坏/非白名单值同样忽略,绝不抛。
- * `files` = 该目录的文件名列表(只挑 `.session.json`)。
- */
-export function readNodeFormats(dir: string, files: string[]): Map<string, StageFormat> {
-  const out = new Map<string, StageFormat>();
-  for (const f of files) {
-    if (!f.endsWith(".session.json")) continue;
-    try {
-      const d = JSON.parse(readFileSync(join(dir, basename(f)), "utf-8")) as { nodeFormat?: unknown };
-      const nf = d.nodeFormat;
-      if (typeof nf === "string" && isOutputFormat(nf) && nf !== "original") {
-        out.set(basename(f).slice(0, -".session.json".length), nf);
-      }
-    } catch { /* 缺失/损坏 → 视为未转换 */ }
-  }
-  return out;
-}
-
-/**
- * 目录 → 会话分组,**带上该目录里 session.json 声明的节点侧容器**(issue #143):
- * 所有「在真实目录上分组」的调用点共用这一个入口,避免有的认 mp4/mkv 分段、有的不认。
- * `files` 缺省 = `readdirSync(dir)`;调用方已有列表时传入避免重复读盘。
- * 目录里没有 session.json(或无 nodeFormat)= 与裸 `groupSessions(files)` 完全一致。
- */
 export function groupSessionsInDir(dir: string, files: string[] = readdirSync(dir)): Record<string, SessionGroup> {
-  return groupSessions(files, { nodeFormats: readNodeFormats(dir, files) });
+  const legacyFormats = new Map<string, string>();
+  for (const file of files) {
+    const name = basename(file);
+    if (!name.endsWith(".session.json")) continue;
+    try {
+      const metadata = JSON.parse(readFileSync(join(dir, name), "utf8")) as { nodeFormat?: unknown };
+      if (metadata.nodeFormat === "mp4" || metadata.nodeFormat === "mkv") {
+        legacyFormats.set(name.slice(0, -".session.json".length), metadata.nodeFormat);
+      }
+    } catch {
+      continue;
+    }
+  }
+  return groupSessions(files, legacyFormats);
 }
 
 /** 切分产物判定不用正则(session-name-guard 禁止在 core 之外写分段序号正则):stem 末尾 `_part` + 纯数字。 */
@@ -87,17 +66,11 @@ export function isSplitPartName(f: string): boolean {
  *   - `segmentXmls`: DLR/VPS per-segment {base}_NNN.xml，与 ts[i] 一一对齐
  * 两者按各自规律就地填充；调用方按需选用（多段烧录优先 segmentXmls）。
  */
-export function groupSessions(files: string[], opts: GroupSessionsOpts = {}): Record<string, SessionGroup> {
+export function groupSessions(files: string[], legacyFormats: ReadonlyMap<string, string> = new Map()): Record<string, SessionGroup> {
   const out: Record<string, SessionGroup> = {};
   const ensure = (b: string): SessionGroup => (out[b] ??= { ts: [], xml: null, segmentXmls: [] });
 
-  // First pass: collect video segments。录制原生容器 .ts(ffmpeg/DLR/biliLive)/.flv(mesio)恒认(与 base 一致);
-  // .mp4/.mkv 只有一种来源是源录像 —— 节点侧原地替换(issue #137):该会话的 session.json 声明了
-  // `nodeFormat`(`opts.nodeFormats`)且扩展名与之相符,带段号与无段号单文件都收。其余一律不收:
-  //   - 无声明(默认 original / stage 目录 / 合并模式):`{base}.mp4` 是合并产物、`{dateName}_{NNN}.mp4` 是
-  //     分段模式产出的分 P(标题模板含时间时形如分段),收了会在收口/重跑时被当源删掉或重复合并;
-  //   - 带 part 序号的切分产物 `{stem}_part{N}.mp4`(split.ts 小写命名)不是分段,声明了也不收;
-  //   - `_danmu`/`_livechat` 烧录产物、无时间戳基名的产物天然不带时间戳,同样被挡在外面。
+  // Processed artifacts must never become recording sources during replay or cleanup.
   const NATIVE = /\.(ts|flv)$/i;
   for (const f of files) {
     // 原子落盘临时名(`.x.part.ts` 等,崩溃残留)不是分段:原生容器也不例外。
@@ -106,11 +79,12 @@ export function groupSessions(files: string[], opts: GroupSessionsOpts = {}): Re
     if (isLivePumpPartName(f)) continue;
     if (NATIVE.test(f)) {
       ensure(sessionBase(f)).ts.push(f);
-    } else if (isVideoFileName(f)) {
-      if (isSplitPartName(f) || !stampedSessionBaseOf(basename(f))) continue;
-      const declared = opts.nodeFormats?.get(sessionBase(f));
-      if (!declared || !f.toLowerCase().endsWith(STAGE_CONTAINERS[declared].ext)) continue;
-      ensure(sessionBase(f)).ts.push(f);
+      continue;
+    }
+    const base = sessionBase(f);
+    const format = legacyFormats.get(base);
+    if (format && !isSplitPartName(f) && f.toLowerCase().endsWith(`.${format}`) && stampedSessionBaseOf(basename(f)) === base) {
+      ensure(base).ts.push(f);
     }
   }
 
@@ -141,7 +115,6 @@ export function groupSessions(files: string[], opts: GroupSessionsOpts = {}): Re
 
 /**
  * 合并一组分段 .ts 文件 → outMp4（同会话 -c copy 无损）。
- * 输出容器(mp4/mkv)由 `outMp4` 扩展名决定,封装参数取自 core 注册表。
  * 写 concat 列表到临时目录，完成后清理。
  */
 export async function mergeSession(
@@ -183,7 +156,7 @@ export async function mergeSession(
       "-safe", "0",
       "-i", list,
       "-c", "copy",
-      ...stageContainerOfPath(outMp4).finalizeArgs,
+      "-movflags", "+faststart",
       outMp4,
     ], outMp4);   // faststart 收尾静默由 runFfmpeg 的 CPU 探针兜住
   } finally {

@@ -433,7 +433,7 @@ describe("buildQueueView", () => {
   });
 
   /**
-   * 回归(issue #12):节点侧上传(本地 remux + 上传,无回传)的**当前节点**必须显示 `node_upload`,
+   * 回归(issue #12):节点侧上传(本地准备分段并上传,无回传)的**当前节点**必须显示 `node_upload`,
    * 不能回落到 stateToNode("syncing")="pull"(否则队列页误报「还在 rsync 回传」)。
    * 常规 pull 回 master 的场仍显示 `pull`(向后兼容)。
    */

@@ -1255,70 +1255,25 @@ describe("通知类型 webhook 开关端点", () => {
   });
 });
 
-describe("任务视图 outputFormatLock(后端判定下发,前端据此锁定;issue #137 返工)", () => {
-  const lockOf = (a: ReturnType<typeof makeApi>, id: number): string | undefined =>
-    (a.listTasks().body as Array<{ id: number; outputFormatLock?: string }>).find((t) => t.id === id)?.outputFormatLock;
+describe("legacy output format API compatibility", () => {
+  it("accepts original from older clients and continues returning it", () => {
+    const a = makeApi({ store, manager, ...hubDeps("legacy-task-api-") });
+    const created = a.createTask({ room: "558", outputFormat: "original" });
+    expect(created.status).toBe(201);
+    const task = created.body as { id: number; outputFormat?: string };
+    expect(task.outputFormat).toBe("original");
 
-  it("无规则、非受管、无边录边传 → 省略(不锁)", () => {
-    const a = makeApi({ store, manager, ...hubDeps("lock-none-") });
-    const t = a.createTask({ room: "111" }).body as { id: number };
-    expect(lockOf(a, t.id)).toBeUndefined();
-  });
-  it("非 hub 模式但残留规则绑定 → 不锁(T9b:规则任务改由收尾后转换);规则清掉所有源 → no-survivors", () => {
-    const deps = hubDeps("lock-stale-");
-    const a = makeApi({ store, manager, ...deps, hubEnabled: false }); // hubEnabled 未开
-    const t = a.createTask({ room: "111" }).body as { id: number };
-    upsertHubRule(deps.hubDir as string, { platform: "douyin", roomSlug: "111", recording: { sourceTaskId: t.id } });
-    expect(lockOf(a, t.id)).toBeUndefined();
-    upsertHubRule(deps.hubDir as string, { platform: "douyin", roomSlug: "111", recording: { sourceTaskId: t.id }, pipeline: { cleanup: { sourceAfterDone: true, stageAfterDone: true } } });
-    expect(lockOf(a, t.id)).toBe("no-survivors");
-  });
-  it("规则仅按房间键命中(无 sourceTaskId / 指向别的任务)→ hub-rule;规则源任务就是它 → 不锁", () => {
-    const deps = hubDeps("lock-roomkey-");
-    const a = makeApi({ store, manager, ...deps });
-    const t = a.createTask({ room: "111" }).body as { id: number };
-    upsertHubRule(deps.hubDir as string, { platform: "douyin", roomSlug: "111" });
-    expect(lockOf(a, t.id)).toBe("hub-rule");
-    upsertHubRule(deps.hubDir as string, { platform: "douyin", roomSlug: "111", recording: { sourceTaskId: t.id + 100 } });
-    expect(lockOf(a, t.id)).toBe("hub-rule");
-    upsertHubRule(deps.hubDir as string, { platform: "douyin", roomSlug: "111", recording: { sourceTaskId: t.id } });
-    expect(lockOf(a, t.id)).toBeUndefined();
-  });
-  it("0 落盘流式直传 → stream-upload(不产生文件,格式无对象可作用)", () => {
-    const a = makeApi({ store, manager, ...hubDeps("lock-stream-") });
-    const t = a.createTask({ room: "444", streamUpload: true }).body as { id: number };
-    expect(lockOf(a, t.id)).toBe("stream-upload");
-  });
-
-  it("受管任务 → hub-managed;边录边传生效 → rolling", () => {
-    const a = makeApi({ store, manager, ...hubDeps("lock-managed-") });
-    const m = store.addTask({ room: "222", managedBy: "hub" });
-    expect(lockOf(a, m.id)).toBe("hub-managed");
-    const r = store.addTask({ room: "333" });
-    const real = store.listTasks.bind(store);
-    vi.spyOn(store, "listTasks").mockImplementation(() => real().map((t) => (t.id === r.id ? { ...t, rollingEffective: true } : t)));
-    expect(lockOf(a, r.id)).toBe("rolling");
-  });
-});
-
-describe("房间视图 outputFormatLock(与任务视图同判 `nodeOutputFormatLock`,#542)", () => {
-  type RoomLockDTO = { key: string; recording?: { outputFormatLock?: string } | null };
-  const recOf = (a: ReturnType<typeof makeApi>, key: string): { outputFormatLock?: string } | null | undefined =>
-    (a.listRooms().body as RoomLockDTO[]).find((r) => r.key === key)?.recording;
-
-  it("受管任务 → hub-managed;无锁任务 → 不带该字段", () => {
-    const a = makeApi({ store, manager, ...hubDeps("room-lock-none-") });
-    store.addTask({ room: "555", managedBy: "hub" });
-    store.addTask({ room: "556" });
-    expect(recOf(a, "douyin.555")?.outputFormatLock).toBe("hub-managed");
-    expect(recOf(a, "douyin.556") ?? {}).not.toHaveProperty("outputFormatLock");
-  });
-  it("规则仅按房间键命中(非源任务)→ hub-rule", () => {
-    const deps = hubDeps("room-lock-rule-");
-    const a = makeApi({ store, manager, ...deps });
-    a.createTask({ room: "557" });
-    upsertHubRule(deps.hubDir as string, { platform: "douyin", roomSlug: "557" });
-    expect(recOf(a, "douyin.557")?.outputFormatLock).toBe("hub-rule");
+    const updated = a.updateTask(task.id, { name: "Updated", outputFormat: "original" });
+    expect(updated.status).toBe(200);
+    expect((updated.body as { outputFormat?: string }).outputFormat).toBe("original");
+    expect(a.getRoom("douyin.558").status).toBe(200);
+    const roomUpdate = a.updateRoom("douyin.558", { recording: { outputFormat: "original" } });
+    expect(roomUpdate.status).toBe(200);
+    expect((roomUpdate.body as { recording?: { outputFormat?: string } }).recording?.outputFormat).toBe("original");
+    expect(a.createTask({ room: "559", outputFormat: "mkv" } as never).status).toBe(400);
+    expect(a.updateTask(task.id, { outputFormat: "mp4" } as never).status).toBe(400);
+    expect(a.updateRoom("douyin.558", { recording: { outputFormat: "mkv" } } as never).status).toBe(400);
+    expect(a.createRoom({ recording: { room: "560", outputFormat: "mkv" } } as never).status).toBe(400);
   });
 });
 
@@ -2400,7 +2355,7 @@ describe("rooms 域(T9 统一房间视图)", () => {
   const ALL_RECORDING_FIELDS = {
     room: "654321", name: "改名", quality: "low", engine: "mesio", danmu: 0, segmentSec: 600,
     scheduleStart: "10:00", scheduleEnd: "12:00", useCookie: false, cookies: "new-cookie",
-    outDir: "/tmp/elsewhere", webhook: "https://discord.com/api/webhooks/1/x", rollingUpload: true, outputFormat: "mp4",
+    outDir: "/tmp/elsewhere", webhook: "https://discord.com/api/webhooks/1/x", rollingUpload: true,
   };
   // Explicit list, independent of the implementation, so a rollback that misses a field is caught.
   const roomSnapshot = (t: Task) =>

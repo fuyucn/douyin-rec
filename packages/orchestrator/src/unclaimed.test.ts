@@ -5,12 +5,12 @@ import { classifyUnclaimedFiles, inferRoomFromSiblings, segmentSecByAnchorOf } f
 const BASE = "a_2026-06-20_01-02-03";
 
 describe("classifyUnclaimedFiles", () => {
-  it("returns stamped + indexed mp4/mkv segments that are not claimed, sorted by name | ignores native containers, products without stamp/index, burn products and claimed files", async () => {
+  it("returns stamped + indexed MP4 segments that are not claimed, sorted by name | ignores native containers, products without stamp/index, burn products and claimed files", async () => {
   await (() => {
-    const hits = classifyUnclaimedFiles([`${BASE}_001.mkv`, `${BASE}_000.mp4`], new Set());
+    const hits = classifyUnclaimedFiles([`${BASE}_001.mp4`, `${BASE}_000.mp4`], new Set());
     expect(hits).toEqual([
       { file: `${BASE}_000.mp4`, sessionBase: BASE, segmentIndex: 0 },
-      { file: `${BASE}_001.mkv`, sessionBase: BASE, segmentIndex: 1 },
+      { file: `${BASE}_001.mp4`, sessionBase: BASE, segmentIndex: 1 },
     ]);
   })();
   await (() => {
@@ -26,13 +26,18 @@ describe("classifyUnclaimedFiles", () => {
   })();
 }, 10000);
 
-  it("claimed set is honoured: the same name is reported when not claimed | ignores runner/suspect intermediates, sidecar temps and atomic temps", async () => {
+  it("continues reporting legacy sidecar-marked MKV files when unclaimed", () => {
+    expect(classifyUnclaimedFiles([`${BASE}_000.mkv`], new Set())).toEqual([
+      { file: `${BASE}_000.mkv`, sessionBase: BASE, segmentIndex: 0 },
+    ]);
+  });
+
+  it("claimed set is honoured: the same name is reported when not claimed | ignores suspect intermediates, sidecar temps and atomic temps", async () => {
   await (() => {
     expect(classifyUnclaimedFiles([`${BASE}_002.mp4`], new Set())).toHaveLength(1);
   })();
   await (() => {
     const files = [
-      `${BASE}_000.mp4.serve:12:42-123.drec-remux`,
       `${BASE}_000.mp4.drec-suspect`,
       `${BASE}.session.json.123.ab12cd34.tmp`,
       `${BASE}.session.json.tmp`,
