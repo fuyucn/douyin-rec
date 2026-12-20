@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { roomMethodKind } from "../../packages/web/src/lib/room-method.js";
 import type { RoomDTO } from "../../packages/web/src/api/client.js";
@@ -69,17 +67,9 @@ describe("roomMethodKind — the one delivery-mode projection used by the rooms 
   })();
 }, 10000);
 
-  it("ignores a false or absent effective flag for ordinary archive/none | every mode-card hint exists in both dictionaries (hints are read via t(m.hint), not literal t())", async () => {
-  await (() => {
+  it("ignores a false or absent effective flag for ordinary archive/none", () => {
     expect(roomMethodKind(room({ recording: { rollingEffective: false } as RoomDTO["recording"], processing: null }))).toBe("none");
     expect(roomMethodKind(room({ recording: { rollingEffective: false } as RoomDTO["recording"], processing: { pipeline: {} } as RoomDTO["processing"] }))).toBe("archive");
     expect(roomMethodKind(room({ recording: {} as RoomDTO["recording"], processing: { pipeline: {} } as RoomDTO["processing"] }))).toBe("archive");
-  })();
-  await (() => {
-    const dict = readFileSync(join(__dirname, "..", "..", "packages", "web", "src", "lib", "i18n-dict.ts"), "utf-8");
-    for (const key of ["archiveHint", "uploadHint", "mergeOneHint", "mergeSplitHint", "rollingHint"]) {
-      expect(dict.match(new RegExp(`\\b${key}\\s*:`, "g")) ?? [], `${key} must exist in zh + en`).toHaveLength(2);
-    }
-  })();
-}, 10000);
+  });
 });

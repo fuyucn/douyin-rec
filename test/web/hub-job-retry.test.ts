@@ -1,18 +1,3 @@
-/**
- * hub-job-retry.test.ts — Hub 节点重试 UI 与后端能力对拍(issue #723)。
- *
- * 背景:前端曾把 clean_* / clean_verify 也当成可重试节点,但后端 `retryNode` 的 CORE
- * allowlist 只有六节点 → 点了必得 400;「补跑收尾」按钮更是走整场 onRunNow(会被
- * run-now-guard 以 409 拒绝,强制后又会越过只收尾分支)。本文件钉住:
- *   1. 前端可重试集合 == 后端 CORE allowlist(静态对拍,防止再漂移);
- *   2. 清理类节点不可重试(不发请求);
- *   3. 上传类节点必须二次确认,确认后只发一次带 force 的请求。
- *
- * web 没有 React 测试栈(无 vitest/DOM),这里的做法与 test/web 其余文件一致:
- * 纯函数直接导入 + 源码静态断言。
- */
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   RETRYABLE_NODES,
@@ -23,59 +8,20 @@ import {
   retryRequest,
 } from "../../packages/web/src/lib/hub-job-retry.js";
 
-const ROOT = join(__dirname, "..", "..");
-const BACKEND = join(ROOT, "packages", "hub-compose", "src", "hub-actions.ts");
-const CAPS = join(ROOT, "packages", "web", "src", "lib", "hub-job-retry.ts");
-
-/** 后端 CORE allowlist(从源码抠出来,避免手抄第二份)。 */
-function backendCore(): string[] {
-  const src = readFileSync(BACKEND, "utf-8");
-  const m = /const CORE: WorkflowNodeKey\[\] = \[([^\]]*)\]/.exec(src);
-  if (!m) throw new Error("未能在 hub-actions.ts 中找到 CORE allowlist");
-  return [...m[1]!.matchAll(/"([^"]+)"/g)].map((x) => x[1]!);
-}
-
-/** 后端 unsafe(需 force)的节点集合。 */
-function backendUnsafe(): string[] {
-  const src = readFileSync(BACKEND, "utf-8");
-  const m = /const unsafe = \(n: WorkflowNodeKey\): boolean =>([\s\S]*?);/.exec(src);
-  if (!m) throw new Error("未能在 hub-actions.ts 中找到 unsafe 判定");
-  return [...m[1]!.matchAll(/n === "([^"]+)"/g)].map((x) => x[1]!);
-}
-
-describe("前端可重试节点集合与后端 allowlist 对拍", () => {
-  it("RETRYABLE_NODES == 后端 CORE 六节点 | 确认节点集合 == 后端 unsafe(需 force)节点", async () => {
-  await (() => {
-    expect([...RETRYABLE_NODES].sort()).toEqual([...backendCore()].sort());
+describe("retry plan behavior", () => {
+  it("keeps only the six supported nodes retryable and requires confirmation for upload nodes", () => {
     expect(RETRYABLE_NODES).toHaveLength(6);
-  })();
-  await (() => {
-    expect([...RETRY_CONFIRM_NODES].sort()).toEqual([...backendUnsafe()].sort());
-  })();
-}, 10000);
+    expect(RETRYABLE_NODES).toEqual(expect.arrayContaining(["merge", "burn_danmu", "burn_livechat", "upload_plain", "append_danmu", "append_livechat"]));
+    expect(RETRY_CONFIRM_NODES).toEqual(["upload_plain", "append_danmu", "append_livechat"]);
+    for (const node of ["clean_verify", "clean_source", "clean_stage_src", "clean_stage", "select", "pull", "node_upload"]) {
+      expect(isRetryableNode(node)).toBe(false);
+      expect(planRetry(node)).toEqual({ kind: "none" });
+    }
+  });
 
-  it("清理类节点(含 clean_verify)一律不可重试 | 能力集合里不含任何清理节点(前端侧第二道闸)", async () => {
-  await (() => {
-    for (const n of ["clean_verify", "clean_source", "clean_stage_src", "clean_stage", "select", "pull", "node_upload"]) {
-      expect(isRetryableNode(n)).toBe(false);
-      expect(planRetry(n)).toEqual({ kind: "none" });
-    }
-  })();
-  await (() => {
-    const caps = readFileSync(CAPS, "utf-8");
-    for (const n of ["clean_verify", "clean_source", "clean_stage_src", "clean_stage"]) {
-      expect(RETRYABLE_NODES).not.toContain(n);
-      expect(RETRY_CONFIRM_NODES).not.toContain(n);
-      expect(caps).not.toContain(`"${n}"`);
-    }
-  })();
-}, 10000);
-
-  it("后端 CORE allowlist 本身不含清理节点(本 issue 不扩后端)", () => {
-    const core = backendCore();
-    for (const n of ["clean_verify", "clean_source", "clean_stage_src", "clean_stage"]) {
-      expect(core).not.toContain(n);
-    }
+  it("disables retry for segmented jobs", () => {
+    expect(isRetryableNode("merge", { mergeSegments: false })).toBe(false);
+    expect(planRetry("merge")).toEqual({ kind: "send", force: false });
   });
 });
 

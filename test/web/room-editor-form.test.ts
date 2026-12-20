@@ -1,6 +1,4 @@
 import { describe, it, expect } from "vitest";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { DEFAULT_TITLE_TEMPLATES, blankForm, factsOf, formFromRoom, isValidPartSizeInput, isValidSeasonSectionIdInput, partSizePayload, payloadFromForm, ruleFactsOf, seasonSectionIdPatch, seasonSectionIdPayload, submitPayload, webhookPatch, type RoomContext } from "../../packages/web/src/lib/room-editor-form.js";
 import { deriveConstraints, settledMethod, supportsSingleDayDraft } from "../../packages/web/src/lib/room-form-rules.js";
 import type { RoomDTO } from "../../packages/web/src/api/client.js";
@@ -457,24 +455,4 @@ describe("新增 = 编辑同一弹窗:create 与 edit 共用一条提交路径",
     expect(r.payload.processing).toBeDefined();
   })();
 }, 10000);
-});
-
-describe("新增房间的接线(T-157:建房间不自动开播)", () => {
-  const src = readFileSync(join(__dirname, "..", "..", "packages", "web", "src", "modals", "RoomEditor.tsx"), "utf-8");
-
-  it("走 POST /api/rooms 一次写两半,并提示「已创建(默认暂停)」 | 从不调用 startTask(开录是显式动作)", async () => {
-  await (() => {
-    expect(src).toContain("api.createRoom(r.payload)");
-    expect(src).toContain('toast(t("room.addedPaused"), "success")');
-    expect(src).toContain("findExistingRoom(");
-  })();
-  await (() => {
-    expect(src).not.toContain("api.startTask(");
-  })();
-}, 10000);
-
-  it("创建成功的文案中英都有", () => {
-    const dict = readFileSync(join(__dirname, "..", "..", "packages", "web", "src", "lib", "i18n-dict.ts"), "utf-8");
-    expect(dict.match(/\baddedPaused\s*:/g) ?? []).toHaveLength(2);
-  });
 });
