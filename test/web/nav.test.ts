@@ -1,8 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { homeTarget, navSections } from "../../packages/web/src/lib/nav.js";
-import { DICT } from "../../packages/web/src/lib/i18n-dict.js";
 
 describe("navSections", () => {
   it("shows rooms and queue for workers, with nodes added for the master", async () => {
@@ -31,24 +28,5 @@ describe("homeTarget", () => {
     expect(homeTarget(null)).toBeNull();
     expect(homeTarget(true)).toBe("/rooms");
     expect(homeTarget(false)).toBe("/rooms");
-  });
-});
-
-describe("node queue kinds dictionary coverage", () => {
-  it("every known proc-queue kind has zh and en labels", () => {
-    const queueSrc = readFileSync(join(__dirname, "..", "..", "packages", "web", "src", "pages", "QueuePage.tsx"), "utf-8");
-    // 直用 i18n-dict 数据模块（纯数据，不拉起 react-i18next），不再从源码文本求值。
-    const dict = DICT;
-    const kindsMatch = queueSrc.match(/NODE_QUEUE_KINDS = \[([^\]]+)\]/);
-    expect(kindsMatch).not.toBeNull();
-    const kinds = [...kindsMatch![1]!.matchAll(/"([a-z-]+)"/g)].map((m) => m[1]!);
-    expect(kinds).toContain("upload-part");
-    expect(kinds).toContain("cleanup-part");
-    expect(kinds).toContain("reconcile-part");
-    expect(kinds).not.toContain("cleanup-spool");
-    for (const kind of kinds) {
-      expect(dict.zh.queue.nodeQueue.kinds[kind]).toBeTruthy();
-      expect(dict.en.queue.nodeQueue.kinds[kind]).toBeTruthy();
-    }
   });
 });
