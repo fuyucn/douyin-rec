@@ -21,7 +21,7 @@ ARCHES="all"
 BUNDLE="${DREC_BUNDLE:-$ROOT/dist/douyin-rec.mjs}"
 WEB_DIST="${DREC_WEB_DIST:-$ROOT/packages/web/dist}"
 HUB_CONFIG="${DREC_HUB_CONFIG:-$ROOT/configs/hub.config.example.json}"
-MESIO_VERSION="${MESIO_VERSION:-mesio-v0.4.1}"
+MESIO_VERSION="${MESIO_VERSION:-mesio-v0.9.2}"
 
 usage() {
   cat <<'EOF'
@@ -33,7 +33,7 @@ usage() {
   DREC_WEB_DIST    指定前端 dist（默认 packages/web/dist）
   DREC_HUB_CONFIG  指定 hub 配置模板（默认 configs/hub.config.example.json）
   DREC_RELEASE_DIR 输出目录（默认 dist/releases）
-  MESIO_VERSION    mesio 版本（默认 mesio-v0.4.1）
+  MESIO_VERSION    mesio 版本（默认 mesio-v0.9.2）
 EOF
 }
 

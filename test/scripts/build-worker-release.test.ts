@@ -7,7 +7,7 @@ import { basename, join } from "node:path";
 
 const SCRIPT = join(import.meta.dirname, "..", "..", "scripts", "build-worker-release.sh");
 const VERSION = "0.0.445";
-const MESIO_VERSION = "mesio-v0.4.1";
+const MESIO_VERSION = "mesio-v0.9.2";
 const roots: string[] = [];
 const payload = [
   "#!/bin/sh",

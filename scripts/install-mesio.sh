@@ -3,7 +3,7 @@
 #
 # 用法:
 #   scripts/install-mesio.sh [目标目录]      # 默认 ./bin → ./bin/mesio
-#   MESIO_VERSION=mesio-v0.4.1 scripts/install-mesio.sh
+#   MESIO_VERSION=mesio-v0.9.2 scripts/install-mesio.sh
 #   MESIO_LIBC=gnu scripts/install-mesio.sh   # linux 上选 gnu(默认 musl 静态;仅特殊场景需要)
 #
 # docker 里:RUN sh scripts/install-mesio.sh /usr/local/bin   (装到 PATH)
@@ -16,7 +16,7 @@ REPO="hua0512/rust-srec"
 # │ 升级 mesio:把下面这行改成新 tag(见 github.com/hua0512/rust-srec/releases  │
 # │ 的 mesio-v* 标签),或临时 `MESIO_VERSION=mesio-vX.Y.Z scripts/install-mesio.sh`。│
 # └────────────────────────────────────────────────────────────────────────────┘
-PINNED_VERSION="mesio-v0.4.1"
+PINNED_VERSION="mesio-v0.9.2"
 VERSION="${MESIO_VERSION:-$PINNED_VERSION}"
 
 DEST="${1:-${MESIO_DEST:-./bin}}"
