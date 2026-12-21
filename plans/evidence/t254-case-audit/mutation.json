@@ -1,0 +1,9 @@
+{
+  "schema": "t254-test-contribution-audit/mutation/v1",
+  "scope": "Representative direct Node fixture assertion for the exported-table UNKNOWN guard",
+  "mutant": "Removed the exported-variable protection from the AST table parser in an ignored scratch copy",
+  "mutantResult": "FAIL: exported table must remain UNKNOWN",
+  "restoredResult": "PASS: exported table remains UNKNOWN",
+  "productionInputsChanged": false,
+  "historicalCatchCredit": false
+}

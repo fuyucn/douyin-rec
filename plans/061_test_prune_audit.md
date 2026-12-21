@@ -1,5 +1,189 @@
 # T-254 test prune: strict + policy/implementation cleanup
 
+## Contribution follow-up (2026-12-07)
+
+Issue: [#758](https://github.com/fuyucn/douyin-rec/issues/758). Local index: [T-254](../TODO.md).
+Audit branch: audit/758-case-contribution. Frozen revision: 94d5732c9febc87f9f752bb01f3bf8f35f4217e3.
+The fourth-round material below is historical, not a new deletion authorization.
+
+### Result and decision
+
+Every one of the frozen suite's **5,229 cases in 415 files** is accounted for: 5,187 runnable,
+42 explicitly skipped, no pending/selected cases and no collection errors. The runnable
+display-name multiset exactly matches the independent Vitest list, including repeated names.
+All 415 collected source hashes match the frozen revision; every case has a unique identity
+and a runner source location. The eight new audit-tool tests are outside this frozen inventory.
+
+**No further tests were removed or consolidated.** For all 5,229 cases, actual distinct
+historical product-regression catches remain **UNKNOWN**, and a contribution rate is **N/A**.
+Zero verified catches documented in this bounded audit is only a lower bound, not evidence
+that any case has caught zero bugs. There is no defensible lowest-contribution ranking and
+there are **zero demonstrated safe deletion candidates**. This is the Phase A result;
+Phase B was not started. No deletion quota or speedup claim is attached to it.
+
+### Metrics and interpretation
+
+| Observation | Result | Limit |
+| --- | ---: | --- |
+| Path-labelled unit / integration / process / architecture cases | 4,772 / 154 / 300 / 3 | Heuristic categories, not a manually verified taxonomy; all categories remain in the inventory |
+| Cases uniquely matched to a static registration | 5,229 | Registration identity is not proof of the protected business contract |
+| Current wrapper costs measured | 5,183 | One passing baseline run; 42 skips and four ambiguous display identities have no attributed cost |
+| T-255 paired-body wrappers | 869 | A wrapper is not one independent behavior |
+| Wrappers containing T-255 inner tables | 212 | May overlap paired wrappers; inner rows are not independently scheduled cases |
+| Cases with every segment source-mapped to the pre-T-255 reference | 4,472 | Exact callback-token lineage only, not fixture, hook, input or semantic equivalence |
+| Cases with unresolved or ambiguous pre-T-255 mapping | 757 | UNKNOWN, including later additions/edits; not evidence of lost behavior |
+| Safe deletion candidates | 0 | No retained-contract and representative-fault equivalence proof |
+
+Each machine-readable record includes project/file/suite/full case name/occurrence, source
+location and hash, expanded runner-row attribution where static cardinality permits it,
+wrapper segments and source loops, predecessor candidates, registration blame and file
+creation references, measured wrapper cost, label-derived protected behavior, confidence,
+UNKNOWN history/exposure/introduction fields and a conservative retain recommendation.
+Registration blame and file creation dates are deliberately not called behavior-introduction
+dates. Dynamic, mutated, exported, escaped, shadowed or cyclic table inputs remain UNKNOWN;
+the static analysis never evaluates source code. The collector itself imports test modules.
+
+T-255 reference: parent of 7cb82adfc41d4a015c53672a3a86e0fcd2596616. Matching includes
+same-suite callback tokens, paired-body segments and callbacks moved into generated inner
+tables. Literal input-token fingerprints distinguish changed table rows without evaluating
+them. Rename detection between the two endpoints found no file rename; moves, splits and
+intermediate changes are not comprehensively proven. First-body/first-row failure can stop
+later bodies/rows, and hooks now run at wrapper boundaries. Neither fewer wrappers nor
+identical tokens proves preserved fault detection or redundant behavior.
+
+### Historical evidence window
+
+The local repository is not shallow: 2,445 reachable commits, from
+78e284cb320b854c914f375768bedef1b8ac3da8 through the frozen revision. This is an available
+source-history window, not 2,445 observed exposures for every case.
+
+The bounded CI sample reports 322 main-workflow runs, including 35 failed runs. Five failed
+run records, three job lists and two failed log archives were inspected; this is **not** an
+exhaustive CI, PR, local or pre-merge failure archive. The two archived failures share one
+documentation-wording assertion signature, are deduplicated as one observed event, and
+receive no product-bug credit. Another sampled failed job was a browser regression step,
+not evidence against a unit case. The frozen revision's successful CI also grants no catch
+credit. Recent tests added to reproduce already-discovered defects are labelled reproducers,
+not pre-existing interceptions. No historical replay or synthetic mutation campaign was run;
+present-day fault detection is separately marked not-run, never counted as a real caught bug.
+
+### Review shortlist, not a fabricated contribution leaderboard
+
+| Priority | Group | Decision and evidence required before reconsideration |
+| --- | --- | --- |
+| 1 | Unique safety and retained receipt-wiring guards | Retain, regardless of historical count; preserve recovery, fencing, durable receipts, nonduplication, source retention, compatibility and retry authority |
+| 2 | Paired wrappers and inner tables | Retain; resolve independent failure boundaries, hooks and input mapping before considering further consolidation |
+| 3 | Same-suite identical callback tokens | Retain until fixtures, observable contracts, boundaries and representative-fault detection are shown equivalent |
+| 4 | New or historically unobserved cases | Retain; UNKNOWN is not low contribution and a new reproducer gets no earlier catch credit |
+
+### Previously removed protection remains a limitation
+
+The historical evidence ledger inventories the 12 architecture-guard files / 41 static
+declarations removed in the earlier cleanup. Static declarations are not expanded runner
+case counts. Lost checks include path/deletion/contract/session-name/upload-owner canaries
+and gate-script self-tests. This audit neither restores nor expands those removals, and it
+does not infer replacement coverage from aggregate percentages or token similarity.
+
+The retained layering file has six logical checks in three wrappers; the architecture
+generator check is not a replacement for those assertions or the removed guards. Receipt
+wiring retains seven logical checks in five wrappers; expected-version transmission,
+apply-result/error recording and receipt-attachment source groups were removed. Helper
+behavior tests are only partial counterparts, not complete app-assembly coverage. Do not
+blindly restore an obsolete processor-deletion allowlist: the current qualified per-part
+cleanup contract differs and indirect deletion also defeats that old source expression.
+
+### Artifacts, reproduction and validation
+
+The evidence directory contains compressed per-case inventory and contribution records,
+the summary, compressed bounded historical ledger and runner list, normalized baseline/final
+execution records and verification receipts. Compressed JSON can be read with Node's gunzipSync or
+the exported readEvidence helper. Large stale intermediate JSON and private raw logs are
+not repository deliverables. Reproduction must collect at the frozen revision, not at a
+later revision that also contains the eight audit-tool tests.
+
+From a clean detached worktree at the frozen revision, install the frozen lockfile and
+invoke the collector from this audit branch with NODE_OPTIONS=--max-old-space-size=1024,
+passing an absolute --output destination. Its process working directory selects the audited
+checkout. Run Vitest list with --maxWorkers=1 --minWorkers=1 --no-file-parallelism and save
+its plain output. Invoke the enrichment script in that same checkout with --input,
+--output, --runner-list and --execution-report pointing to the saved files. The enrichment
+uses Git objects and ASTs, not evaluated source; it checks hashes and multiset reconciliation
+before writing. Collection errors prevent publication and the runner closes in finally.
+When reusing the published runner archive, run this from the audit checkout:
+
+    gzip -dc plans/evidence/t254-case-audit/runner-list.txt.gz
+
+Save the output to a plain-text file outside the audited checkout. Pass that absolute path
+to --runner-list: this option reads plain text, unlike the JSON evidence options that accept gzip.
+
+| Full gate | Passed | Failed | Existing skips | Files | Vitest time |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Frozen baseline | 5,187 | 0 | 42 | 415 | 506.72 s |
+| Final candidate, including eight audit-tool cases | 5,195 | 0 | 42 | 416 | 488.80 s |
+
+Both commands were NODE_OPTIONS=--max-old-space-size=1024 pnpm exec vitest run with
+--maxWorkers=1 --minWorkers=1 --no-file-parallelism and default/JSON reporters. The checked-in
+fork-specific 512 MiB old-space/16 MiB semi-space options stayed unchanged; the 1 GiB setting
+is not a process-RSS cap. No all-core fast path was used. Both runs used the same freshly
+built frozen-revision bundle, not the pre-existing ignored local bundle. The compressed
+final-verification receipt records its exact SHA-256 and the four gated code-input hashes.
+The single-pair timing difference is not a measured speedup and has no diagnosed cause.
+
+Root and Vitest-tooling typechecks, architecture consistency and zero-diagnostic lint
+(930 files) passed. The initial post-run comparison matched all 1,141 stamped inputs.
+A later comparison identified `TODO.md` and this report as documentation-only changes; the
+verification receipt records that scope, and all four gated code-input hashes still match.
+Existing test bodies, hooks, assertions, discovery, exclusions, skips and timeouts are
+unchanged. No runtime source, dependency, version, deployment, real upload or production
+data changed.
+
+### Self-review and independent review
+
+Self-review found and fixed ambiguous display-name timing attribution, curried runner
+locations, regex/template token handling, dynamic/escaped/exported table attribution,
+partial collection publication and compressed-output summary naming. Tests now reject
+incomplete inventories and keep changed/ambiguous predecessors UNKNOWN. Token lineage is
+explicitly separated from behavior equivalence. All eight audit-tool cases passed in the
+final full suite. A representative exported-table AST mutant fails the direct fixture
+assertion and the restored implementation passes; that proves the guard only, not a
+historical bug catch. Independent Standards and Spec reviews both passed. The Spec review
+initially found one documentation-receipt omission; the receipt now lists the post-gate TODO
+change and explicitly scopes its hash comparison. The Phase A result and retained-candidate
+shortlist were [written back to the issue](https://github.com/fuyucn/douyin-rec/issues/758).
+The authorized draft [PR #822](https://github.com/fuyucn/douyin-rec/pull/822) is published.
+Publication and immutable artifact receipts are tracked in that issue; integration is still pending.
+
+### Draft CI evidence packaging correction
+
+The first draft checks failed at the cumulative added-line privacy gate, before install,
+lint, types or tests ran. Local reproduction found 138 matches: 113 in frozen runner labels,
+22 in the historical/final receipts and three in this report and the task index. These
+findings were reviewed against their sources rather than treated as proof of leaked data.
+
+Every runner line is a Vitest display name from the public committed frozen suite. The
+5,187-line multiset, including duplicates, matches the discovered inventory, its original
+byte hash matches the reconciliation receipt, and all 415 source hashes match Git objects.
+Receipt matches are public GitHub run/job identifiers or exact hash substrings; the six run
+records and three job lists were read back through GitHub, and local log/archive hashes and
+the four gated code hashes match their receipts. The three documentation matches were a
+public comment anchor and a hash substring; prose now links the issue and references the receipt.
+
+The runner list, historical ledger and final-verification receipt now use the existing gzip
+evidence convention. Fixed compression parameters omit filename and timestamp metadata;
+decompressed bytes and their hashes remain unchanged. Container hashes are distinct and
+can depend on the compressor version. The text-diff privacy gate does not inspect binary
+gzip contents: passing that gate is not a claim that decompressed evidence passes its rules.
+The separate public-source provenance review above is the safeguard for those contents.
+No privacy rule, workflow, allow marker or exclusion was changed.
+
+This is evidence packaging and documentation only. The full test/type/architecture/lint
+gates above are reused, not newly run: all four gated code hashes still match, and the only
+differences among the 1,141 stamped inputs remain this report and the task index. Existing
+tests, production behavior and bundle are unchanged. The PR remains draft; the issue stays
+open pending integration, with no automatic follow-up, merge or deployment enabled.
+
+## Historical fourth round (2026-12-01)
+
 Issue: [#758](https://github.com/fuyucn/douyin-rec/issues/758). Branch: `codex/issue-758-test-cleanup`, merged with current `origin/main` (T-251 node-receipt work).
 
 Owner decision (2026-12-01): strict prune plus policy/implementation cleanup, expected about 295–380 cases (5–6 %). The owner explicitly accepted losing some architecture/gate and internal-wiring guards. Behavior/safety regressions are retained.

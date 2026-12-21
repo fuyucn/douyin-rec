@@ -1,0 +1,22 @@
+{
+  "auditedRevision": "94d5732c9febc87f9f752bb01f3bf8f35f4217e3",
+  "checkedAt": "2026-12-08T04:48:58.367Z",
+  "frozenSourceFilesChecked": 415,
+  "sourceMismatches": [],
+  "reconciliation": {
+    "expected": 5187,
+    "actual": 5187,
+    "missing": [],
+    "extra": [],
+    "equal": true
+  },
+  "runnerListSha256": "d1e32f39e98ad945055d0f943d199d5cad657ce7b6d71b438ff630eeee1d6451",
+  "caseIdentitiesUnique": true,
+  "collectionErrors": 0,
+  "existingTestsEdited": false,
+  "newAuditTests": {
+    "file": "test/dev/test-contribution-audit.test.ts",
+    "cases": 8,
+    "notPartOfFrozenInventory": true
+  }
+}
