@@ -124,7 +124,6 @@ describe.skipIf(!bun)("Bun-spawned bundled recorder", () => {
     const previous = {
       dataRoot: process.env.DOUYIN_REC_ROOT,
       bunOptions: process.env.BUN_OPTIONS,
-      nodeOptions: process.env.NODE_OPTIONS,
       marker: process.env.DREC_BUN_TEST_MARKER,
       ffmpegPath: process.env.FFMPEG_PATH,
       requests: process.env.DREC_BUN_REQUESTS,
@@ -135,7 +134,6 @@ describe.skipIf(!bun)("Bun-spawned bundled recorder", () => {
     chmodSync(fakeFfmpeg, 0o700);
     process.env.DOUYIN_REC_ROOT = root;
     process.env.BUN_OPTIONS = `--preload=${preload}`;
-    process.env.NODE_OPTIONS = `${previous.nodeOptions ?? ""} --import=${preload}`.trim();
     process.env.DREC_BUN_TEST_MARKER = marker;
     process.env.DREC_BUN_REQUESTS = requests;
     process.env.DREC_BUN_FFMPEG_MARKER = ffmpegMarker;
@@ -176,8 +174,6 @@ describe.skipIf(!bun)("Bun-spawned bundled recorder", () => {
       else process.env.DOUYIN_REC_ROOT = previous.dataRoot;
       if (previous.bunOptions === undefined) delete process.env.BUN_OPTIONS;
       else process.env.BUN_OPTIONS = previous.bunOptions;
-      if (previous.nodeOptions === undefined) delete process.env.NODE_OPTIONS;
-      else process.env.NODE_OPTIONS = previous.nodeOptions;
       if (previous.marker === undefined) delete process.env.DREC_BUN_TEST_MARKER;
       else process.env.DREC_BUN_TEST_MARKER = previous.marker;
       if (previous.ffmpegPath === undefined) delete process.env.FFMPEG_PATH;
