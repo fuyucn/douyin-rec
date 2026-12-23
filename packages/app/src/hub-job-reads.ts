@@ -1,7 +1,7 @@
 /** Read-only room job details, timing estimates, and log locations. */
 
 import type { DatabaseSync } from "node:sqlite";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
 import { HUB_ROOM_STREAM_PREDICATE, STAGE_READY, USER_STOP, dbPathMissing, jobLogPathCandidates, roomKeyToStreamPrefix, type NodeUploadStatusDTO, type QueuePhase } from "@drec/core";
 import { rootHubConfig, rootLogsDir, rootStageDir } from "./paths.js";
 import { openLedger, inspectHubJobLedger, jobProjectionColumns, historicalRates, batchAttached, TERMINAL, FALLBACK_RATE } from "./hub-job-ledger.js";
@@ -217,10 +217,44 @@ export function latestRunPerRoom(syncDbPath: string): LatestRunPerRoom[] {
   }
 }
 
+/**
+ * 日志末尾最多 `limit` 字节;只读这一段,外加前一个字节用来判断窗口是否正好落在行首,不整读文件。
+ * 被截断时从完整的一行开始;窗口里没有完整的非空行(单行超过上限)时给该行末尾,并跳过被切开的 UTF-8 续字节。
+ */
+function readLogTail(path: string, limit: number): string {
+  const fd = openSync(path, "r");
+  try {
+    const size = fstatSync(fd).size;
+    const start = Math.max(0, size - limit - 1);
+    const buf = Buffer.alloc(size - start);
+    let filled = 0;
+    while (filled < buf.length) {
+      const n = readSync(fd, buf, filled, buf.length - filled, start + filled);
+      if (n === 0) break;
+      filled += n;
+    }
+    const data = buf.subarray(0, filled);
+    if (size <= limit) return data.toString("utf-8");
+
+    const newline = data.indexOf("\n");
+    const lines = newline < 0 ? null : data.subarray(newline + 1);
+    if (lines?.some((byte) => byte !== 0x0a && byte !== 0x0d)) return lines.toString("utf-8");
+
+    let from = 1; // data[0] 是窗口前的那个字节
+    while (from < data.length && (data[from] & 0xc0) === 0x80) from++;
+    return data.subarray(from).toString("utf-8");
+  } finally {
+    closeSync(fd);
+  }
+}
+
 export function readHubJobLog(streamKey: string, tailBytes = 65536, stageDir = hubStageDir(), logsDir = hubLogsDir()): string | null {
   const p = existingJobLog(streamKey, stageDir, logsDir);
   if (!p) return null;
-  const size = statSync(p).size;
-  const buf = readFileSync(p);
-  return buf.subarray(Math.max(0, size - tailBytes)).toString("utf-8");
+  try {
+    return readLogTail(p, tailBytes);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null; // 查到路径后被删:同样算无日志
+    throw e;
+  }
 }
