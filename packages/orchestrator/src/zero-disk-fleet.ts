@@ -207,6 +207,7 @@ export class ZeroDiskFleet {
       ...(st.code ? { code: st.code } : {}),
       ...(st.message ? { message: st.message } : {}),
       parts: st.parts,
+      ...(st.state === "failed" || st.state === "refused" ? { occurredAt: st.updatedAt } : {}),
       ...(st.bvid ? { bvid: st.bvid } : {}),
       ...(current ? { live: liveUploadSummary(current) } : {}),
       checkedAt: poll.at,
