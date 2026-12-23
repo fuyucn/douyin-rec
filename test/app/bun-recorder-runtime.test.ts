@@ -108,7 +108,7 @@ function readFileIfPresent(path: string): string | null {
 
 beforeAll(() => {
   if (!bun) return;
-  execFileSync("node", ["esbuild.config.mjs"], {
+  execFileSync(process.execPath, ["esbuild.config.mjs"], {
     cwd: repositoryRoot,
     timeout: 120_000,
     stdio: "pipe",
