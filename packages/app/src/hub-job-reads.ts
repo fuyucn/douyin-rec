@@ -250,5 +250,11 @@ function readLogTail(path: string, limit: number): string {
 
 export function readHubJobLog(streamKey: string, tailBytes = 65536, stageDir = hubStageDir(), logsDir = hubLogsDir()): string | null {
   const p = existingJobLog(streamKey, stageDir, logsDir);
-  return p ? readLogTail(p, tailBytes) : null;
+  if (!p) return null;
+  try {
+    return readLogTail(p, tailBytes);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null; // 查到路径后被删:同样算无日志
+    throw e;
+  }
 }

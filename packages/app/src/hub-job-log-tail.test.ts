@@ -6,7 +6,7 @@ import { jobLogPath, readHubJobLog } from "./hub-jobs.js";
 import { buildHubJobs } from "./web/api/hub-jobs.js";
 
 /** 记录读盘字节数:整读(readFileSync)按返回长度计,定位读(readSync)按实际读到的字节计。 */
-const io = vi.hoisted(() => ({ bytes: 0 }));
+const io = vi.hoisted(() => ({ bytes: 0, removeBeforeOpen: false }));
 vi.mock("node:fs", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs")>();
   return {
@@ -15,6 +15,10 @@ vi.mock("node:fs", async (importOriginal) => {
       const out = fs.readFileSync(...args);
       io.bytes += out.length;
       return out;
+    },
+    openSync: (...args: Parameters<typeof fs.openSync>) => {
+      if (io.removeBeforeOpen) fs.rmSync(args[0]);
+      return fs.openSync(...args);
     },
     readSync: (...args: unknown[]) => {
       const n = (fs.readSync as (...a: unknown[]) => number)(...args);
@@ -82,6 +86,16 @@ describe("readHubJobLog tail", () => {
     expect(jobLog("head\n" + "中".repeat(100) + "\n")(9)).toBe("中中\n");
     // 长行之后只剩空行,同样不能只返回空行。
     expect(jobLog("中".repeat(100) + "\n\n")(8)).toBe("中中\n\n");
+  });
+
+  it("treats a log removed after the existence check as missing", () => {
+    const read = jobLog("gone\n");
+    io.removeBeforeOpen = true;
+    try {
+      expect(read(65536)).toBeNull();
+    } finally {
+      io.removeBeforeOpen = false;
+    }
   });
 
   it("drops the cut long line when a complete line follows it", () => {
