@@ -6,8 +6,8 @@
 //   磁盘满)会留下「大小看着完全正常、moov 没写完」的半成品。它会被下一轮当成品复用并**静默投稿**:
 //   biliup 分块上传校验通过、B站建稿返回 `code: 0`,只在**转码阶段**才报 `state=-16 转码失败`
 //   (实测残留文件 636,622,270B vs 源 636,643,728B,差 0.003%,`ffprobe` 报 moov 缺失)。
-//   改成「先写 `.part` 再 rename」后:**存在 ⟹ 完整**,中途被杀只留临时文件。
-import { existsSync, renameSync } from "node:fs";
+//   改成「先写 `.part` 再 rename」后:**存在 ⟹ 完整**,失败时删掉临时文件(只有本进程被强杀才残留)。
+import { existsSync, renameSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 import { atomicTempName } from "@drec/core";
 import { runFfmpeg } from "./ffmpeg.js";
@@ -31,7 +31,7 @@ export function withAtomicOutput(args: readonly string[], out: string): string[]
 /**
  * 跑 ffmpeg 落 `out`:实际写 {@link atomicPartPath},rc=0 后 rename 成最终名。
  *
- * 失败(含看门狗强杀)时**不会**留下最终名 —— 半成品只在 `.part` 上,下一次运行 `-y` 覆盖它。
+ * 失败(含看门狗强杀 / 取消)时**不会**留下最终名,本次的 `.part` 删掉;删除失败只记日志,抛出的仍是原始错误。
  */
 export async function runFfmpegAtomic(
   args: readonly string[],
@@ -42,8 +42,18 @@ export async function runFfmpegAtomic(
   // 且 buildRemuxArgs/buildBurnArgs 用的本就是 resolve 后的路径 —— 不统一会让「临时名与最终名」
   // 落在两个不同的相对基准上(相对路径调用直接失败)。
   const target = resolve(out);
-  await runFfmpeg(withAtomicOutput(args, target), opts);
-  renameSync(atomicPartPath(target), target);
+  const part = atomicPartPath(target);
+  try {
+    await runFfmpeg(withAtomicOutput(args, target), opts);
+    renameSync(part, target);
+  } catch (error) {
+    try {
+      rmSync(part, { force: true });
+    } catch (cleanupError) {
+      console.warn(`[post-process] 临时文件删除失败: ${part} — ${(cleanupError as Error).message}`);
+    }
+    throw error;
+  }
 }
 
 /**
