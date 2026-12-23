@@ -93,3 +93,4 @@ jobs:
             exit 1
           fi
           MODE_ICONS_BASE_URL=http://localhost:18766 node test/web/mode-indicators.browser.mjs
+          MODE_ICONS_BASE_URL=http://localhost:18766 node test/web/room-alerts.browser.mjs

@@ -153,6 +153,7 @@ export function buildCtx(deps: ApiDeps): ApiCtx {
         if (snap) zeroDisk.push({
           workerId: "local", workerName: "本机", state: "ok",
           run: snap.state === "waiting" ? "running" : snap.state === "finished" ? "finished" : snap.state === "failed" ? "failed" : snap.state === "stopped" ? "stopped" : "running",
+          ...(snap.state === "failed" ? { occurredAt: snap.updatedAt } : {}),
           live: liveUploadSummary(snap), checkedAt: Date.now(),
         });
       }

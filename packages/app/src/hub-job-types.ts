@@ -122,5 +122,8 @@ export interface LatestRunPerRoom {
   bv: string | null;
   updatedAt: number;
 
+  /** When a failed / needs_manual run entered that state; null for other states or without events. */
+  stateSince: number | null;
+
   manualPhase: QueuePhase | null;
 }

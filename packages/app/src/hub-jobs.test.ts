@@ -320,6 +320,22 @@ describe("deleteHubJobHistory / activeHubJobKeys", () => {
 });
 
 describe("latestRunPerRoom", () => {
+  it("stateSince 是进入当前故障状态的时间,不是最后写入时间;没有事件则为 null", () => {
+    const { dbPath, db } = makeSyncDb();
+    // 曾失败过一次 → 重试 → 再次失败(含旧库重复事件):取本轮失败的第一条事件。
+    seedJob(db, "douyin:1:2026-10-01", [["failed", T0], ["retrying", T0 + 10], ["failed", T0 + 20], ["failed", T0 + 30]], 100);
+    seedJob(db, "douyin:2:2026-10-01", [["merging", T0], ["needs_manual", T0 + 40]], 100);
+    seedJob(db, "douyin:3:2026-10-01", [["failed", T0]], 100);
+    // 进入状态之后的写入(BV / 合集状态等)只推高 updatedAt,不改变发生时间。
+    db.prepare("UPDATE sync_jobs SET updatedAt=?").run(T0 + 9_000);
+    db.prepare("DELETE FROM sync_job_events WHERE streamKey=?").run("douyin:3:2026-10-01");
+    db.close();
+    const byKey = Object.fromEntries(latestRunPerRoom(dbPath).map((r) => [r.roomKey, r]));
+    expect(byKey["douyin:1"].stateSince).toBe(T0 + 20);
+    expect(byKey["douyin:2"].stateSince).toBe(T0 + 40);
+    expect(byKey["douyin:3"].stateSince).toBeNull();
+  });
+
   it("每房间返回最新一条 run;roomKey 无尾冒号;不受「最近 N 条」影响 | 库文件不存在或真实 ledger schema 查询成功但无行 → 空结果", async () => {
   await (() => {
     // 回归:Hub 房间列表曾用「最近 20 条 run 再按房间过滤」→ 有历史 run 的房间显示「No runs yet」。

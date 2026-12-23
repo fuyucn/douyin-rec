@@ -202,6 +202,18 @@ describe("receipts: master writes the ledger exactly once", () => {
 
 describe("console view", () => {
   const room = { platform: "douyin", roomSlug: "1" };
+  it("carries the node's own occurrence time for a failed / refused run only, not the poll time", async () => {
+    const { f } = fleet();
+    const at = (slug: string, state: "failed" | "refused" | "running") =>
+      ({ v: 1 as const, platform: "douyin", roomSlug: slug, state, parts: 0, updatedAt: 5 });
+    const n = node({ zeroDisk: true, report: async () => report({ status: [at("1", "failed"), at("2", "refused"), at("3", "running")] }) });
+    await f.refreshSupport([n.w]);
+    await f.poll([n.w], new Set(["vps1"]));
+    expect(f.view(n.w, room).occurredAt).toBe(5);
+    expect(f.view(n.w, { platform: "douyin", roomSlug: "2" }).occurredAt).toBe(5);
+    expect(f.view(n.w, { platform: "douyin", roomSlug: "3" }).occurredAt).toBeUndefined();
+  });
+
   it("reports node-side status: running parts, a refusal reason code, and the blocked reason has precedence | an old / unconfirmed node is shown with the reason, even before any poll", async () => {
   await (async () => {
     const { f } = fleet();

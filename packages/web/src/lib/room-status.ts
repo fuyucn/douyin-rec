@@ -19,6 +19,8 @@ export interface LatestRun {
   state: string;
   bv: string | null;
   updatedAt: number;
+  /** When the run entered its current fault state (ledger events). Absent/null = not recorded. */
+  stateSince?: number | null;
   /**
    * Fine-grained `needs_manual` phase, same source as the queue page (`needsManualPhaseOf`).
    * Absent on old masters → fall back to treating every needs_manual as attention.

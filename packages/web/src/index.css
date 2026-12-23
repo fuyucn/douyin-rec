@@ -1548,6 +1548,9 @@ table.tasks tbody tr:last-child td {
 .rm-alert-row + .rm-alert-row { border-top: 1px solid var(--hairline); }
 .rm-alert-row > .dot { align-self: center; }
 .rm-alert-name {
+  max-width: calc(100% - 18px);
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 13px;
   font-weight: 500;
   color: var(--ink);
@@ -1560,11 +1563,15 @@ table.tasks tbody tr:last-child td {
   min-width: 0;
   font-size: 12.5px;
   color: var(--muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+}
+.rm-alert-time {
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-soft);
   white-space: nowrap;
 }
-.rm-alert-go { flex: none; }
+.rm-alert-go { flex: none; margin-left: auto; text-decoration: none; }
 .room-plat-chip {
   display: inline-flex;
   align-items: center;

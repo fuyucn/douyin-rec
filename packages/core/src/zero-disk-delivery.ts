@@ -279,6 +279,8 @@ export interface ZeroDiskNodeStatusDTO {
   message?: string;
   parts?: number;
   bvid?: string;
+  /** When the node recorded a failed / refused run (node clock, epoch ms). */
+  occurredAt?: number;
   /** When the master last got a real answer (epoch ms). */
   checkedAt: number | null;
   /** Compact timeline summary for this worker/room. */

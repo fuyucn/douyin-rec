@@ -204,12 +204,27 @@ export function latestRunPerRoom(syncDbPath: string): LatestRunPerRoom[] {
         FROM sync_jobs
       )
       WHERE rn = 1
-    `).all() as unknown as Array<Omit<LatestRunPerRoom, "manualPhase"> & { error: string | null }>;
+    `).all() as unknown as Array<Omit<LatestRunPerRoom, "manualPhase" | "stateSince"> & { error: string | null }>;
+
+    // `updatedAt` moves on every later write (BV, season, retry plan), so the occurrence time comes from the
+    // events: the first one of the current run of this state (older ledgers hold repeated rows).
+    const since = db.prepare(`
+      SELECT at FROM sync_job_events
+      WHERE streamKey = ?1 AND state = ?2
+        AND rowid > COALESCE((SELECT MAX(rowid) FROM sync_job_events WHERE streamKey = ?1 AND state <> ?2), 0)
+      ORDER BY rowid LIMIT 1
+    `);
+    const stateSince = (streamKey: string, state: string): number | null => {
+      if (state !== "failed" && state !== "needs_manual") return null;
+      const event = since.get(streamKey, state) as { at: number } | undefined;
+      return event ? Number(event.at) : null;
+    };
 
     return rows.map(({ error, ...r }) => ({
       ...r,
       roomKey: r.roomKey.replace(/:$/, ""),
       updatedAt: Number(r.updatedAt),
+      stateSince: stateSince(r.streamKey, r.state),
       manualPhase: r.state === "needs_manual" ? needsManualPhaseOf(error) : null,
     }));
   } finally {

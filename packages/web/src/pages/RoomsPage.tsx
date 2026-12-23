@@ -10,9 +10,11 @@
  * is a redirect), so this page also carries the old task list's unassigned-room filter.
  */
 import { useMemo, useState, type ReactNode } from "react";
+import { useAtomValue } from "jotai";
 import { Link } from "react-router-dom";
 import { FileText, FolderOpen, Pencil, Play, Plus, Server, Square } from "lucide-react";
-import { type RoomDTO } from "../api/client";
+import { type RoomDTO, type Task } from "../api/client";
+import { serverTimezoneAtom } from "../atoms";
 import { Button, IconButton } from "../components/Button";
 import { ConnStatus } from "../components/ConnStatus";
 import { HubStreamBanner } from "../components/HubStreamBanner";
@@ -20,10 +22,12 @@ import { ModeIndicators } from "../components/ModeIndicator";
 import { ModeLogo, type ModeLogoKind } from "../components/ModeLogo";
 import { RoomEditor } from "../modals/RoomEditor";
 import { isUnassignedHidden } from "../lib/assigned";
+import { alertHref, alertOccurredAt, alertTimeText } from "../lib/room-alert";
 import { useTicker } from "../lib/hooks";
 import { useT } from "../lib/i18n";
 import { platformLabel, roomDisplayId, scheduleText } from "../lib/labels";
-import { sortByStatus, startStopVisual, type RoomStatusKind } from "../lib/room-status";
+import { sortByStatus, startStopVisual, type RoomStatus, type RoomStatusKind } from "../lib/room-status";
+import { localTimeTooltip } from "../lib/tz";
 import { DeliveryCell, deliverText, nodesText, roomName, RoomBadge, statusDetail, useRoomActions, useRoomsData } from "./rooms/shared";
 
 type Filter = "all" | Extract<RoomStatusKind, "recording" | "processing" | "attention">;
@@ -115,16 +119,7 @@ export function RoomsPage(): ReactNode {
 
       {master && attention.length > 0 && filter !== "attention" && (
         <div className="rm-alert-list mb-4" role="list">
-          {attention.slice(0, 3).map((r) => (
-            <div key={r.key} className="rm-alert-row" role="listitem">
-              <span className="dot" style={{ background: "var(--warning)" }} />
-              <Link to={`/rooms/${encodeURIComponent(r.key)}`} className="rm-alert-name" title={statusDetail(t, r, statusOf(r))}>
-                {roomName(r)}
-              </Link>
-              <span className="rm-alert-reason">{statusDetail(t, r, statusOf(r))}</span>
-              <Button small variant="secondary" className="rm-alert-go" onClick={() => setFilter("attention")}>{t("room.view")}</Button>
-            </div>
-          ))}
+          {attention.slice(0, 3).map((r) => <AlertRow key={r.key} room={r} task={data.taskOf(r)} status={statusOf(r)} />)}
         </div>
       )}
 
@@ -229,6 +224,31 @@ export function RoomsPage(): ReactNode {
   );
 }
 
+
+/** One needs-action alert: room, why, when (only if recorded), and a link to that room's page. */
+function AlertRow({ room, task, status }: { room: RoomDTO; task: Task | undefined; status: RoomStatus }): ReactNode {
+  const t = useT();
+  const serverTz = useAtomValue(serverTimezoneAtom);
+  const href = alertHref(room);
+  const at = alertOccurredAt(task, status);
+  return (
+    <div className="rm-alert-row" role="listitem">
+      <span className="dot" style={{ background: "var(--warning)" }} />
+      <Link to={href} className="rm-alert-name" title={roomName(room)}>{roomName(room)}</Link>
+      <span className="rm-alert-reason">{statusDetail(t, room, status)}</span>
+      {at !== null && (
+        <time
+          className="rm-alert-time"
+          dateTime={new Date(at).toISOString()}
+          title={localTimeTooltip(new Date(at), serverTz, (tz, local) => t("common.localTimeTooltip", { serverTz: tz, local }))}
+        >
+          {alertTimeText(at, serverTz)}
+        </time>
+      )}
+      <Link to={href} className="btn-secondary btn-sm rm-alert-go">{t("room.view")}</Link>
+    </div>
+  );
+}
 
 /**
  * worker 上的「录制方式」(节点能力矩阵):只看**任务字段** —— 直播直传 > 边录边传 >
