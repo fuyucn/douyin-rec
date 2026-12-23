@@ -17,7 +17,7 @@ The acceptance surface is deliberately the existing bundle rather than a second 
 3. Start `pnpm run serve:local:bun` with a temporary `DOUYIN_REC_ROOT` and an unused `DREC_PORT`; `GET /api/version` and `GET /api/tasks` must return HTTP 200, and `<root>/db/drec.db` must exist and be non-empty.
 4. Run `bun x vitest run test/app/recorder-process.test.ts --maxWorkers=1 --minWorkers=1`; the child-process integration test must pass.
 5. Run `bun x vitest run test/app/bun-recorder-runtime.test.ts --maxWorkers=1 --minWorkers=1`; the isolated Bun recorder test must report Bun 1.5.x, use offline Bilibili responses, start the fake ffmpeg process, and remove the credential file on stop. The same test also passes under Node 24 by launching Bun explicitly as the child runtime.
-6. Run `pnpm test test/app/bun-recorder-runtime.test.ts --maxWorkers=1 --minWorkers=1`; the test detects Bun in `PATH`, runs the Bun child on Node, and skips when Bun is unavailable.
+6. Run `pnpm exec vitest run test/app/bun-recorder-runtime.test.ts --maxWorkers=1 --minWorkers=1`; the test detects Bun in `PATH`, runs the Bun child on Node, and skips when Bun is unavailable.
 
 On the current macOS host, the existing server's default `listen(port)` resolves to the `localhost` loopback address rather than `127.0.0.1` under both Node and Bun. The smoke check therefore uses `http://localhost:<port>`, matching the server's own startup log and preserving the existing host-selection behavior.
 
