@@ -1,6 +1,7 @@
 // ts/src/core/post/ffmpeg.ts
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { createStderrCollector } from "./ffmpeg-stderr.js";
 
 export interface Progress {
   pct: number;
@@ -72,9 +73,13 @@ function defaultReadProcStat(pid: number): string | null {
   }
 }
 
+/** SIGKILL 后等进程真正退出的上限(不可中断睡眠的进程杀不掉,看门狗仍须让 Promise 收场)。 */
+const KILL_EXIT_WAIT_MS = 5_000;
+
 /**
  * spawn ffmpeg；解析 -progress pipe:1 stdout；
- * rc≠0 时 reject，带 stderr 尾部（最后 ~600 字符）。
+ * rc≠0 时 reject，带 stderr 里的原因行 + 尾部（最后 ~600 字符）。
+ * 卡死/取消:SIGKILL 后**等进程退出**才 reject —— 调用方紧接着删临时文件,进程须已不能再写。
  */
 export function runFfmpeg(
   args: string[],
@@ -108,7 +113,7 @@ export function runFfmpeg(
   return new Promise((resolve, reject) => {
     const proc = spawn("ffmpeg", args, { cwd: opts.cwd });
 
-    let stderrTail = "";
+    const stderr = createStderrCollector();
     let block: Record<string, string> = {};
     let buf = "";
 
@@ -133,21 +138,35 @@ export function runFfmpeg(
           // ② 只有 CPU 在转、长时间没有任何输出 → 视为 CPU 空转型卡死(防止忙等永远杀不掉)。
           const cpuOnlyStuck = cpuOnlyStallMs > 0 && cpuOnlyMs > cpuOnlyStallMs;
           if (idleMs <= stallMs && !cpuOnlyStuck) return;
-          try { proc.kill("SIGKILL"); } catch { /* gone */ }
           const why = cpuOnlyStuck
             ? `${(cpuOnlyMs / 1000).toFixed(1)}s 只有 CPU 前进、无任何输出(疑忙等)`
             : `${(idleMs / 1000).toFixed(1)}s 无进度/输出`;
-          done(() => reject(new Error(
-            `ffmpeg 卡死:${why},已杀。stderr 尾: ${stderrTail.trim().slice(-300) || "(无)"}`,
-          )));
+          killAndReject(() => {
+            const causes = stderr.causes();
+            return new Error(
+              `ffmpeg 卡死:${why},已杀。${causes ? `原因: ${causes} ;` : ""}stderr 尾: ${stderr.tail().slice(-300) || "(无)"}`,
+            );
+          });
         }, opts.watchIntervalMs ?? 15_000)
       : null;
     watch?.unref?.();
+    let killed: (() => Error) | undefined;
+    let killWait: NodeJS.Timeout | undefined;
     const done = (fn: () => void): void => {
       if (settled) return;
       settled = true;
       if (watch) clearInterval(watch);
+      if (killWait) clearTimeout(killWait);
+      opts.signal?.removeEventListener("abort", onAbort);
       fn();
+    };
+    // 首个杀进程原因生效;错误在进程退出时才生成,以收全 stderr。
+    const killAndReject = (error: () => Error): void => {
+      if (settled || killed) return;
+      killed = error;
+      if (watch) clearInterval(watch);
+      try { proc.kill("SIGKILL"); } catch { /* gone */ }
+      killWait = setTimeout(() => done(() => reject(error())), KILL_EXIT_WAIT_MS);
     };
 
     proc.stdout.setEncoding("utf-8");
@@ -174,27 +193,26 @@ export function runFfmpeg(
     proc.stderr.setEncoding("utf-8");
     proc.stderr.on("data", (c: string) => {
       lastActivity = lastRealOutput = Date.now();
-      stderrTail = (stderrTail + c).slice(-600);
+      stderr.push(c);
     });
 
-    const onAbort = (): void => {
-      try { proc.kill("SIGKILL"); } catch { /* gone */ }
-      done(() => reject(new Error("ffmpeg 已取消(abort)")));
-    };
+    function onAbort(): void {
+      killAndReject(() => new Error("ffmpeg 已取消(abort)"));
+    }
     if (opts.signal) {
       if (opts.signal.aborted) onAbort();
       else opts.signal.addEventListener("abort", onAbort, { once: true });
     }
-    proc.on("error", (e) => done(() => reject(e)));
+    proc.on("error", (e) => done(() => reject(killed?.() ?? e)));
     proc.on("close", (code) => done(() => {
-      opts.signal?.removeEventListener("abort", onAbort);
-      if (code === 0) resolve();
-      else
-        reject(
-          new Error(
-            `ffmpeg 失败 (rc=${code}): ${stderrTail.trim() || "(无输出)"}`,
-          ),
-        );
+      if (killed) reject(killed());
+      else if (code === 0) resolve();
+      else {
+        // 原因放最前:下游多处只截取错误信息开头。
+        const causes = stderr.causes();
+        const detail = causes ? `${causes} ;stderr 尾: ${stderr.tail()}` : stderr.tail() || "(无输出)";
+        reject(new Error(`ffmpeg 失败 (rc=${code}): ${detail}`));
+      }
     }));
   });
 }
