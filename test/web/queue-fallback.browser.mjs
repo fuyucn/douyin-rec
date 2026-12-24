@@ -35,8 +35,8 @@ const responses = {
 };
 
 const words = {
-  zh: { title: "台账不可用", label: "台账不可用，仅文件日志", view: "查看日志", empty: "磁盘上没有场次日志。", error: "读取日志目录失败（EACCES）。" },
-  en: { title: "Ledger unavailable", label: "Ledger unavailable, file logs only", view: "View log", empty: "There are no session logs on disk.", error: "Could not read the log directory (EACCES)." },
+  zh: { title: "台账不可用", label: "台账不可用，仅文件日志", view: "查看日志", button: "看日志", desc: "读不到台账数据库", empty: "磁盘上没有场次日志。", error: "读取日志目录失败（EACCES）。" },
+  en: { title: "Ledger unavailable", label: "Ledger unavailable, file logs only", view: "View log", button: "Logs", desc: "The ledger database cannot be read", empty: "There are no session logs on disk.", error: "Could not read the log directory (EACCES)." },
 };
 
 async function open(lang, width, state) {
@@ -75,6 +75,20 @@ async function assertNoOverflow(page, label) {
   assert.deepEqual(problems, [], label);
 }
 
+// The whole visible page is in the chosen language. Accessible names are read too, so an
+// untranslated aria-label or title counts. Log names and contents in the fixtures are ASCII.
+async function assertLanguage(page, lang, label) {
+  const text = await page.evaluate(() => [
+    document.body.innerText,
+    ...[...document.querySelectorAll("[aria-label], [title]")]
+      .filter((el) => el.getClientRects().length > 0)
+      .flatMap((el) => [el.getAttribute("aria-label"), el.getAttribute("title")]),
+  ].join("\n"));
+  const chinese = text.split("\n").filter((line) => /\p{Script=Han}/u.test(line));
+  if (lang === "en") assert.deepEqual(chinese, [], `${label}: Chinese text on the English page`);
+  else assert.ok(chinese.length > 0, `${label}: no Chinese text on the Chinese page`);
+}
+
 const shot = (page, file) => shots ? page.screenshot({ path: join(shots, `${file}.png`), animations: "disabled" }) : undefined;
 
 try {
@@ -84,8 +98,11 @@ try {
       const label = `${lang} @ ${width}px`;
       const page = await open(lang, width, { listing: "list" });
       await page.getByRole("alert").getByText(w.title, { exact: true }).waitFor();
+      await page.getByRole("alert").getByText(w.desc).waitFor();
       const buttons = page.getByRole("button", { name: w.view });
       assert.equal(await buttons.count(), logs.length, label);
+      assert.equal((await buttons.first().innerText()).trim(), w.button, label);
+      await assertLanguage(page, lang, `${label} list`);
       await assertNoOverflow(page, `${label} list`);
       await shot(page, `${lang}-${width}-list`);
 
@@ -94,15 +111,19 @@ try {
       await dialog.getByText("last line").waitFor();
       await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
       await assertNoOverflow(page, `${label} dialog`);
+      await assertLanguage(page, lang, `${label} dialog`);
       await shot(page, `${lang}-${width}-dialog`);
       await page.close();
+      console.log(`ok ${label}: list, log dialog`);
 
       for (const listing of ["empty", "error"]) {
         const other = await open(lang, width, { listing });
         await other.getByText(w[listing], { exact: true }).waitFor();
         await assertNoOverflow(other, `${label} ${listing}`);
+        await assertLanguage(other, lang, `${label} ${listing}`);
         await shot(other, `${lang}-${width}-${listing}`);
         await other.close();
+        console.log(`ok ${label}: ${listing} state`);
       }
     }
 
@@ -115,6 +136,7 @@ try {
     assert.equal(await page.getByText(w.title).count(), 0, `${lang}: degraded notice gone`);
     assert.equal(await page.getByText(w.label).count(), 0, `${lang}: file-only label gone`);
     await page.close();
+    console.log(`ok ${lang} @ 375px: recovery to the normal queue`);
   }
   console.log("PASS: ledger-unavailable list/dialog/empty/error without overflow; recovery; zh/en at 320/375/1280");
 } finally {
