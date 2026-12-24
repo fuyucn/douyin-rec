@@ -19,11 +19,15 @@ function entriesOf(dir: string): Dirent[] {
   return readdirSync(dir, { withFileTypes: true });
 }
 
-/** 最近修改的日志在前。目录不存在 = 没有日志;其它读失败上抛,不能装成「没有日志」。软链、硬链接不列。 */
+/**
+ * 最近修改的日志在前。目录不存在 = 没有日志;其它读失败上抛,不能装成「没有日志」。软链、硬链接不列。
+ * 根目录 `hub` 本身是软链时报错:否则链接指向的目录外内容会被当成场次日志。它的上层目录可以是软链。
+ */
 export function listSessionLogs(logsDir = hubLogsDir(), limit = SESSION_LOG_LIMIT): HubSessionLogDTO[] {
   const root = join(logsDir, "hub");
   let rooms: Dirent[];
   try {
+    if (lstatSync(root).isSymbolicLink()) throw Object.assign(new Error("场次日志目录是软链"), { code: "ELOOP" });
     rooms = entriesOf(root);
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
@@ -53,7 +57,7 @@ export function listSessionLogs(logsDir = hubLogsDir(), limit = SESSION_LOG_LIMI
 export type SessionLogRead = { kind: "ok"; log: string } | { kind: "invalid" } | { kind: "missing" };
 
 /**
- * `id` 只能是 `<房间目录>/<文件>.log`,且房间目录和文件都不是软链、文件不是硬链接。
+ * `id` 只能是 `<房间目录>/<文件>.log`,且根目录 `hub`、房间目录和文件都不是软链、文件不是硬链接。
  * 校验与读取用同一个 fd,中途换文件绕不过去。
  */
 export function readSessionLog(id: string, logsDir = hubLogsDir(), tailBytes = 65536): SessionLogRead {
@@ -62,8 +66,8 @@ export function readSessionLog(id: string, logsDir = hubLogsDir(), tailBytes = 6
   if (parts.length !== 2 || parts.some(badPart) || !parts[1]!.endsWith(".log")) return { kind: "invalid" };
   let fd: number | undefined;
   try {
-    const root = realpathSync(join(logsDir, "hub"));
-    const path = join(root, parts[0]!, parts[1]!);
+    // 只解析 `hub` 的上层:`hub` 或它下面有软链时,realpath 与拼出来的路径对不上。
+    const path = join(realpathSync(logsDir), "hub", parts[0]!, parts[1]!);
     if (realpathSync(path) !== path) return { kind: "invalid" };
     // NONBLOCK:撞上 FIFO 时不挂住请求。
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);

@@ -207,6 +207,31 @@ describe("台账不可用时的场次文件日志", () => {
     expect((await list(base)).logs.map((l) => l.id)).toEqual(["douyin_10001/a.log"]);
   });
 
+  it("场次日志根目录 hub 本身是软链 → 不列不读链接目标,并报出错误", async () => {
+    mkdirSync(join(root, "outside", "douyin_10001"), { recursive: true });
+    writeFileSync(join(root, "outside", "douyin_10001", "a.log"), "SECRET");
+    mkdirSync(join(root, "logs"));
+    symlinkSync(join(root, "outside"), hubLogs);
+    const base = await start(brokenLedger());
+
+    const body = await list(base);
+    expect(body.logs).toEqual([]);
+    expect(body.error).toBe("ELOOP");
+    const res = await read(base, "douyin_10001/a.log");
+    expect(res.status).toBe(400);
+    expect(await res.text()).not.toContain("SECRET");
+  });
+
+  it("日志目录的上层(logs)是软链时照常列出和读取", async () => {
+    mkdirSync(join(root, "disk"));
+    symlinkSync(join(root, "disk"), join(root, "logs"));
+    writeLog("douyin_10001", "a.log", "inside", 1_700_000_000);
+    const base = await start(brokenLedger());
+
+    expect((await list(base)).logs.map((l) => l.id)).toEqual(["douyin_10001/a.log"]);
+    expect((await read(base, "douyin_10001/a.log")).status).toBe(200);
+  });
+
   it("硬链接(可指向目录外文件)不列也不读", async () => {
     writeLog("douyin_10001", "a.log", "inside", 1_700_000_000);
     writeFileSync(join(root, "secret.txt"), "SECRET");
