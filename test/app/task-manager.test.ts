@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { TaskManager } from "../../packages/app/src/task-manager.js";
 import type { Spawner } from "../../packages/app/src/process/spawner.js";
 import type {
@@ -763,5 +763,52 @@ describe("TaskManager spawn failures (issue #41)", () => {
     expect(store.getTask(id)!.status).toBe("error");
     expect(down).toHaveLength(1);
     expect(down[0]).toContain("spawn EACCES");
+  });
+});
+
+describe("任务库读写失败时的子进程回调(H-1200:serve 必须活着,才能看场次文件日志)", () => {
+  const unreadable = (): never => { throw new Error("file is not a database"); };
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  function start(queue?: Array<() => void>): { id: number; mgr: TaskManager; proc: FakeRecorderProcess; logs: string[] } {
+    const id = addTask();
+    const spawner = new MockSpawner();
+    const logs: string[] = [];
+    const mgr = new TaskManager(store, spawner, {
+      log: (m) => logs.push(m),
+      autoRestart: queue !== undefined,
+      ...(queue ? { schedule: (cb: () => void): void => { queue.push(cb); } } : {}),
+    });
+    mgr.start(id);
+    return { id, mgr, proc: spawner.last(id), logs };
+  }
+
+  it("进程退出时写状态失败:不外抛、留日志,内存里不再当它在跑", () => {
+    const { id, mgr, proc, logs } = start();
+    vi.spyOn(store, "setStatus").mockImplementation(unreadable);
+    vi.spyOn(store, "getTask").mockImplementation(unreadable);
+    expect(() => proc.emitExit({ code: 1, signal: null, expected: false })).not.toThrow();
+    expect(mgr.isRunning(id)).toBe(false);
+    expect(logs.join("\n")).toContain("任务库读写失败");
+  });
+
+  it("子进程上报主播名时写库失败:不外抛,页面仍拿得到名字", () => {
+    const { id, mgr, proc, logs } = start();
+    vi.spyOn(store, "setAnchorName").mockImplementation(unreadable);
+    expect(() => proc.emitLog("[主播] 示例")).not.toThrow();
+    expect(mgr.getAnchorName(id)).toBe("示例");
+    expect(logs.join("\n")).toContain("任务库读写失败");
+  });
+
+  it("崩溃重启定时器在库读不出来时触发:不外抛;库恢复后可再次启动", () => {
+    const queue: Array<() => void> = [];
+    const { id, mgr, proc, logs } = start(queue);
+    proc.emitExit({ code: 1, signal: null, expected: false });
+    expect(queue).toHaveLength(1);
+    vi.spyOn(store, "getTask").mockImplementation(unreadable);
+    expect(() => queue[0]!()).not.toThrow();
+    expect(logs.join("\n")).toContain("任务库读写失败");
+    vi.restoreAllMocks();
+    expect(mgr.start(id)).toBe(true);
   });
 });
