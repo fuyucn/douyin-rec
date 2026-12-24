@@ -183,7 +183,7 @@ describe("台账不可用时的场次文件日志", () => {
     }
   });
 
-  it("越界路径一律拒绝,不泄露目录外内容", async () => {
+  it.each(["损坏", "正常"])("台账%s时越界路径一律拒绝,不泄露目录外内容", async (state) => {
     writeLog("douyin_10001", "a.log", "inside", 1_700_000_000);
     writeFileSync(join(root, "logs", "secret.log"), "SECRET");
     writeFileSync(join(root, "secret.log"), "SECRET");
@@ -192,7 +192,7 @@ describe("台账不可用时的场次文件日志", () => {
     symlinkSync(join(root, "secret.log"), join(hubLogs, "douyin_10001", "link.log"));
     symlinkSync(join(root, "outside"), join(hubLogs, "linkroom"));
     writeFileSync(join(hubLogs, "douyin_10001", "x.txt"), "SECRET");
-    const base = await start(brokenLedger());
+    const base = await start(state === "正常" ? healthyLedger() : brokenLedger());
 
     for (const id of [
       "../secret.log", "douyin_10001/../../secret.log", "douyin_10001/..", "./a.log",
@@ -204,19 +204,34 @@ describe("台账不可用时的场次文件日志", () => {
       expect(await res.text(), JSON.stringify(id)).not.toContain("SECRET");
     }
     // 软链既不能读,也不进列表
-    expect((await list(base)).logs.map((l) => l.id)).toEqual(["douyin_10001/a.log"]);
+    expect((await list(base)).logs.map((l) => l.id)).toEqual(state === "正常" ? [] : ["douyin_10001/a.log"]);
   });
 
-  it("场次日志根目录 hub 本身是软链 → 不列不读链接目标,并报出错误", async () => {
+  function symlinkedRoot(): void {
     mkdirSync(join(root, "outside", "douyin_10001"), { recursive: true });
     writeFileSync(join(root, "outside", "douyin_10001", "a.log"), "SECRET");
     mkdirSync(join(root, "logs"));
     symlinkSync(join(root, "outside"), hubLogs);
+  }
+
+  it("场次日志根目录 hub 本身是软链 → 不列不读链接目标,并报出错误", async () => {
+    symlinkedRoot();
     const base = await start(brokenLedger());
 
     const body = await list(base);
     expect(body.logs).toEqual([]);
     expect(body.error).toBe("ELOOP");
+    const res = await read(base, "douyin_10001/a.log");
+    expect(res.status).toBe(400);
+    expect(await res.text()).not.toContain("SECRET");
+  });
+
+  // 内容接口不看台账状态,台账正常时直接请求也必须守住同一边界。
+  it("台账正常时 hub 本身是软链 → 内容接口同样拒绝读取链接目标", async () => {
+    symlinkedRoot();
+    const base = await start(healthyLedger());
+
+    expect((await list(base)).ledgerAvailable).toBe(true);
     const res = await read(base, "douyin_10001/a.log");
     expect(res.status).toBe(400);
     expect(await res.text()).not.toContain("SECRET");

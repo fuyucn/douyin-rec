@@ -1,5 +1,6 @@
 // Queue page while the ledger is unreadable, in a real browser: zh + en, no sideways scrolling at
-// phone widths (list, log dialog, empty and error states), and the normal queue once it is back.
+// phone widths (list, log dialog, empty and error states), the normal queue once it is back, and no
+// file-only notice or label when the ledger was healthy all along.
 // Needs the web vite dev server (see .github/workflows/ci.yml).
 import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
@@ -47,6 +48,7 @@ async function open(lang, width, state) {
     if (path === "/api/hub/queue") {
       await (state.healthy ? route.fulfill({ json: healthyQueue }) : route.fulfill({ status: 500, json: { error: "ledger broken" } }));
     } else if (path === "/api/hub/session-logs") {
+      state.listingRequests = (state.listingRequests ?? 0) + 1;
       await route.fulfill({ json: state.healthy ? { ledgerAvailable: true, logs: [], limit: 50 } : listings[state.listing] });
     } else if (path === "/api/hub/session-logs/content") {
       await route.fulfill({ json: { id: logs[0].id, log: `${"x".repeat(600)}\nlast line\n` } });
@@ -114,7 +116,7 @@ try {
       await assertLanguage(page, lang, `${label} dialog`);
       await shot(page, `${lang}-${width}-dialog`);
       await page.close();
-      console.log(`ok ${label}: list, log dialog`);
+      console.log(`ok ${label}: list, log dialog titled "${w.label}"`);
 
       for (const listing of ["empty", "error"]) {
         const other = await open(lang, width, { listing });
@@ -137,6 +139,15 @@ try {
     assert.equal(await page.getByText(w.label).count(), 0, `${lang}: file-only label gone`);
     await page.close();
     console.log(`ok ${lang} @ 375px: recovery to the normal queue`);
+
+    const healthy = { healthy: true };
+    const normal = await open(lang, 375, healthy);
+    await normal.locator(".queue-stream").waitFor();
+    assert.equal(await normal.getByText(w.title).count(), 0, `${lang}: no degraded notice on a healthy ledger`);
+    assert.equal(await normal.getByText(w.label).count(), 0, `${lang}: no file-only label on a healthy ledger`);
+    assert.equal(healthy.listingRequests ?? 0, 0, `${lang}: healthy queue never asks for file logs`);
+    await normal.close();
+    console.log(`ok ${lang} @ 375px: healthy ledger shows the normal queue only`);
   }
   console.log("PASS: ledger-unavailable list/dialog/empty/error without overflow; recovery; zh/en at 320/375/1280");
 } finally {
