@@ -37,6 +37,8 @@ interface Gate {
   timer: NodeJS.Timeout | null;
   /** Consecutive probe failures (drives backoff and log throttling); reset by any successful probe. */
   failures: number;
+  /** The task database could not be read on the last poll (logged once per streak). */
+  storeFailed?: boolean;
 }
 
 /** Live runtime info for a task, surfaced to the web 详情 page. */
@@ -378,7 +380,12 @@ export class TaskManager {
   }
 
   private scheduleGatePoll(taskId: number, gate: Gate, delayMs: number): void {
-    gate.timer = setTimeout(() => void this.gatePoll(taskId, gate), delayMs);
+    gate.timer = setTimeout(() => void this.gatePoll(taskId, gate).catch((e: unknown) => {
+      // 任务库读写失败:漏出去就是 unhandledRejection,整个 serve 退出。保留闸门,稍后再试。
+      if (!gate.storeFailed) this.logTask(taskId, `[task_manager] 判活时读任务库失败,稍后重试: ${(e as Error)?.message ?? e}`);
+      gate.storeFailed = true;
+      if (this.gates.get(taskId) === gate) this.scheduleGatePoll(taskId, gate, GATE_POLL_MS);
+    }), delayMs);
     gate.timer.unref?.();
   }
 
@@ -409,7 +416,9 @@ export class TaskManager {
       return;
     }
     // Turning the setting off is the live fallback to the old behaviour: spawn right away.
-    if (this.store.getSetting("liveGate") === "false") {
+    const gateOff = this.store.getSetting("liveGate") === "false";
+    gate.storeFailed = false;
+    if (gateOff) {
       this.openGate(taskId, gate, "判活闸门已关闭");
       return;
     }

@@ -758,3 +758,21 @@ describe("live gate: crash-restart timer vs gate (single owner of the next spawn
     expect(spawner.spawned.length).toBe(n + 1);
   });
 });
+
+describe("live gate: task database unreadable", () => {
+  it("keeps the gate and the process alive, logs once, and spawns after the database is back", async () => {
+    const id = add();
+    const mgr = mk(async () => true);
+    mgr.start(id);
+    const read = vi.spyOn(store, "getTask").mockImplementation(() => { throw new Error("file is not a database"); });
+    await advance(0);
+    await advance(90_000);
+    expect(spawner.spawned).toHaveLength(0);
+    expect(mgr.isGated(id)).toBe(true);
+    expect(logs.filter((l) => l.includes("读任务库失败"))).toHaveLength(1);
+
+    read.mockRestore();
+    await advance(30_000);
+    expect(spawner.spawned).toHaveLength(1);
+  });
+});

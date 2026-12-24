@@ -505,6 +505,10 @@ export const DICT = {
         quickAll: "全部", quickActive: "进行中", quickAttention: "需处理",
         more: "更多筛选", less: "收起筛选", groupRuntime: "运行与筛选",
       },
+      degraded: {
+        title: "台账不可用", desc: "读不到台账数据库，任务队列暂时无法显示。下面是磁盘上最近的场次日志（最多 {n} 个，按修改时间倒序）。",
+        fileOnly: "台账不可用，仅文件日志", empty: "磁盘上没有场次日志。", dirFailed: "读取日志目录失败（{code}）。",
+      },
       pool: { cpu: "CPU / 合并烧录", upload: "上传窗口", cooldown: "上传冷却", queued: "排队 {n}", unlimited: "不限速", noCooldown: "正常" },
       nodeQueue: {
         title: "本机节点队列", subtitle: "这台机器自己的处理队列（上传/清理）；上面的场次队列是主控管线",
@@ -1076,6 +1080,10 @@ export const DICT = {
         byStatus: "Status", byPlatform: "Platform",
         quickAll: "All", quickActive: "Active", quickAttention: "Needs action",
         more: "More filters", less: "Fewer filters", groupRuntime: "Runtime & filters",
+      },
+      degraded: {
+        title: "Ledger unavailable", desc: "The ledger database cannot be read, so the task queue cannot be shown. Below are the most recent session logs on disk (up to {n}, newest first).",
+        fileOnly: "Ledger unavailable, file logs only", empty: "There are no session logs on disk.", dirFailed: "Could not read the log directory ({code}).",
       },
       pool: { cpu: "CPU / merge+burn", upload: "Upload window", cooldown: "Upload cooldown", queued: "queued {n}", unlimited: "unlimited", noCooldown: "Clear" },
       nodeQueue: {

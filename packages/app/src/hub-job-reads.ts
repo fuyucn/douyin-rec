@@ -236,7 +236,7 @@ export function latestRunPerRoom(syncDbPath: string): LatestRunPerRoom[] {
  * 日志末尾最多 `limit` 字节;只读这一段,外加前一个字节用来判断窗口是否正好落在行首,不整读文件。
  * 被截断时从完整的一行开始;窗口里没有完整的非空行(单行超过上限)时给该行末尾,并跳过被切开的 UTF-8 续字节。
  */
-function readLogTail(path: string, limit: number): string {
+export function readLogTail(path: string, limit: number): string {
   const fd = openSync(path, "r");
   try {
     const size = fstatSync(fd).size;

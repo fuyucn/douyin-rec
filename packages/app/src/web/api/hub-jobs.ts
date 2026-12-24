@@ -6,10 +6,11 @@
  */
 import type { ApiCtx } from "./context.js";
 import type { ApiResult } from "./types.js";
-import { HUB_JOB_STATES, QUEUE_PHASES, isUploadingMode, isSqliteIoError, platformForRoom, classifySqliteError, sqliteErrorText, sqliteErrorTag, type HubJobsDTO, type QueuePhase } from "@drec/core";
+import { HUB_JOB_STATES, QUEUE_PHASES, isUploadingMode, isSqliteIoError, platformForRoom, classifySqliteError, sqliteErrorText, sqliteErrorTag, type HubJobsDTO, type HubSessionLogsDTO, type QueuePhase } from "@drec/core";
 import { listHubJobs, readHubJobLog, latestRunPerRoom, buildQueueView } from "../../hub-jobs.js";
 import { HubJobLedgerSchemaError } from "../../hub-job-ledger.js";
 import * as hubStore from "../../hub-store.js";
+import { listSessionLogs, readSessionLog, SESSION_LOG_LIMIT } from "../../session-logs.js";
 import { knownTaskName } from "../../hub-label-lookup.js";
 
 /**
@@ -31,7 +32,43 @@ function dbFailureMessage(label: string, error: unknown): string {
 export function buildHubJobs(ctx: ApiCtx) {
   const { deps, store, manager, hubDir, hubConfigPath,
     err, hubRuleView } = ctx;
+  /** 与队列页同样的台账读取(任务表 + hub 台账);读得出来 = 队列页能正常显示。 */
+  const ledgerReadable = (): boolean => {
+    if (!deps.syncDbPath) return true;
+    try {
+      store.listTasks();
+      buildQueueView(deps.syncDbPath);
+      return true;
+    } catch {
+      return false; // 原始错误由队列接口照常上报,这里只回答「能不能读」。
+    }
+  };
+  const errorCode = (e: unknown): string => (e as NodeJS.ErrnoException)?.code ?? "UNKNOWN";
+
   return {
+    listSessionLogs(): ApiResult {
+      const body: HubSessionLogsDTO = { ledgerAvailable: ledgerReadable(), logs: [], limit: SESSION_LOG_LIMIT };
+      if (!body.ledgerAvailable) {
+        try {
+          body.logs = listSessionLogs();
+        } catch (e) {
+          body.error = errorCode(e); // 只给错误码:原文带数据根路径
+        }
+      }
+      return { status: 200, body };
+    },
+
+    getSessionLog(id: string): ApiResult {
+      try {
+        const r = readSessionLog(id);
+        if (r.kind === "invalid") return err(400, "日志路径无效:只能读取场次日志目录内的日志文件");
+        if (r.kind === "missing") return err(404, "日志文件不存在(可能已被清理)");
+        return { status: 200, body: { id, log: r.log } };
+      } catch (e) {
+        return err(500, `读场次日志失败 (${errorCode(e)})`);
+      }
+    },
+
     listHubJobs(opts: { room?: string; limit?: number; offset?: number; states?: string[] } = {}): ApiResult {
       if (!deps.syncDbPath) return { status: 200, body: { jobs: [], total: 0 } }; // slave/hub 未开 → 空
       // states 走契约白名单(防任意串;非法值丢弃 → 不过滤)。
