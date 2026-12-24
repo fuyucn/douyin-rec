@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { existsSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { decodePartReceipt, PART_KINDS, type SubmittedPartReceipt } from "@drec/core";
-import { createUposTarget, UPOS_TARGET_ID } from "@drec/bilibili-upload";
+import { createUposTarget, makeUploadPartProcessor, UPOS_TARGET_ID } from "@drec/bilibili-upload";
 import { lookupArchive, UposRateLimited } from "@drec/zero-upload";
 import { nativeArchive, nativeBv, nativeBytes, nativeDigest, nativeFixture, nativePolicy } from "./native-part-fixture.js";
 
@@ -183,6 +183,23 @@ describe("qualified native delivery through the real same-row receipt store", ()
     expect(value.net.calls.some(call => call.url.includes("/x/web/archives"))).toBe(false);
     expect(gets(value)).toHaveLength(0);
     expect(posts(value)).toHaveLength(1);
+  });
+
+  it("hands the platform's raw failure to the job log with secrets redacted", async () => {
+    for (const [override, raw] of [
+      [() => json({ code: -101, message: "账号未登录", access_token: "S3CRETtoken" }), "账号未登录"],
+      [() => { throw new TypeError("Simulated lost metadata response, SESSDATA=S3CRETsess"); }, "Simulated lost metadata response"],
+    ] as const) {
+      const value = fixture(nativePolicy), job = value.enrolled(), lines: string[] = [];
+      value.claim(job);
+      value.net.metadataOverride = override;
+      await makeUploadPartProcessor({ targetFor: () => value.target, localCookies: () => value.cookies })
+        .run({ ...job, params: { ...job.params, partReceiptVersion: 1, partWorkflow: "rolling",
+          observationPolicy: nativePolicy, partOrigin: value.receiptOf(job).subject.origin } },
+        { ...value.context(job), log: line => lines.push(line) });
+      expect(lines.join("\n")).toContain(raw);
+      expect(lines.join("\n")).not.toContain("S3CRET");
+    }
   });
 
   it("makes zero metadata POSTs when durable intent is written but its local ACK is lost", async () => {

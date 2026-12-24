@@ -25,3 +25,27 @@ export function redactLogLine(line: string): string {
 export function redactLogLines(lines: readonly string[]): string[] {
   return lines.map(redactLogLine);
 }
+
+// 处理任务过程日志写盘前的加严脱敏:除上面的口径外,还遮请求头、JSON / query 里的密钥字段与 webhook 地址。
+const HEADER_RE = /\b((?:set-)?cookies?|(?:proxy-)?authorization|x-upos-auth)\b(["']?\s*[:=]\s*)[^\n]+/gi;
+// 前缀限长,避免超长无分隔串上的回溯。引号可能带反斜杠(JSON 里又嵌了一层字符串)。
+const SECRET_NAME = `(?:${CRED_KEYS.join("|")}|[\\w-]{0,40}token|[\\w-]{0,40}secret|csrf|password|passwd|upos[_-]?auth|webhook[\\w-]{0,40})`;
+const QUOTED = `\\\\+["'][^"'\\n]*["']|"(?:\\\\.|[^"\\\\\\n])*"|'[^'\\n]*'`;
+const FIELD_RE = new RegExp(
+  `((?:\\\\*["'])?)\\b(${SECRET_NAME})\\b\\1(\\s*[:=]\\s*)(${QUOTED}|[^\\s,;&"'{}\\[\\]\\\\]+)`, "gi");
+// cookies.json 形态:{"name":"SESSDATA","value":"…"}。
+const JSON_VALUE_RE = new RegExp(`(\\\\*["']value\\\\*["']\\s*:\\s*)(${QUOTED})`, "gi");
+const QUERY_RE = /([?&](?:auth|sign|signature|key|wsSecret|txSecret)=)[^&\s"']+/gi;
+const BEARER_RE = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/g;
+const WEBHOOK_RE = /(\/(?:api\/webhooks|open-apis\/bot\/v\d+\/hook)\/)[^\s"']+/gi;
+
+/** 落盘前脱敏(可含多行)。 */
+export function redactProcLog(text: string): string {
+  return redactLogLine(text
+    .replace(HEADER_RE, (_m, k: string) => `${k}: <redacted>`)
+    .replace(FIELD_RE, (_m, q: string, k: string, sep: string) => `${q}${k}${q}${sep}<redacted>`)
+    .replace(JSON_VALUE_RE, (_m, k: string) => `${k}"<redacted>"`)
+    .replace(QUERY_RE, "$1<redacted>")
+    .replace(BEARER_RE, "$1 <redacted>")
+    .replace(WEBHOOK_RE, "$1<redacted>"));
+}

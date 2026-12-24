@@ -116,7 +116,7 @@ export function makeCleanupPartProcessor(deps: CleanupPartDeps = {}): Processor 
     },
     async recover(job, context): Promise<"done" | "uncertain"> {
       try { await this.run(job, context); return "done"; }
-      catch { return "uncertain"; }
+      catch (error) { context.log("cleanup recover failed: " + String(error)); return "uncertain"; }
     },
   };
 }

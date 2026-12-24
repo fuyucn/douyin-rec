@@ -139,6 +139,7 @@ export async function deliverNativePart(input: DeliverPartInput, deps: NativeDel
       archive = found.archive;
       invalidResponse = found.raw.nativeProofInvalid === true || !archiveAccountMatches(found.raw);
     } catch (error) {
+      input.log?.("archive observation failed: " + String(error));
       assertCheckpoint();
       if (!reserved) {
         commit({ kind: "observation-hold", now: deps.now(), reason: reasonOf(error) });
@@ -239,6 +240,7 @@ export async function deliverNativePart(input: DeliverPartInput, deps: NativeDel
       ...(existing ? { aid: existing.aid } : {}), fetchImpl: submitFetch,
     });
   } catch (error) {
+    input.log?.("metadata request failed: " + String(error));
     // A rate-limited metadata POST was explicitly refused; retry is safe after cooldown. Roll the
     // intent back to prepared so upload-part can defer instead of pinning the part as unknown.
     if (isUploadRateLimited(error)) {
@@ -254,6 +256,7 @@ export async function deliverNativePart(input: DeliverPartInput, deps: NativeDel
       commit({ kind: "rate-limited-before-submit" });
       throw new UposRateLimited(result.raw);
     }
+    input.log?.("metadata response rejected: " + JSON.stringify(result.raw));
     commit({ kind: "unknown", reason: "Metadata response cannot prove exact archive acceptance; source retained; never replay POST" });
   } else {
     const ref = fence.ref ?? { targetId: TARGET, id: result.bvid! };

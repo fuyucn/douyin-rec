@@ -229,6 +229,8 @@ tools/ scripts/rename assets/fonts   # 保留:合并辅助 / 重命名 / 烧字�
   路径经 `allowedRoots`（数据根 `recordings/`+`stage/`、各任务输出目录、本机 hub `stageDir`）+ **realpath 校验**拒符号链接逃逸；回执 `stale` 附
   节点 store 的 `nextGeneration`，处理完成后原输入 stat 失败 → `rejected`）、`_proc-status <dataRoot> <base64-jobIds>`（`{receipts}`，未知 jobId 缺席）；
   `_node-capabilities` 附 `processors`；Transport `enqueue?/procStatus?`（ssh + local），旧节点未知命令 → `ProcUnsupported`。**部署 guard 补充**：`running.biliup > 0` 同样视为在忙（第二期上传落地后生效，见 plans/036 §2.3）。
+- 过程日志：`<root>/logs/proc/<任务 ID 转义>.log`，每次尝试追加（带尝试次数，写盘前脱敏；写不进去不影响任务），不轮转不清理；
+  失败行的 `note` 记日志路径。只读接口 `GET /api/proc/logs?id=<任务 ID,须 URL 编码>` 回尾部 64KB。
 - 保留：done/cancelled 7 天 GC（runner 每小时）；failed/uncertain 不自动删，uncertain 须先 `ackUncertain` 再 purge。
 
 ### 录制会话（RecordingSession，@drec/manager）

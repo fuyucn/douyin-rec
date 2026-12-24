@@ -2,7 +2,7 @@ import { basename, dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
   PART_KINDS, PART_WORKFLOW_TEMPLATES, QUALIFIED_PART_RECEIPT_CAPABILITY, RETRY_BACKOFF_MS,
-  assertJobInvariants, decodePartReceipt, formatPartTitle, validObservationPolicy,
+  assertJobInvariants, decodePartReceipt, formatPartTitle, redactProcLog, validObservationPolicy,
   type PartCtx, type PartReceipt, type ProcessContext, type ProcessJob, type ProcessResult,
   type Processor, type UploadTarget,
 } from "@drec/core";
@@ -87,11 +87,12 @@ async function executePart(job: ProcessJob, context: ProcessContext, deps: Uploa
   const cred = target.resolveCredential({ dataRoot: "", explicitPath: cookies });
   if (!cookies || cred.locator !== cookies || cred.targetId !== receipt.subject.account.targetId)
     throw new Error("Original selected native credentials unavailable; source retained");
-  const base = { cred, checkpoint: context.partDelivery!, signal: context.signal, assertOwner: () => {
+  const base = { cred, checkpoint: context.partDelivery!, signal: context.signal, log: (m: string) => context.log(redactProcLog(m)), assertOwner: () => {
     context.assertLease(); context.signal.throwIfAborted();
   } };
   if (receipt.stage === "submitted") {
     const partDelivery = await target.deliverPart({ ...base, mode: "observe", receipt });
+    if (partDelivery.kind === "hold") context.log("delivery held: " + partDelivery.reason);
     // Recovery: a retryable season failure (or a crash after acceptance) is retried here when the
     // runner re-runs the job. observePart() stays GET-only; only full runs may POST the association.
     if (!observeOnly) await associateDeliveredSeason(deps, selected, { outputs: [], partDelivery }, cookies, context);
@@ -115,6 +116,7 @@ async function executePart(job: ProcessJob, context: ProcessContext, deps: Uploa
           tags: selected.tag.split(",").filter(Boolean), desc: selected.desc ?? "",
           policy: { visibility: selected.public === true ? "public" : "private", watermark: false, copyright: "self" } },
       });
+      if (partDelivery.kind === "hold") context.log("delivery held: " + partDelivery.reason);
       return { outputs: [], partDelivery };
     } catch (error) {
       // UposRateLimited is only thrown for explicit pre-submit refusals (601/406/21566/21540/21186).
@@ -123,6 +125,7 @@ async function executePart(job: ProcessJob, context: ProcessContext, deps: Uploa
         const current = currentReceipt(job, context);
         if (current.stage === "queued" || current.stage === "prepared") {
           safePreuploadRejection = true;
+          context.log("upload rejected before submit: " + error.message);
           throw new Error("upload rate limit; explicit preupload rejection before metadata intent; source retained");
         }
       }

@@ -6,6 +6,7 @@
  *   <root>/run/rec-<taskId>.json     录制子进程状态文件(子进程唯一写者;路径由 core recorderStatePath(drecRoot(), id) 给出;plans/044)
  *   <root>/stage/                    hub 合成暂存(合并/烧录中间产物)
  *   <root>/logs/hub/<平台>_<房间号>/  hub 场次日志(永久保留;不放 stage,清理 stage 不会带走日志)
+ *   <root>/logs/proc/<任务 ID>.log   处理任务过程日志(只追加)
  *   <root>/config/biliup/cookies.json  biliup B站上传 cookie
  *   <root>/config/hub.config.json    hub 全局配置;<root>/config/hub/       hub 每房间任务配置
  *
@@ -114,6 +115,11 @@ export function rootStageDir(): string {
 /** <root>/logs —— hub 场次日志根(`logs/hub/<平台>_<房间号>/<场次>.log`,永久保留,不在 stage 内)。 */
 export function rootLogsDir(): string {
   return join(drecRoot(), "logs");
+}
+
+/** <root>/logs/proc —— 处理任务过程日志(每任务一份,只追加)。 */
+export function procLogsDir(): string {
+  return join(rootLogsDir(), "proc");
 }
 
 /**
