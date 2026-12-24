@@ -6,7 +6,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TaskStore } from "../../packages/app/src/store.js";
@@ -205,6 +205,26 @@ describe("台账不可用时的场次文件日志", () => {
     }
     // 软链既不能读,也不进列表
     expect((await list(base)).logs.map((l) => l.id)).toEqual(["douyin_10001/a.log"]);
+  });
+
+  it("硬链接(可指向目录外文件)不列也不读", async () => {
+    writeLog("douyin_10001", "a.log", "inside", 1_700_000_000);
+    writeFileSync(join(root, "secret.txt"), "SECRET");
+    linkSync(join(root, "secret.txt"), join(hubLogs, "douyin_10001", "hard.log"));
+    const base = await start(brokenLedger());
+
+    expect((await list(base)).logs.map((l) => l.id)).toEqual(["douyin_10001/a.log"]);
+    const res = await read(base, "douyin_10001/hard.log");
+    expect(res.status).toBe(400);
+    expect(await res.text()).not.toContain("SECRET");
+  });
+
+  it("目录内的软链也不能借 .log 名读到非日志文件", async () => {
+    writeLog("douyin_10001", "x.txt", "SECRET", 1_700_000_000);
+    symlinkSync(join(hubLogs, "douyin_10001", "x.txt"), join(hubLogs, "douyin_10001", "alias.log"));
+    const res = await read(await start(brokenLedger()), "douyin_10001/alias.log");
+    expect(res.status).toBe(400);
+    expect(await res.text()).not.toContain("SECRET");
   });
 
   it("日志已不存在 → 404;超长日志只给尾部", async () => {
