@@ -86,6 +86,7 @@ commander、esbuild 打包（`dist/douyin-rec.mjs`）、`node:sqlite`（内置�
 **验证门（每次改动必过，命令见「常用命令」）**：
 
 - `pnpm test`（全量，不允许「只跑相关文件」就宣布完成）、`pnpm typecheck`。
+- 例外：在 Habu 任务卡里（工作目录位于 .habu-worktrees 下），工程师只跑与改动相关的测试。Habu 随后会在同一提交上跑全量的 lint、typecheck 和 test，没通过就不能进入审核和合并；这次运行就是本文件和 docs/ 里要求的全量验证。其他情况仍按上一条。
 - 动到前端：`cd packages/web && pnpm build` + `tsc`（web 无 vitest，只能 build + 类型 + 手动核对）。
 - 动到运行时产物：`pnpm bundle`，并确认 `dist/douyin-rec.mjs` 已更新。
 - **行为变更必须有测试**：新分支/新边界/修 bug → 补或改 vitest 用例（含向后兼容用例）。
