@@ -13,6 +13,7 @@ import {
   type ChildFingerprint, type PartCtx, type ProcActiveDTO, type ProcessContext, type Processor,
 } from "@drec/core";
 
+import { appendProcLog } from "./job-log.js";
 import { GC_RETAIN_MS, LEASE_MS, ProcQueueStore, procQueueDbPath, type ProcJobRecord } from "./store.js";
 
 /**
@@ -50,6 +51,8 @@ export interface ProcRunnerOpts {
   /** 告警(处理器 `ctx.alert` / 磁盘不足 / recover 判 uncertain);taskId 由 `job.owner.taskId` 带出。 */
   alert: (taskId: number | undefined, msg: string) => void;
   log?: (m: string) => void;
+  /** 任务过程日志目录(`<logs>/proc`);省略 = 不写。写失败不影响任务。 */
+  logDir?: string;
   /** 遇他人存活持有者时是否置 `handoverRequested`(serve = true;record = false)。 */
   requestHandover?: boolean;
   limiter?: SlotLimiter;
@@ -121,6 +124,8 @@ interface Inflight {
   release: () => void;
   /** abort 的原因:决定收尾落点。 */
   reason: "shutdown" | "cancel" | "fenced" | null;
+  /** 本次尝试是否失败(可重试的失败会立刻回 pending,只看行状态看不出来)。 */
+  failed: boolean;
   settled: Promise<void>;
 }
 
@@ -168,6 +173,7 @@ export class ProcRunner {
   /** 正在做孤儿处置(recover + settleOrphan)的 jobId:同一行同一时刻只允许一份处置(D1)。 */
   private readonly settling = new Set<string>();
   private readonly hbFails = new Map<string, number>();
+  private logWriteFailing = false;
   /** One timeout alert per reconciling row; cleared when the row leaves that state. */
   private readonly reconcileTimeoutAlerted = new Set<string>();
   private timers: NodeJS.Timeout[] = [];
@@ -185,6 +191,49 @@ export class ProcRunner {
 
   private log(m: string): void {
     this.o.log?.(`[proc] ${m}`);
+  }
+
+  /** 写任务过程日志;返回日志路径,未启用或写不进去返回 null。永不抛。 */
+  private jobLog(job: Pick<ProcJobRecord, "jobId" | "attempts">, message: string): string | null {
+    if (!this.o.logDir) return null;
+    try {
+      const path = appendProcLog(this.o.logDir, job.jobId, job.attempts, message);
+      this.logWriteFailing = false;
+      return path;
+    } catch (e) {
+      // 只在开始写不进时报一次,磁盘满时不刷屏。
+      if (!this.logWriteFailing) {
+        this.logWriteFailing = true;
+        try { this.log(`${job.jobId}: 过程日志写入失败,任务照常处理 (${(e as NodeJS.ErrnoException).code ?? "UNKNOWN"})`); }
+        catch { /* 日志通道本身坏了也不影响任务 */ }
+      }
+      return null;
+    }
+  }
+
+  private trace(job: Pick<ProcJobRecord, "jobId" | "attempts">, message: string): void {
+    this.log(`${job.jobId}: ${message}`);
+    this.jobLog(job, message);
+  }
+
+  private emitAlert(job: ProcJobRecord, message: string): void {
+    this.jobLog(job, `告警: ${message}`);
+    this.o.alert(job.owner.taskId, message);
+  }
+
+  /** 一次尝试(或孤儿处置)结束:记结果与错误原文;失败的行在备注里留日志路径,`error` 不动。 */
+  private concludeAttempt(job: ProcJobRecord, failed = false): void {
+    if (!this.o.logDir) return;
+    try {
+      const row = this.o.store.get(job.jobId);
+      if (!row) return;
+      const path = this.jobLog(job, `结束: state=${row.state}${row.error ? ` error=${row.error}` : ""}`);
+      if (path && (failed || row.state === "failed" || row.state === "uncertain")) {
+        this.o.store.appendNote(job.jobId, `过程日志: ${path}`);
+      }
+    } catch (e) {
+      this.log(`${job.jobId}: 过程日志收尾失败: ${e instanceof Error ? e.message : String(e)}`);
+    }
   }
 
   private accountKeyOf(job: ProcJobRecord): string {
@@ -225,15 +274,15 @@ export class ProcRunner {
   private cascadePartBlocked(job: ProcJobRecord): void {
     if (job.kind !== PART_KINDS.upload || !job.orderKey || job.seq == null) return;
     try { this.o.store.cascadeOrderBlocked(job.orderKey, job.generation, job.seq); }
-    catch (e) { this.log(`${job.jobId}: cascade order-blocked failed: ${e instanceof Error ? e.message : String(e)}`); }
+    catch (e) { this.trace(job, `cascade order-blocked failed: ${e instanceof Error ? e.message : String(e)}`); }
   }
 
   private alertSafely(job: ProcJobRecord, msg: string): boolean {
     try {
-      this.o.alert(job.owner.taskId, msg);
+      this.emitAlert(job, msg);
       return true;
     } catch (e) {
-      this.log(`${job.jobId}: alert failed: ${e instanceof Error ? e.message : String(e)}`);
+      this.trace(job, `alert failed: ${e instanceof Error ? e.message : String(e)}`);
       return false;
     }
   }
@@ -249,7 +298,7 @@ export class ProcRunner {
         this.o.pauseUploadAccount?.(accountKey, msg);
       }
       if (!this.o.store.finish(job.jobId, this.o.owner, { state: "failed", error: msg })) {
-        this.log(`${job.jobId}: deterministic finish rejected (holder moved)`);
+        this.trace(job, `deterministic finish rejected (holder moved)`);
         return;
       }
       this.cascadePartBlocked(job);
@@ -259,7 +308,7 @@ export class ProcRunner {
     if (!proc.retryable && classification.kind !== "rate-limit") {
       this.failureRuns.delete(job.jobId);
       if (!this.o.store.finish(job.jobId, this.o.owner, { state: "failed", error: msg })) {
-        this.log(`${job.jobId}: finish rejected (holder moved)`);
+        this.trace(job, `finish rejected (holder moved)`);
         return;
       }
       this.cascadePartBlocked(job);
@@ -273,7 +322,7 @@ export class ProcRunner {
     run.notBefore = now + retryBackoffMs(Math.max(1, run.failures));
     if (!this.o.store.finish(job.jobId, this.o.owner, { state: "failed", error: msg })) {
       this.failureRuns.delete(job.jobId);
-      this.log(`${job.jobId}: finish rejected before requeue (holder moved)`);
+      this.trace(job, `finish rejected before requeue (holder moved)`);
       return;
     }
     // Retryable processors always follow the backoff path. A rate limit also follows it for
@@ -487,7 +536,7 @@ export class ProcRunner {
         }));
         if (timedOut && !this.reconcileTimeoutAlerted.has(row.jobId)) {
           this.reconcileTimeoutAlerted.add(row.jobId);
-          this.o.alert(row.owner.taskId, "reconcile timeout, manual check required: " + row.jobId);
+          this.emitAlert(row, "reconcile timeout, manual check required: " + row.jobId);
         }
         if (shadowMode && !timedOut) return;
         const settled = timedOut
@@ -498,7 +547,11 @@ export class ProcRunner {
               ? this.o.store.settleReconciling(row.jobId, this.o.owner, "no", { allowResend: this.o.reconcileAllowResend === true })
               : this.o.store.settleReconciling(row.jobId, this.o.owner, "unknown");
         if (!settled) this.log("[proc] reconcile settle rejected: " + row.jobId);
-      }).catch((e: unknown) => this.log("[proc] reconcile query failed: " + String(e)));
+        else if (timedOut) this.concludeAttempt(row, true);
+      }).catch((e: unknown) => {
+        this.log("[proc] reconcile query failed: " + String(e));
+        this.jobLog(row, "reconcile query failed: " + String(e));
+      });
     }
   }
 
@@ -519,7 +572,10 @@ export class ProcRunner {
         });
       }
       this.notePartHold(jobId);
-    } catch (error) { this.log(jobId + ": observation pause checkpoint held: " + String(error)); }
+    } catch (error) {
+      this.log(jobId + ": observation pause checkpoint held: " + String(error));
+      this.jobLog(observer.job, "observation pause checkpoint held: " + String(error));
+    }
   }
 
   private cancelPartObservers(): void {
@@ -533,7 +589,7 @@ export class ProcRunner {
     if (receipt.observation.state !== "held") return;
     const key = jobId + ":" + receipt.observation.reason;
     if (this.partHoldAlerted.has(key)) return;
-    if (receipt.policy === null) this.log(jobId + ": " + receipt.observation.reason);
+    if (receipt.policy === null) this.trace(row, receipt.observation.reason);
     else if (!this.alertSafely(row, receipt.observation.reason)) return;
     // Held receipts are permanent and exempt from GC; keep the in-process alert dedupe bounded
     // rather than growing one key per held part for the life of the process.
@@ -570,7 +626,7 @@ export class ProcRunner {
       try {
         this.o.store.completeObservedAndChain(row.jobId,
           { owner: this.o.owner, attempts: row.attempts, expectedRevision: proof.revision }, proof);
-      } catch (error) { this.log(row.jobId + ": local observed settlement held: " + String(error)); }
+      } catch (error) { this.trace(row, "local observed settlement held: " + String(error)); }
     }
     if (this.partObservers.size > 0) return;
     const processor = listProcessors().find(candidate => candidate.kind === PART_KINDS.upload);
@@ -604,7 +660,7 @@ export class ProcRunner {
         }
       }).catch((error: unknown) => {
         if (active()) {
-          this.log(row.jobId + ": qualified observation held: " + String(error));
+          this.trace(row, "qualified observation held: " + String(error));
           // A failure before the GET reservation leaves the receipt due at the same nextAt. Back it off
           // locally so one permanently failing digest/credential cannot monopolize the observer slot.
           try {
@@ -616,7 +672,7 @@ export class ProcRunner {
               const delay = Math.min(15 * 60_000, 30_000 * 2 ** Math.min(failures - 1, 5));
               this.observationBackoff.set(row.jobId, { notBefore: this.now() + delay, failures });
             }
-          } catch (checkpointError) { this.log(row.jobId + ": observation backoff not saved: " + String(checkpointError)); }
+          } catch (checkpointError) { this.trace(row, "observation backoff not saved: " + String(checkpointError)); }
         }
       }).finally(() => {
         clearTimeout(timer);
@@ -684,7 +740,7 @@ export class ProcRunner {
   private alertDiskOnce(p: Processor, d: { job: ProcJobRecord; msg: string }): void {
     if (this.diskAlerted.has(p.kind)) return;
     this.diskAlerted.add(p.kind);
-    this.o.alert(d.job.owner.taskId, d.msg);
+    this.emitAlert(d.job, d.msg);
   }
 
   private ctxFor(job: ProcJobRecord, ac: AbortController, active: () => boolean = () => true): ProcessContext {
@@ -701,7 +757,10 @@ export class ProcRunner {
       markProgress: () => {},
       setState: (patch) => {
         if (job.partReceipt.kind === "qualified") context.assertLease();
-        if (patch.step !== undefined) this.o.store.updateStep(job.jobId, patch.step);
+        if (patch.step !== undefined) {
+          this.o.store.updateStep(job.jobId, patch.step);
+          if (patch.step !== null) this.jobLog(job, `步骤: ${patch.step}`);
+        }
         if (patch.targetState) {
           // The checkpoint supersedes the legacy pair: setTargetState mirrors bv / seasonState itself.
           if (!this.o.store.setTargetState(job.jobId, patch.targetState)) {
@@ -720,8 +779,8 @@ export class ProcRunner {
         if (patch.childPid !== undefined) this.o.store.setChildPid(job.jobId, patch.childPid, patch.childPidStartedAt ?? null);
         if (patch.progress !== undefined) this.o.store.setProgress(job.jobId, patch.progress);
       },
-      log: (m) => this.log(`${job.jobId}: ${m}`),
-      alert: (m) => this.o.alert(job.owner.taskId, m),
+      log: (m) => this.trace(job, m),
+      alert: (m) => this.emitAlert(job, m),
       seasonState: job.seasonState,
     };
     if (job.kind === PART_KINDS.cleanup) context.observedPart = () => {
@@ -757,12 +816,16 @@ export class ProcRunner {
 
   private launch(proc: Processor, job: ProcJobRecord, release: () => void): void {
     const ac = new AbortController();
-    const f: Inflight = { job, proc, ac, release, reason: null, settled: Promise.resolve() };
+    const f: Inflight = { job, proc, ac, release, reason: null, failed: false, settled: Promise.resolve() };
     this.inflight.set(job.jobId, f);
+    this.jobLog(job, `开始执行 kind=${job.kind} input=${job.inputs[0] ?? ""}`);
     f.settled = this.execute(f).catch((e: unknown) => {
       // 收尾写表失败等:行留在 running,由租约过期后的接管 recover 处置;这里必须留痕并告警。
-      this.log(`${job.jobId}: 执行收尾异常: ${e instanceof Error ? e.message : String(e)}`);
-      this.o.alert(job.owner.taskId, `${job.kind} 任务收尾异常,待接管处置: ${job.jobId}`);
+      this.trace(job, `执行收尾异常: ${e instanceof Error ? e.message : String(e)}`);
+      this.emitAlert(job, `${job.kind} 任务收尾异常,待接管处置: ${job.jobId}`);
+    }).then(() => {
+      // 已失租的行不归本进程,不写备注。
+      if (f.reason !== "fenced") this.concludeAttempt(job, f.failed);
     }).then(() => this.holdWhileChildAlive(job.jobId)).finally(() => {
       release();
       this.inflight.delete(job.jobId);
@@ -771,9 +834,9 @@ export class ProcRunner {
       // 尚未重获租约则留给之后取得租约时的 recoverKind(此时已不在 inflight)。
       if (f.reason === "fenced" && !this.stopping && this.held.has(job.kind)) {
         void this.settleFenced(proc, job.jobId)
-          .catch((e: unknown) => this.log(`${job.jobId}: fence 后孤儿处置异常 ${String(e)}`))
+          .catch((e: unknown) => this.trace(job, `fence 后孤儿处置异常 ${String(e)}`))
           .then(() => this.tick())
-          .catch((e: unknown) => this.log(`${job.jobId}: fence 后补跑 tick 异常 ${String(e)}`));
+          .catch((e: unknown) => this.trace(job, `fence 后补跑 tick 异常 ${String(e)}`));
       }
     });
   }
@@ -811,7 +874,7 @@ export class ProcRunner {
     if (this.o.store.get(job.jobId)?.state !== "running") return;
     const error = "Queued upload executor lacks qualified per-part observation; preserve sources for manual review";
     if (!this.o.store.finish(job.jobId, this.o.owner, { state: "uncertain", error })) {
-      this.log(`${job.jobId}: observation hold could not be persisted`);
+      this.trace(job, `observation hold could not be persisted`);
       this.alertSafely(job, "upload-part: observation hold could not be persisted");
       return;
     }
@@ -848,9 +911,10 @@ export class ProcRunner {
     try {
       const bad = proc.validate(job);
       if (bad !== null) {
+        f.failed = true;
         store.finish(job.jobId, owner, { state: "failed", error: `validate: ${bad}` });
         this.cascadePartBlocked(job);
-        this.o.alert(job.owner.taskId, `${job.kind} 任务被拒: ${bad}`);
+        this.emitAlert(job, `${job.kind} 任务被拒: ${bad}`);
         return;
       }
       if (job.kind === PART_KINDS.upload && !qualifiedPart) this.inheritPartBv(job);
@@ -873,6 +937,8 @@ export class ProcRunner {
       }
       if (job.kind === PART_KINDS.upload && !res.retry) unqualifiedUpload = res;
       if (f.reason === "fenced") return; // 已失租:行不归我们,不写表
+      if (res.note) this.jobLog(job, `备注: ${res.note}`);
+      if (res.retry) this.jobLog(job, `稍后重试: ${res.retry.reason ?? "transfer-retry"}`);
       if (res.bv) store.setBv(job.jobId, res.bv);
       if (res.retry) {
         let ok: boolean;
@@ -893,13 +959,15 @@ export class ProcRunner {
         this.holdUnqualifiedUpload(job);
         return;
       } else if (!store.finish(job.jobId, owner, { state: "done", outputs: res.outputs, note: res.note })) {
-        this.log(`${job.jobId}: 完成但收尾失败(持有者已换人),忽略`);
+        this.trace(job, `完成但收尾失败(持有者已换人),忽略`);
         return;
       }
       this.noteGeneralSuccess(job);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
+      this.jobLog(job, f.reason ? `执行中止(${f.reason}): ${msg}` : `执行失败: ${msg}`);
       if (f.reason === "fenced") return;
+      f.failed = f.reason === null;
       if (qualifiedPart) {
         try {
           const current = store.get(job.jobId);
@@ -915,12 +983,12 @@ export class ProcRunner {
                   receipt, this.now() + retryBackoffMs(1));
                 return;
               } catch (deferError) {
-                this.log(job.jobId + ": unsubmitted retry rejected: " + String(deferError));
+                this.trace(job, "unsubmitted retry rejected: " + String(deferError));
               }
             }
             store.settlePartExecution(job.jobId, { owner, attempts: job.attempts, expectedRevision: receipt.revision });
           }
-        } catch (error) { this.log(job.jobId + ": protected settlement held: " + String(error)); }
+        } catch (error) { this.trace(job, "protected settlement held: " + String(error)); }
         this.alertSafely(job, "Qualified part source and intent retained: " + msg);
         return;
       }
@@ -930,7 +998,7 @@ export class ProcRunner {
           if (unqualifiedUpload.bv) store.setBv(job.jobId, unqualifiedUpload.bv);
           if (store.finish(job.jobId, owner, { state: "uncertain", error })) this.cascadePartBlocked(job);
         } catch (writeError) {
-          this.log(`${job.jobId}: observation hold repair failed: ${String(writeError)}`);
+          this.trace(job, `observation hold repair failed: ${String(writeError)}`);
         }
         this.alertSafely(job, error);
         return;
@@ -949,7 +1017,7 @@ export class ProcRunner {
         // Outcome unknown (e.g. submit past maxWallMs): cancelled-with-intent → uncertain for biliup, never retried.
         store.finish(job.jobId, owner, { state: "cancelled", hasIntent: true, error: msg });
         this.cascadePartBlocked(job);
-        this.o.alert(job.owner.taskId, `${job.kind} 任务结果无法确定,需人工确认: ${msg}`);
+        this.emitAlert(job, `${job.kind} 任务结果无法确定,需人工确认: ${msg}`);
         return;
       }
       this.finishGeneralFailure(job, proc, e);
@@ -981,7 +1049,7 @@ export class ProcRunner {
       // 不再是「同一轮的 running」就不调 recover(recover 可能删新一轮的 tmp)。占位 + 同步重读之间无其他路径可改该行。
       const cur = this.o.store.get(row.jobId);
       if (!cur || cur.state !== "running" || cur.attempts !== row.attempts) {
-        this.log(`${row.jobId}: 孤儿处置跳过(行已不在原 running 轮次:state=${cur?.state ?? "缺失"} attempts=${cur?.attempts ?? "-"},快照 attempts=${row.attempts})`);
+        this.trace(row, `孤儿处置跳过(行已不在原 running 轮次:state=${cur?.state ?? "缺失"} attempts=${cur?.attempts ?? "-"},快照 attempts=${row.attempts})`);
         return true;
       }
       return await this.settleOrphanRowInner(p, row, allowSelf);
@@ -994,8 +1062,11 @@ export class ProcRunner {
     const { store, owner } = this.o;
     if (row.kind === PART_KINDS.upload && row.partReceipt.kind === "qualified") {
       const settled = store.settleOrphan(row.jobId, owner, "uncertain", { allowSelf, attempts: row.attempts });
-      if (!settled) this.log(row.jobId + ": protected orphan owner or attempt changed");
-      else this.notePartHold(row.jobId);
+      if (!settled) this.trace(row, "protected orphan owner or attempt changed");
+      else {
+        this.concludeAttempt(row);
+        this.notePartHold(row.jobId);
+      }
       return this.leaseOk(p.kind);
     }
     let outcome: "rerun" | "done" | "uncertain" = "uncertain";
@@ -1013,14 +1084,15 @@ export class ProcRunner {
     if (!this.leaseOk(p.kind)) return false; // recover 期间失租,不再写
     // 以快照行 attempts 做代际 CAS:行已被重新认领(新一轮在跑)则拒写,不打回、不告警、不记 recover 落点。
     if (!store.settleOrphan(row.jobId, owner, outcome, { error: why, allowSelf, attempts: row.attempts })) {
-      this.log(`${row.jobId}: 孤儿处置被拒(${this.rejectReason(row, allowSelf, p.kind)}),跳过`);
+      this.trace(row, `孤儿处置被拒(${this.rejectReason(row, allowSelf, p.kind)}),跳过`);
       return true;
     }
     if (outcome === "uncertain") {
       this.cascadePartBlocked(row);
-      this.o.alert(row.owner.taskId, `${row.kind} 任务上次执行被中断且无法判定结果(${why}),需人工确认: ${row.jobId}`);
+      this.concludeAttempt(row, true);
+      this.emitAlert(row, `${row.kind} 任务上次执行被中断且无法判定结果(${why}),需人工确认: ${row.jobId}`);
     }
-    this.log(`${row.jobId}: 接管 recover → ${outcome}`);
+    this.trace(row, `接管 recover → ${outcome}`);
     return true;
   }
 
@@ -1086,7 +1158,10 @@ export class ProcRunner {
         if (!this.inflight.has(f.job.jobId)) continue;
         f.reason = "shutdown";
         f.ac.abort();
-        if (this.holdUploadOnShutdown(f.job)) continue;
+        if (this.holdUploadOnShutdown(f.job)) {
+          this.concludeAttempt(f.job);
+          continue;
+        }
         const current = store.get(f.job.jobId);
         const stopped = await this.childStopped(current);
         const verified = f.job.kind !== PART_KINDS.upload && stopped && f.proc.verifyStopped
@@ -1103,7 +1178,8 @@ export class ProcRunner {
           // 取消落点走契约 `cancelOutcome`(不自造):已进入不可打断动作 → hasIntent=true(biliup → uncertain,其余 → cancelled)。
           store.finish(f.job.jobId, owner, { state: "cancelled", hasIntent: true, error: "关停等待超时,执行被中止,结果无法确定" });
         }
-        this.o.alert(f.job.owner.taskId, `${f.job.kind} 任务关停超时,结果无法确定,需人工确认: ${f.job.jobId}`);
+        this.concludeAttempt(f.job, true);
+        this.emitAlert(f.job, `${f.job.kind} 任务关停超时,结果无法确定,需人工确认: ${f.job.jobId}`);
       }
     }
     for (const kind of [...this.held]) store.releaseLease(kind, owner);

@@ -114,6 +114,7 @@ export interface RouteMatch {
     | "nodeTaskLogs"
     | "procActive"
     | "procPurge"
+    | "procLog"
     | "previewOrphans"
     | "cleanupOrphans"
     | "previewJobLogs"
@@ -181,6 +182,7 @@ const ROUTES: readonly RouteEntry[] = [
   { name: "getEvents", methods: ["GET"], pattern: /^\/api\/events$/ },
   { name: "procActive", methods: ["GET"], pattern: /^\/api\/proc\/active$/ },
   { name: "procPurge", methods: ["POST"], pattern: /^\/api\/proc\/purge$/, needsBody: true },
+  { name: "procLog", methods: ["GET"], pattern: /^\/api\/proc\/logs$/ },
   { name: "previewOrphans", methods: ["GET"], pattern: /^\/api\/maintenance\/orphans$/ },
   { name: "cleanupOrphans", methods: ["POST"], pattern: /^\/api\/maintenance\/orphans$/, needsBody: true },
   { name: "previewJobLogs", methods: ["GET"], pattern: /^\/api\/maintenance\/job-logs$/ },
@@ -282,6 +284,7 @@ export interface WebServerDeps {
   /** 处理任务表快照 / 人工清理(serve 注入 runner + store);省略 → `/api/proc/*` 回 503。 */
   procActive?: ProcApiDeps["active"];
   procPurge?: ProcApiDeps["purge"];
+  procJobExists?: ProcApiDeps["jobExists"];
   /** 站内事件中枢（合成完成/错误 + 开播/录完观察器 emit 到此 → 本地流 + webhook）。 */
   events?: EventCenter;
   /** hub 任务配置目录(<root>/config/hub);省略=回落 rootHubDir()。测试注入 temp 目录。 */
@@ -588,6 +591,8 @@ async function dispatch(
       const body = (await readJson(req, res)) as { purgeFailed?: boolean };
       return proc.procPurge(body ?? {});
     }
+    case "procLog":
+      return proc.procLog(new URL(req.url ?? "/", "http://localhost").searchParams.get("id") ?? "");
     case "previewOrphans":
       return maintenance.previewOrphans();
     case "cleanupOrphans": {
@@ -917,7 +922,7 @@ export function createWebServer(deps: WebServerDeps): Server {
     syncDbPath: deps.syncDbPath,
   };
   const maintenance = buildMaintenance(maintenanceDeps);
-  const proc = buildProc({ active: deps.procActive, purge: deps.procPurge });
+  const proc = buildProc({ active: deps.procActive, purge: deps.procPurge, jobExists: deps.procJobExists });
 
   return createServer((req, res) => {
     void (async (): Promise<void> => {

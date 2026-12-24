@@ -1397,6 +1397,14 @@ export class ProcQueueStore {
     });
   }
 
+  /** 在备注末尾追加一段(已含则不动)。不改 updatedAt:备注不是状态变化。 */
+  appendNote(jobId: string, text: string): void {
+    this.tx(() => this.db.prepare(
+      `UPDATE proc_jobs SET note=CASE WHEN note IS NULL OR note='' THEN ? WHEN instr(note, ?)>0 THEN note
+       ELSE note || '; ' || ? END WHERE jobId=?`,
+    ).run(text, text, text, jobId));
+  }
+
   private applyFinish(row: ProcJobRecord, outcome: FinishOutcome): boolean {
     if (row.kind === PART_KINDS.upload && row.partReceipt.kind !== "legacy-or-missing" && outcome.state === "done"
       && (row.partReceipt.kind !== "qualified" || !qualifyObservedPart(row.partReceipt.receipt, row.partReceipt.receipt.subject))) return false;

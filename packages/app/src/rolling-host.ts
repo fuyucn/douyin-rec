@@ -4,6 +4,7 @@ import { PART_KINDS } from "@drec/core";
 import { ProcQueueStore, ProcRunner } from "@drec/proc-queue";
 import { resolveDbPath } from "./db.js";
 import { currentDiskMinGB } from "./disk-gate.js";
+import { procLogsDir } from "./paths.js";
 
 export function startRollingQueueHost(o: {
   outDir: string; taskId?: number; dbPath?: string; log?: (message: string) => void;
@@ -12,6 +13,7 @@ export function startRollingQueueHost(o: {
   const store = new ProcQueueStore(o.dbPath ?? resolveDbPath(), { log: o.log });
   const owner = "record:" + process.pid + ":" + randomUUID();
   const runner = new ProcRunner({ store, owner, requestHandover: false,
+    logDir: procLogsDir(),
     diskMinGB: () => currentDiskMinGB(o.log), alert: (_taskId, message) => o.alert(message), log: o.log });
   try { runner.start(); } catch (error) { store.close(); throw error; }
   const root = resolve(o.outDir);

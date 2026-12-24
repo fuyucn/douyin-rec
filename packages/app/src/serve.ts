@@ -13,7 +13,7 @@ import { createLogger, freeBytesOf, freeGBOf, listPlatforms, platformForRoom } f
 import { TaskStore, resolveTaskWebhook } from "./store.js";
 import { resolveServeDbPath } from "./db.js";
 import { EventCenter } from "@drec/observability";
-import { drecRoot, procQueueDbPath, ensureHubConfigExample, ensureNodeIdentity, rootConfigDir, rootHubConfig, rootHubDir, resolveOutputDir } from "./paths.js";
+import { drecRoot, procQueueDbPath, ensureHubConfigExample, ensureNodeIdentity, rootConfigDir, rootHubConfig, procLogsDir, rootHubDir, resolveOutputDir } from "./paths.js";
 import { syncDbPathFor } from "./timezone.js";
 import { localSuppressedSourceTaskIds } from "./hub-store.js";
 import { refreshLocalRollingEffective } from "./rolling-effective.js";
@@ -301,6 +301,7 @@ export async function runServe(o: ServeOpts, deps: ServeDeps): Promise<void> {
         store: procStore,
         owner: `serve:${process.pid}:${Date.now()}`,
         requestHandover: true,
+        logDir: procLogsDir(),
         diskMinGB: () => currentDiskMinGB((m) => serveLog.warn(m)),
         alert: (taskId, message) => events.emit(taskId ?? null, { kind: "error", stage: "后处理", message }),
         log: (m) => serveLog.info(m),
@@ -323,6 +324,7 @@ export async function runServe(o: ServeOpts, deps: ServeDeps): Promise<void> {
       auth,
       allowedHosts,
       procActive: procRunnerRef ? () => procRunnerRef.active() : undefined,
+      procJobExists: procStoreRef ? (id) => procStoreRef.get(id) !== null : undefined,
       procPurge: procStoreRef ? (o) => ({ deleted: procStoreRef.gc({ purgeFailed: o.purgeFailed }) }) : undefined,
       store, manager, login, events, hubEnabled, syncDbPath, hubConfigPath: rootHubConfig(),
       deleteHubHistory: deps.deleteHubHistory,

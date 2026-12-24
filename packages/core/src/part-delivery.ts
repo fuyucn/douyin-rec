@@ -40,6 +40,8 @@ interface DeliveryBase {
   readonly signal: AbortSignal;
 
   readonly assertOwner: () => void;
+  /** Job process log sink; receives the platform's raw failure text before it is summarized away. */
+  readonly log?: (message: string) => void;
 }
 
 export type DeliverPartInput =
