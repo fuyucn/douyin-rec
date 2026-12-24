@@ -666,6 +666,7 @@
     是无效操作 —— 要改概率得调 weight。本轮未改 priority。
 
 ## 待办（Next）
+- [ ] **T-280 台账不可用时的其余缺口（H-1200 遗留，issue 待开）** — ① 库已损坏时 `serve` 启动即退出（实测 exit 1），此时没有页面可看日志；② 房间详情历史没有文件日志回退（读代码推断、未实测）。
   **Progress (2026-11-21)**: 实现与本地验收通过：5646 tests passed / 42 skipped、typecheck、web build、bundle、CI、issue-guard 与 PR gate。PR [#736](https://github.com/fuyucn/douyin-rec/pull/736) 已开；两个独立 reviewer 均 PASS、findings 为 none。risk scan 仍为 `RISK`（路径及上下文命中，reviewer 确认未改上传行为），issue 已转 `needs-decision` 等待合并拍板；未部署。
 - [~] **T-162 Queue 页同时展示主控场次与本机节点队列（2026-11-06）** — **做什么**:`/queue` 移入 master/worker 主导航;master 保留场次管线并在场次表格后新增本机 `/api/proc/active` 聚合区块,worker 只显示本节点队列与说明;节点卡片独立,后续可换行级数据源;中英词典、nav 纯函数测试、版本 patch+1。 **为什么**:worker 没有 Queue 入口,而 master 的 Queue 只显示主控 `sync_jobs` 台账,每台节点自己的上传/清理/转换队列不可见。 **验收**:master/worker 两分支导航断言、root typecheck、web build/typecheck、nav 与 i18n 测试、bundle、issue-guard 与 risk-scan 通过;worker 不请求 master-only 接口,master 原有各区块不退化。 **现状**:实现已推 origin 并开 PR [#545](https://github.com/fuyucn/douyin-rec/pull/545);首轮评审 4 个 P2(轮询重入守卫、陈旧数据冒充实时、kind 列表漏 `biliup`/`upload-prep` 且多 `cleanup-spool`、卡片位置跑到 Attention 之后)已返工并复审通过。**编号说明**:此前两次撞号(T-159 已被 #535 占用,T-160 已被节点本地交付开关设计占用),改为 T-162。
 

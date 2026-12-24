@@ -21,6 +21,7 @@ import type {
   HubJobCandidateDTO,
   HubJobEventDTO,
   HubJobsDTO,
+  HubSessionLogsDTO,
   HubQueueDTO,
   RollingDeliveryDTO,
   QueueItemDTO,
@@ -46,7 +47,7 @@ import type {
   ProcActiveDTO,
   HubResources,
 } from "@drec/contracts";
-export type { Task, TaskDetail, TaskRuntime, CookieStatus, BiliupAuthStatus, TaskPayload, HubPipelineConfig, HubJobDTO, HubJobNodeStateDTO, HubJobCandidateDTO, HubJobEventDTO, HubJobsDTO, HubQueueDTO, RollingDeliveryDTO, QueueItemDTO, NodeUploadStatusDTO, HubPoolSnapshotDTO, HubBlockedBroadcastDTO, QueuePhase, HubJobStepDTO, RecordingsDTO, MergeJobDTO, EventsDTO, AppEventDTO, NotifWebhookToggles, PlatformDTO, PlatformsDTO, WorkerDTO, WorkerTestResult, WorkerStatus, NodeTasksDTO, NodeTaskLogsDTO, RoomDTO, RoomPayload, HubResources, ProcActiveDTO };
+export type { Task, TaskDetail, TaskRuntime, CookieStatus, BiliupAuthStatus, TaskPayload, HubPipelineConfig, HubJobDTO, HubJobNodeStateDTO, HubJobCandidateDTO, HubJobEventDTO, HubJobsDTO, HubSessionLogsDTO, HubQueueDTO, RollingDeliveryDTO, QueueItemDTO, NodeUploadStatusDTO, HubPoolSnapshotDTO, HubBlockedBroadcastDTO, QueuePhase, HubJobStepDTO, RecordingsDTO, MergeJobDTO, EventsDTO, AppEventDTO, NotifWebhookToggles, PlatformDTO, PlatformsDTO, WorkerDTO, WorkerTestResult, WorkerStatus, NodeTasksDTO, NodeTaskLogsDTO, RoomDTO, RoomPayload, HubResources, ProcActiveDTO };
 
 /**
  * POST /api/rooms 的入参:与 PUT 同一份 `RoomPayload`,但 `recording.room` 必填
@@ -198,6 +199,10 @@ export const api = {
     const qs = q.toString();
     return request("GET", `/api/hub/queue${qs ? "?" + qs : ""}`);
   },
+  /** 台账读不出来时的磁盘场次日志清单与内容(不读台账)。 */
+  getHubSessionLogs: (): Promise<HubSessionLogsDTO> => request("GET", "/api/hub/session-logs"),
+  getHubSessionLog: (id: string): Promise<{ id: string; log: string }> =>
+    request("GET", `/api/hub/session-logs/content?id=${encodeURIComponent(id)}`),
   getHubJobLog: (streamKey: string): Promise<{ streamKey: string; log: string }> =>
     request("GET", `/api/hub/jobs/${encodeURIComponent(streamKey)}/log`),
   /** 手动重跑单个 workflow 节点(force=true 表示已确认,放行上传类节点)。 */

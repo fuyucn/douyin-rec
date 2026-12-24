@@ -6,7 +6,7 @@ import { AlertTriangle, ArrowDownUp, Check, ChevronDown, ChevronRight, Clipboard
 import { useAtomValue } from "jotai";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { api, ApiError, type HubQueueDTO, type ProcActiveDTO, type Task, type WorkerStatus } from "../api/client";
+import { api, ApiError, type HubQueueDTO, type HubSessionLogsDTO, type ProcActiveDTO, type Task, type WorkerStatus } from "../api/client";
 import { hubEnabledAtom, serverTimezoneAtom } from "../atoms";
 import { humanSec, humanSecFull, JobLogDialog } from "../components/HubJobs";
 import { platformLabel, roomId } from "../lib/labels";
@@ -22,6 +22,8 @@ import {
   type NodeSummary,
 } from "../lib/nodes-summary";
 import { HubStreamBanner } from "../components/HubStreamBanner";
+import { SessionLogFallback } from "../components/SessionLogFallback";
+import { loadQueue } from "../lib/queue-fallback";
 import { LivePool, LiveUploadLanes } from "../components/QueueLive";
 import { liveUploadLanes } from "../lib/queue-live";
 import { stepLabel } from "../lib/queue-chain";
@@ -475,6 +477,9 @@ export function QueuePage(): ReactNode {
   const [data, setData] = useState<HubQueueDTO | null>(null);
   const [dataAt, setDataAt] = useState(() => Date.now());
   const [loaded, setLoaded] = useState(false);
+  // 非 null = 台账不可用,页面只列磁盘文件日志。
+  const [fallback, setFallback] = useState<HubSessionLogsDTO | null>(null);
+  const pollSeq = useRef(0);
   const [fleetTasks, setFleetTasks] = useState<Task[]>([]);
   const [fleetStatus, setFleetStatus] = useState<Record<string, WorkerStatus | undefined>>({});
   const [fleetWorkers, setFleetWorkers] = useState<Array<{ id: string; name: string }>>([]);
@@ -511,14 +516,22 @@ export function QueuePage(): ReactNode {
   const queryKey = useMemo(() => JSON.stringify(query), [query]);
   const poll = useMemo(
     () => async (): Promise<void> => {
-      try {
-        const d = await api.getHubQueue(JSON.parse(queryKey) as typeof query);
-        if (!hubAlive.current) return;
-        setData(d);
-        setDataAt(Date.now());
-      } finally {
-        if (hubAlive.current) setLoaded(true);
+      const seq = ++pollSeq.current;
+      const result = await loadQueue(
+        () => api.getHubQueue(JSON.parse(queryKey) as typeof query),
+        api.getHubSessionLogs,
+      );
+      // 迟到的旧请求不覆盖新结果(否则恢复后可能又被翻回降级)。
+      if (hubAlive.current && seq === pollSeq.current) {
+        if (result.ok) {
+          setData(result.data);
+          setDataAt(Date.now());
+        }
+        if (result.fallback !== undefined) setFallback(result.fallback);
+        if (result.fallback) setLogKey(null); // 降级视图没有台账日志框,别在恢复时自己弹回来
+        setLoaded(true);
       }
+      if (!result.ok) throw result.error;
     },
     [queryKey],
   );
@@ -533,6 +546,8 @@ export function QueuePage(): ReactNode {
       });
   }, [poll, t, toast]);
   const stream = useHubStream(poll, { enabled: masterEnabled });
+  // 降级期间台账没有变更推送可等,定时重试,恢复后自动回到正常列表。
+  usePolling(() => poll().catch(() => undefined), 10_000, masterEnabled && fallback !== null);
   useEffect(() => {
     hubAlive.current = true;
     return () => { hubAlive.current = false; };
@@ -630,6 +645,16 @@ export function QueuePage(): ReactNode {
             <p className="text-muted text-sm mt-1.5">{t("queue.nodeQueue.workerNotice")}</p>
           </div>
         </div>
+        <NodeQueueCard />
+      </>
+    );
+  }
+  if (fallback) {
+    return (
+      <>
+        <h1 className="headline page-h1 mb-4">{t("queue.title")}</h1>
+        <HubStreamBanner handle={stream} />
+        <SessionLogFallback listing={fallback} tz={tz} />
         <NodeQueueCard />
       </>
     );

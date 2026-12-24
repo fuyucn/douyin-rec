@@ -97,6 +97,8 @@ export interface RouteMatch {
     | "hubQueue"
     | "latestRuns"
     | "getHubJobLog"
+    | "listSessionLogs"
+    | "getSessionLog"
     | "retryHubNode"
     | "stopHubJob"
     | "ackHubJob"
@@ -197,6 +199,8 @@ const ROUTES: readonly RouteEntry[] = [
   { name: "latestRuns", methods: ["GET"], pattern: /^\/api\/hub\/latest-runs$/ },
   { name: "runHubJob", methods: ["POST"], pattern: /^\/api\/hub\/jobs\/run$/, needsBody: true },
   { name: "getHubJobLog", methods: ["GET"], pattern: /^\/api\/hub\/jobs\/([^/]+)\/log$/, param: "sid", decode: true },
+  { name: "listSessionLogs", methods: ["GET"], pattern: /^\/api\/hub\/session-logs$/ },
+  { name: "getSessionLog", methods: ["GET"], pattern: /^\/api\/hub\/session-logs\/content$/ },
   { name: "retryHubNode", methods: ["POST"], pattern: /^\/api\/hub\/jobs\/([^/]+)\/retry-node$/, param: "sid", decode: true, needsBody: true },
   { name: "stopHubJob", methods: ["POST"], pattern: /^\/api\/hub\/jobs\/([^/]+)\/stop$/, param: "sid", decode: true },
   { name: "ackHubJob", methods: ["POST"], pattern: /^\/api\/hub\/jobs\/([^/]+)\/ack$/, param: "sid", decode: true, needsBody: true },
@@ -745,6 +749,10 @@ async function dispatch(
     }
     case "getHubJobLog":
       return api.getHubJobLog(match.sid!);
+    case "listSessionLogs":
+      return api.listSessionLogs();
+    case "getSessionLog":
+      return api.getSessionLog(new URL(req.url ?? "/", "http://localhost").searchParams.get("id") ?? "");
     case "latestRuns":
       return api.latestRuns();
     case "hubQueue": {

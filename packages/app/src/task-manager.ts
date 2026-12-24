@@ -37,6 +37,8 @@ interface Gate {
   timer: NodeJS.Timeout | null;
   /** Consecutive probe failures (drives backoff and log throttling); reset by any successful probe. */
   failures: number;
+  /** The task database could not be read on the last poll (logged once per streak). */
+  storeFailed?: boolean;
 }
 
 /** Live runtime info for a task, surfaced to the web 详情 page. */
@@ -218,6 +220,18 @@ export class TaskManager {
     this.logStore.append(taskId, msg);
   }
 
+  /**
+   * 子进程回调与重启定时器里读写任务库:异常漏出去就是 uncaughtException,整个 serve 退出
+   * (其它录制跟着停,场次文件日志页面也没了)。只记日志;库恢复后由 daemon tick 按库内意图接管。
+   */
+  private guardStore(taskId: number, run: () => void): void {
+    try {
+      run();
+    } catch (e) {
+      this.logTask(taskId, `[task_manager] 任务 id=${taskId} 处理子进程事件失败(多为任务库读写失败): ${(e as Error)?.message ?? e}`);
+    }
+  }
+
   /** The per-task log lines (oldest → newest) for the web 日志 console. */
   getLogs(taskId: number): string[] {
     return this.logStore.get(taskId);
@@ -378,7 +392,12 @@ export class TaskManager {
   }
 
   private scheduleGatePoll(taskId: number, gate: Gate, delayMs: number): void {
-    gate.timer = setTimeout(() => void this.gatePoll(taskId, gate), delayMs);
+    gate.timer = setTimeout(() => void this.gatePoll(taskId, gate).catch((e: unknown) => {
+      // 任务库读写失败:漏出去就是 unhandledRejection,整个 serve 退出。保留闸门,稍后再试。
+      if (!gate.storeFailed) this.logTask(taskId, `[task_manager] 判活时读任务库失败,稍后重试: ${(e as Error)?.message ?? e}`);
+      gate.storeFailed = true;
+      if (this.gates.get(taskId) === gate) this.scheduleGatePoll(taskId, gate, GATE_POLL_MS);
+    }), delayMs);
     gate.timer.unref?.();
   }
 
@@ -409,7 +428,9 @@ export class TaskManager {
       return;
     }
     // Turning the setting off is the live fallback to the old behaviour: spawn right away.
-    if (this.store.getSetting("liveGate") === "false") {
+    const gateOff = this.store.getSetting("liveGate") === "false";
+    gate.storeFailed = false;
+    if (gateOff) {
       this.openGate(taskId, gate, "判活闸门已关闭");
       return;
     }
@@ -709,7 +730,7 @@ export class TaskManager {
       if (m) {
         const name = m[1].trim();
         this.anchorNames.set(taskId, name);
-        this.store.setAnchorName(taskId, name); // 持久化，重启后仍显示
+        this.guardStore(taskId, () => this.store.setAnchorName(taskId, name)); // 持久化，重启后仍显示
       }
       // 开播/等待开播是用户最关心的一跳:只在**真的翻转**时通知(子进程会重复打这两行)。
       if (msg.includes("[状态] 录制中")) {
@@ -728,7 +749,7 @@ export class TaskManager {
         this.recordingPhase.set(taskId, false);
       }
     });
-    proc.onExit((info) => this.handleExit(taskId, info));
+    proc.onExit((info) => this.guardStore(taskId, () => this.handleExit(taskId, info)));
     try {
       proc.start();
     } catch (e) {
@@ -799,7 +820,7 @@ export class TaskManager {
         `[task_manager] ↻ 任务 id=${taskId} 上传待补将在 ${Math.round(delay / 1000)}s 后第 ${attempt} 次重试`,
       );
       this.restartPending.add(taskId);
-      this.schedule(() => {
+      this.schedule(() => this.guardStore(taskId, () => {
         this.restartPending.delete(taskId);
         if (!this.uploadPendingAttempts.has(taskId)) return; // explicit start/stop cancelled it
         if (this.procs.has(taskId) || this.gates.has(taskId)) return;
@@ -812,7 +833,7 @@ export class TaskManager {
         if (!this.trySpawn(taskId)) return;
         this.store.setStatus(taskId, "running");
         this.notifyRecordingState(taskId);
-      }, delay);
+      }), delay);
       return;
     }
 
@@ -857,7 +878,7 @@ export class TaskManager {
       `[task_manager] ↻ 任务 id=${taskId} 将在 ${this.restartDelayMs}ms 后第 ${count} 次重启`,
     );
     this.restartPending.add(taskId);
-    this.schedule(() => {
+    this.schedule(() => this.guardStore(taskId, () => {
       this.restartPending.delete(taskId);
       // Guard: a stop() between scheduling and firing clears the budget.
       if (!this.restarts.has(taskId)) return;
@@ -874,6 +895,6 @@ export class TaskManager {
       }
       if (!this.trySpawn(taskId)) return;
       this.store.setStatus(taskId, "running");
-    }, this.restartDelayMs);
+    }), this.restartDelayMs);
   }
 }

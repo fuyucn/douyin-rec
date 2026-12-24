@@ -58,8 +58,19 @@ export function startHub(deps: HubDeps): () => void {
     }
   };
 
+  let tasksUnreadable = false;
   const pollInterval = setInterval(() => {
-    for (const t of deps.tasks()) {
+    let tasks: ReturnType<typeof deps.tasks>;
+    try {
+      tasks = deps.tasks();
+      tasksUnreadable = false;
+    } catch (e) {
+      // 定时回调里抛出 = uncaughtException 拖垮 serve;跳过本轮,每段故障只记一次。
+      if (!tasksUnreadable) console.error("[hub] 读任务表失败,跳过收播检测:", e);
+      tasksUnreadable = true;
+      return;
+    }
+    for (const t of tasks) {
       let d = debouncers.get(t.id);
       if (!d) {
         d = new EndDebouncer(deps.settleMs, () => void runGuarded());

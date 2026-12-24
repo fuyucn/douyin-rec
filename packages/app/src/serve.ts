@@ -371,8 +371,19 @@ export async function runServe(o: ServeOpts, deps: ServeDeps): Promise<void> {
     // 记住上一 tick 的完整判定:{在播, 本机, 直播直传}。收播时用「刚结束的那场」的归属,
     // 因为本机文件录制在进程退出前就已把录制标记清掉,按当前 tick 判会给它重复推送。
     const lastRec = new Map<number, LiveTick>();
+    let recWatchUnreadable = false;
     const recWatch = setInterval(() => {
-      for (const t of store.listTasks()) {
+      let tasks: ReturnType<typeof store.listTasks>;
+      try {
+        tasks = store.listTasks();
+        recWatchUnreadable = false;
+      } catch (e) {
+        // 库读不出来时进程要活着(页面还要给出场次文件日志);跳过本轮,每段故障只记一次。
+        if (!recWatchUnreadable) serveLog.error("[rec_watch] 读任务表失败,跳过开播/收播观察:", e);
+        recWatchUnreadable = true;
+        return;
+      }
+      for (const t of tasks) {
         const localRec = manager.isRecording(t.id);
         let workerStates: ReadonlyArray<{ state: string }> = [];
         if (!localRec && hubEnabled && hubStarter?.recordingWorkers) {

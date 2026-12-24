@@ -386,6 +386,10 @@ export interface Api {
   hubQueue(opts?: { phase?: string[]; states?: string[]; platform?: string[]; q?: string; sort?: "newest" | "oldest" }): ApiResult;
   /** GET /api/hub/jobs/:key/log — 该场 job.log 尾部(key=streamKey,URL-encoded)。 */
   getHubJobLog(streamKey: string): ApiResult;
+  /** GET /api/hub/session-logs — 台账读不出来时列磁盘场次日志;台账正常只回 ledgerAvailable=true。 */
+  listSessionLogs(): ApiResult;
+  /** GET /api/hub/session-logs/content?id=<房间目录>/<文件> — 文件日志尾部,不读台账。 */
+  getSessionLog(id: string): ApiResult;
   /** POST /api/hub/jobs/:key/retry-node { node, force? } — 手动重跑单个 workflow 节点。 */
   retryHubNode(streamKey: string, input: { node?: string; force?: boolean }): Promise<ApiResult>;
   /** POST /api/hub/jobs/:key/stop — 停一场后处理,不动录制。 */

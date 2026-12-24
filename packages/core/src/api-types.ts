@@ -387,6 +387,29 @@ export interface HubJobsDTO {
   total: number;
 }
 
+/** 磁盘上的一个场次日志文件(`<logs>/hub/<房间目录>/<场次>.log`)。 */
+export interface HubSessionLogDTO {
+  /** `<房间目录>/<文件名>`,读内容时原样回传。 */
+  id: string;
+  room: string;
+  name: string;
+  mtime: number;
+  size: number;
+}
+
+/**
+ * GET /api/hub/session-logs —— 台账库读不出来时的文件日志清单。
+ * `ledgerAvailable=true` 时不扫盘(logs 恒空),页面走正常队列。
+ */
+export interface HubSessionLogsDTO {
+  ledgerAvailable: boolean;
+  /** 按修改时间倒序,至多 `limit` 条。 */
+  logs: HubSessionLogDTO[];
+  limit: number;
+  /** 日志目录读失败时的错误码(区别于「没有日志」)。 */
+  error?: string;
+}
+
 /**
  * master 资源池的实时占用快照(GET /api/hub/queue 内嵌)。
  * 目的:区分「执行中」与「排队等锁」——`state=merging` 的 job 可能实际还阻塞在 cpu/upload 闸门。

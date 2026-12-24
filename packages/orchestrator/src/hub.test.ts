@@ -121,3 +121,32 @@ describe("startHub 并发守卫（防 reconcile fork 风暴）", () => {
     stop();
   });
 });
+
+describe("startHub 任务表读失败", () => {
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+
+  it("轮询读任务表抛错不外抛(否则进程退出),下一轮恢复", async () => {
+    vi.useFakeTimers();
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    let broken = true;
+    const isRecording = vi.fn(() => false);
+    const stop = startHub({
+      tasks: () => {
+        if (broken) throw new Error("file is not a database");
+        return [{ id: 1 }] as ReturnType<Parameters<typeof startHub>[0]["tasks"]>;
+      },
+      isRecording,
+      reconcileAll: async () => {},
+      settleMs: 1000,
+      pollMs: 100,
+      reconcileIntervalMs: 100_000,
+    });
+
+    await vi.advanceTimersByTimeAsync(300);
+    expect(error).toHaveBeenCalledTimes(1); // 持续故障只记一次,不按 pollMs 刷屏
+    broken = false;
+    await vi.advanceTimersByTimeAsync(100);
+    expect(isRecording).toHaveBeenCalledWith(1);
+    stop();
+  });
+});

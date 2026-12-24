@@ -236,31 +236,36 @@ export function latestRunPerRoom(syncDbPath: string): LatestRunPerRoom[] {
  * 日志末尾最多 `limit` 字节;只读这一段,外加前一个字节用来判断窗口是否正好落在行首,不整读文件。
  * 被截断时从完整的一行开始;窗口里没有完整的非空行(单行超过上限)时给该行末尾,并跳过被切开的 UTF-8 续字节。
  */
-function readLogTail(path: string, limit: number): string {
+export function readLogTail(path: string, limit: number): string {
   const fd = openSync(path, "r");
   try {
-    const size = fstatSync(fd).size;
-    const start = Math.max(0, size - limit - 1);
-    const buf = Buffer.alloc(size - start);
-    let filled = 0;
-    while (filled < buf.length) {
-      const n = readSync(fd, buf, filled, buf.length - filled, start + filled);
-      if (n === 0) break;
-      filled += n;
-    }
-    const data = buf.subarray(0, filled);
-    if (size <= limit) return data.toString("utf-8");
-
-    const newline = data.indexOf("\n");
-    const lines = newline < 0 ? null : data.subarray(newline + 1);
-    if (lines?.some((byte) => byte !== 0x0a && byte !== 0x0d)) return lines.toString("utf-8");
-
-    let from = 1; // data[0] 是窗口前的那个字节
-    while (from < data.length && (data[from] & 0xc0) === 0x80) from++;
-    return data.subarray(from).toString("utf-8");
+    return readOpenLogTail(fd, limit);
   } finally {
     closeSync(fd);
   }
+}
+
+/** 同 {@link readLogTail},读调用方已打开(并校验过)的文件;不关 fd。 */
+export function readOpenLogTail(fd: number, limit: number): string {
+  const size = fstatSync(fd).size;
+  const start = Math.max(0, size - limit - 1);
+  const buf = Buffer.alloc(size - start);
+  let filled = 0;
+  while (filled < buf.length) {
+    const n = readSync(fd, buf, filled, buf.length - filled, start + filled);
+    if (n === 0) break;
+    filled += n;
+  }
+  const data = buf.subarray(0, filled);
+  if (size <= limit) return data.toString("utf-8");
+
+  const newline = data.indexOf("\n");
+  const lines = newline < 0 ? null : data.subarray(newline + 1);
+  if (lines?.some((byte) => byte !== 0x0a && byte !== 0x0d)) return lines.toString("utf-8");
+
+  let from = 1; // data[0] 是窗口前的那个字节
+  while (from < data.length && (data[from] & 0xc0) === 0x80) from++;
+  return data.subarray(from).toString("utf-8");
 }
 
 export function readHubJobLog(streamKey: string, tailBytes = 65536, stageDir = hubStageDir(), logsDir = hubLogsDir()): string | null {
