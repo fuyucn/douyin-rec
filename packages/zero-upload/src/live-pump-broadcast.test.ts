@@ -137,7 +137,7 @@ describe("platform broadcast identity isolates live-upload state", () => {
     const account = { targetId: "bilibili-upos", accountHash: "a".repeat(64) } as const;
     const stale: LivePumpState = {
       schemaVersion: 1, submissionProofVersion: 1, submissionAccount: account, room: "room",
-      createdAt: 1, updatedAt: Date.now() - 3_600_000, title: "old", tid: 21, tag: "x", private: true,
+      liveSessionId: "old-live", createdAt: 1, updatedAt: Date.now() - 3_600_000, title: "old", tid: 21, tag: "x", private: true,
       bvid: "archive-old", aid: 7,
       parts: [{ index: 0, submissionAccount: account, spoolPath, filename: "old.ts", stem: "old", title: "P1",
         bytes: 15, durationSec: 1, confirmed: false, proof: "accepted", nativeKey: "old", acceptedAt: 1 }],
@@ -147,15 +147,18 @@ describe("platform broadcast identity isolates live-upload state", () => {
     };
     writeLivePumpState(statePath, stale);
     const before = readFileSync(statePath, "utf8");
+    const logs: string[] = [];
     const options = {
       cookiesPath, room: "room", spoolDir: root, title: "new", tid: 21, tag: "x", private: true,
-      quality: "test", sizeCap: 1024, submit: true, spoolMode: "full" as const, waitForBroadcast: true,
+      quality: "test", sizeCap: 1024, submit: true, spoolMode: "none" as const, waitForBroadcast: true,
       fetch: async () => ({ living: true, url: "https://capture.invalid/live", liveSessionId: "fresh-live" }),
-      sleep: async () => {}, log: () => {},
+      sleep: async () => {}, log: (message: string) => logs.push(message),
     };
     const events = new LivePumpObserver(options);
     const startup = new LivePumpStartup(options, events, new LivePumpSource(options, events.log));
     expect(await startup.prepare()).toBeUndefined();
+    expect(logs.join("\n")).toContain("恢复失败");
+    expect(logs.join("\n")).not.toContain("Protected delivery observation paused");
     const opened = await startup.open();
     if (!("session" in opened)) throw new Error("expected a fresh broadcast session");
     expect(opened.session.snapshot()).toMatchObject({ liveSessionId: "fresh-live", parts: [] });
@@ -182,7 +185,7 @@ describe("platform broadcast identity isolates live-upload state", () => {
     });
     const options = {
       cookiesPath, room: "room", spoolDir: root, title: "new", tid: 21, tag: "x", private: true,
-      quality: "test", sizeCap: 1024, submit: true, spoolMode: "full" as const, waitForBroadcast: true,
+      quality: "test", sizeCap: 1024, submit: true, spoolMode: "none" as const, waitForBroadcast: true,
       shouldStop: () => true, fetch: async () => ({ living: false }), sleep: async () => {}, log: () => {},
     };
     const events = new LivePumpObserver(options);
@@ -208,7 +211,7 @@ describe("platform broadcast identity isolates live-upload state", () => {
     });
     const options = {
       cookiesPath, room: "room", spoolDir: root, title: "new", tid: 21, tag: "x", private: true,
-      quality: "test", sizeCap: 1024, submit: true, spoolMode: "full" as const, waitForBroadcast: true,
+      quality: "test", sizeCap: 1024, submit: true, spoolMode: "none" as const, waitForBroadcast: true,
       fetch: async () => ({ living: true, url: "https://capture.invalid/live", liveSessionId: "same-live" }),
       sleep: async () => {}, log: () => {},
     };
@@ -217,6 +220,7 @@ describe("platform broadcast identity isolates live-upload state", () => {
     expect(await startup.prepare()).toBeUndefined();
     const opened = await startup.open();
     expect(opened).toHaveProperty("fail.ok", false);
+    expect(opened).toHaveProperty("fail.error", expect.stringMatching(/account/i));
     expect(archives()).toEqual([]);
     expect(readFileSync(statePath, "utf8")).toContain("same-live");
     expect(readFileSync(spoolPath, "utf8")).toBe("original-source");
