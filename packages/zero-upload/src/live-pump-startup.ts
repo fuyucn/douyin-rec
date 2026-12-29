@@ -304,7 +304,8 @@ export class LivePumpStartup {
       ok: true, outcome: "idle", title: this.o.title, segments: [],
       spoolDir: this.o.spoolDir, statePath,
     };
-    let preRecoveryOpened = false;
+    let preRecoveryAttempted = false;
+    let preRecoveryFailure: RunLivePumpResult | undefined;
     let preRecoverySpoolOnlyRun = false;
     if (this.o.waitForBroadcast) {
       const st = existsSync(statePath) ? readLivePumpState(statePath) : undefined;
@@ -315,16 +316,19 @@ export class LivePumpStartup {
         const pre = await this.open();
         if ("pending" in pre)
           return pre.pending;
+        preRecoveryAttempted = true;
         if ("fail" in pre)
-          return pre.fail;
-        preRecoveryOpened = true;
-        preRecoverySpoolOnlyRun = pre.spoolOnlyRun === true;
+          preRecoveryFailure = pre.fail;
+        else
+          preRecoverySpoolOnlyRun = pre.spoolOnlyRun === true;
       }
-      if (preRecoveryOpened)
+      if (preRecoveryAttempted)
         this.events.emit({ at: Date.now(), kind: "waiting" });
       const first = await this.source.waitForBroadcast();
       if (!first) {
-        if (preRecoveryOpened && (preRecoverySpoolOnlyRun || (this.opened && "session" in this.opened && this.opened.session.observationManaged)) && livePumpHasUnconfirmed(statePath)) {
+        if (preRecoveryFailure)
+          return preRecoveryFailure;
+        if (preRecoveryAttempted && (preRecoverySpoolOnlyRun || (this.opened && "session" in this.opened && this.opened.session.observationManaged)) && livePumpHasUnconfirmed(statePath)) {
           const idleState = readLivePumpState(statePath);
           return {
             ok: false,
@@ -354,7 +358,7 @@ export class LivePumpStartup {
         return { ok: false, error, title: state.title, segments: [], spoolDir: this.o.spoolDir, statePath,
           ...(state.bvid ? { bvid: state.bvid } : {}), ...(state.aid ? { aid: state.aid } : {}) };
       }
-      if (preRecoveryOpened) {
+      if (preRecoveryAttempted) {
         const failed = this.recheckBroadcast(first);
         if (failed) return failed;
       }

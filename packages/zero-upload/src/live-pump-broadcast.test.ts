@@ -132,6 +132,96 @@ describe("platform broadcast identity isolates live-upload state", () => {
       if ("session" in opened) opened.session.retire();
     }
   });
+
+  it("defers a failed stale recovery until a new live identity can isolate it", async () => {
+    const account = { targetId: "bilibili-upos", accountHash: "a".repeat(64) } as const;
+    const stale: LivePumpState = {
+      schemaVersion: 1, submissionProofVersion: 1, submissionAccount: account, room: "room",
+      createdAt: 1, updatedAt: Date.now() - 3_600_000, title: "old", tid: 21, tag: "x", private: true,
+      bvid: "archive-old", aid: 7,
+      parts: [{ index: 0, submissionAccount: account, spoolPath, filename: "old.ts", stem: "old", title: "P1",
+        bytes: 15, durationSec: 1, confirmed: false, proof: "accepted", nativeKey: "old", acceptedAt: 1 }],
+      pending: { kind: "append", submissionState: "accepted", partIndex: 0, stem: "old", title: "P1",
+        bytes: 15, durationSec: 1, spoolPath, acceptedAt: 1, acceptedBvid: "archive-old", acceptedAid: 7,
+        submissionAccount: account },
+    };
+    writeLivePumpState(statePath, stale);
+    const before = readFileSync(statePath, "utf8");
+    const options = {
+      cookiesPath, room: "room", spoolDir: root, title: "new", tid: 21, tag: "x", private: true,
+      quality: "test", sizeCap: 1024, submit: true, spoolMode: "full" as const, waitForBroadcast: true,
+      fetch: async () => ({ living: true, url: "https://capture.invalid/live", liveSessionId: "fresh-live" }),
+      sleep: async () => {}, log: () => {},
+    };
+    const events = new LivePumpObserver(options);
+    const startup = new LivePumpStartup(options, events, new LivePumpSource(options, events.log));
+    expect(await startup.prepare()).toBeUndefined();
+    const opened = await startup.open();
+    if (!("session" in opened)) throw new Error("expected a fresh broadcast session");
+    expect(opened.session.snapshot()).toMatchObject({ liveSessionId: "fresh-live", parts: [] });
+    expect(opened.session.bvid).toBeUndefined();
+    expect(opened.session.snapshot().pending).toBeUndefined();
+    expect(archives()).toHaveLength(1);
+    expect(readFileSync(join(root, archives()[0]!), "utf8")).toBe(before);
+    expect(archivedSpoolPathsToKeep(root, "room")).toContain(spoolPath);
+    expect(spoolSweepSafe(root, "room")).toBe(true);
+    expect(readFileSync(spoolPath, "utf8")).toBe("original-source");
+    opened.session.retire();
+  });
+  it("keeps a failed stale recovery fail-closed when no new broadcast appears", async () => {
+    const account = { targetId: "bilibili-upos", accountHash: "a".repeat(64) } as const;
+    writeLivePumpState(statePath, {
+      schemaVersion: 1, submissionProofVersion: 1, submissionAccount: account, room: "room",
+      liveSessionId: "old-live", createdAt: 1, updatedAt: Date.now() - 3_600_000,
+      title: "old", tid: 21, tag: "x", private: true, bvid: "archive-old", aid: 7,
+      parts: [{ index: 0, submissionAccount: account, spoolPath, filename: "old.ts", stem: "old", title: "P1",
+        bytes: 15, durationSec: 1, confirmed: false, proof: "accepted", nativeKey: "old", acceptedAt: 1 }],
+      pending: { kind: "append", submissionState: "accepted", partIndex: 0, stem: "old", title: "P1",
+        bytes: 15, durationSec: 1, spoolPath, acceptedAt: 1, acceptedBvid: "archive-old", acceptedAid: 7,
+        submissionAccount: account },
+    });
+    const options = {
+      cookiesPath, room: "room", spoolDir: root, title: "new", tid: 21, tag: "x", private: true,
+      quality: "test", sizeCap: 1024, submit: true, spoolMode: "full" as const, waitForBroadcast: true,
+      shouldStop: () => true, fetch: async () => ({ living: false }), sleep: async () => {}, log: () => {},
+    };
+    const events = new LivePumpObserver(options);
+    const startup = new LivePumpStartup(options, events, new LivePumpSource(options, events.log));
+    const result = await startup.prepare();
+    expect(result).toMatchObject({ ok: false, error: expect.stringMatching(/account/i) });
+    expect(archives()).toEqual([]);
+    expect(readFileSync(statePath, "utf8")).toContain("old-live");
+    expect(readFileSync(spoolPath, "utf8")).toBe("original-source");
+  });
+
+  it("keeps an unresolved same-identity submission fail-closed", async () => {
+    const account = { targetId: "bilibili-upos", accountHash: "a".repeat(64) } as const;
+    writeLivePumpState(statePath, {
+      schemaVersion: 1, submissionProofVersion: 1, submissionAccount: account, room: "room",
+      liveSessionId: "same-live", createdAt: 1, updatedAt: Date.now() - 3_600_000,
+      title: "old", tid: 21, tag: "x", private: true, bvid: "archive-old", aid: 7,
+      parts: [{ index: 0, submissionAccount: account, spoolPath, filename: "old.ts", stem: "old", title: "P1",
+        bytes: 15, durationSec: 1, confirmed: false, proof: "accepted", nativeKey: "old", acceptedAt: 1 }],
+      pending: { kind: "append", submissionState: "accepted", partIndex: 0, stem: "old", title: "P1",
+        bytes: 15, durationSec: 1, spoolPath, acceptedAt: 1, acceptedBvid: "archive-old", acceptedAid: 7,
+        submissionAccount: account },
+    });
+    const options = {
+      cookiesPath, room: "room", spoolDir: root, title: "new", tid: 21, tag: "x", private: true,
+      quality: "test", sizeCap: 1024, submit: true, spoolMode: "full" as const, waitForBroadcast: true,
+      fetch: async () => ({ living: true, url: "https://capture.invalid/live", liveSessionId: "same-live" }),
+      sleep: async () => {}, log: () => {},
+    };
+    const events = new LivePumpObserver(options);
+    const startup = new LivePumpStartup(options, events, new LivePumpSource(options, events.log));
+    expect(await startup.prepare()).toBeUndefined();
+    const opened = await startup.open();
+    expect(opened).toHaveProperty("fail.ok", false);
+    expect(archives()).toEqual([]);
+    expect(readFileSync(statePath, "utf8")).toContain("same-live");
+    expect(readFileSync(spoolPath, "utf8")).toBe("original-source");
+  });
+
   it("clears stale live sidecars left by a crash before creating a new session", () => {
     writeFileSync(confirmedJournalPath(statePath), JSON.stringify({ index: 0, bv: "archive-old", at: 1, createdAt: 1 }) + "\n");
     writeFileSync(statePath + ".activity", "1\n");
